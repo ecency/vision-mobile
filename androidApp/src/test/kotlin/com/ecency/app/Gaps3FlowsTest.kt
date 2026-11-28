@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -77,18 +78,16 @@ class Gaps3FlowsTest {
 
     private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    private fun until(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 10_000
-        while (true) {
-            compose.waitForIdle()
-            if (condition()) return
-            if (System.currentTimeMillis() > end) throw AssertionError("condition not met in 10 s")
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
-        }
+    /** [compose.await]: load does not make it fail (ComposeAwait.kt); [what] names the wait in a failure. */
+    private fun until(what: String = "condition", condition: () -> Boolean) = try {
+        compose.await(what) { compose.waitForIdle(); condition() }
+    } catch (e: AssertionError) {
+        // what the spotlight held when the wait gave up
+        val sp = env.spotlight
+        throw AssertionError("${e.message}; spotlight card=${sp.state.value.card?.id} user=${env.session.current.username} prefs=${env.prefs.getString(com.ecency.core.app.SpotlightModel.DISMISSED_PREFIX + "s1_tester")} opened=$opened", e)
     }
 
-    private fun waitFor(tag: String) = until { exists(tag) }
+    private fun waitFor(tag: String) = until("$tag shown") { exists(tag) }
 
     private fun text(tag: String): String =
         compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
@@ -148,7 +147,7 @@ class Gaps3FlowsTest {
         waitFor("spotlight:s1")
         assertEquals("Try Waves", text("spotlightTitle"))
         compose.onNodeWithTag("spotlightDismiss").performClick()
-        until { !exists("spotlight:s1") }
+        until("the spotlight gone after Dismiss") { !exists("spotlight:s1") }
         assertEquals("1", env.prefs.getString(com.ecency.core.app.SpotlightModel.DISMISSED_PREFIX + "s1_tester"))
     }
 
@@ -159,8 +158,8 @@ class Gaps3FlowsTest {
         launch()
         waitFor("spotlightAction")
         compose.onNodeWithTag("spotlightAction").performClick()
-        until { opened == listOf("https://example.com/feature") }
-        until { !exists("spotlight:s1") }
+        until("the link opened") { opened == listOf("https://example.com/feature") }
+        until("the spotlight gone") { !exists("spotlight:s1") }
     }
 
     // ---- walkthrough marker ----
@@ -200,6 +199,31 @@ class Gaps3FlowsTest {
         compose.onNodeWithTag("replyAccountTile").performClick()
         waitFor("accountSwitcher")
         until { !env.replyHandoff.current.askAccounts }
+    }
+
+    /**
+     * One composer per reply (#3755): a reply editor covered by its post (a link from its preview) shows the quick reply
+     * written there when it shows again, since the covered screen leaves composition and starts its model again.
+     */
+    @Test
+    fun aReplyEditorShownAgainContinuesTheQuickReplyWrittenOverIt() {
+        signIn()
+        val args = com.ecency.core.app.EditorArgs(com.ecency.core.app.EditorKind.REPLY, "alice", "trending-one")
+        val navigator = Navigator(NavState().push(AppScreen.Editor(args)))
+        launch(navigator)
+        waitFor("editorBody")
+        compose.onNodeWithTag("editorBody").performTextInput("from the editor")
+        val slot = com.ecency.core.app.LocalDrafts.reply("alice", "trending-one")
+        until("the editor's autosave") { kotlinx.coroutines.runBlocking { env.localDrafts.load("tester", slot) }?.body == "from the editor" }
+        compose.runOnUiThread { navigator.push(AppScreen.Post("alice", "trending-one")) }
+        until("the editor covered") { !exists("editorBody") }
+        // the quick reply on the post writes the shared draft
+        kotlinx.coroutines.runBlocking { env.localDrafts.save("tester", slot, com.ecency.core.app.LocalDraft(body = "from the editor and the sheet")) }
+        compose.runOnUiThread { navigator.pop() }
+        waitFor("editorBody")
+        until("the editor continues the quick reply") {
+            compose.onNodeWithTag("editorBody").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text == "from the editor and the sheet"
+        }
     }
 
     // ---- uploads gallery ----
