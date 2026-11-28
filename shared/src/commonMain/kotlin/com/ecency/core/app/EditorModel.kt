@@ -245,6 +245,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** This editor's local save is being written ([saveLocal] cleared [dirty] before it). */
     private var savingLocal = false
 
+    /** Sends this editor started: a draft read again during one is not applied. */
+    private var sendsStarted = 0
+
     /** An edit left without saving ([leave]): its recovery copy is deleted and never written again. */
     private var discarded = false
     private var published = false
@@ -342,11 +345,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             if (!mayReadReplyAgain()) return@launch
             val before = current.body
             val pendingBefore = pending
+            val sendsBefore = sendsStarted
             // a read that failed is no deleted draft: what is shown, and its pending send, stay
             val local = env.localDrafts.read(owner, slot).getOrElse { return@launch }
             // typing or a send may have started during the read, or typing saved by its autosave meanwhile, or a send
-            // that ran and failed meanwhile left its permlink (never replaced by the older read)
-            if (!mayReadReplyAgain() || current.body != before || pending !== pendingBefore) return@launch
+            // that ran and failed meanwhile left its permlink (never replaced by the older read; counted, since a send of the
+            // same text again keeps the same pending record)
+            if (!mayReadReplyAgain() || current.body != before || pending !== pendingBefore || sendsStarted != sendsBefore) return@launch
             pending = local?.pending
             val body = local?.let { com.ecency.core.api.waves.WavePublish.body(it.body, it.replyImage) }.orEmpty()
             if (body == current.body) return@launch
@@ -1344,6 +1349,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             return
         }
         saveJob?.cancel()
+        sendsStarted++
         setState { it.copy(isSending = true, publishConflict = false, conflictChangedElsewhere = false, grantPrompt = false) }
         scope.launch {
             try {
