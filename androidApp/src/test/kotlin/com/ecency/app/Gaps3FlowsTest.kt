@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -198,6 +199,31 @@ class Gaps3FlowsTest {
         compose.onNodeWithTag("replyAccountTile").performClick()
         waitFor("accountSwitcher")
         until { !env.replyHandoff.current.askAccounts }
+    }
+
+    /**
+     * One composer per reply (#3755): a reply editor covered by its post (a link from its preview) shows the quick reply
+     * written there when it shows again, since the covered screen leaves composition and starts its model again.
+     */
+    @Test
+    fun aReplyEditorShownAgainContinuesTheQuickReplyWrittenOverIt() {
+        signIn()
+        val args = com.ecency.core.app.EditorArgs(com.ecency.core.app.EditorKind.REPLY, "alice", "trending-one")
+        val navigator = Navigator(NavState().push(AppScreen.Editor(args)))
+        launch(navigator)
+        waitFor("editorBody")
+        compose.onNodeWithTag("editorBody").performTextInput("from the editor")
+        val slot = com.ecency.core.app.LocalDrafts.reply("alice", "trending-one")
+        until("the editor's autosave") { kotlinx.coroutines.runBlocking { env.localDrafts.load("tester", slot) }?.body == "from the editor" }
+        compose.runOnUiThread { navigator.push(AppScreen.Post("alice", "trending-one")) }
+        until("the editor covered") { !exists("editorBody") }
+        // the quick reply on the post writes the shared draft
+        kotlinx.coroutines.runBlocking { env.localDrafts.save("tester", slot, com.ecency.core.app.LocalDraft(body = "from the editor and the sheet")) }
+        compose.runOnUiThread { navigator.pop() }
+        waitFor("editorBody")
+        until("the editor continues the quick reply") {
+            compose.onNodeWithTag("editorBody").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text == "from the editor and the sheet"
+        }
     }
 
     // ---- uploads gallery ----

@@ -89,4 +89,41 @@ final class Gaps3UITests: XCTestCase {
         tile.tap()
         XCTAssertTrue(app.descendants(matching: .any)["current-mark"].waitForExistence(timeout: 10), "the accounts sheet")
     }
+
+    /// One composer per reply (#3755): a link in the reply editor's preview opens the post over the editor; a quick reply
+    /// written there is what the editor continues when the post is closed, not what its next save writes over.
+    func testAReplyEditorShownAgainContinuesTheQuickReplyWrittenOverIt() {
+        let app = launch(["-openScreen", "editor:reply:spike-alice/fake-post-1"])
+        let body = app.textViews["editor-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 30))
+        body.focusAndType("See https://ecency.com/@spike-alice/fake-post-1")
+        // the autosave (300 ms), then the preview and its link: the post opens over the editor
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        app.buttons["preview-toggle"].tap()
+        // a link to a post previews as its card
+        let link = app.buttons["post-link-card"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15), app.debugDescription)
+        link.tap()
+        XCTAssertTrue(app.staticTexts["post-title"].waitForExistence(timeout: 20))
+        app.buttons["post-comments"].tap()
+        let reply = app.buttons["comments-reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        for _ in 0..<10 where !reply.isHittable { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        reply.tap()
+        let text = app.textViews["reply-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertEqual(text.value as? String, "See https://ecency.com/@spike-alice/fake-post-1", "the quick reply continues the editor's draft")
+        text.focusAndType(" and more")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 10), "the quick reply closed")
+        // back to the editor: it reads the draft again
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["preview-toggle"].waitForExistence(timeout: 15))
+        app.buttons["preview-toggle"].tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 10))
+        let continued = NSPredicate(format: "value CONTAINS %@", "and more")
+        expectation(for: continued, evaluatedWith: body)
+        waitForExpectations(timeout: 10)
+    }
 }
