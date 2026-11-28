@@ -43,8 +43,12 @@ class FileDraftStorage(private val directory: String) : DraftStorage {
         NSURL.fileURLWithPath(directory).setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
     }
 
-    override fun read(account: String, slot: String): String? =
-        NSString.stringWithContentsOfFile(path(account, slot), encoding = NSUTF8StringEncoding, error = null)
+    /** Null only for a draft that is not there; a file that is there but cannot be read fails (as Android's does). */
+    override fun read(account: String, slot: String): String? {
+        val path = path(account, slot)
+        return NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+            ?: if (NSFileManager.defaultManager.fileExistsAtPath(path)) throw IllegalStateException("could not read the draft") else null
+    }
 
     override fun write(account: String, slot: String, value: String?) {
         if (value == null) {
