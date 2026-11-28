@@ -1278,11 +1278,14 @@ class EditorModelTest {
         val inner = InMemoryDraftStorage()
         var refuse = false
         var refuseReads = false
+        /** Run once, at the next write, before it (something the user does while that write is on its way). */
+        var duringWrite: (() -> Unit)? = null
         override fun read(account: String, slot: String): String? {
             if (refuseReads && slot.startsWith("reply:")) throw IllegalStateException("unreadable")
             return inner.read(account, slot)
         }
         override fun write(account: String, slot: String, value: String?) {
+            duringWrite?.also { duringWrite = null }?.invoke()
             if (refuse && slot.startsWith("reply:")) throw IllegalStateException("disk full")
             inner.write(account, slot, value)
         }
@@ -1311,6 +1314,21 @@ class EditorModelTest {
         editor.start()
         testScheduler.advanceUntilIdle()
         assertEquals("", editor.current.body)
+    }
+
+    /** CodeRabbit on #3759: an edit discarded while its autosave is being written is not written back by the close. */
+    @Test
+    fun anEditDiscardedDuringItsAutosaveIsNotWrittenBack() = runTest {
+        val w = World(this)
+        val drafts = RefusingDrafts()
+        w.app.env.draftStorage = drafts
+        w.posts["$user/re-alice-1"] = replyEntry("re-alice-1", "my reply")
+        testScheduler.advanceUntilIdle()
+        val edit = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "re-alice-1"))
+        drafts.duringWrite = { edit.leave(); edit.close() }
+        edit.setBody("my reply, discarded", TextSelection(0))
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.localDrafts.load(user, LocalDrafts.edit(user, "re-alice-1")), "the discarded edit's recovery copy is gone")
     }
 
     /** Greptile on #3759: text whose autosave failed is still unsaved, so leaving the editor writes it. */

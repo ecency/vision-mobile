@@ -244,6 +244,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** This editor's local save is being written ([saveLocal] cleared [dirty] before it). */
     private var savingLocal = false
+
+    /** An edit left without saving ([leave]): its recovery copy is deleted and never written again. */
+    private var discarded = false
     private var published = false
     private var pending: PendingPublish? = null
 
@@ -338,10 +341,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         scope.launch {
             if (!mayReadReplyAgain()) return@launch
             val before = current.body
+            val pendingBefore = pending
             // a read that failed is no deleted draft: what is shown, and its pending send, stay
             val local = env.localDrafts.read(owner, slot).getOrElse { return@launch }
-            // typing or a send may have started during the read, or typing saved by its autosave meanwhile
-            if (!mayReadReplyAgain() || current.body != before) return@launch
+            // typing or a send may have started during the read, or typing saved by its autosave meanwhile, or a send
+            // that ran and failed meanwhile left its permlink (never replaced by the older read)
+            if (!mayReadReplyAgain() || current.body != before || pending !== pendingBefore) return@launch
             pending = local?.pending
             val body = local?.let { com.ecency.core.api.waves.WavePublish.body(it.body, it.replyImage) }.orEmpty()
             if (body == current.body) return@launch
@@ -1107,7 +1112,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     fun flush() {
         saveJob?.cancel()
         // an autosave cancelled here may not have written yet (it cleared dirty first): written now
-        if (!dirty && !savingLocal) return
+        if (discarded || (!dirty && !savingLocal)) return
         val s = current
         val owner = s.owner ?: return
         if (published || s.loading) return
@@ -1143,6 +1148,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             s.isEdit -> {
                 saveJob?.cancel()
                 dirty = false
+                // discarded: a later flush (the screen closing during an autosave's write) writes nothing back
+                discarded = true
                 val key = slot
                 env.background.launch { env.localDrafts.delete(owner, key) }
             }
