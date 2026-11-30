@@ -89,8 +89,14 @@ rewritten by rerunning their generator, never edited by hand. Commit: `docs: the
 
 ## 5. Bugs found in the upstream package
 
-- Reproduce in Node against the published package first (`node -e "import('<tools/render>/node_modules/@ecency/render-helper/dist/node/index.mjs').then(...)"`,
-  with `globalThis.window = globalThis` set first, as the generators do).
+- Reproduce in Node against the published package first, from the repository root (the package expects `window`,
+  as the generators set it):
+
+  ```sh
+  node --input-type=module -e "globalThis.window = globalThis
+  const rh = await import(process.cwd() + '/tools/render/node_modules/@ecency/render-helper/dist/node/index.mjs')
+  console.log(rh.renderPostBody('**input** <b>here</b>', true, false))"
+  ```
 - The fix belongs upstream: search ecency/vision-web issues (open and closed) and file one with its issue template:
   input, output, expected, the version. Then either wait for the release and port it, or, when the port cannot wait,
   add a native fix listed in `docs/upstream-render-helper-issues.md` with what native does instead and a test.

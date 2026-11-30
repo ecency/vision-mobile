@@ -80,6 +80,7 @@ while [[ "${1:-}" == --* ]]; do
   esac
 done
 case "$platform" in ios|android|both) ;; *) echo "--platform: ios, android or both" >&2; exit 2 ;; esac
+[[ -n "${themes//,/}" ]] || { echo "--themes: light and/or dark, comma separated" >&2; exit 2; }
 for theme in ${themes//,/ }; do
   case "$theme" in light|dark) ;; *) echo "--themes: light and/or dark, comma separated" >&2; exit 2 ;; esac
 done
@@ -111,9 +112,13 @@ for kv in "$@"; do
 done
 
 ios_udid="" ios_before="" android_before=""
+tmp="$(mktemp "${TMPDIR:-/tmp}/shot.XXXXXX")"
+# a shot replaces the named file only once it is written, so a failed run never deletes an earlier good one
+keep() { [[ -s "$tmp" ]] && mv "$tmp" "$1" && tmp="$(mktemp "${TMPDIR:-/tmp}/shot.XXXXXX")"; }
 restore() {
   [[ -n "$ios_udid" && -n "$ios_before" ]] && xcrun simctl ui "$ios_udid" appearance "$ios_before" >/dev/null 2>&1
   case "$android_before" in yes|no|auto) adb shell cmd uimode night "$android_before" >/dev/null 2>&1 ;; esac
+  rm -f "$tmp"
   return 0
 }
 trap restore EXIT
@@ -129,19 +134,19 @@ shoot_ios() {
   ios_before="$(xcrun simctl ui "$ios_udid" appearance 2>/dev/null || echo light)"
   for theme in ${themes//,/ }; do
     file="$out/$name-ios-$theme.png"
-    rm -f "$file"
+    : > "$tmp"
     xcrun simctl ui "$ios_udid" appearance "$theme" || return 1
     xcrun simctl terminate "$ios_udid" "$IOS_ID" >/dev/null 2>&1 || true
     xcrun simctl launch "$ios_udid" "$IOS_ID" "${ios_args[@]}" >/dev/null || { echo "iOS: launch failed" >&2; return 1; }
     sleep "$wait"
     if [[ -n "${ECENCY_SIM_DISPLAY:-}" ]]; then
-      xcrun simctl io "$ios_udid" screenshot --display="$ECENCY_SIM_DISPLAY" "$file" >/dev/null
+      xcrun simctl io "$ios_udid" screenshot --type=png --display="$ECENCY_SIM_DISPLAY" "$tmp" >/dev/null 2>&1
     else
       # one screen needs no choice; several (iPhone Duo) fail without one: the main (outer) screen, as ios-sim.sh
-      xcrun simctl io "$ios_udid" screenshot "$file" >/dev/null 2>&1 \
-        || xcrun simctl io "$ios_udid" screenshot --display=primary "$file" >/dev/null
+      xcrun simctl io "$ios_udid" screenshot --type=png "$tmp" >/dev/null 2>&1 \
+        || xcrun simctl io "$ios_udid" screenshot --type=png --display=primary "$tmp" >/dev/null 2>&1
     fi
-    [[ -s "$file" ]] || { echo "iOS: no screenshot written for $theme" >&2; return 1; }
+    keep "$file" || { echo "iOS: no screenshot written for $theme" >&2; return 1; }
     echo "  $file"
   done
 }
@@ -155,15 +160,18 @@ shoot_android() {
   android_before="$(adb shell cmd uimode night | tr -d '\r' | awk '{print $NF}')"
   for theme in ${themes//,/ }; do
     file="$out/$name-android-$theme.png"
-    rm -f "$file"
+    : > "$tmp"
     if [[ "$theme" == dark ]]; then adb shell cmd uimode night yes >/dev/null; else adb shell cmd uimode night no >/dev/null; fi
     adb shell am force-stop "$ANDROID_ID"
     local started
-    started="$(adb shell "am start -n $ANDROID_ID/com.ecency.app.MainActivity $android_args" 2>&1 | tr -d '\r')"
-    if [[ "$started" == *Error* || "$started" == *Exception* ]]; then echo "Android: $started" >&2; return 1; fi
+    # adb shell returns the remote exit status; am also reports some failures only in its output
+    if ! started="$(adb shell "am start -W -n $ANDROID_ID/com.ecency.app.MainActivity $android_args" 2>&1)" \
+      || [[ "$started" == *Error* || "$started" == *Exception* || "$started" != *"Status: ok"* ]]; then
+      echo "Android: launch failed: ${started//$'\r'/}" >&2; return 1
+    fi
     sleep "$wait"
-    adb exec-out screencap -p > "$file" || return 1
-    [[ -s "$file" ]] || { echo "Android: no screenshot written for $theme" >&2; return 1; }
+    adb exec-out screencap -p > "$tmp" || { echo "Android: screencap failed" >&2; return 1; }
+    keep "$file" || { echo "Android: no screenshot written for $theme" >&2; return 1; }
     echo "  $file"
   done
 }

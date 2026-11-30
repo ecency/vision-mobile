@@ -30,6 +30,7 @@ while (args.length) {
   if (a === '--to' && /^\d+\.\d+\.\d+$/.test(args[0] ?? '')) to = args.shift()
   else if (a === '--only' && args[0] && !args[0].startsWith('--')) only = args.shift().split(',').map((s) => s.trim()).filter(Boolean)
   else fail(`bad argument: ${a}\n${USAGE}`)
+  if (only && only.length === 0) fail(`--only: no generator names\n${USAGE}`)
 }
 if (!existsSync('tools/README.md') || !existsSync('shared')) fail('run from the repository root')
 

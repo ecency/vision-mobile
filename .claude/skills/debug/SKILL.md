@@ -16,8 +16,9 @@ A report is a screenshot and a sentence; settle these before reading code, and a
 1. **Which build and platform.** The side menu shows `v<version>, <build>` (`SideMenu.versionText`); the feedback
    mail carries the same. A report from a build older than the fix already merged is answered with "update", not
    debugged. Platform from the screenshot (status bar, back arrow, sheet style) when nobody says.
-2. **What the screenshot shows.** Read every visible string and find it: `grep` en-US.json for the copy, then the key's
-   uses. The screen, its state (error, empty, sheet) and the account kind (key, HiveSigner, HiveAuth) narrow it down.
+2. **What the screenshot shows.** Read every visible string and find it:
+   `grep -n '"[^"]*": "<text>' src/config/locales/en-US.json` gives the key, `git grep -n <lastKeyPart>` its uses (a
+   translated screenshot: the same file in the tester's language under `src/config/locales/`). The screen, its state (error, empty, sheet) and the account kind (key, HiveSigner, HiveAuth) narrow it down.
 3. **Crash reports for that build.** Sentry releases are `<app id>@<version>+<build>`, environment `production` for
    store and TestFlight builds (`crash/SentryReporting.kt`, `App/CrashReporting.swift`). Look up the window of the report
    No event does not mean no bug: many failures are shown, not

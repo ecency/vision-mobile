@@ -59,13 +59,13 @@ For every state change made from a suspend result, ask what happens when the ans
 user acts again, the account changes or the reply is not what it seems. Each item names how merged code solves it.
 
 - [ ] **Late answer, same account.** Two reads of one thing (refresh, reload on `PostChanged`, reconnect catch-up,
-      paging) can land out of order. Number each read so an older one landing late never overrides a newer one
-      (`ChatThreadModel`'s `rightsAsked` / `rightsHeld`); a read sent before a write landed never undoes that write; a quiet refresh merges, it does not
+      paging) can land out of order. An older one landing late must never override a newer one: cancel the older job,
+      run them one at a time, or number them (`ChatThreadModel`'s `rightsAsked` / `rightsHeld`); a read sent before a write landed never undoes that write; a quiet refresh merges, it does not
       drop items an earlier refresh added.
 - [ ] **In-flight work and new input.** `if (job?.isActive == true) return` is right when the job serves one
       resource (one tab's page load). When one job serves many items, it silently drops a tap on a different item
       (a tap on a second chat quote while the first is still being looked up): key the job by its item, or cancel and
-      restart. A second tap while the first send runs starts no second send.
+      restart. A second tap on the same send while it runs starts no second broadcast (the action id rule above).
 - [ ] **Work that outlives its screen or account.** A send keeps its account when the screen closes or the account
       switches; its outcome is applied to that account, never to the one now shown. A waiter on a send also ends
       when a logout cancels it: wait on the send's `Job` (`WalletSends.jobOf`), not for a `StateFlow` to show a
@@ -85,8 +85,8 @@ user acts again, the account changes or the reply is not what it seems. Each ite
       for another (the RC offer is for RC shortfalls); two 401s from one expiry count once; a malformed, empty or
       missing reply is a failure, never success, "free", zero or "not there"; a 404 that does not mean gone creates
       nothing new.
-- [ ] **Tested in that order.** For each item the change touches, a test holds one answer (a `CompletableDeferred` in
-      the `TestApp` handler), releases them in the bad order, and fails when the guard is removed.
+- [ ] **Tested in that order.** Where the change lets work overlap, a test drives the bad order and fails when the
+      guard is removed; holding one answer with a `CompletableDeferred` in the `TestApp` handler is the usual way.
 
 ## Localization
 
