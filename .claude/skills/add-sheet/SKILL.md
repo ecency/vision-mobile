@@ -1,6 +1,6 @@
 ---
 name: add-sheet
-description: Use when adding, presenting or debugging a bottom sheet or modal in the native Ecency app: a SwiftUI sheet through themedSheet, the root AppSheet and nextSheet chaining, or a Compose ModalBottomSheet from ui/Windows.kt, including sheets driven by shared state, dismissal versus confirm, sheets that must not close while sending, and sheet background, language and accessibility checks.
+description: Use when adding, presenting or debugging a bottom sheet, popup or modal in the native Ecency app ("the sheet opens and closes at once", "too close to the screen edges", "gap under the sheet", "cannot scroll or enter an amount in the sheet", "check other sheets for the same gap"): a SwiftUI sheet through themedSheet, the root AppSheet and nextSheet chaining, or a Compose ModalBottomSheet from ui/Windows.kt, including sheet height and scrolling, sheets driven by shared state, dismissal versus confirm, sheets that must not close while sending, and sheet background, language and accessibility checks.
 argument-hint: [sheet-name]
 ---
 

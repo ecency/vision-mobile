@@ -1,6 +1,6 @@
 ---
 name: add-query
-description: Use when reading server data in the native Ecency app: adding a Hive RPC or Ecency API read to the shared Kotlin core (an API client under shared/src/commonMain/kotlin/com/ecency/core/api), exposing it through a StateModel with loading, paging, refresh and account binding, or fixing a stale, looping or cross-account read, with FakeTransport and TestApp tests.
+description: Use when reading server data in the native Ecency app: adding a Hive RPC or Ecency API read to the shared Kotlin core (an API client under shared/src/commonMain/kotlin/com/ecency/core/api), exposing it through a StateModel with loading, paging, refresh and account binding, or fixing a stale, looping or cross-account read ("still shows the old value after refresh", "a refresh dropped posts", "list stops loading", "shows while the read is down"), with FakeTransport and TestApp tests.
 argument-hint: [query-name]
 ---
 

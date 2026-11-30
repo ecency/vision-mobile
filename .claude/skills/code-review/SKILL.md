@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Review a change to the native Ecency app (diff, branch, PR or file under shared/, androidApp/, iosApp/, build-logic/ or src/config/locales) against this repo's own traps: StateModel threading and account binding, broadcast retry safety, saved navigation, l10n copy rules and literal lints, iPhone Duo panes (isInPane, isPaneTop, transformPreference), themed surfaces, Kotlin/Native and Objective-C guards, test-first evidence and RN parity.
+description: Review a change to the native Ecency app (diff, branch, PR or file under shared/, androidApp/, iosApp/, build-logic/ or src/config/locales), and give this file to any reviewer subagent ("adversarial review before pushing", "check the PR review comments"), against this repo's own traps: async state (late answers, in-flight work, account switches and logout, pending local changes against chain reads, clocks, error meaning), StateModel threading and account binding, broadcast retry safety, saved navigation, l10n copy rules and literal lints, iPhone Duo panes (isInPane, isPaneTop, transformPreference), themed surfaces, Kotlin/Native and Objective-C guards, tests that fail without their fix, test-first evidence and RN parity.
 argument-hint: [file-or-branch]
 ---
 
@@ -53,6 +53,41 @@ line) before reporting it, and say which test would catch it.
 - [ ] **Objective-C names.** No copy member named `YES`, `NO`, `id`, `init...`, `new...`, `copy...`
       (`ObjcNamesTest`).
 
+## Async state (most review findings land here)
+
+For every state change made from a suspend result, ask what happens when the answers come in another order, the
+user acts again, the account changes or the reply is not what it seems. Each item names how merged code solves it.
+
+- [ ] **Late answer, same account.** Two reads of one thing (refresh, reload on `PostChanged`, reconnect catch-up,
+      paging) can land out of order. Number each read so an older one landing late never overrides a newer one
+      (`ChatThreadModel`'s `rightsAsked` / `rightsHeld`); a read sent before a write landed never undoes that write; a quiet refresh merges, it does not
+      drop items an earlier refresh added.
+- [ ] **In-flight work and new input.** `if (job?.isActive == true) return` is right when the job serves one
+      resource (one tab's page load). When one job serves many items, it silently drops a tap on a different item
+      (a tap on a second chat quote while the first is still being looked up): key the job by its item, or cancel and
+      restart. A second tap while the first send runs starts no second send.
+- [ ] **Work that outlives its screen or account.** A send keeps its account when the screen closes or the account
+      switches; its outcome is applied to that account, never to the one now shown. A waiter on a send also ends
+      when a logout cancels it: wait on the send's `Job` (`WalletSends.jobOf`), not for a `StateFlow` to show a
+      value (a `StateFlow` conflates: a short-lived entry can be skipped and the wait never ends).
+- [ ] **Snapshot time.** A save that captures state when called and writes later can land after a newer write or a
+      `forget...`: read the state when writing, or write through one queue, and test the forget-then-late-save order.
+- [ ] **Local pending changes against chain reads.** Votes, claims, swaps and transfers shown before the chain has
+      them are cleared only by evidence: the operation itself seen in history (`WalletModel` swaps by `orderId`), the
+      chain time passing the operation's expiry (`WalletModel.settle`), or a read old enough to include it
+      (`LocalVotes.SETTLE_MILLIS`). Never from a balance or count change alone (rewards and incoming transfers move
+      balances too, and a claim can land between reads); a cached read from before the change is no proof; each
+      pending change is counted once.
+- [ ] **Clocks.** Order and durations use the monotonic clock (`env.security.monotonicMillis()`) or chain time; the
+      phone clock can move either way and never decides alone that something expired or is old.
+- [ ] **Error meaning.** An error is mapped to a specific outcome only by its own signature: a broken node's "not
+      found" is not the chain's (`HiveRpcClient.isNodeLevelError`); an unrelated refusal does not open an offer meant
+      for another (the RC offer is for RC shortfalls); two 401s from one expiry count once; a malformed, empty or
+      missing reply is a failure, never success, "free", zero or "not there"; a 404 that does not mean gone creates
+      nothing new.
+- [ ] **Tested in that order.** For each item the change touches, a test holds one answer (a `CompletableDeferred` in
+      the `TestApp` handler), releases them in the bad order, and fails when the guard is removed.
+
 ## Localization
 
 - [ ] Keys added only to `src/config/locales/en-US.json`; no edits to the other locale files; RN's English under an
@@ -104,7 +139,11 @@ line) before reporting it, and say which test would catch it.
 
 - [ ] Shared tests use `TestApp` / `FakeTransport` with synthetic fixtures and throwaway keys; broadcasts are
       asserted through `app.broadcasts()`.
+- [ ] Every new test fails without the change it covers (revert the fix, see it red): a test that passes either way
+      (asserting only that nothing crashed, or a state the code was already in) is a finding.
 - [ ] Android flows wait with `compose.await(...)` (`ComposeAwait.kt`), not wall clock sleeps.
+- [ ] iOS UI tests type with `focusAndType` (`UITestTyping.swift`), wait with `waitForExistence`, and find elements by
+      accessibility identifier, not by text that also appears in a quote, preview or earlier message.
 - [ ] iOS UI tests launch with `-fakeData YES`; new calls have answers in `DemoHiveTransport`,
       `FakeHiveTransport.swift` or `DemoAuthServices`.
 - [ ] The full suites ran once at the end (PR command, iOS tests, arm64 links) and CI finished green before

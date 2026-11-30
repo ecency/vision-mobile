@@ -1,6 +1,6 @@
 ---
 name: debug
-description: Diagnose a bug in the native Ecency app (iOS SwiftUI, Android Compose, shared Kotlin core) when a broadcast or login fails, a screen shows "Coming soon" or "Something went wrong", a link or notification does not open, text is untranslated, stale or in the wrong direction, colours are wrong in dark mode, data is stale, or a Gradle, Kotlin/Native, XcodeGen or xcodebuild build breaks; covers the simulator and emulator scripts, debug launch arguments, logs and the l10n generator.
+description: Diagnose a bug in the native Ecency app (iOS SwiftUI, Android Compose, shared Kotlin core): a tester or user report with screenshots ("she is reporting...", "can you check what is broken", "not working on Android", "check if sentry caught it"), a broadcast or login that fails, a screen showing "Coming soon" or "Something went wrong", a link or notification that does not open, text untranslated, stale or in the wrong direction, wrong colours in dark mode, stale data, or a Gradle, Kotlin/Native, XcodeGen or xcodebuild build break; covers tester report triage, the simulator and emulator scripts, debug launch arguments, logs and the l10n generator.
 argument-hint: [issue-description]
 ---
 
@@ -8,6 +8,32 @@ argument-hint: [issue-description]
 
 Triage procedure. Commands and layout are in CLAUDE.md; each area's rules in README.md. Reproduce on the real code
 path before fixing, and turn the reproduction into the failing test the fix makes green.
+
+## 0. Start from a tester report
+
+A report is a screenshot and a sentence; settle these before reading code, and ask the owner for what is missing:
+
+1. **Which build and platform.** The side menu shows `v<version>, <build>` (`SideMenu.versionText`); the feedback
+   mail carries the same. A report from a build older than the fix already merged is answered with "update", not
+   debugged. Platform from the screenshot (status bar, back arrow, sheet style) when nobody says.
+2. **What the screenshot shows.** Read every visible string and find it: `grep` en-US.json for the copy, then the key's
+   uses. The screen, its state (error, empty, sheet) and the account kind (key, HiveSigner, HiveAuth) narrow it down.
+3. **Crash reports for that build.** Sentry releases are `<app id>@<version>+<build>`, environment `production` for
+   store and TestFlight builds (`crash/SentryReporting.kt`, `App/CrashReporting.swift`). Look up the window of the report
+   No event does not mean no bug: many failures are shown, not
+   thrown; check whether the path reports (`ErrorReports`, `AppError` codes).
+4. **Reproduce on the same OS.** Android AVDs by API level: `emulator -list-avds`, then
+   `ECENCY_AVD=<name> scripts/android-emu.sh` (it starts that AVD only when no device is attached: stop the running
+   emulator first, or start the AVD yourself and pick it with `ANDROID_SERIAL`); iOS on the simulator runtime closest to the tester's. Fake data first
+   (launch arguments below); a real account only when the bug needs chain state, with the test account the owner
+   provides, never a tester's.
+5. **RN or native.** Did 3.x do the same? `git show rn-3.x-final:<path>`. A behaviour RN had and native lacks is a
+   parity bug (README lists deliberate differences).
+6. **Answer** with: confirmed or not, cause (file and line), whether it needs a fix or an update, and the issue or PR.
+   Public issues and PRs never name the tester or quote their account, messages or screenshots: describe the
+   behaviour.
+
+Screens to compare across platforms or to show the owner: the design-shots skill.
 
 ## 1. Reproduce
 

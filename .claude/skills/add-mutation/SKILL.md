@@ -20,7 +20,8 @@ touching signing.
    - a new operation TYPE (new serialization in `hive/`): golden vectors from the SDK. Run `npm ci --prefix tools`
      once, then the generator for the area (`tools/golden/generate.mjs`, `generate-wallet.mjs`, ...; each header
      says its output), e.g. `node tools/golden/generate.mjs shared/src/commonTest/kotlin/com/ecency/core/hive/GoldenVectors.kt`.
-     Vectors use throwaway keys only.
+     Vectors use throwaway keys only. They come from the SDK version pinned in `tools/package.json`; when a newer
+     SDK is out, move the vectors first with the port-upstream skill (`regen.mjs sdk --to <version>`).
    - the model action: `TestApp(this) { req -> TestApp.chain(req) ?: ... }` answers the chain state a broadcast
      needs; `app.signIn()` stores a posting-key account; assert `app.broadcasts()` (the operations sent) and the
      state after success, failure and retry (`SocialModelsTest`, `WalletActionsTest`, `SigningModelTest`).
