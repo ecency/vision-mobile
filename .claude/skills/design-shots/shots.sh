@@ -35,7 +35,8 @@ names = []
 for f in shots:
     n = re.sub(r'-(ios|android)-(light|dark)\.png$', '', f)
     if n not in names: names.append(n)
-cols = [(p, t) for p in ('ios', 'android') for t in ('light', 'dark') if any(f.endswith(f'-{p}-{t}.png') for f in shots)]
+# every platform and theme: a missing one shows as "not taken" instead of disappearing
+cols = [(p, t) for p in ('ios', 'android') for t in ('light', 'dark')]
 def img(path):
     # 900 px tall at most keeps the page small; the full size files stay in the folder.
     with tempfile.TemporaryDirectory() as d:
@@ -52,7 +53,12 @@ rows = []
 for n in names:
     cells = []
     mine = [f for f in shots if re.sub(r'-(ios|android)-(light|dark)\.png$', '', f) == n]
-    latest_run = run_of(max(mine, key=lambda f: mtimes[f]))
+    # the latest ATTEMPT on this screen (written when a run starts), so a run that failed before any shot still
+    # marks the shots it did not replace
+    try: latest_run = open(os.path.join(out, f'.attempt-{n}')).read().strip()
+    except OSError: latest_run = ''
+    by_run = bool(latest_run) or any(run_of(f) for f in mine)
+    if not latest_run and by_run: latest_run = run_of(max(mine, key=lambda f: mtimes[f]))
     for p, t in cols:
         base = f'{n}-{p}-{t}.png'
         f = os.path.join(out, base)
@@ -60,7 +66,7 @@ for n in names:
             cells.append('<figure class="none">not taken</figure>'); continue
         # a shot not taken by the latest run of its screen (a platform or theme failed, was skipped or retaken alone)
         # is flagged; folders from before the .run files fall back to "10 minutes older than the newest"
-        if any(run_of(f) for f in mine): old = run_of(base) != latest_run
+        if by_run: old = run_of(base) != latest_run
         else: old = max(mtimes[f] for f in mine) - mtimes[base] > 600
         stamp = time.localtime(mtimes[base])
         when = time.strftime('%H:%M' if time.strftime('%Y%m%d', stamp) == time.strftime('%Y%m%d') else '%b %d %H:%M', stamp)
@@ -171,7 +177,7 @@ shoot_ios() {
         || xcrun simctl io "$ios_udid" screenshot --type=png --display=primary "$tmp" >/dev/null 2>&1
     fi
     keep "$file" || { echo "iOS: no screenshot written for $theme" >&2; return 1; }
-    echo "$run_id" > "$file.run"
+    echo "$run_id" > "$file.run" || { echo "cannot write $file.run" >&2; return 1; }
     echo "  $file"
   done
 }
@@ -210,11 +216,12 @@ shoot_android() {
     sleep "$wait"
     adb exec-out screencap -p > "$tmp" || { echo "Android: screencap failed" >&2; return 1; }
     keep "$file" || { echo "Android: no screenshot written for $theme" >&2; return 1; }
-    echo "$run_id" > "$file.run"
+    echo "$run_id" > "$file.run" || { echo "cannot write $file.run" >&2; return 1; }
     echo "  $file"
   done
 }
 
+echo "$run_id" > "$out/.attempt-$name" || { echo "cannot write $out/.attempt-$name" >&2; exit 1; }
 status=0
 if [[ "$platform" != android ]]; then shoot_ios || status=1; fi
 if [[ "$platform" != ios ]]; then shoot_android || status=1; fi

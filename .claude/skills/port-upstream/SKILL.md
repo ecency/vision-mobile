@@ -18,9 +18,12 @@ commit pair each (as 2.5.53 to 2.5.57 were in #3721).
 ```sh
 PKG=@ecency/render-helper PKG_JSON=tools/render/package.json SRC=packages/render-helper/src   # render
 # PKG=@ecency/sdk PKG_JSON=tools/package.json SRC=packages/sdk/src                         # SDK
-OLD=$(node -p "require('./$PKG_JSON').dependencies['$PKG']")
-NEW=$(npm view $PKG version)
-[ "$OLD" = "$NEW" ] && echo "nothing to port: $PKG is already at $NEW"
+pin() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).dependencies[process.argv[1]]))" $PKG; }
+BASE=$(git show origin/development:$PKG_JSON | pin) OLD=$(pin < $PKG_JSON)   # the base branch's pin, this worktree's pin
+[ "$BASE" != "$OLD" ] && echo "this branch moved $PKG $BASE -> $OLD: finish that release (steps 2 to 4, tests green) before the next"
+# the NEXT release after OLD, not the latest: one release per round, in order
+NEW=$(npm view $PKG versions --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s),o=process.argv[1];const i=v.indexOf(o);console.log(i>=0&&i+1<v.length?v[i+1]:o)})" $OLD)
+[ "$OLD" = "$NEW" ] && echo "nothing to port: $PKG $OLD is the latest release"
 A=$(npm view $PKG@$OLD gitHead) B=$(npm view $PKG@$NEW gitHead)
 : "${A:?no gitHead for $PKG@$OLD}" "${B:?no gitHead for $PKG@$NEW}"   # an empty one would list every file as deleted
 VW="${TMPDIR:-/tmp}/vision-web-port"   # a blobless clone, a few seconds; never a working checkout
@@ -29,7 +32,8 @@ git -C "$VW" fetch -q origin && git -C "$VW" diff --name-status $A $B -- $SRC
 git -C "$VW" diff $A $B -- $SRC $(dirname $SRC)/CHANGELOG.md
 ```
 
-- "nothing to port" means the pin is already the latest release: stop here, there is nothing to follow.
+- "nothing to port" means this worktree already pins the latest release: stop. Otherwise port NEW (steps 2 to 4),
+  then run this step again: OLD is now the release just ported, NEW the one after it.
 - Each published version carries its commit as `gitHead`. Use the clone, not the GitHub compare API: the API lists at
   most 300 files, and a range of a few releases touches more across the monorepo, so a filtered compare silently
   misses package files. The package `CHANGELOG.md` names the vision-web PRs.

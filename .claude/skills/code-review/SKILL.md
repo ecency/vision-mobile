@@ -72,7 +72,8 @@ user acts again, the account changes or the reply is not what it seems. Each ite
       value (a `StateFlow` conflates: a short-lived entry can be skipped and the wait never ends).
 - [ ] **Snapshot time.** A save that captures state when called and writes later can land after a newer write or a
       `forget...`. Reading the state at the start of the write is not enough when the write suspends after it: the
-      save and the forget go through one queue or lock until the write completes, or the write commits only through
+      save (taking its snapshot inside it) and the forget go through one queue or lock until the write completes, or
+      the write commits only through
       an atomic check (a version or generation compared and written in one step with nothing able to run between).
       Test the forget-then-late-save order.
 - [ ] **Local pending changes against chain reads.** Votes, claims, swaps and transfers shown before the chain has
