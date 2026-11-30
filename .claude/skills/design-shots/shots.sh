@@ -43,19 +43,36 @@ def img(path):
         subprocess.run(['sips', '-Z', '900', '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', path, '--out', small], check=True, capture_output=True)
         return base64.b64encode(open(small, 'rb').read()).decode()
 label = {'ios': 'iOS', 'android': 'Android'}
+import time
+mtimes = {f: os.path.getmtime(os.path.join(out, f)) for f in shots}
+def run_of(f):
+    try: return open(os.path.join(out, f + '.run')).read().strip()
+    except OSError: return ''
 rows = []
 for n in names:
     cells = []
+    mine = [f for f in shots if re.sub(r'-(ios|android)-(light|dark)\.png$', '', f) == n]
+    latest_run = run_of(max(mine, key=lambda f: mtimes[f]))
     for p, t in cols:
-        f = os.path.join(out, f'{n}-{p}-{t}.png')
-        cells.append(f'<figure><img alt="{html.escape(n)}, {label[p]}, {t}" src="data:image/jpeg;base64,{img(f)}"><figcaption>{label[p]} · {t}</figcaption></figure>' if os.path.exists(f) else '<figure class="none">not taken</figure>')
+        base = f'{n}-{p}-{t}.png'
+        f = os.path.join(out, base)
+        if not os.path.exists(f):
+            cells.append('<figure class="none">not taken</figure>'); continue
+        # a shot not taken by the latest run of its screen (a platform or theme failed, was skipped or retaken alone)
+        # is flagged; folders from before the .run files fall back to "10 minutes older than the newest"
+        if any(run_of(f) for f in mine): old = run_of(base) != latest_run
+        else: old = max(mtimes[f] for f in mine) - mtimes[base] > 600
+        stamp = time.localtime(mtimes[base])
+        when = time.strftime('%H:%M' if time.strftime('%Y%m%d', stamp) == time.strftime('%Y%m%d') else '%b %d %H:%M', stamp)
+        cap = f'{label[p]} · {t} · {when}' + (' · <b>earlier run</b>' if old else '')
+        cells.append(f'<figure class="{"old" if old else ""}"><img alt="{html.escape(n)}, {label[p]}, {t}" src="data:image/jpeg;base64,{img(f)}"><figcaption>{cap}</figcaption></figure>')
     rows.append(f'<section><h2>{html.escape(n)}</h2><div class="row">{"".join(cells)}</div></section>')
 page = f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title><style>
 :root{{color-scheme:light dark;font-family:system-ui,sans-serif}}body{{margin:24px}}h1{{font-size:20px}}h2{{font-size:15px;margin:28px 0 8px}}
 .row{{display:flex;gap:16px;overflow-x:auto;align-items:flex-start}}figure{{margin:0;flex:0 0 auto}}
 img{{height:min(70vh,720px);border-radius:12px;border:1px solid #8884}}figcaption{{font-size:12px;opacity:.7;margin-top:4px}}
-.none{{width:200px;height:200px;display:grid;place-items:center;border:1px dashed #8886;border-radius:12px;font-size:12px;opacity:.6}}
+.old img{{outline:3px solid #d33}}.none{{width:200px;height:200px;display:grid;place-items:center;border:1px dashed #8886;border-radius:12px;font-size:12px;opacity:.6}}
 </style></head><body><h1>{html.escape(title)}</h1>{"".join(rows)}</body></html>'''
 open(os.path.join(out, 'index.html'), 'w').write(page)
 print(os.path.join(out, 'index.html'))
@@ -112,13 +129,19 @@ for kv in "$@"; do
 done
 
 ios_udid="" ios_before="" android_before=""
+run_id="$(date +%s)-$$"   # written beside each shot, so the page can tell shots of this run from earlier ones
 tmp="$(mktemp "${TMPDIR:-/tmp}/shot.XXXXXX")"
 # a shot replaces the named file only once it is written, so a failed run never deletes an earlier good one
 keep() { [[ -s "$tmp" ]] && mv "$tmp" "$1" && tmp="$(mktemp "${TMPDIR:-/tmp}/shot.XXXXXX")"; }
+# each step on its own: one device that cannot be restored never stops the rest of the cleanup
 restore() {
-  [[ -n "$ios_udid" && -n "$ios_before" ]] && xcrun simctl ui "$ios_udid" appearance "$ios_before" >/dev/null 2>&1
-  case "$android_before" in yes|no|auto) adb shell cmd uimode night "$android_before" >/dev/null 2>&1 ;; esac
-  rm -f "$tmp"
+  if [[ -n "$ios_udid" && -n "$ios_before" ]]; then
+    xcrun simctl ui "$ios_udid" appearance "$ios_before" >/dev/null 2>&1 || echo "iOS: appearance not restored to $ios_before" >&2
+  fi
+  case "$android_before" in
+    yes|no|auto) adb shell cmd uimode night "$android_before" >/dev/null 2>&1 || echo "Android: night mode not restored to $android_before" >&2 ;;
+  esac
+  rm -f "$tmp" || true
   return 0
 }
 trap restore EXIT
@@ -131,11 +154,12 @@ shoot_ios() {
   container="$(xcrun simctl get_app_container "$ios_udid" "$IOS_ID" 2>/dev/null)" \
     || { echo "iOS: app not installed on \"$sim\" (scripts/ios-sim.sh)" >&2; return 1; }
   echo "iOS: \"$sim\", app installed $(stat -f '%Sm' "$container")"
-  ios_before="$(xcrun simctl ui "$ios_udid" appearance 2>/dev/null || echo light)"
+  ios_before="$(xcrun simctl ui "$ios_udid" appearance 2>/dev/null)" || true
+  case "$ios_before" in light|dark) ;; *) ios_before=""; echo "iOS: cannot read the appearance to put it back, not changing it" >&2; return 1 ;; esac
   for theme in ${themes//,/ }; do
     file="$out/$name-ios-$theme.png"
     : > "$tmp"
-    xcrun simctl ui "$ios_udid" appearance "$theme" || return 1
+    xcrun simctl ui "$ios_udid" appearance "$theme" || { echo "iOS: appearance $theme refused" >&2; return 1; }
     xcrun simctl terminate "$ios_udid" "$IOS_ID" >/dev/null 2>&1 || true
     xcrun simctl launch "$ios_udid" "$IOS_ID" "${ios_args[@]}" >/dev/null || { echo "iOS: launch failed" >&2; return 1; }
     sleep "$wait"
@@ -147,6 +171,7 @@ shoot_ios() {
         || xcrun simctl io "$ios_udid" screenshot --type=png --display=primary "$tmp" >/dev/null 2>&1
     fi
     keep "$file" || { echo "iOS: no screenshot written for $theme" >&2; return 1; }
+    echo "$run_id" > "$file.run"
     echo "  $file"
   done
 }
@@ -156,12 +181,25 @@ shoot_android() {
   adb get-state >/dev/null 2>&1 || { echo "Android: no device (scripts/android-emu.sh)" >&2; return 1; }
   adb shell pm path "$ANDROID_ID" >/dev/null 2>&1 || { echo "Android: app not installed (scripts/android-emu.sh)" >&2; return 1; }
   echo "Android: $(adb get-serialno), app $(adb shell dumpsys package "$ANDROID_ID" | grep -m1 lastUpdateTime | tr -d '\r' | xargs)"
-  if [[ "$fresh" == 1 ]]; then adb shell pm clear "$ANDROID_ID" >/dev/null || return 1; fi
-  android_before="$(adb shell cmd uimode night | tr -d '\r' | awk '{print $NF}')"
+  if [[ "$fresh" == 1 ]]; then
+    # release builds and the RN app share the id: clear only a debug build, never someone's real data
+    local pkginfo; pkginfo="$(adb shell dumpsys package "$ANDROID_ID" 2>/dev/null)" || pkginfo=""
+    [[ "$(grep -E '^ *(pkgFlags|flags)=\[' <<<"$pkginfo" | head -1)" == *DEBUGGABLE* ]] \
+      || { echo "Android: --fresh refused: the installed $ANDROID_ID is not a debug build" >&2; return 1; }
+    adb shell pm clear "$ANDROID_ID" >/dev/null || { echo "Android: pm clear failed" >&2; return 1; }
+  fi
+  android_before="$(adb shell cmd uimode night 2>/dev/null | tr -d '\r' | awk '{print $NF}')" || true
+  case "$android_before" in
+    yes|no|auto) ;;
+    *) echo "Android: night mode is '${android_before:-unreadable}', which this script cannot put back: set it to yes, no or auto first" >&2; android_before=""; return 1 ;;
+  esac
   for theme in ${themes//,/ }; do
     file="$out/$name-android-$theme.png"
     : > "$tmp"
-    if [[ "$theme" == dark ]]; then adb shell cmd uimode night yes >/dev/null; else adb shell cmd uimode night no >/dev/null; fi
+    local want=no now; [[ "$theme" == dark ]] && want=yes
+    adb shell cmd uimode night "$want" >/dev/null 2>&1 || true
+    now="$(adb shell cmd uimode night 2>/dev/null | tr -d '\r' | awk '{print $NF}')" || true
+    [[ "$now" == "$want" ]] || { echo "Android: night mode $want refused (still ${now:-unknown})" >&2; return 1; }
     adb shell am force-stop "$ANDROID_ID"
     local started
     # adb shell returns the remote exit status; am also reports some failures only in its output
@@ -172,6 +210,7 @@ shoot_android() {
     sleep "$wait"
     adb exec-out screencap -p > "$tmp" || { echo "Android: screencap failed" >&2; return 1; }
     keep "$file" || { echo "Android: no screenshot written for $theme" >&2; return 1; }
+    echo "$run_id" > "$file.run"
     echo "  $file"
   done
 }

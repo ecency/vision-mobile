@@ -16,15 +16,23 @@ commit pair each (as 2.5.53 to 2.5.57 were in #3721).
 ## 1. What changed upstream
 
 ```sh
-OLD=$(node -p "require('./tools/render/package.json').dependencies['@ecency/render-helper']")   # or tools/package.json, @ecency/sdk
-NEW=$(npm view @ecency/render-helper version)
-gh api "repos/ecency/vision-web/compare/$(npm view @ecency/render-helper@$OLD gitHead)...$(npm view @ecency/render-helper@$NEW gitHead)" \
-  --jq '.files[] | select(.filename|startswith("packages/render-helper/src")) | "\(.status) \(.filename)"'
+PKG=@ecency/render-helper PKG_JSON=tools/render/package.json SRC=packages/render-helper/src   # render
+# PKG=@ecency/sdk PKG_JSON=tools/package.json SRC=packages/sdk/src                         # SDK
+OLD=$(node -p "require('./$PKG_JSON').dependencies['$PKG']")
+NEW=$(npm view $PKG version)
+[ "$OLD" = "$NEW" ] && echo "nothing to port: $PKG is already at $NEW"
+A=$(npm view $PKG@$OLD gitHead) B=$(npm view $PKG@$NEW gitHead)
+: "${A:?no gitHead for $PKG@$OLD}" "${B:?no gitHead for $PKG@$NEW}"   # an empty one would list every file as deleted
+VW="${TMPDIR:-/tmp}/vision-web-port"   # a blobless clone, a few seconds; never a working checkout
+[ -d "$VW" ] || git clone -q --filter=blob:none --no-checkout https://github.com/ecency/vision-web "$VW"
+git -C "$VW" fetch -q origin && git -C "$VW" diff --name-status $A $B -- $SRC
+git -C "$VW" diff $A $B -- $SRC $(dirname $SRC)/CHANGELOG.md
 ```
 
-- Each published version carries its commit as `gitHead`; the compare lists the source files between the two (use
-  `packages/sdk/src` for the SDK). Read the full diff of each (`gh api .../compare/A...B --jq '.files[]|select(...)|.patch'`
-  or a vision-web clone, fetch only) and the package `CHANGELOG.md`, which names the vision-web PRs.
+- "nothing to port" means the pin is already the latest release: stop here, there is nothing to follow.
+- Each published version carries its commit as `gitHead`. Use the clone, not the GitHub compare API: the API lists at
+  most 300 files, and a range of a few releases touches more across the monorepo, so a filtered compare silently
+  misses package files. The package `CHANGELOG.md` names the vision-web PRs.
 - Map each changed TS file to its Kotlin twin: README "Render pipeline" and `docs/post-rendering.md` (its "Custom
   rules in the <version> port" section, the rule inventory per version). For the SDK, `git grep` the function names (`normalizeEntry`,
   `isCastVote`, builders) in `shared/src/commonMain`: golden headers name the SDK functions they pin.
@@ -48,10 +56,11 @@ in a `development` checkout from your worktree root.
 
 Read the output before committing:
 
-- **Node-dependent outputs.** `url/UrlFixtures.kt`, `url/IdnaTables.kt`, the `EmbedCase` rows of
-  `dom/SanitizeFixtures.kt` (Ada, Node's URL parser) and the ranges of `CardAutolinkTable.kt` (V8's Unicode data)
-  change with the Node version, not the package. Keep them as committed (`git checkout -- <file>`) unless the
-  package change is about them (#3731 did the same). The script prints the Ada version they were made with.
+- **Node-dependent outputs.** `url/UrlFixtures.kt` and `url/IdnaTables.kt` (Ada, Node's URL parser) change with the
+  Node version only: keep them as committed (`git checkout -- <file>`). `dom/SanitizeFixtures.kt` (its `EmbedCase`
+  rows) and `CardAutolinkTable.kt` (its ranges) are mixed: they also carry the package's own output, so keep their
+  other changes and revert only those rows or ranges (`git checkout -p -- <file>`). All of this unless the package
+  change is about them (#3731 did the same). The script prints the Ada version they were made with.
 - **Old version labels.** A generated file a past bump did not rerun keeps the older version in its header (the
   `GoldenVectors.kt`, `MemoGoldenVectors.kt` and `LinkOpGoldenVectors.kt` headers named 2.9.7 under a 2.9.9 pin), so a
   run without `--to` can show header-only changes: commit them with the next bump.

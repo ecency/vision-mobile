@@ -74,7 +74,17 @@ const madeWithAda = kind === 'render'
   : undefined
 
 // 1. The package at the wanted version, lockfile included, and the generators' own version literals.
-if (bump) {
+const originals = new Map() // every file the bump edits, put back when the install fails so the same command can run again
+const created = [] // files the bump made that did not exist (a first lockfile): removed on rollback
+const putBack = () => { for (const [p, src] of originals) writeFileSync(p, src); for (const p of created) rmSync(p, { force: true }) }
+const rollBack = (why) => {
+  try { putBack(); console.error(`${why}: ${[...originals.keys(), ...created].join(', ')} are back as they were before this run`) }
+  catch (e) { console.error(`${why} AND the rollback failed (${e.message}): check ${[...originals.keys()].join(', ')} by hand`) }
+}
+const lockPath = join(pkgDir, 'package-lock.json')
+if (bump) try {
+  originals.set(pkgJsonPath, readFileSync(pkgJsonPath, 'utf8'))
+  if (existsSync(lockPath)) originals.set(lockPath, readFileSync(lockPath, 'utf8')); else created.push(lockPath)
   pkgJson.dependencies[pkgName] = to
   writeFileSync(pkgJsonPath, `${JSON.stringify(pkgJson, null, 2)}\n`)
   console.log(`${pkgName} ${before} -> ${to} in ${pkgJsonPath}`)
@@ -86,15 +96,19 @@ if (bump) {
     const src = readFileSync(path, 'utf8')
     const next = src.replace(literal, (m, pre, q) => (pre ? `${pre}${to}` : `${q}${to}${q}`))
     if (next === src) continue
+    originals.set(path, src)
     writeFileSync(path, next)
     const a = src.split('\n'), b = next.split('\n')
     b.forEach((l, i) => { if (l !== a[i]) console.log(`moved ${path}:${i + 1}: ${l.trim().slice(0, 140)}`) })
   }
-}
+} catch (e) { rollBack(`moving the version failed (${e.message})`); fail('', 1) }
 const install = bump
   ? sh('npm', ['install', '--prefix', pkgDir, '--no-audit', '--no-fund', '--loglevel=error'])
   : sh('npm', ['ci', '--prefix', pkgDir, '--no-audit', '--no-fund', '--loglevel=error'])
-if (!install.ok) fail(install.out, 1)
+if (!install.ok) {
+  if (bump) rollBack('install failed')
+  fail(install.out, 1)
+}
 const version = pkgJson.dependencies[pkgName]
 
 // 2. Each generator's command, read from its header comment.
@@ -155,8 +169,12 @@ for (const f of files) {
   try { cmd = commandOf(file) } catch (e) { failed.push(f); console.log(`FAIL  ${f}: ${e.message}`); continue }
   if (!cmd) { failed.push(f); console.log(`SKIP  ${f}: no usage line in its header, run it by hand`); continue }
   const r = spawnSync('node', ['--no-warnings', cmd.script, ...cmd.argv], { cwd: cmd.cwd, encoding: 'utf8', env: { ...process.env, ...cmd.env } })
-  const tail = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n').filter(Boolean).slice(-3).join('\n      ')
-  if (r.status === 0) console.log(`ok    ${f}${tail ? `\n      ${tail}` : ''}`)
+  const output = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
+  const tail = output.split('\n').filter(Boolean).slice(-3).join('\n      ')
+  // generate-wax.mjs exits 0 even when wax and the SDK disagree: that is a failure here, with its whole report
+  if (r.status === 0 && f === 'generate-wax.mjs' && !output.includes('agree on every transaction')) {
+    failed.push(f); console.log(`FAIL  ${f}: wax and the SDK vectors disagree\n${output}`)
+  } else if (r.status === 0) console.log(`ok    ${f}${tail ? `\n      ${tail}` : ''}`)
   else { failed.push(f); console.log(`FAIL  ${f} (exit ${r.status})\n      ${tail}`) }
 }
 if (scratch) rmSync(scratch, { recursive: true, force: true })
@@ -172,7 +190,8 @@ if (kind === 'render') {
   // change is about them (#3731), so a diff there is Node's until shown otherwise.
   console.log(`Node-dependent outputs (committed from Ada ${madeWithAda ?? '?'}, this Node has Ada ${process.versions.ada}): ` +
     'url/UrlFixtures.kt, url/IdnaTables.kt, the EmbedCase rows of dom/SanitizeFixtures.kt and the ranges of CardAutolinkTable.kt. ' +
-    `Keep them as committed (git checkout -- <file>) unless ${pkgName}'s own change is about them.`)
+    'Url and Idna are Node only: git checkout -- <file>. SanitizeFixtures.kt and CardAutolinkTable.kt also carry the ' +
+    `package's own output: keep their other changes and revert only the EmbedCase rows / ranges (git checkout -p -- <file>), unless ${pkgName}'s own change is about them.`)
 }
 console.log(changed.length ? `changed by this run:\n${changed.map((p) => `  ${p}`).join('\n')}` : 'changed by this run: nothing (the committed fixtures reproduce)')
 if (bump) {

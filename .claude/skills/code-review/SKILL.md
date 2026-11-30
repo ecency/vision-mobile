@@ -71,7 +71,10 @@ user acts again, the account changes or the reply is not what it seems. Each ite
       when a logout cancels it: wait on the send's `Job` (`WalletSends.jobOf`), not for a `StateFlow` to show a
       value (a `StateFlow` conflates: a short-lived entry can be skipped and the wait never ends).
 - [ ] **Snapshot time.** A save that captures state when called and writes later can land after a newer write or a
-      `forget...`: read the state when writing, or write through one queue, and test the forget-then-late-save order.
+      `forget...`. Reading the state at the start of the write is not enough when the write suspends after it: the
+      save and the forget go through one queue or lock until the write completes, or the write commits only through
+      an atomic check (a version or generation compared and written in one step with nothing able to run between).
+      Test the forget-then-late-save order.
 - [ ] **Local pending changes against chain reads.** Votes, claims, swaps and transfers shown before the chain has
       them are cleared only by evidence: the operation itself seen in history (`WalletModel` swaps by `orderId`), the
       chain time passing the operation's expiry (`WalletModel.settle`), or a read old enough to include it
@@ -139,8 +142,9 @@ user acts again, the account changes or the reply is not what it seems. Each ite
 
 - [ ] Shared tests use `TestApp` / `FakeTransport` with synthetic fixtures and throwaway keys; broadcasts are
       asserted through `app.broadcasts()`.
-- [ ] Every new test fails without the change it covers (revert the fix, see it red): a test that passes either way
-      (asserting only that nothing crashed, or a state the code was already in) is a finding.
+- [ ] Every test written to show the change fails without it (revert the fix, see it red): one that passes either way
+      (asserting only that nothing crashed, or a state the code was already in) is a finding. Regression tests that
+      pin behaviour the change keeps are fine and are not held to this.
 - [ ] Android flows wait with `compose.await(...)` (`ComposeAwait.kt`), not wall clock sleeps.
 - [ ] iOS UI tests type with `focusAndType` (`UITestTyping.swift`), wait with `waitForExistence`, and find elements by
       accessibility identifier, not by text that also appears in a quote, preview or earlier message.

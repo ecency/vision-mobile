@@ -34,7 +34,7 @@ and an Android extra: true/false `--ez`, whole numbers `--ei`, the rest `--es`; 
 (`android.demoToastDelay:l=3000` for a long). `ios.` / `android.` send a key to one platform. Light and dark are the
 system appearance and are put back afterwards. iOS fake data starts from a fresh store every launch; Android keeps
 its settings and dismissed cards between runs, so a theme or language set earlier wins over the system: pass
-`--fresh` (clears the debug app's data) when the shots must start clean.
+`--fresh` (clears the app's data; refused unless the installed app is a debug build) when the shots must start clean.
 
 Where the arguments are:
 
@@ -69,7 +69,10 @@ every shot before sharing it: a spinner or the feed instead of the screen means 
 $S --page "$OUT" "Governance card: design check"
 ```
 
-writes `$OUT/index.html`: one row per screen name, iOS and Android, light and dark side by side, images inlined. Put
+writes `$OUT/index.html`: one row per screen name, iOS and Android, light and dark side by side, images inlined, each
+captioned with its time. A shot the latest run of its screen did not take (a platform or theme failed, or one cell was
+retaken alone) is outlined and captioned "earlier run": retake the whole screen before sharing, so the owner never
+approves an old shot. Each shot has a `.run` file beside it for this. Put
 `$OUT` in the session scratchpad, never in the repo. Publish it as an Artifact (private) and give the owner the link
 with two lines per screen: what changed and what to look at. Fix what they point out, reshoot the same names, rebuild
 the page, republish the same file. Open the PR after "design looks good", and name the checked screens in the PR body
