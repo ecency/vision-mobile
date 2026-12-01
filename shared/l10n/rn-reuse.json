@@ -279,7 +279,6 @@
   "dictation.error_recorder": "Could not start recording. Please try again.",
   "dictation.error_too_long": "That recording is too long to transcribe.",
   "dictation.free_remaining": "Your next {n} x {s}s is free today",
-  "dictation.inserted": "Added to your post. Record more, or tap Done.",
   "dictation.price_error": "Could not load transcription pricing.",
   "dictation.price_loading": "Checking price",
   "dictation.record_more": "Record more",

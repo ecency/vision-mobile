@@ -193,6 +193,8 @@ class DictationModelTest {
         assertEquals("Typed first. Hello from the microphone.", editor.current.body)
         assertEquals(1, m.current.segments)
         assertEquals("Record more", m.current.mainLabel)
+        // the sheet has no Done button: the hint says how it closes
+        assertEquals("Added to your post. Record more, or swipe down to close.", m.current.hintLine)
         assertTrue(w.recorder.files.isEmpty(), "the clip is deleted once its transcript arrived")
         assertNull(w.app.env.paidIntents.load(user, DictationModel.KIND, "new"))
         // the next segment is a new clip with a new key; no space is doubled after whitespace

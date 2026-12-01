@@ -254,7 +254,12 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop (15 Points)"].waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["dictation-main"].tap()
         XCTAssertTrue(app.buttons["Record more"].waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["dictation-done"].tap()
+        // the transcript goes in on stop; no Done button, a swipe down closes the sheet
+        XCTAssertFalse(app.buttons["dictation-done"].exists)
+        // from the clock, inside the sheet: a short sheet may not reach the screen's middle
+        let clock = app.staticTexts["dictation-clock"]
+        clock.swipeDown(velocity: .fast)
+        XCTAssertTrue(clock.waitForNonExistence(timeout: 5), app.debugDescription)
         let inserted = NSPredicate(format: "value == %@", "Typed. This sentence stands in for a transcript in the demo.")
         expectation(for: inserted, evaluatedWith: body(app))
         waitForExpectations(timeout: 10)
