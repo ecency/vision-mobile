@@ -385,7 +385,8 @@ internal fun AiImageSheet(model: AiImageModel, onDismiss: () -> Unit) {
 }
 
 /**
- * RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more. Stop is
+ * RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more, and a
+ * swipe down or back closes it (no Done button: it had nothing left to do). Stop is
  * the tap that spends points, and says how many. The microphone is asked for on the first Record, and a
  * recording goes on in the background and ends when this sheet goes away.
  */
@@ -404,7 +405,10 @@ internal fun DictationSheet(model: DictationModel, onDismiss: () -> Unit) {
     // a recording goes on in the background (the microphone foreground service, README "Background media"); it ends
     // with the sheet or its composer, on logout, an account change and the wipe, and is held when the lock engages
     val busy = state.busy
-    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
+    // swipe, back and the scrim all close it (there is no Done), and none of them while a paid transcription runs:
+    // they hide the sheet before asking onDismissRequest, so the guard sits in confirmValueChange (add-sheet)
+    val transcribing by androidx.compose.runtime.rememberUpdatedState(busy)
+    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden || !transcribing }), containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().testTag("dictationSheet"), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(DictationModel.TITLE, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() }.padding(bottom = 8.dp))
             if (state.unavailable) Text(DictationModel.UNAVAILABLE, color = colors.redText, fontSize = 13.sp, modifier = Modifier.testTag("dictationUnavailable"))
@@ -438,11 +442,9 @@ internal fun DictationSheet(model: DictationModel, onDismiss: () -> Unit) {
                 }
             }
             UnresolvedNotice(state.notice, state.retry != null, busy, "dictation", confirmText = state.giveUpConfirm, onGiveUp = model::giveUp)
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                Button(onClick = model::main, enabled = state.mainEnabled, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = if (state.phase == DictationPhase.RECORDING) colors.red else colors.blue), modifier = Modifier.weight(1f).padding(end = 6.dp).testTag("dictationMain")) {
-                    Text(state.mainLabel)
-                }
-                Button(onClick = onDismiss, enabled = !busy, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.weight(1f).padding(start = 6.dp).testTag("dictationDone")) { Text(UiCopy.DONE) }
+            // no Done: the transcript is already in the composer, and swiping down (or back) closes the sheet
+            Button(onClick = model::main, enabled = state.mainEnabled, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = if (state.phase == DictationPhase.RECORDING) colors.red else colors.blue), modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("dictationMain")) {
+                Text(state.mainLabel)
             }
             if (state.phase == DictationPhase.TRANSCRIBING) {
                 Row(Modifier.padding(bottom = 12.dp).testTag("dictationTranscribing"), verticalAlignment = Alignment.CenterVertically) {

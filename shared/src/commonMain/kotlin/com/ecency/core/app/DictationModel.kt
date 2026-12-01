@@ -145,7 +145,7 @@ data class DictationState(
 
     val hintLine: String?
         get() = price?.takeIf { isPriceReady && phase != DictationPhase.TRANSCRIBING }?.let {
-            if (segments > 0) L.dictation.inserted else L.native.plurals.dictation.stopHint(m = it.maxSeconds / 60)
+            if (segments > 0) L.native.dictation.inserted else L.native.plurals.dictation.stopHint(m = it.maxSeconds / 60)
         }
 
     val balanceLine: String? get() = balanceText?.let { L.native.dictation.balance(balance = PaidCalls.balance(it), unit = PaidCopy.POINTS) }

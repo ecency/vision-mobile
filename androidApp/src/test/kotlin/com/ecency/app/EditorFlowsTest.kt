@@ -11,6 +11,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -1388,14 +1391,32 @@ class EditorFlowsTest {
 
     @Test
     @Config(qualifiers = "w360dp-h400dp")
-    fun onAShortWindowTheDictationSheetScrollsToDone() {
+    fun onAShortWindowTheDictationSheetScrollsToItsMainButtonAndHasNoDone() {
         launchSignedIn(fontScale = 1.3f)
         openEditor()
         write(body = "Typed.")
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
         settle()
-        compose.onNodeWithTag("dictationDone").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("dictationMain").performScrollTo().assertIsDisplayed()
+        // the transcript goes in on stop and swiping down closes the sheet, so there is no Done
+        assertFalse("no Done button", exists("dictationDone"))
+    }
+
+    @Test
+    fun theDictationSheetClosesFromItsDragHandle() {
+        launchSignedIn()
+        openEditor()
+        write(body = "Typed.")
+        openFromAiAssist("aiToolDictate")
+        waitFor("dictationMain")
+        settle()
+        // no Done button: the sheet closes by its drag handle (swipe, or TalkBack's dismiss). Injected touches do not
+        // reach a sheet window under Robolectric, so this runs the handle's dismiss action, which goes through the same
+        // confirmValueChange as a swipe
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true).onLast()
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        settle()
         waitUntil { !exists("dictationSheet") }
     }
 

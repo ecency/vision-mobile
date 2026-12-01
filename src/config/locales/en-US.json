@@ -2606,7 +2606,8 @@
       "not_read": "That recording could not be read or is too large. Nothing was sent and nothing was charged.",
       "give_up_not_sent": "This recording was not sent, so nothing was charged. It will be deleted.",
       "give_up_not_charged": "Nothing was charged for this recording. It will be deleted.",
-      "clip_lost": "The recording of an earlier request is no longer on this device. If that request went through, your points were spent, and its transcript cannot be fetched."
+      "clip_lost": "The recording of an earlier request is no longer on this device. If that request went through, your points were spent, and its transcript cannot be fetched.",
+      "inserted": "Added to your post. Record more, or swipe down to close."
     },
     "register": {
       "error_code_28": "Your request couldn't be processed. The signup queue is likely full. Please try again in a few minutes."

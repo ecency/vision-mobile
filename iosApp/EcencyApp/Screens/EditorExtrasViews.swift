@@ -390,12 +390,12 @@ struct AiImageSheet: View {
     }
 }
 
-/// RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more. Stop is
+/// RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more, and a
+/// swipe down closes it (no Done button: it had nothing left to do). Stop is
 /// the tap that spends points, and says how many. A recording goes on in the background and ends when this sheet
 /// goes away (closing it closes the model, which stops the microphone; README "Background media").
 struct DictationSheet: View {
     @StateObject private var dictation: Observed<DictationState>
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
 
     init(editor: AiTextTarget, env: AppEnvironment) {
@@ -434,13 +434,10 @@ struct DictationSheet: View {
                 if let free = state.freeLine { Text(free).font(.footnote).foregroundStyle(theme.secondary) }
                 if let hint = state.hintLine { Text(hint).font(.footnote).foregroundStyle(theme.secondary).multilineTextAlignment(.center).accessibilityIdentifier("dictation-hint") }
                 UnresolvedNotice(notice: state.notice, unresolved: state.retry != nil, running: state.busy, id: "dictation", confirmText: state.giveUpConfirm) { model.giveUp() }
-                AdaptiveStack(spacing: 12) {
-                    Button { model.main() } label: { Text(state.mainLabel).frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent).tint(recording ? theme.danger : theme.accent).disabled(!state.mainEnabled).accessibilityIdentifier("dictation-main")
-                    Button { dismiss() } label: { Text(UiCopy.shared.DONE).frame(maxWidth: .infinity) }
-                        .buttonStyle(.prominentFill).disabled(state.busy).accessibilityIdentifier("dictation-done")
-                }
-                .padding(.top, 8)
+                // no Done: the transcript is already in the post, and swiping down closes the sheet
+                Button { model.main() } label: { Text(state.mainLabel).frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent).tint(recording ? theme.danger : theme.accent).disabled(!state.mainEnabled).accessibilityIdentifier("dictation-main")
+                    .padding(.top, 8)
                 if state.phase == DictationPhase.transcribing {
                     HStack(spacing: 8) {
                         ProgressView()
