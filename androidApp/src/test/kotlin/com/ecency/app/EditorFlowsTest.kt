@@ -116,6 +116,7 @@ class EditorFlowsTest {
                 path == "ai-transcribe-price" -> HttpResult(200, """{"unit_seconds":30,"unit_cost":15,"free_remaining":0,"max_seconds":300}""")
                 path == "ai-transcribe" -> {
                     transcribed += request.bytes!!.decodeToString()
+                    transcribeGate?.await()
                     HttpResult(200, """{"text":"Spoken words.","units":1,"cost":15}""")
                 }
                 path == "ai-assist" || path == "ai-generate-image" -> {
@@ -164,6 +165,9 @@ class EditorFlowsTest {
     private val paidAnswers = ArrayDeque<() -> HttpResult>()
 
     private fun paidKeys() = paid.map { Json.parseToJsonElement(it.second).jsonObject["idempotency_key"]!!.jsonPrimitive.content }
+
+    /** When set, the scripted transcription answers only once it completes. */
+    @Volatile private var transcribeGate: CompletableDeferred<Unit>? = null
 
     /** Multipart bodies that reached the scripted transcription endpoint. */
     private val transcribed: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -1411,13 +1415,45 @@ class EditorFlowsTest {
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
         settle()
-        // no Done button: the sheet closes by its drag handle (swipe, or TalkBack's dismiss). Injected touches do not
-        // reach a sheet window under Robolectric, so this runs the handle's dismiss action, which goes through the same
-        // confirmValueChange as a swipe
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true).onLast()
-            .performSemanticsAction(SemanticsActions.Dismiss)
+        // no Done button: the sheet closes by its drag handle (swipe, or TalkBack's dismiss), which goes through the
+        // same confirmValueChange as a swipe
+        dismissDictationSheet()
         settle()
         waitUntil { !exists("dictationSheet") }
+    }
+
+    @Test
+    fun theDictationSheetDoesNotCloseWhileItsPaidTranscriptionRuns() {
+        val gate = CompletableDeferred<Unit>()
+        transcribeGate = gate
+        launchSignedIn()
+        openEditor()
+        write(body = "Typed.")
+        openFromAiAssist("aiToolDictate")
+        waitFor("dictationMain")
+        tap("dictationMain")
+        waitFor("dictationRecording")
+        tap("dictationMain")
+        waitUntil { transcribed.size == 1 }
+        waitFor("dictationTranscribing")
+        // swipe, back and TalkBack's dismiss all ask the sheet state to hide; while the points are being spent it
+        // refuses, so the sheet stays on screen (without the guard Material hides it and onDismissRequest ignores that)
+        dismissDictationSheet()
+        settle()
+        compose.onNodeWithTag("dictationMain").assertIsDisplayed()
+        assertTrue("the transcription is still on screen", exists("dictationTranscribing"))
+        gate.complete(Unit)
+        waitUntil { model().current.body == "Typed. Spoken words." }
+        waitUntil { !exists("dictationTranscribing") }
+        dismissDictationSheet()
+        settle()
+        waitUntil { !exists("dictationSheet") }
+    }
+
+    /** The drag handle's dismiss action: injected touches do not reach a sheet window under Robolectric. */
+    private fun dismissDictationSheet() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true).onLast()
+            .performSemanticsAction(SemanticsActions.Dismiss)
     }
 
     @Test
