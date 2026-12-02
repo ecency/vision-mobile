@@ -178,6 +178,8 @@ check "signed by another key" fail "Play names $cert_hex" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)"
 check "a v3.1 rotated key: the signers are named by SDK range" ok "versionCode 1794700000" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex" FAKE_ROTATED_FROM="$(printf '%064d' 1)"
+check "Play's key is the older range's signer" ok "versionCode 1794700000" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 1)" FAKE_ROTATED_FROM="$cert_hex"
 check "a rotated key that is not Play's" fail "Play names $cert_hex" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_ROTATED_FROM="$(printf '%064d' 1)"
 check "only the source stamp is Play's key" fail "Play names $cert_hex" 4.0.1 -- \
