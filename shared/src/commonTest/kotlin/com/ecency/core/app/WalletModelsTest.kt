@@ -197,6 +197,12 @@ class WalletModelsTest {
             testScheduler.advanceUntilIdle()
             val portfolioReads = w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") }
             w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+            // the read before the claim lags; the one after the refusal has the chain's answer: nothing left
+            var accountReads = 0
+            w.rpc["condenser_api.get_accounts"] = { r ->
+                val json = w.accountsJson(r, leo)
+                if (accountReads++ == 0) json else json.replace("\"reward_vesting_balance\":\"1234.567890 VESTS\"", "\"reward_vesting_balance\":\"0.000000 VESTS\"")
+            }
             w.env.wallet.claim("HP")
             if (login == AuthType.HIVE_AUTH) {
                 repeat(5) { testScheduler.runCurrent() }
@@ -227,6 +233,36 @@ class WalletModelsTest {
             assertNull(hp.pendingText, "the claimed reward reads 0 until the portfolio agrees ($login)")
             w.env.wallet.close()
         }
+    }
+
+    /**
+     * PR review (#3773): "Cannot claim that much" means the claim asked for more than is left, not that nothing is left.
+     * A read that lagged asked for 1234 VESTS while 400 remain: the account is read again, finds them, and the wallet
+     * shows what is left (no mask, no failure), so it can be claimed.
+     */
+    @Test
+    fun aClaimRefusedWhileSomeRewardRemainsKeepsTheRemainderClaimable() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = {
+            FakeTransport.error(it, -32000, "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 400.000000 VESTS")
+        }
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+        var reads = 0
+        w.rpc["condenser_api.get_accounts"] = { r ->
+            val json = w.accountsJson(r, leo)
+            if (reads++ == 0) json else json.replace("\"reward_vesting_balance\":\"1234.567890 VESTS\"", "\"reward_vesting_balance\":\"400.000000 VESTS\"")
+        }
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() })
+        assertTrue(reads >= 2, "the account is read again after the refusal")
+        assertNull(w.app.env.ui.current.toast, "no failure shown")
+        val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
+        assertFalse(hp.claiming)
+        assertNotNull(hp.pendingText, "what is left stays claimable, never masked as claimed")
+        w.env.wallet.close()
     }
 
     /** PR review: an account read without the reward field says nothing about the reward; it is never masked as claimed. */

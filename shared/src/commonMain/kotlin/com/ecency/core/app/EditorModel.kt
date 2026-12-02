@@ -1349,9 +1349,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             return
         }
         // a new post's first tag goes out as its parent_permlink, which hived takes as a-z, 0-9 and "-" only; the
-        // warning under the tags already says so (RN), and the chain's "Invalid permlink character" says nothing
-        val category = if (s.isEdit || s.isReply) null else EditorMeta.publishTags(s.tags).firstOrNull()
-        if (category != null && !EditorMeta.isChainPermlink(category)) {
+        // warning under the tags already says so (RN), and the chain's "Invalid permlink character" says nothing.
+        // After a lost answer the post may be out already (an update keeps the chain's parent): submitPost checks it
+        // only when it builds a new post ([FirstTagRefused])
+        if (!s.isEdit && !s.isReply && (pending == null || s.scheduledFor != null) && !firstTagFits(s)) {
             env.ui.toast(L.editor.limitedCharacters)
             return
         }
@@ -1380,6 +1381,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 setState { it.copy(isSending = false, authorityPrompt = true) }
             } catch (e: GrantNeeded) {
                 setState { it.copy(isSending = false, grantPrompt = true) }
+            } catch (e: FirstTagRefused) {
+                setState { it.copy(isSending = false) }
+                env.ui.toast(L.editor.limitedCharacters)
             } catch (e: PublishConflict) {
                 // already published, and the text changed since: nothing is sent until the user chose
                 env.localDrafts.save(owner, slot, localDraft(current))
@@ -1504,6 +1508,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private var postCountBefore: Int? = null
     private var postCountRead = false
 
+    /** The first tag, a new post's parent_permlink, is one hived takes (none: the default parent). */
+    private fun firstTagFits(s: EditorState): Boolean =
+        EditorMeta.publishTags(s.tags).firstOrNull()?.let { EditorMeta.isChainPermlink(it) } ?: true
+
+    /** A new post's first tag is one the chain refuses as a parent_permlink: nothing is signed. */
+    private class FirstTagRefused : Exception()
+
     private suspend fun submitPost(owner: String, s: EditorState): EditorDone {
         // RN first publish digest offer: whether this is the account's first post is asked before anything is sent
         // (a retry keeps the first answer: the post of a lost answer would already count)
@@ -1545,6 +1556,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         // a resend with other content than was sent before, while the first transaction can still land
         val racing = permlink != null && was != null && hash !in was.hashes
+        if (!firstTagFits(s)) throw FirstTagRefused()
         if (permlink == null) permlink = newPermlink(owner, s.title, avoid = was?.permlink)
         remember(owner, permlink, hash)
         broadcast(owner, EditorMeta.newPostOperations(owner, permlink, s.title, s.body, s.tags, json, s.reward, beneficiaries), PointActivity.POST)

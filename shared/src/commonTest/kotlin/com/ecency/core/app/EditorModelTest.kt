@@ -635,6 +635,38 @@ class EditorModelTest {
         }
     }
 
+    /**
+     * PR review (#3773): after a lost answer the post may be on chain already. A first tag the chain cannot take does
+     * not hide that: the user is still asked, an update keeps the parent the chain holds, and only a new post is
+     * refused, before anything is signed.
+     */
+    @Test
+    fun aFirstTagTheChainCannotTakeStillOffersToUpdateAPostAlreadyOut() = runTest {
+        for (update in listOf(true, false)) {
+            val w = World(this)
+            val m = lostAnswer(w, this)
+            m.removeTag("ecency")
+            m.removeTag("test")
+            m.setTagInput("español test ")
+            testScheduler.advanceUntilIdle()
+            val sent = w.app.broadcasts().size
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.publishConflict, "already out, the tags changed: the user is asked (update=$update)")
+            assertTrue(w.toasts().none { it == L.editor.limitedCharacters }, "update=$update")
+            m.resolvePublishConflict(update = update)
+            testScheduler.advanceUntilIdle()
+            if (update) {
+                assertEquals(sent + 1, w.app.broadcasts().size)
+                assertEquals("ecency", field(w.ops().last(), 0, "parent_permlink"), "the parent the chain holds")
+            } else {
+                assertEquals(sent, w.app.broadcasts().size, "a new post with that first tag is never signed")
+                assertEquals(L.editor.limitedCharacters, w.toasts().last())
+                assertFalse(m.current.isSending)
+            }
+        }
+    }
+
     @Test
     fun aLaterTagTheChainNeverReadsDoesNotBlockThePublish() = runTest {
         val w = World(this)
