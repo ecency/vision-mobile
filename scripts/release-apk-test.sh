@@ -35,7 +35,12 @@ EOF
 cat >"$work/sdk/build-tools/99.0.0/apksigner" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1 $2" == "verify --print-certs" ]] || exit 1
-if [[ -n "${FAKE_ROTATED_FROM:-}" ]]; then
+if [[ -n "${FAKE_SCHEME_LABELS:-}" ]]; then
+  # what the runner's build-tools print (Release APK run for 4.0.0): a label per signature scheme, then a colon
+  echo "V3.0 Signer: certificate DN: CN=Play"
+  echo "V3.0 Signer: certificate SHA-256 digest: ${FAKE_SIGNER}"
+  echo "V3.0 Signer: certificate SHA-1 digest: 00"
+elif [[ -n "${FAKE_ROTATED_FROM:-}" ]]; then
   # a key rotated with v3.1 (Android 13 and later get the new key): apksigner names signers by SDK range, not #1
   echo "Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate DN: CN=Play"
   echo "Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: ${FAKE_SIGNER}"
@@ -47,7 +52,9 @@ else
   echo "Signer #1 certificate SHA-1 digest: 00"
 fi
 # Play adds a source stamp, signed by Google's stamp key, not the app's
-echo "Source Stamp Signer certificate SHA-256 digest: ${FAKE_STAMP:-$(printf '%064d' 7)}"
+[[ -z "${FAKE_LINEAGE:-}" ]] || echo "Signer #1 in lineage certificate SHA-256 digest: ${FAKE_LINEAGE}"
+if [[ -n "${FAKE_SCHEME_LABELS:-}" ]]; then stamp="Source Stamp Signer:"; else stamp="Source Stamp Signer"; fi
+echo "$stamp certificate SHA-256 digest: ${FAKE_STAMP:-$(printf '%064d' 7)}"
 EOF
 chmod +x "$work/sdk/build-tools/99.0.0/aapt2" "$work/sdk/build-tools/99.0.0/apksigner"
 export ANDROID_HOME="$work/sdk"
@@ -176,6 +183,14 @@ check "the newest build is another version" fail "versionCode 1794700000 is vers
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex"
 check "signed by another key" fail "Play names $cert_hex" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)"
+check "signers labelled by scheme (V3.0 Signer:)" ok "versionCode 1794700000" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex" FAKE_SCHEME_LABELS=1
+check "a scheme labelled signer that is not Play's" fail "Play names $cert_hex" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_SCHEME_LABELS=1
+check "scheme labels, only the source stamp is Play's key" fail "Play names $cert_hex" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_SCHEME_LABELS=1 FAKE_STAMP="$cert_hex"
+check "only a past key in the lineage is Play's key" fail "Play names $cert_hex" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_LINEAGE="$cert_hex"
 check "a v3.1 rotated key: the signers are named by SDK range" ok "versionCode 1794700000" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex" FAKE_ROTATED_FROM="$(printf '%064d' 1)"
 check "Play's key is the older range's signer" ok "versionCode 1794700000" 4.0.1 -- \
