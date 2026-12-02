@@ -115,10 +115,12 @@ if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 [[ "$want" =~ ^[0-9a-f]{64}$ ]] || fail "Play named no readable signing certificate for $code"
 certs=$("$tools/apksigner" verify --print-certs "$apk" 2>/dev/null) || fail "the APK's signature does not verify"
-# The app's signers only: "Signer #1" for v1 to v3, "Signer (minSdkVersion=.., maxSdkVersion=..)" per SDK range once
-# the key was rotated with v3.1 (apksigner ApkSignerTool). Never the "Source Stamp Signer", which is Google's key.
-# Play's key must be one of them: with a rotation the older range keeps the old key, and both are in the lineage.
-signers=$(sed -n -E 's/^Signer (#[0-9]+|\(minSdkVersion=.*\)) certificate SHA-256 digest: ([0-9a-f]+)$/\2/p' <<<"$certs")
+# The app's signers only. apksigner labels them differently across build-tools versions: "Signer #1", "Signer
+# (minSdkVersion=.., maxSdkVersion=..)" per SDK range after a v3.1 key rotation, "V3.0 Signer:" per scheme (what the
+# runner printed for 4.0.0). Never the "Source Stamp Signer" (Google's key, not the app's) nor a lineage entry (a
+# past key of a rotation): those are dropped by label first, then any label naming a signer counts.
+signers=$(grep -v -E '^Source Stamp|in lineage' <<<"$certs" |
+  sed -n -E 's/^[^:]*Signer[^:]*:? certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' || true)
 [[ -n "$signers" ]] || fail "apksigner named no signer of the APK: $(grep 'SHA-256 digest' <<<"$certs" | tr '\n' ';')"
 grep -qx "$want" <<<"$signers" || fail "the APK is signed by $(tr '\n' ' ' <<<"$signers"), Play names $want"
 signed=$want
