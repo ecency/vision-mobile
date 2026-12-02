@@ -1550,6 +1550,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         conflictChoice = null
         val was = pending
         var permlink: String? = null
+        var authorized = false
         val verdict = PendingCheck.verdict(env, owner, was, hash, chainHash)
         when (verdict) {
             PendingVerdict.PUBLISHED -> return finishPost(owner, was!!.permlink, s, chainJson ?: json, chainParent)
@@ -1566,7 +1567,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     broadcast(owner, EditorMeta.editOperations(owner, was.permlink, "", parent, s.title, s.body, json))
                     return finishPost(owner, was.permlink, s, json, parent)
                 }
-                false -> pending = null // a new post: a new permlink below
+                false -> {
+                    // a new post: checked, and its grant asked for, while the post already out is still known, so a
+                    // submit the grant prompt runs again avoids that permlink too
+                    if (!firstTagFits(s)) throw FirstTagRefused()
+                    authorityStepKeeping(owner, choice)
+                    authorized = true
+                    pending = null // a new permlink below
+                }
             }
             PendingVerdict.RESEND -> permlink = was!!.permlink
             PendingVerdict.FRESH -> pending = null
@@ -1574,7 +1582,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // a resend with other content than was sent before, while the first transaction can still land
         val racing = permlink != null && was != null && hash !in was.hashes
         if (!firstTagFits(s)) throw FirstTagRefused()
-        authorityStepKeeping(owner, choice)
+        if (!authorized) authorityStepKeeping(owner, choice)
         if (permlink == null) permlink = newPermlink(owner, s.title, avoid = was?.permlink)
         remember(owner, permlink, hash)
         broadcast(owner, EditorMeta.newPostOperations(owner, permlink, s.title, s.body, s.tags, json, s.reward, beneficiaries), PointActivity.POST)

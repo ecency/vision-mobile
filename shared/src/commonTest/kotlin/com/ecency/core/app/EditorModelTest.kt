@@ -697,6 +697,29 @@ class EditorModelTest {
         assertEquals(L.editor.limitedCharacters, w.toasts().last())
     }
 
+    /** PR review (#3773): "publish as new" on a token account asks for the grant, then publishes under a new permlink. */
+    @Test
+    fun aNewPostChosenOverAPostAlreadyOutIsOfferedTheGrantAndKeepsANewPermlink() = runTest {
+        val w = World(this)
+        val m = lostAnswer(w, this)
+        w.postingAuths = "[]"
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.HIVE_SIGNER, accessToken = "token-$user"))
+        m.setBody("Another body", TextSelection(0))
+        val sent = w.app.broadcasts().size
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.publishConflict)
+        m.resolvePublishConflict(update = false)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.authorityPrompt, "the grant is offered for the new post")
+        assertEquals(sent, w.app.broadcasts().size)
+        m.answerAuthorityPrompt(grant = false)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.publishConflict, "the choice was kept: not asked again")
+        val done = m.current.done as EditorDone.Published
+        assertTrue(done.permlink != "my-first-post", "a new permlink, never the post already out: ${done.permlink}")
+    }
+
     @Test
     fun aLaterTagTheChainNeverReadsDoesNotBlockThePublish() = runTest {
         val w = World(this)
