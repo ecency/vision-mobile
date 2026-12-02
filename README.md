@@ -345,7 +345,10 @@ sized box between two strips of wallpaper (RN locked an Android tablet held side
   goes back beside the list, so a public post stays.
 - Readable width: every pushed or pane screen is drawn in a centred column of at most 720 dp (`ReadableWidth`), so a
   tablet held upright (one column, about 800 dp) or a covering screen sideways keeps short lines; a phone is unchanged.
-  The QR scanner and Explore's web pages keep the whole window.
+  The QR scanner and Explore's web pages keep the whole window. A screen sizes its content from the space it is given
+  (`BoxWithConstraints`), never the screen's width: a profile's waves in the pane lay out, and ask the image proxy
+  for sizes, for the pane (`ProfileFlowsTest.aProfileInThePaneLaysItsWavesOutForThePanesWidth`); only whole-window
+  surfaces (the gallery's zoom decode, the drawer's cap, the toast) read the window.
 - Tests: Android `TabletPanesFlowsTest` (on `w1280dp-h800dp`: the rail and no bottom bar, the menu beside the feed,
   a tapped post beside the list and the next tap replacing it, the post's author (quick profile, full profile) going on
   in the pane and back returning, back on the pane's first screen bringing the menu back, settings covering and back
