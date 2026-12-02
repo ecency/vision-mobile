@@ -259,18 +259,19 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
     }
 
     /**
-     * Refusals before any request left the app are definite, and so is the chain's own refusal relayed by HiveSigner or
-     * a HiveAuth wallet (hived refused the transaction: nothing landed; Sentry ECENCY-MOBILE-3VP). Anything else after a
-     * request may have been answered is not.
+     * Refusals before any request left the app are definite; anything else after a request may have been answered is
+     * not. A chain refusal HiveSigner or a HiveAuth wallet relays says nothing about an earlier transaction of the same
+     * request, so it stays undecided too, except "Cannot claim that much" (Sentry ECENCY-MOBILE-3VP): whichever
+     * transaction claimed it, the reward is gone, and the claim ends as claimed elsewhere.
      */
     private fun mayHaveReachedSigner(e: Exception): Boolean =
         e !is AuthException.NotSignedIn && e !is AuthException.MissingKey && e !is BroadcastException.InvalidOperation &&
             e !is com.ecency.core.api.InvalidInputException && !(e is AuthException.HiveAuth && e.reason in DEFINITE_HIVEAUTH) &&
-            !chainRefused(e)
+            !nothingToClaim(e)
 
-    private fun chainRefused(e: Exception): Boolean = when (e) {
-        is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error) != null
-        is AuthException.HiveAuth -> ChainRefusal.of(e.detail) != null
+    private fun nothingToClaim(e: Exception): Boolean = when (e) {
+        is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error) == ChainRefusal.NOTHING_TO_CLAIM
+        is AuthException.HiveAuth -> ChainRefusal.of(e.detail) == ChainRefusal.NOTHING_TO_CLAIM
         else -> false
     }
 
