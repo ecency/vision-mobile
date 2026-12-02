@@ -92,9 +92,12 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
             // an account without an Ecency session can never report: nothing is parked for it, nor for an account
             // that left the device while this was sent, its broadcast included (#3634): the vault says, read when
             // the report would be parked. A store that fails to write loses this report, never the caller's coroutine.
-            val parked = sent.ok == false && isOnDevice(user) && runCatching { park(user, type, txId, blockNum) }.isSuccess
-            // a 429 or a 5xx that gave up, reported once it is known whether the report was kept
-            if (txId != null && sent.ok == false && sent.status?.let { it == 429 || it >= 500 } == true) lost(REQUEST_FAILED, type, sent.status, parked)
+            val onDevice = sent.ok == false && isOnDevice(user)
+            val parked = onDevice && runCatching { park(user, type, txId, blockNum) }.isSuccess
+            // reported once it is known whether the report was kept: a 429 or a 5xx that gave up, and any failure the
+            // device could not keep (its replay would have sent it)
+            val serverFailed = sent.status?.let { it == 429 || it >= 500 } == true
+            if (txId != null && onDevice && (serverFailed || !parked)) lost(REQUEST_FAILED, type, sent.status, parked)
             onResult(sent.ok == true)
         }
     }

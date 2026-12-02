@@ -419,8 +419,8 @@ class PointActivitiesTest {
             activityStatus = status
             app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-$status", 3L)
             testScheduler.advanceUntilIdle()
-            if (status == 0) assertEquals(PointActivities.ATTEMPTS, app.reports().size, "a lost connection is retried")
             val sent = app.reports().size
+            assertEquals(if (status == 0) PointActivities.ATTEMPTS else 1, sent, "a lost connection is retried, a 401 parked at once ($status)")
             assertEquals(listOf("tx-$status"), app.env.pointActivities.pending(alice).map { it.txId }, "parked ($status)")
             assertTrue(lost(reporter).isEmpty(), "not reported ($status): ${lost(reporter).map { it.message }}")
             if (status == 401) {
