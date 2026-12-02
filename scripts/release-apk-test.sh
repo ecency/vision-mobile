@@ -35,9 +35,19 @@ EOF
 cat >"$work/sdk/build-tools/99.0.0/apksigner" <<'EOF'
 #!/usr/bin/env bash
 [[ "$1 $2" == "verify --print-certs" ]] || exit 1
-echo "Signer #1 certificate DN: CN=Play"
-echo "Signer #1 certificate SHA-256 digest: ${FAKE_SIGNER}"
-echo "Signer #1 certificate SHA-1 digest: 00"
+if [[ -n "${FAKE_ROTATED_FROM:-}" ]]; then
+  # a key rotated with v3.1 (Android 13 and later get the new key): apksigner names signers by SDK range, not #1
+  echo "Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate DN: CN=Play"
+  echo "Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: ${FAKE_SIGNER}"
+  echo "Signer (minSdkVersion=24, maxSdkVersion=32) certificate DN: CN=Old"
+  echo "Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: ${FAKE_ROTATED_FROM}"
+else
+  echo "Signer #1 certificate DN: CN=Play"
+  echo "Signer #1 certificate SHA-256 digest: ${FAKE_SIGNER}"
+  echo "Signer #1 certificate SHA-1 digest: 00"
+fi
+# Play adds a source stamp, signed by Google's stamp key, not the app's
+echo "Source Stamp Signer certificate SHA-256 digest: ${FAKE_STAMP:-$(printf '%064d' 7)}"
 EOF
 chmod +x "$work/sdk/build-tools/99.0.0/aapt2" "$work/sdk/build-tools/99.0.0/apksigner"
 export ANDROID_HOME="$work/sdk"
@@ -166,6 +176,14 @@ check "the newest build is another version" fail "versionCode 1794700000 is vers
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex"
 check "signed by another key" fail "Play names $cert_hex" 4.0.1 -- \
   FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)"
+check "a v3.1 rotated key: the signers are named by SDK range" ok "versionCode 1794700000" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex" FAKE_ROTATED_FROM="$(printf '%064d' 1)"
+check "Play's key is the older range's signer" ok "versionCode 1794700000" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 1)" FAKE_ROTATED_FROM="$cert_hex"
+check "a rotated key that is not Play's" fail "Play names $cert_hex" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_ROTATED_FROM="$(printf '%064d' 1)"
+check "only the source stamp is Play's key" fail "Play names $cert_hex" 4.0.1 -- \
+  FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$(printf '%064d' 0)" FAKE_STAMP="$cert_hex"
 check "another package" fail "not app.esteem.mobile.android" 4.0.1 -- \
   FAKE_PACKAGE=com.example FAKE_CODE=1794700000 FAKE_NAME=4.0.1 FAKE_SIGNER="$cert_hex"
 
@@ -200,7 +218,7 @@ if [[ -n "${REAL_APK:-}" && -n "${REAL_ANDROID_HOME:-}" ]]; then
   real_name=$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<<"$badging")
   real_package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$badging")
   certs=$("$tools/apksigner" verify --print-certs "$REAL_APK")
-  real_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs")
+  real_cert=$(sed -n -E 's/^Signer (#1|\(minSdkVersion=.*\)) certificate SHA-256 digest: //p' <<<"$certs")
   fake "$(unhex "${real_cert%%$'\n'*}" | openssl base64 -A)"
   jq --arg apk "$REAL_APK" '.apk = $apk' "$work/fake.json" >"$work/fake2.json" && mv "$work/fake2.json" "$work/fake.json"
   check "the real aapt2 and apksigner on $REAL_APK" ok "versionCode $real_code" "$real_name" -- \
