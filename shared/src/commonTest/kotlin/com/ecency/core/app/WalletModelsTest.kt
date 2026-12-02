@@ -217,6 +217,9 @@ class WalletModelsTest {
             assertEquals(1, claims, "one claim, never sent again ($login)")
             assertNull(w.app.env.ui.current.toast, "no failure shown ($login)")
             assertTrue(reporter.reports.none { it.tags["where"] == "wallet.claim" }, "the claim reports nothing ($login)")
+            // the send is still counted, as the user's own refusal: one expected warning, no error code
+            val sends = reporter.reports.filter { it.tags["where"] == "wallet.send" }
+            assertEquals(listOf("true"), sends.map { it.tags["expected"] }, "one expected warning ($login): ${reporter.reports.map { it.tags }}")
             assertTrue(reporter.reports.none { it.tags["error_code"] != null }, "no app error ($login): ${reporter.reports.map { it.tags }}")
             assertTrue(w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } > portfolioReads, "the wallet is read again ($login)")
             val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
