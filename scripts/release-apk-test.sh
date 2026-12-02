@@ -233,7 +233,8 @@ if [[ -n "${REAL_APK:-}" && -n "${REAL_ANDROID_HOME:-}" ]]; then
   real_name=$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<<"$badging")
   real_package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$badging")
   certs=$("$tools/apksigner" verify --print-certs "$REAL_APK")
-  real_cert=$(sed -n -E 's/^Signer (#1|\(minSdkVersion=.*\)) certificate SHA-256 digest: //p' <<<"$certs")
+  real_cert=$(grep -v -E '^Source Stamp|in lineage' <<<"$certs" |
+    sed -n -E 's/^[^:]*Signer[^:]*:? certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p')
   fake "$(unhex "${real_cert%%$'\n'*}" | openssl base64 -A)"
   jq --arg apk "$REAL_APK" '.apk = $apk' "$work/fake.json" >"$work/fake2.json" && mv "$work/fake2.json" "$work/fake.json"
   check "the real aapt2 and apksigner on $REAL_APK" ok "versionCode $real_code" "$real_name" -- \
