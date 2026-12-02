@@ -20,7 +20,8 @@ internal object ImageLoading {
      * animated WebP would stand still. [sdk], [network] and [avifProbe] are for tests.
      */
     fun loader(context: Context, sdk: Int = Build.VERSION.SDK_INT, network: OkHttpClient.Builder = OkHttpClient.Builder(), avifProbe: () -> Boolean = { AvifProbe.decodes(context.applicationContext) }): ImageLoader {
-        // read once, on the first request to a proxy (an OkHttp thread, never the main one)
+        // asked on the first image request (an OkHttp thread, never the main one), then kept; the probe itself decodes
+        // once per system build (AvifProbe)
         val avif by lazy { sdk >= 31 && avifProbe() }
         val webp = sdk >= 28
         // first, so it runs before any interceptor a test puts after it

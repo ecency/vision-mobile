@@ -29,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.launch
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -46,7 +47,7 @@ class TabletPanesFlowsTest {
 
     private val node = TestNode()
     private val env by lazy { node.env() }
-    private val navigator = Navigator()
+    private var navigator = Navigator()
 
     private val host = object : AppHost {
         override fun openExternal(url: String) {}
@@ -135,8 +136,8 @@ class TabletPanesFlowsTest {
     fun whatThePaneOpensGoesOnInThePaneAndBackReturnsToThePost() {
         launch()
         openFirstPost()
-        // what the post's author name, a voter or a body link pushes
-        compose.runOnUiThread { navigator.pushGated(AppScreen.Profile("alice"), loggedIn = false) }
+        // the post's author (a post screen opens the profile itself)
+        compose.onAllNodes(hasTestTag("author") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("detailPane")), useUnmergedTree = true)[0].performClick()
         waitFor("profile")
         assertEquals(listOf(post("alice", "trending-one"), AppScreen.Profile("alice")), navigator.state.pane.map { it.screen })
         assertTrue("the list stays beside the profile", exists("card:alice/trending-one"))
@@ -176,11 +177,78 @@ class TabletPanesFlowsTest {
         waitFor("postTitle")
         assertFalse("one column: no list beside it", exists("card:alice/trending-one"))
 
+        // the post is drawn once while the window widens: never both leaving the stack and in the pane
+        compose.mainClock.autoAdvance = false
         width = 1280.dp
+        repeat(6) {
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue("one post on screen", compose.onAllNodes(hasTestTag("postTitle"), useUnmergedTree = true).fetchSemanticsNodes().size <= 1)
+        }
+        compose.mainClock.autoAdvance = true
         compose.waitForIdle()
+        assertEquals(1, compose.onAllNodes(hasTestTag("postTitle"), useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(listOf(post("alice", "trending-one")), navigator.state.pane.map { it.screen })
         assertTrue(navigator.state.stack.isEmpty())
         waitFor("card:alice/trending-one")
+    }
+
+    /** A saved post comes back beside the list after process death, signed out as when it was saved. */
+    @Test
+    fun aRestoredPublicPostStaysInThePaneSignedOut() {
+        navigator = Navigator(initial = com.ecency.core.app.NavState().push(post("alice", "trending-one")), restored = true)
+        launch()
+        waitFor("postTitle")
+        compose.waitForIdle()
+        assertEquals(listOf(post("alice", "trending-one")), navigator.state.pane.map { it.screen })
+        assertTrue(navigator.state.stack.isEmpty())
+    }
+
+    /** With nothing open the menu already shows beside the list: the account button changes nothing then. */
+    @Test
+    fun theAccountButtonDoesNothingWhileTheMenuShowsBesideAnEmptyPane() {
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onNodeWithTag("account", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertFalse("no hidden open drawer for back to clear", navigator.state.drawerOpen)
+    }
+
+    @Test
+    fun backOnThePanesFirstScreenBringsTheMenuBack() {
+        launch()
+        openFirstPost()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("drawer")
+        assertTrue(navigator.state.pane.isEmpty())
+    }
+
+    /** A pane screen's models live while it is in the pane, across a fold, and close when the list replaces it. */
+    @Test
+    fun aPaneScreensModelsLiveWhileItShowsAndCloseWhenReplaced() {
+        width = 1280.dp
+        launch()
+        openFirstPost()
+        val model = navigator.pane.single().peek<com.ecency.core.app.PostModel>("post")!!
+        width = 400.dp
+        compose.waitForIdle()
+        width = 1280.dp
+        compose.waitForIdle()
+        assertFalse("kept across the narrow and wide window", model.watch {}.isClosed)
+        assertTrue("the same entry", navigator.pane.single().peek<com.ecency.core.app.PostModel>("post") === model)
+        waitFor("open:bob/trending-two")
+        compose.onNodeWithTag("open:bob/trending-two").performClick()
+        compose.waitForIdle()
+        assertTrue("closed once the list replaced it", model.watch {}.isClosed)
+    }
+
+    @Test
+    fun aSignOutEmptiesThePane() {
+        node.signIn()
+        launch()
+        openFirstPost()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { env.session.signOut() }
+        compose.await("the pane emptied") { navigator.state.pane.isEmpty() }
+        waitFor("drawer")
     }
 
     @Test

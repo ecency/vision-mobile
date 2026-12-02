@@ -16,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import com.ecency.core.app.PageMotion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.ecency.core.app.AppScreen
 import com.ecency.core.app.AppTab
 import com.ecency.core.app.NavEntry
@@ -81,7 +83,9 @@ class Navigator(
     fun accountIs(current: String?) {
         if (!accountKnown) {
             accountKnown = true
-            if (restored) update(state.restoredFor(owner, current))
+            // judged as the saved stack (pane folded in), then beside the list again: a public post restored on a wide
+            // window keeps its place, as on a phone
+            if (restored) update(state.fitTo(false).restoredFor(owner, current).fitTo(wide))
         } else if (current != owner) {
             // a link that opened the login screen (NavState.afterLogin) opens now for whoever signed in
             // (beside the list on a wide window, as any link)
@@ -118,8 +122,18 @@ class Navigator(
         val next = NavState.hasRoomForPanes(widthDp.toDouble())
         if (next == wide) return
         wide = next
+        val top = state.stack.lastOrNull()?.id
         update(state.fitTo(next))
+        // the screen in front moved between the stack and the pane: shown there at once, never drawn in both places
+        // during a page transition (one entry, one composition)
+        if (state.stack.lastOrNull()?.id != top) snapNext = true
     }
+
+    /** The next change of [top] is shown without a page transition ([fit]); read once by the animated host. */
+    internal var snapNext = false
+        private set
+
+    internal fun consumeSnap(): Boolean = snapNext.also { snapNext = false }
 
     val screens: List<AppScreen> get() = state.screens
 
@@ -260,6 +274,19 @@ class NavigationViewModel(handle: SavedStateHandle) : ViewModel() {
 
     public override fun onCleared() = navigator.closeAll()
 
+    /**
+     * Opens [entry] (a launch link, a widget shortcut) once [env]'s accounts were read. In this view model's scope, not
+     * the activity's: the activity may be recreated before the accounts are read (the orientation it asks for at a
+     * launch, README "Android tablets"), and the link must still open.
+     */
+    fun openWhenAccountsRead(env: com.ecency.core.app.AppEnvironment, entry: NavEntry) {
+        viewModelScope.launch {
+            env.session.state.first { !it.isLoading }
+            navigator.open(entry, env.session.current.isLoggedIn)
+            env.entryOpened()
+        }
+    }
+
     companion object {
         const val KEY = "ecency.navigation"
         const val KEY_OWNER = "ecency.navigation.owner"
@@ -308,7 +335,7 @@ fun AnimatedNavHost(
     }
     LaunchedEffect(top, motion) {
         if (state.currentState === top && state.targetState === top) return@LaunchedEffect
-        if (motion.page == PageMotion.NONE) state.snapTo(top) else state.animateTo(top)
+        if (motion.page == PageMotion.NONE || navigator.consumeSnap()) state.snapTo(top) else state.animateTo(top)
     }
     val transition = rememberTransition(state, label = "nav")
     // the outgoing screen is gone: its models close now

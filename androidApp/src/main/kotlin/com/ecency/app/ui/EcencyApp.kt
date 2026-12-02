@@ -776,7 +776,8 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                 // push and pop with Material shared axis, predictive back for pops (Navigation.kt). The tabs: one column,
                 // or on a wide window the rail, the menu or the list, and the pane beside it (README "Android tablets")
                 AnimatedNavHost(navigator, Modifier.fillMaxSize()) { entry ->
-                    if (entry.screen != null) ReadableWidth { drawScreen(entry) }
+                    if (entry.screen?.fillsTheWindow == true) drawScreen(entry)
+                    else if (entry.screen != null) ReadableWidth { drawScreen(entry) }
                     else if (!navigator.wide) TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = false)
                     else PanedRoot(
                         navigator,
@@ -800,7 +801,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                 SnackbarHost(
                     snackbar,
                     Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
-                        .padding(bottom = if (nav.atRoot) 64.dp + FabTokens.SIZE + FabTokens.MARGIN else FabTokens.SIZE + FabTokens.MARGIN * 2)
+                        .padding(bottom = if (nav.atRoot && !navigator.wide) 64.dp + FabTokens.SIZE + FabTokens.MARGIN else FabTokens.SIZE + FabTokens.MARGIN * 2)
                         .testTag("snackbar"),
                 )
             }
@@ -953,7 +954,16 @@ private fun TabsRoot(
         AppHeader(
             tab, username, account?.takeIf { it.name == username }?.profile?.displayName,
             username?.let { PostCard.avatarUrl(it, env.proxyBase) }.orEmpty(),
-            onAvatar = { if (wide && navigator.state.drawerOpen) navigator.closeDrawer() else navigator.openDrawer() },
+            // on a wide window the menu is a column: the button brings it over the pane and takes it away again, and
+            // does nothing while it already shows beside an empty pane
+            onAvatar = {
+                val s = navigator.state
+                when {
+                    !wide -> navigator.openDrawer()
+                    s.drawerOpen -> navigator.closeDrawer()
+                    s.pane.isNotEmpty() -> navigator.openDrawer()
+                }
+            },
             onButton = { push(AppScreen.of(it.route)) },
         )
         // Material fade through between tabs (a crossfade under reduce motion, Motion.kt)
@@ -1057,6 +1067,10 @@ fun ReadableWidth(content: @Composable () -> Unit) {
         Box(Modifier.widthIn(max = READABLE_WIDTH).fillMaxWidth().fillMaxHeight(), propagateMinConstraints = true) { content() }
     }
 }
+
+/** Screens that use the whole window on a tablet too: the camera of the QR scanner and the web pages of Explore. */
+private val AppScreen.fillsTheWindow: Boolean
+    get() = this == AppScreen.QrScan || this == AppScreen.Explore || this is AppScreen.DappBrowser
 
 /** The widest a screen's column grows on a large window. */
 val READABLE_WIDTH = 720.dp
