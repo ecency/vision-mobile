@@ -433,6 +433,25 @@ class PointActivitiesTest {
         }
     }
 
+    /** #3770: a report the device could not keep (its preferences write failed) would never be replayed: it is reported lost. */
+    @Test
+    fun aReportTheDeviceCouldNotKeepIsReported() = runTest {
+        val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
+        val real = app.env.prefs
+        app.env.prefs = object : Prefs {
+            override fun getString(key: String) = real.getString(key)
+            override fun putString(key: String, value: String?) = if (key.startsWith(PointActivities.KEY_PREFIX)) throw IllegalStateException("disk full") else real.putString(key, value)
+            override fun keys() = real.keys()
+        }
+        activityStatus = 0
+        app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-full", 3L)
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.pointActivities.pending(alice).isEmpty())
+        assertEquals(listOf(mapOf("points.reason" to "request-failed", "points.type" to "120", "points.status" to "0", "points.parked" to "false")), lost(reporter).map { r -> r.tags.filterKeys { it.startsWith("points.") } })
+    }
+
     /** #3770: as web, only broadcast activities (with a transaction id) are reported lost: a refused login or check-in is not. */
     @Test
     fun aRefusedLoginOrCheckInIsNotReported() = runTest {

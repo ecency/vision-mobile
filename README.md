@@ -1608,7 +1608,7 @@ Differences from RN
 
 Debug (fake data only, nothing is paid or claimed): Android `--es openScreen perks|spinGame`, `--ez demoStreak true`; iOS `-openScreen perks|spinGame`, `-demoStreak YES`. Demo spins hand out a synthetic key once per run, then none are left.
 
-Tests: shared `PerksTest` (15), `SpinGameTest` (14), `PointActivitiesTest` (22), the check-in cases of `WavesGapsTest`; Android `PerksFlowsTest` (5); iOS `PerksTests` (4), `PerksUITests` (2).
+Tests: shared `PerksTest` (15), `SpinGameTest` (14), `PointActivitiesTest` (23), the check-in cases of `WavesGapsTest`; Android `PerksFlowsTest` (5); iOS `PerksTests` (4), `PerksUITests` (2).
 
 ## In-app purchases
 
