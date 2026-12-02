@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.int
 import com.ecency.core.api.model.long
@@ -39,6 +40,12 @@ object PointActivity {
  * keeps it in its persisted redux cache) and sent again 3 s after the app starts and after every return to the
  * foreground, for the account signed in then. A report that went through schedules the quest refresh of its
  * account ([QuestRefreshes]). Nothing is sent while the app is locked.
+ *
+ * A lost activity is reported once (#3770, as web since @ecency/sdk 2.10.0): a broadcast without a transaction id
+ * (`missing-tx-id`), a report that gave up (`request-failed`, with its HTTP status and whether it was parked) and a
+ * parked report the [MAX_PARKED] cap dropped (`parked-dropped`). A report the server refused (a 4xx other than 401 and
+ * 429) can never go through: it is tried once and never parked. A lost connection is not reported: the report is
+ * parked and replayed.
  */
 class PointActivities internal constructor(private val env: AppEnvironment) {
     /** The replay running per account: a second replay of the same account (a start and a foreground at once) waits its turn by not starting. */
@@ -70,7 +77,7 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
     fun record(username: String?, type: Int, txId: String? = null, blockNum: Long? = null, onResult: (Boolean) -> Unit = {}) {
         val user = username?.removePrefix("@")?.takeIf { it.isNotEmpty() } ?: return onResult(false)
         env.background.launch {
-            val ok = send(user, type, txId, blockNum)
+            val ok = send(user, type, txId, blockNum, firstTime = true)
             // an account without an Ecency session can never report: nothing is parked for it, nor for an account
             // that left the device while this was sent, its broadcast included (#3634): the vault says, read when
             // the report would be parked. A store that fails to write loses this report, never the caller's coroutine.
@@ -81,11 +88,12 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
 
     /**
      * Main thread. The SDK mutations' `recordActivity(type, txId, block_num)` after a broadcast: nothing without a
-     * [type] (an edit) or without a transaction id.
+     * [type] (an edit). Without a transaction id nothing can be sent, and the activity is reported lost (SDK
+     * `recordBroadcastActivity`, `missing-tx-id`).
      */
     fun recordBroadcast(username: String, type: Int?, signed: com.ecency.core.auth.SignedBroadcast) {
         if (type == null) return
-        val tx = signed.txId?.takeIf { it.isNotEmpty() } ?: return
+        val tx = signed.txId?.takeIf { it.isNotEmpty() } ?: return lost(MISSING_TX_ID, type)
         record(username, type, tx, signed.blockNum)
     }
 
@@ -106,7 +114,7 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
                     if (env.session.current.username != user) return@launch
                     if (read(user).none { it.id == p.id }) continue
                     // a replay that fails stays parked as it is (RN only parks a report that has no cache id yet)
-                    if (send(user, p.type, p.txId, p.blockNum) != false) runCatching { write(user, read(user).filterNot { it.id == p.id }) }
+                    if (send(user, p.type, p.txId, p.blockNum, firstTime = false) != false) runCatching { write(user, read(user).filterNot { it.id == p.id }) }
                 }
             } finally {
                 if (replays[user] === self) replays.remove(user)
@@ -129,8 +137,12 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
         }
     }
 
-    /** True when it went through, false when it may go through later, null when it never can (no session). */
-    private suspend fun send(user: String, type: Int, txId: String?, blockNum: Long?): Boolean? {
+    /**
+     * True when it went through, false when it may go through later, null when it never can (no session, or the
+     * server refused it). A give-up is reported when it is [firstTime] (a replay that fails again was reported when it
+     * was parked); a refusal always, as the report leaves the device then.
+     */
+    private suspend fun send(user: String, type: Int, txId: String?, blockNum: Long?, firstTime: Boolean): Boolean? {
         repeat(ATTEMPTS) { attempt ->
             if (env.appLock.current.hidesContent) return false
             try {
@@ -142,12 +154,42 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
             } catch (e: com.ecency.core.auth.AuthException.NotSignedIn) {
                 return null
             } catch (e: Exception) {
-                // retried with backoff; the give-up below reports it
-                // React Query's retry delay: 1 s, then 2 s
-                if (attempt < ATTEMPTS - 1) delay(1_000L shl attempt) else ErrorReports.quiet(e, "pointActivities.send")
+                val status = (e as? EcencyHttpException)?.status
+                if (status != null && refused(status)) {
+                    lost(REQUEST_FAILED, type, status, parked = false)
+                    return null
+                }
+                // retried with backoff (React Query's retry delay: 1 s, then 2 s); a lost connection is parked unreported
+                if (attempt < ATTEMPTS - 1) delay(1_000L shl attempt) else if (firstTime && status != null) lost(REQUEST_FAILED, type, status, parked = true)
             }
         }
         return false
+    }
+
+    /** SDK usrActivity's rule: a 4xx other than 429 is a rejection a retry would not change; a 401 was already renewed. */
+    private fun refused(status: Int): Boolean = status in 400..499 && status != 401 && status != 429
+
+    /** One report per lost activity: web's `points-activity: <reason>/<type>`, grouped by reason. Never fails the caller. */
+    private fun lost(reason: String, type: Int, status: Int? = null, parked: Boolean? = null) {
+        try {
+            ErrorReports.emit(
+                CrashReport(
+                    type = LOST,
+                    message = "$LOST: $reason/$type",
+                    tags = buildMap {
+                        put("points.reason", reason)
+                        put("points.type", type.toString())
+                        status?.let { put("points.status", it.toString()) }
+                        parked?.let { put("points.parked", it.toString()) }
+                    },
+                    fingerprint = listOf(LOST, reason),
+                    isMessage = true,
+                    level = "warning",
+                ),
+            )
+        } catch (t: Throwable) {
+            // not reported: reporting must never fail the caller
+        }
     }
 
     data class Parked(val id: String, val type: Int, val txId: String?, val blockNum: Long?)
@@ -164,8 +206,10 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
 
     private fun park(user: String, type: Int, txId: String?, blockNum: Long?) {
         val id = "${env.nowMillis()}-${nextId++}"
-        // bounded: the oldest give way (a device offline for weeks does not grow without end)
-        write(user, (read(user) + Parked(id, type, txId, blockNum)).takeLast(MAX_PARKED))
+        // bounded: the oldest give way (a device offline for weeks does not grow without end), each reported lost
+        val all = read(user) + Parked(id, type, txId, blockNum)
+        write(user, all.takeLast(MAX_PARKED))
+        all.dropLast(MAX_PARKED).forEach { lost(PARKED_DROPPED, it.type) }
     }
 
     private fun read(user: String): List<Parked> {
@@ -203,6 +247,12 @@ class PointActivities internal constructor(private val env: AppEnvironment) {
         const val ATTEMPTS = 3
         const val REPLAY_DELAY_MILLIS = 3_000L
         const val MAX_PARKED = 50
+
+        /** The lost activity report's message prefix and fingerprint (web's `points-activity` warnings). */
+        const val LOST = "points-activity"
+        const val MISSING_TX_ID = "missing-tx-id"
+        const val REQUEST_FAILED = "request-failed"
+        const val PARKED_DROPPED = "parked-dropped"
 
         /** Names an account: a wipe removes it ([AccountPrefs]). */
         const val KEY_PREFIX = "points.pendingActivities."
