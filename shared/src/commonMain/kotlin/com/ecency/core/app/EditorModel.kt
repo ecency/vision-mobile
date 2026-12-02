@@ -1540,7 +1540,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         var permlink: String? = null
         val verdict = PendingCheck.verdict(env, owner, was, hash, chainHash)
         when (verdict) {
-            PendingVerdict.PUBLISHED -> return finishPost(owner, was!!.permlink, s, chainJson ?: json)
+            PendingVerdict.PUBLISHED -> return finishPost(owner, was!!.permlink, s, chainJson ?: json, chainParent)
             PendingVerdict.CONFLICT, PendingVerdict.CONFLICT_CHANGED_ELSEWHERE -> when (choice) {
                 null -> throw PublishConflict(verdict == PendingVerdict.CONFLICT_CHANGED_ELSEWHERE)
                 true -> {
