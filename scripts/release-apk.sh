@@ -115,9 +115,13 @@ if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 [[ "$want" =~ ^[0-9a-f]{64}$ ]] || fail "Play named no readable signing certificate for $code"
 certs=$("$tools/apksigner" verify --print-certs "$apk" 2>/dev/null) || fail "the APK's signature does not verify"
-signed=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs")
-signed="${signed%%$'\n'*}"
-[[ "$signed" == "$want" ]] || fail "the APK is signed by $signed, Play names $want"
+# The app's signers only: "Signer #1" for v1 to v3, "Signer (minSdkVersion=.., maxSdkVersion=..)" per SDK range once
+# the key was rotated with v3.1 (apksigner ApkSignerTool). Never the "Source Stamp Signer", which is Google's key.
+# Play's key must be one of them: with a rotation the older range keeps the old key, and both are in the lineage.
+signers=$(sed -n -E 's/^Signer (#[0-9]+|\(minSdkVersion=.*\)) certificate SHA-256 digest: ([0-9a-f]+)$/\2/p' <<<"$certs")
+[[ -n "$signers" ]] || fail "apksigner named no signer of the APK: $(grep 'SHA-256 digest' <<<"$certs" | tr '\n' ';')"
+grep -qx "$want" <<<"$signers" || fail "the APK is signed by $(tr '\n' ' ' <<<"$signers"), Play names $want"
+signed=$want
 
 mkdir -p "$out"
 name="Ecency-$version.apk"

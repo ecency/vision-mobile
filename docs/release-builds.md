@@ -212,7 +212,9 @@ switch.
 - Which releases: a tag that is the update prefix (`ECENCY_UPDATE_TAG_PREFIX`, empty by default) followed by
   `X.Y.Z`, not a pre-release. Other releases (`rn-3.5.11-final`) get nothing.
 - Checks before attaching: the APK is `app.esteem.mobile.android`, that versionCode and that version name, and its
-  signature verifies with the certificate Play names for it. `scripts/release-apk-test.sh` tests the script against
+  signature verifies and one of its signers is the certificate Play names for it. After a key rotation (APK
+  Signature Scheme v3.1) apksigner lists a signer per Android version range instead of `Signer #1`, and every one
+  counts; Play's source stamp signer never does. `scripts/release-apk-test.sh` tests the script against
   a local fake of Google (pull requests run it in `test.yml`).
 - By hand (Actions, "Release APK", "Run workflow"): a tag, optionally a `version_code`, and `attach` (off by
   default: the run only fetches and checks the APK). Use it once before the first release to check the access.
