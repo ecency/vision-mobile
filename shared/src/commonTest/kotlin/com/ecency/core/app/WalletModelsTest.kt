@@ -165,29 +165,65 @@ class WalletModelsTest {
      */
     @Test
     fun aClaimTheChainSaysWasAlreadyMadeIsNoFailure() = runTest {
-        val w = world(this)
-        val reporter = RecordingReporter()
-        w.app.env.crashReporter = reporter
-        w.env.wallet.start()
-        testScheduler.advanceUntilIdle()
-        val portfolioReads = w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") }
-        w.broadcastAnswer = {
-            FakeTransport.error(
-                it, -32000,
-                "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 0.000000 VESTS",
-            )
+        val refusal = "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 0.000000 VESTS"
+        // the same refusal relayed by HiveSigner (its own words for the amounts) and by a HiveAuth wallet: the chain's
+        // verdict, never "may have gone through"
+        for (login in listOf(AuthType.POSTING_KEY, AuthType.HIVE_SIGNER, AuthType.HIVE_AUTH)) {
+            val w = world(this)
+            val reporter = RecordingReporter()
+            w.app.env.crashReporter = reporter
+            when (login) {
+                AuthType.HIVE_SIGNER -> {
+                    KeyVault(w.app.store).save(VaultAccount(w.user, AuthType.HIVE_SIGNER, accessToken = "access-${w.user}"))
+                    val world = w.app.authBackend.rest
+                    w.app.authBackend.rest = { r ->
+                        if (r.url.endsWith("/api/broadcast")) {
+                            HttpResult(500, """{"error":"server_error","error_description":"Cannot claim that much VESTS. Claim: [object Object] Actual: [object Object]"}""")
+                        } else {
+                            world?.invoke(r)
+                        }
+                    }
+                }
+                AuthType.HIVE_AUTH -> {
+                    KeyVault(w.app.store).save(
+                        VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+                    )
+                    w.app.relay.autoApproveSign = false
+                    w.app.relay.waitExpire = TestApp.NOW + 30_000
+                }
+                else -> w.broadcastAnswer = { FakeTransport.error(it, -32000, refusal) }
+            }
+            w.env.wallet.start()
+            testScheduler.advanceUntilIdle()
+            val portfolioReads = w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") }
+            w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+            w.env.wallet.claim("HP")
+            if (login == AuthType.HIVE_AUTH) {
+                repeat(5) { testScheduler.runCurrent() }
+                w.app.relay.push(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                        put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                        put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt(refusal, HIVE_AUTH_KEY)))
+                    },
+                )
+            }
+            testScheduler.advanceUntilIdle()
+            val claims = when (login) {
+                AuthType.HIVE_SIGNER -> w.app.authBackend.sent.count { it.url.endsWith("/api/broadcast") }
+                AuthType.HIVE_AUTH -> w.app.relay.sent.count { it["cmd"]?.jsonPrimitive?.content == "sign_req" }
+                else -> w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() }
+            }
+            assertEquals(1, claims, "one claim, never sent again ($login)")
+            assertNull(w.app.env.ui.current.toast, "no failure shown ($login)")
+            assertTrue(reporter.reports.none { it.tags["where"] == "wallet.claim" }, "the claim reports nothing ($login)")
+            assertTrue(reporter.reports.none { it.tags["error_code"] != null }, "no app error ($login): ${reporter.reports.map { it.tags }}")
+            assertTrue(w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } > portfolioReads, "the wallet is read again ($login)")
+            val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
+            assertFalse(hp.claiming, "$login")
+            assertNull(hp.pendingText, "the claimed reward reads 0 until the portfolio agrees ($login)")
+            w.env.wallet.close()
         }
-        w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
-        w.env.wallet.claim("HP")
-        testScheduler.advanceUntilIdle()
-        assertEquals(1, w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() }, "one claim, never sent again")
-        assertNull(w.app.env.ui.current.toast, "no failure shown")
-        assertTrue(reporter.reports.none { it.tags["where"] == "wallet.claim" }, "the claim reports nothing")
-        assertTrue(reporter.reports.none { it.tags["error_code"] != null }, "no app error: ${reporter.reports.map { it.tags }}")
-        assertTrue(w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } > portfolioReads, "the wallet is read again")
-        val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
-        assertFalse(hp.claiming)
-        assertNull(hp.pendingText, "the claimed reward reads 0 until the portfolio agrees")
     }
 
     /** PR review: an account read without the reward field says nothing about the reward; it is never masked as claimed. */
@@ -1516,5 +1552,9 @@ class WalletModelsTest {
             com.ecency.core.auth.HiveUri.Params(),
         )
         assertEquals("spike-carol", TransferRecipientParser.extract(pay))
+    }
+
+    private companion object {
+        const val HIVE_AUTH_KEY = "3f0c2e9a-1b7d-4c55-9e2a-6d8f0b1c2a3e"
     }
 }
