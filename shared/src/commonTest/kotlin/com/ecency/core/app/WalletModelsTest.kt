@@ -158,6 +158,38 @@ class WalletModelsTest {
         assertNull(w.env.wallet.current.rows.first { it.symbol == "HP" }.pendingText)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3V2, 3VH, 3VD, 3V3, 3VP: the account read still showed the reward (a node behind the chain,
+     * or a claim on the web between the read and the send), and the chain refused the claim with "Cannot claim that
+     * much VESTS ... Actual: 0". The reward is gone either way: no failure, no error report, the wallet is read again.
+     */
+    @Test
+    fun aClaimTheChainSaysWasAlreadyMadeIsNoFailure() = runTest {
+        val w = world(this)
+        val reporter = RecordingReporter()
+        w.app.env.crashReporter = reporter
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        val portfolioReads = w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") }
+        w.broadcastAnswer = {
+            FakeTransport.error(
+                it, -32000,
+                "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 0.000000 VESTS",
+            )
+        }
+        w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() }, "one claim, never sent again")
+        assertNull(w.app.env.ui.current.toast, "no failure shown")
+        assertTrue(reporter.reports.none { it.tags["where"] == "wallet.claim" }, "the claim reports nothing")
+        assertTrue(reporter.reports.none { it.tags["error_code"] != null }, "no app error: ${reporter.reports.map { it.tags }}")
+        assertTrue(w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } > portfolioReads, "the wallet is read again")
+        val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
+        assertFalse(hp.claiming)
+        assertNull(hp.pendingText, "the claimed reward reads 0 until the portfolio agrees")
+    }
+
     /** PR review: an account read without the reward field says nothing about the reward; it is never masked as claimed. */
     @Test
     fun anAccountReadWithoutTheRewardFieldMasksNothing() = runTest {

@@ -71,6 +71,12 @@ object EditorMeta {
     /** hived HIVE_COMMENT_TITLE_LIMIT - 1: the title's size in UTF-8 bytes, not characters. */
     const val MAX_TITLE_BYTES = 255
 
+    /**
+     * Whether hived takes [text] as a permlink (`validate_permlink`): a-z, 0-9 and "-" only, under 256 bytes. A new
+     * post's first tag is its parent_permlink, so a tag outside this is refused by the chain (Sentry ECENCY-MOBILE-3SV).
+     */
+    fun isChainPermlink(text: String): Boolean = text.length < 256 && text.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+
     /** SDK POLLS_PROTOCOL_VERSION. */
     const val POLLS_PROTOCOL_VERSION = 1.1
     const val THREESPEAK_ACCOUNT = "threespeakfund"

@@ -1348,6 +1348,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             )
             return
         }
+        // a new post's first tag goes out as its parent_permlink, which hived takes as a-z, 0-9 and "-" only; the
+        // warning under the tags already says so (RN), and the chain's "Invalid permlink character" says nothing
+        val category = if (s.isEdit || s.isReply) null else EditorMeta.publishTags(s.tags).firstOrNull()
+        if (category != null && !EditorMeta.isChainPermlink(category)) {
+            env.ui.toast(L.editor.limitedCharacters)
+            return
+        }
         saveJob?.cancel()
         sendsStarted++
         setState { it.copy(isSending = true, publishConflict = false, conflictChangedElsewhere = false, grantPrompt = false) }

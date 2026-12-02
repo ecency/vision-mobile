@@ -607,6 +607,48 @@ class EditorModelTest {
         assertFalse(m.current.isSending)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3SV, 3VB: a post's first tag is its parent_permlink, which hived allows only as a-z, 0-9
+     * and "-"; a tag like "español" went out and came back as "Invalid permlink character". It is refused before
+     * anything is signed, for a scheduled post too (Ecency publishes it later with the same tag). Other tags only go
+     * in json_metadata, which the chain takes as it is (RN), so they never block.
+     */
+    @Test
+    fun aFirstTagTheChainCannotTakeIsRefusedBeforeAnythingIsSigned() = runTest {
+        for (scheduled in listOf(false, true)) {
+            val w = World(this)
+            val m = w.newPost(this)
+            w.fill(m, this)
+            m.removeTag("ecency")
+            m.removeTag("test")
+            m.setTagInput("español test ")
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("español", "test"), m.current.tags)
+            if (scheduled) m.setSchedule("2026-11-01T10:00:00+02:00")
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertTrue(w.app.broadcasts().isEmpty(), "nothing signed (scheduled=$scheduled)")
+            assertTrue(w.app.authBackend.sent.none { "schedule" in it.url }, "nothing scheduled")
+            assertEquals(listOf(L.editor.limitedCharacters), w.toasts(), "scheduled=$scheduled")
+            assertFalse(m.current.isSending)
+            assertNull(m.current.done)
+        }
+    }
+
+    @Test
+    fun aLaterTagTheChainNeverReadsDoesNotBlockThePublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("café ")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ecency", "test", "café"), m.current.tags)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency", field(w.ops().first(), 0, "parent_permlink"))
+        assertEquals(EditorDone.Published(user, "my-first-post", null), m.current.done)
+    }
+
     @Test
     fun aPublishWhoseAnswerWasLostIsNotPostedAgain() = runTest {
         val w = World(this)
