@@ -1362,8 +1362,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         scope.launch {
             try {
                 saveLocal()
-                // scheduling has its own authority step (Ecency itself posts later)
-                if (s.scheduledFor == null || s.isEdit || s.isReply) postingAuthorityStep(owner)
+                // scheduling has its own authority step (Ecency itself posts later); a new post takes it in submitPost,
+                // once the chain said what will be sent (a retry may find the post out already, or a first tag that
+                // rules out a new one: no grant is offered for a post that is never sent)
+                if (s.isEdit || s.isReply) postingAuthorityStep(owner)
                 val done = when {
                     s.kind == EditorKind.REPLY -> submitReply(owner, s)
                     s.isEdit -> submitEdit(owner, s)
@@ -1512,6 +1514,16 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private fun firstTagFits(s: EditorState): Boolean =
         EditorMeta.publishTags(s.tags).firstOrNull()?.let { EditorMeta.isChainPermlink(it) } ?: true
 
+    /** [postingAuthorityStep] for a new post; when it asks, the answer runs the submit again with the same [choice]. */
+    private suspend fun authorityStepKeeping(owner: String, choice: Boolean?) {
+        try {
+            postingAuthorityStep(owner)
+        } catch (e: AuthorityPromptNeeded) {
+            conflictChoice = choice
+            throw e
+        }
+    }
+
     /** A new post's first tag is one the chain refuses as a parent_permlink: nothing is signed. */
     private class FirstTagRefused : Exception()
 
@@ -1544,6 +1556,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             PendingVerdict.CONFLICT, PendingVerdict.CONFLICT_CHANGED_ELSEWHERE -> when (choice) {
                 null -> throw PublishConflict(verdict == PendingVerdict.CONFLICT_CHANGED_ELSEWHERE)
                 true -> {
+                    authorityStepKeeping(owner, choice)
                     // the user chose to update the post that is already out (comment_options is create-only)
                     // the parent the chain holds (an edit cannot move the post): as the check read it, else read again;
                     // the first tag only when the chain says nothing and the chain could take it as a parent
@@ -1561,6 +1574,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // a resend with other content than was sent before, while the first transaction can still land
         val racing = permlink != null && was != null && hash !in was.hashes
         if (!firstTagFits(s)) throw FirstTagRefused()
+        authorityStepKeeping(owner, choice)
         if (permlink == null) permlink = newPermlink(owner, s.title, avoid = was?.permlink)
         remember(owner, permlink, hash)
         broadcast(owner, EditorMeta.newPostOperations(owner, permlink, s.title, s.body, s.tags, json, s.reward, beneficiaries), PointActivity.POST)

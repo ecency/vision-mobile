@@ -668,6 +668,35 @@ class EditorModelTest {
         }
     }
 
+    /**
+     * PR review (#3773): a token account without the posting grant is offered the grant only when something will be
+     * sent. A retry whose new post the first tag rules out asks about the post already out first, and refusing the
+     * new post never asks for a grant.
+     */
+    @Test
+    fun aRetryWithAFirstTagTheChainCannotTakeAsksForNoGrantBeforeTheChainCheck() = runTest {
+        val w = World(this)
+        val m = lostAnswer(w, this)
+        // the same account, now signing with a token and without the posting grant
+        w.postingAuths = "[]"
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.HIVE_SIGNER, accessToken = "token-$user"))
+        m.removeTag("ecency")
+        m.removeTag("test")
+        m.setTagInput("español test ")
+        testScheduler.advanceUntilIdle()
+        val sent = w.app.broadcasts().size
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.authorityPrompt, "no grant offered before the chain says what would be sent")
+        assertTrue(m.current.publishConflict)
+        m.resolvePublishConflict(update = false)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.authorityPrompt, "a new post the first tag rules out asks for no grant")
+        assertNull(w.app.env.signing.current.prompt)
+        assertEquals(sent, w.app.broadcasts().size)
+        assertEquals(L.editor.limitedCharacters, w.toasts().last())
+    }
+
     @Test
     fun aLaterTagTheChainNeverReadsDoesNotBlockThePublish() = runTest {
         val w = World(this)
