@@ -262,6 +262,13 @@ class WalletModelsTest {
         val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
         assertFalse(hp.claiming)
         assertNotNull(hp.pendingText, "what is left stays claimable, never masked as claimed")
+        // claimed again: the account read now asks for exactly what is left
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        val claims = w.app.broadcasts().filter { "claim_reward_balance" in it.params.toString() }
+        assertEquals(2, claims.size)
+        assertTrue("400.000000 VESTS" in claims.last().params.toString(), "the second claim asks for the remainder")
         w.env.wallet.close()
     }
 

@@ -659,6 +659,7 @@ class EditorModelTest {
             if (update) {
                 assertEquals(sent + 1, w.app.broadcasts().size)
                 assertEquals("ecency", field(w.ops().last(), 0, "parent_permlink"), "the parent the chain holds")
+                assertEquals("ecency", w.app.env.api.posts.localPost(com.ecency.core.api.model.PostKey(user, "my-first-post"))?.category, "the local copy keeps that parent")
             } else {
                 assertEquals(sent, w.app.broadcasts().size, "a new post with that first tag is never signed")
                 assertEquals(L.editor.limitedCharacters, w.toasts().last())

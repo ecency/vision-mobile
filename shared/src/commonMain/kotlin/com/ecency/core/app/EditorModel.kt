@@ -1528,8 +1528,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // the json_metadata the chain holds, when the check reads it: a post found already published keeps it for its
         // local copy, never metadata made again here (it can differ, e.g. an image ratio not known after a restart)
         var chainJson: String? = null
+        var chainParent: String? = null
         val chainHash = { c: com.ecency.core.api.ChainContent ->
             chainJson = c.metadata?.toString()
+            chainParent = c.parentPermlink.ifEmpty { null }
             PendingPublish.hashOf("", "", c.title, c.body, c.tags)
         }
         val choice = conflictChoice
@@ -1543,11 +1545,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 null -> throw PublishConflict(verdict == PendingVerdict.CONFLICT_CHANGED_ELSEWHERE)
                 true -> {
                     // the user chose to update the post that is already out (comment_options is create-only)
-                    val parent = env.api.hive.content(owner, was!!.permlink)?.parentPermlink.orEmpty()
-                        .ifEmpty { EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK }
-                    remember(owner, was.permlink, hash)
+                    // the parent the chain holds (an edit cannot move the post): as the check read it, else read again;
+                    // the first tag only when the chain says nothing and the chain could take it as a parent
+                    val parent = chainParent ?: env.api.hive.content(owner, was!!.permlink)?.parentPermlink.orEmpty()
+                        .ifEmpty { EditorMeta.publishTags(s.tags).firstOrNull()?.takeIf { EditorMeta.isChainPermlink(it) } ?: EditorMeta.DEFAULT_PARENT_PERMLINK }
+                    remember(owner, was!!.permlink, hash)
                     broadcast(owner, EditorMeta.editOperations(owner, was.permlink, "", parent, s.title, s.body, json))
-                    return finishPost(owner, was.permlink, s, json)
+                    return finishPost(owner, was.permlink, s, json, parent)
                 }
                 false -> pending = null // a new post: a new permlink below
             }
@@ -1571,10 +1575,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         return finishPost(owner, permlink, s, json)
     }
 
-    private suspend fun finishPost(owner: String, permlink: String, s: EditorState, json: String): EditorDone {
+    private suspend fun finishPost(owner: String, permlink: String, s: EditorState, json: String, parent: String? = null): EditorDone {
         // hivemind lags the chain: the author's own lists show the post from here until it lists it (live test:
         // the profile opened after a publish showed only older posts, also after two pulls)
-        env.api.posts.addLocalPost(localPost(owner, permlink, s, json))
+        env.api.posts.addLocalPost(localPost(owner, permlink, s, json, parent))
         env.ui.toast(L.alert.successShared)
         // RN maybeRequestReview: publishing is the moment the store rating prompt may be asked for, once
         env.maybeRequestReview()
@@ -1599,10 +1603,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     }
 
     /** A new post as the chain holds it after the publish ([json] as sent), for [PostRepository.addLocalPost]. */
-    private fun localPost(owner: String, permlink: String, s: EditorState, json: String): Post {
+    private fun localPost(owner: String, permlink: String, s: EditorState, json: String, parent: String? = null): Post {
         val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
-        // the parent permlink [EditorMeta.newPostOperations] sends
-        val category = EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK
+        // the parent permlink [EditorMeta.newPostOperations] sends, or the one an update of a post already out kept
+        val category = parent ?: EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK
         return Post(
             author = owner, permlink = permlink, category = category, title = s.title, body = s.body,
             metadata = PostMetadata.parse(Json.parseToJsonElement(json)), created = now, updated = now, parentAuthor = "", parentPermlink = category,
