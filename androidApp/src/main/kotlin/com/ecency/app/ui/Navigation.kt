@@ -84,7 +84,8 @@ class Navigator(
             if (restored) update(state.restoredFor(owner, current))
         } else if (current != owner) {
             // a link that opened the login screen (NavState.afterLogin) opens now for whoever signed in
-            update(reopenAfterChange(state.afterAccountChange(signedIn = current != null), current))
+            // (beside the list on a wide window, as any link)
+            update(reopenAfterChange(state.afterAccountChange(signedIn = current != null), current).fitTo(wide))
         }
         restored = false
         owner = current
@@ -98,6 +99,28 @@ class Navigator(
     /** The entry on top: the last pushed screen, or [root]. */
     val top: StackEntry get() = state.stack.lastOrNull()?.let { entry(it.id, it.screen) } ?: root
 
+    /**
+     * Whether the window has room for two panes (README "Android tablets", [NavState.hasRoomForPanes]): a tablet held
+     * sideways, never a phone. Set by [fit] from the window's width.
+     */
+    var wide: Boolean by mutableStateOf(false)
+        private set
+
+    /** The pane's entries beside the list (bottom first); empty on a phone-sized window. Their models live as the stack's do. */
+    val pane: List<StackEntry> get() = state.pane.map { entry(it.id, it.screen) }
+
+    /**
+     * The window is [widthDp] wide (the first frame, a turn, a fold, a resize): narrower than two panes need, the
+     * pane's screens go on top of the stack (the same screen in front); wide again, they move back beside the list
+     * ([NavState.fitTo]). Their entries keep their ids, so their models and scroll positions stay.
+     */
+    fun fit(widthDp: Float) {
+        val next = NavState.hasRoomForPanes(widthDp.toDouble())
+        if (next == wide) return
+        wide = next
+        update(state.fitTo(next))
+    }
+
     val screens: List<AppScreen> get() = state.screens
 
     private fun entry(id: Long, screen: AppScreen) = entries.getOrPut(id) { StackEntry(id, screen) }
@@ -109,7 +132,7 @@ class Navigator(
         // (known gap: such an entry may still be drawn as the start of a push transition that is running; rare, left)
         val leaving = state.stack.lastOrNull()?.id
         state = next
-        val live = next.stack.map { it.id }.toSet()
+        val live = (next.stack + next.pane).map { it.id }.toSet()
         entries.keys.filter { it !in live }.forEach { id ->
             entries.remove(id)?.let { if (holdsPopped && id == leaving) popped += it else it.close() }
         }
@@ -141,9 +164,23 @@ class Navigator(
         return entry(below.id, below.screen)
     }
 
-    fun push(screen: AppScreen) = update(state.push(screen))
+    /**
+     * Pushes [screen] as it is (no sign-in check). On a wide window a screen that fits a pane goes on in the pane
+     * while one shows ([NavState.pushIn]); otherwise it covers the window, as on a phone.
+     */
+    fun push(screen: AppScreen) = update(state.pushIn(screen, loggedIn = true, wide = wide))
 
-    fun pushGated(screen: AppScreen, loggedIn: Boolean) = update(state.pushGated(screen, loggedIn))
+    /** [push], or the login screen when [screen] needs an account and nobody is signed in. */
+    fun pushGated(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide))
+
+    /**
+     * A tap in a tab's list (a post card, a wave, a chat, an asset, a notification): on a wide window what the list
+     * opens takes the pane's place, as in Mail ([NavState.pushIn] `fromList`); on a phone a plain [pushGated].
+     */
+    fun pushFromList(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide, fromList = true))
+
+    /** The side menu's places: they cover the window on a wide one too, and the panes are there again after them. */
+    fun cover(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide, cover = true))
 
     /** The system back action; false when nothing is left (the system then leaves the app). */
     fun back(): Boolean {
@@ -152,10 +189,15 @@ class Navigator(
         return true
     }
 
-    /** Pops one screen (a screen's own back arrow). */
+    /**
+     * Pops one screen (a screen's own back arrow): the top of the stack, or, with nothing pushed, the top of the pane
+     * (a pane screen is only drawn while nothing covers it). The pane's first screen popped gives its place back to
+     * the side menu ([NavState.menuBesideList]).
+     */
     fun pop(): Boolean {
-        if (state.stack.isEmpty()) return false
-        update(state.popTo(state.stack.size - 1))
+        if (state.stack.isNotEmpty()) update(state.popTo(state.stack.size - 1))
+        else if (state.pane.isNotEmpty()) update(state.popPaneTo(state.pane.size - 1))
+        else return false
         return true
     }
 
@@ -165,7 +207,20 @@ class Navigator(
 
     fun closeDrawer() = update(state.closeDrawer())
 
-    fun open(entry: NavEntry, loggedIn: Boolean) = update(state.open(entry, loggedIn))
+    /**
+     * A link, a notification or a banner. On a wide window a single screen opens as a push does ([fromList]: from a
+     * tab's list, e.g. a notification row, it takes the pane's place), and the latest link wins as in [NavState.open];
+     * a screen that asks for the sign-in first goes through [NavState.open], which keeps it for after the sign-in. The
+     * rest lands beside the list where it fits ([NavState.fitTo]), as iOS does.
+     */
+    fun open(entry: NavEntry, loggedIn: Boolean, fromList: Boolean = false) {
+        val single = entry.screens.singleOrNull()
+        if (wide && entry.tab == null && single != null && (loggedIn || !single.route.requiresLogin)) {
+            update(state.dropAfterLogin().pushIn(single, loggedIn, wide = true, fromList = fromList))
+        } else {
+            update(state.open(entry, loggedIn).fitTo(wide))
+        }
+    }
 
     /** The login screen left with nobody signed in: the link that waited for it ([NavState.afterLogin]) goes. */
     fun dropAfterLogin() = update(state.dropAfterLogin())

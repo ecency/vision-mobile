@@ -431,6 +431,8 @@ class MainActivity : FragmentActivity() {
             splash.setOnExitAnimationListener { provider -> onSplashExit(provider.view, provider::remove) }
         }
         super.onCreate(savedInstanceState)
+        // portrait on a phone, any orientation on a tablet (DisplayOrientation, README "Android tablets")
+        requestedOrientation = DisplayOrientation.requested(resources.configuration.smallestScreenWidthDp)
         // a recording the camera app is still making (or just made) for the previous process; on a cold start
         // nothing can be waiting, and whatever an earlier run left behind is deleted
         if (savedInstanceState == null) VideoCaptures.sweep(this) else videoCaptures.restore(savedInstanceState)

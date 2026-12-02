@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,6 +89,42 @@ fun BottomTabBar(selected: AppTab, badges: Badges, onSelect: (AppTab) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/**
+ * The tabs on a wide window (README "Android tablets"): Material's navigation rail on the leading edge instead of
+ * the bottom bar, as Material lays out large screens. The same tabs, icons only, badges, names and test tags as
+ * [BottomTabBar]; the selected one sits on a tinted indicator.
+ */
+@Composable
+fun TabRail(selected: AppTab, badges: Badges, onSelect: (AppTab) -> Unit) {
+    val colors = LocalEcencyColors.current
+    androidx.compose.material3.NavigationRail(
+        containerColor = colors.background,
+        modifier = Modifier.fillMaxHeight().testTag("tabRail"),
+    ) {
+        Spacer(Modifier.weight(1f))
+        AppTab.entries.forEach { tab ->
+            val active = tab == selected
+            androidx.compose.material3.NavigationRailItem(
+                selected = active,
+                onClick = { if (!active) onSelect(tab) },
+                icon = {
+                    val badge = badges.text(tab.badge)
+                    androidx.compose.material3.BadgedBox(badge = {
+                        if (badge != null) androidx.compose.material3.Badge(containerColor = colors.red, contentColor = Color.White, modifier = Modifier.testTag("badge:${tab.name}")) {
+                            Text(badge, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }) { Glyph(tab.icon, if (active) TabActive else TabInactive, 26.dp, filled = active) }
+                },
+                colors = androidx.compose.material3.NavigationRailItemDefaults.colors(indicatorColor = TabActive.copy(alpha = 0.12f)),
+                modifier = Modifier.padding(vertical = 4.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = badges.text(tab.badge)?.let { ShellUiCopy.tabUnread(tab.title, it) } ?: tab.title }
+                    .testTag("bottomTab:${tab.name}"),
+            )
+        }
+        Spacer(Modifier.weight(1f))
     }
 }
 

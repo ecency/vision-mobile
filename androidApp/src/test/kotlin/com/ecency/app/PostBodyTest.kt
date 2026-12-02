@@ -107,6 +107,8 @@ class PostBodyTest {
     @Before
     fun fakeImageLoader() {
         RevealedImages.clear()
+        // another test class may have run the real probe in this process (Robolectric decodes no AVIF)
+        AvifProbe.override(null)
         val recorder = object : Interceptor {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                 requested += chain.request.data.toString()
@@ -315,6 +317,19 @@ class PostBodyTest {
     fun androidWithoutAvifRequestsTheWebpSize() {
         compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
         waitForRequest(sized("webp", 600))
+    }
+
+    /** Issue #3772: once the app knows this device cannot decode AVIF ([AvifProbe]), body images ask for WebP first. */
+    @Test
+    fun aDeviceKnownNotToDecodeAvifRequestsTheWebpSizeFirst() {
+        AvifProbe.override(false)
+        try {
+            compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
+            waitForRequest(sized("webp", 600))
+            assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+        } finally {
+            AvifProbe.override(null)
+        }
     }
 
     @Test

@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -204,8 +206,9 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
     val settings by env.settings.state.collectAsState()
     val themeMode = settings.theme
     val dark = themeMode.isDark(isSystemInDarkTheme())
-    // light status bar icons over the blue side menu header too
-    val drawerOpen = navigator.state.drawerOpen
+    // light status bar icons over the blue side menu header too (the drawer over a phone's tabs; beside the rail on a
+    // wide window the bar spans the white rail and list, so it keeps the theme's)
+    val drawerOpen = navigator.state.drawerOpen && !navigator.wide
     LaunchedEffect(dark, drawerOpen) { host.setSystemBarsDark(dark || drawerOpen) }
     // the window behind the app takes the theme background too: it shows before the first frame, around the keyboard
     // and in system animations (README "Themed backgrounds"), and follows a theme change like the screens
@@ -220,7 +223,13 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
             // the system's motion setting (Motion.kt); tests provide their own around EcencyApp
             val motion = LocalMotion.current.takeIf { it != Motion.Full } ?: rememberSystemMotion()
             androidx.compose.runtime.CompositionLocalProvider(LocalMotion provides motion) {
-                EcencyRoot(env, host, navigator, startVideo)
+                // the window's width decides one column or two panes (README "Android tablets"); read before the root
+                // draws, so a tablet's first frame is already its own layout
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val width = maxWidth.value
+                    remember(width) { navigator.fit(width); width }
+                    EcencyRoot(env, host, navigator, startVideo)
+                }
             }
         }
     }
@@ -365,9 +374,11 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
 
             fun requireLogin(block: () -> Unit) = if (loggedIn) block() else navigator.push(AppScreen.Login)
 
-            fun openPost(card: PostCard) {
+            /** A card's post; [fromList]: tapped in a tab's list, so on a wide window it takes the pane's place. */
+            fun openPost(card: PostCard, fromList: Boolean = false) {
                 PerfMarks.mark(PerfEvent.POST_OPEN_TAP)
-                navigator.push(AppScreen.Post(card.key.author, card.key.permlink))
+                val post = AppScreen.Post(card.key.author, card.key.permlink)
+                if (fromList) navigator.pushFromList(post, loggedIn) else navigator.push(post)
             }
 
             fun openCommunity(card: PostCard) {
@@ -393,7 +404,8 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
 
             fun menu(item: SideMenuItem, hasOtherAccounts: Boolean) {
                 when (val action = SideMenu.action(item, env.session.current.username, hasOtherAccounts)) {
-                    is MenuAction.Open -> push(action.screen)
+                    // the menu's places cover the window, also beside the list on a wide one (NavState.pushIn cover)
+                    is MenuAction.Open -> navigator.cover(action.screen, loggedIn)
                     is MenuAction.Browser -> { navigator.closeDrawer(); host.openExternal(action.url) }
                     MenuAction.ConfirmLogout -> confirmLogout = true
                     MenuAction.AccountsSheet -> { navigator.closeDrawer(); accounts = true }
@@ -467,6 +479,15 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         )
     }
 
+    // the same actions for the tabs' own lists: what they open takes the pane's place on a wide window (Mail)
+    val listActions = remember(feedActions) {
+        FeedActions(
+            onOpen = { routes.openPost(it, fromList = true) }, onAuthor = feedActions.onAuthor, onCommunity = feedActions.onCommunity,
+            onVote = feedActions.onVote, onMenu = feedActions.onMenu, onVoters = feedActions.onVoters, onReblogs = feedActions.onReblogs,
+            onTip = feedActions.onTip, payoutPost = feedActions.payoutPost,
+        )
+    }
+
     val wavesUi = remember(routes, bodyActions) {
         WavesUi(bodyActions, login = { navigator.push(AppScreen.Login) }, requireLogin = { routes.requireLogin(it) }, push = { routes.push(it) })
     }
@@ -503,6 +524,17 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
     }
     LaunchedEffect(lock.loaded, lock.enabled) { if (lock.loaded) host.setHideInRecents(lock.enabled) }
 
+    // the side menu's account lines, read when it shows: the drawer, or the column beside the list on a wide window
+    val menuShown = nav.atRoot && (nav.drawerOpen || nav.menuBesideList(navigator.wide))
+    val drawerHeader by produceState<DrawerHeader?>(null, menuShown, session.username) {
+        val username = session.username
+        if (menuShown && username != null) value = env.drawerHeader(username)
+    }
+    val otherAccounts = session.accounts.any { it.username != session.username }
+    val badges by env.badges.state.collectAsState()
+    // what a tab's own list opens (a chat, an asset, a header button): beside the list on a wide window
+    val listPush = remember(navigator) { { screen: AppScreen -> navigator.pushFromList(screen, loggedIn) } }
+
     // drawer first, then the stack, then back to the Feed tab; at the Feed root the system leaves the app
     BackHandler(enabled = !lock.hidesContent && nav.back() != null) { navigator.back() }
 
@@ -532,10 +564,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
 
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                // push and pop with Material shared axis, predictive back for pops (Navigation.kt)
-                AnimatedNavHost(navigator, Modifier.fillMaxSize()) { entry ->
+                // one screen of the stack or the pane (the tabs are drawn by the host below)
+                val drawScreen: @Composable (StackEntry) -> Unit = { entry ->
                     when (val screen = entry.screen) {
-                        null -> TabsRoot(env, entry, nav.tab, session.username, now, feedActions, routes::push, navigator, wavesUi, host::openExternal)
+                        null -> {}
                         is AppScreen.Feed -> if (screen.route == RouteName.TAG_RESULT && screen.source is FeedSource.Ranked) {
                             TagFeedScreen(env, entry, (screen.source as FeedSource.Ranked).tag, screen.title, now, feedActions) { navigator.pop() }
                         } else Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -741,6 +773,28 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                         }
                     }
                 }
+                // push and pop with Material shared axis, predictive back for pops (Navigation.kt). The tabs: one column,
+                // or on a wide window the rail, the menu or the list, and the pane beside it (README "Android tablets")
+                AnimatedNavHost(navigator, Modifier.fillMaxSize()) { entry ->
+                    if (entry.screen != null) ReadableWidth { drawScreen(entry) }
+                    else if (!navigator.wide) TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = false)
+                    else PanedRoot(
+                        navigator,
+                        rail = { TabRail(nav.tab, badges, navigator::selectTab) },
+                        menu = {
+                            SideMenuColumn(
+                                username = session.username,
+                                header = drawerHeader?.takeIf { it.username == session.username },
+                                avatarUrl = session.username?.let { PostCard.avatarUrl(it, env.proxyBase, "medium") }.orEmpty(),
+                                version = SideMenu.versionText(host.appVersion(), host.buildNumber()),
+                                onItem = { routes.menu(it, otherAccounts) },
+                                onAccounts = { routes.menu(SideMenuItem.ADD_ACCOUNT, true) },
+                            )
+                        },
+                        list = { TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = true) },
+                        pane = { paneEntry -> ReadableWidth { drawScreen(paneEntry) } },
+                    )
+                }
                 // above the keyboard and the navigation bar; at the tabs it also clears the tab bar and the FAB row, on a
                 // pushed screen the scroll to top (16..72 dp) and the post bar
                 SnackbarHost(
@@ -753,17 +807,14 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             OfflineStrip(env)
         }
 
-        // the side menu covers the tabs only (it belongs to the root, like RN's drawer)
-        if (nav.atRoot) {
+        // the side menu covers the tabs only (it belongs to the root, like RN's drawer); on a wide window it is a
+        // column beside the list instead (PanedRoot)
+        if (nav.atRoot && !navigator.wide) {
             val username = session.username
-            val header by produceState<DrawerHeader?>(null, nav.drawerOpen, username) {
-                if (nav.drawerOpen && username != null) value = env.drawerHeader(username)
-            }
-            val otherAccounts = session.accounts.any { it.username != username }
             SideMenuDrawer(
                 open = nav.drawerOpen,
                 username = username,
-                header = header?.takeIf { it.username == username },
+                header = drawerHeader?.takeIf { it.username == username },
                 avatarUrl = username?.let { PostCard.avatarUrl(it, env.proxyBase, "medium") }.orEmpty(),
                 version = SideMenu.versionText(host.appVersion(), host.buildNumber()),
                 onItem = { routes.menu(it, otherAccounts) },
@@ -889,17 +940,20 @@ private fun TabsRoot(
     navigator: Navigator,
     waves: WavesUi,
     openExternal: (String) -> Unit,
+    /** Beside a pane on a wide window: the tabs are the rail there, and the account button toggles the menu column. */
+    wide: Boolean,
 ) {
     val badges by env.badges.state.collectAsState()
     val feedx = LocalFeedx.current
     val account by produceState<com.ecency.core.api.model.Account?>(null, username) {
         value = username?.let { runCatching { env.api.accounts.getAccount(it) }.getOrNull() }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    // the bottom bar takes the navigation bar's inset on a phone; beside the rail the list keeps clear of it itself
+    Column(Modifier.fillMaxSize().statusBarsPadding().then(if (wide) Modifier.navigationBarsPadding() else Modifier)) {
         AppHeader(
             tab, username, account?.takeIf { it.name == username }?.profile?.displayName,
             username?.let { PostCard.avatarUrl(it, env.proxyBase) }.orEmpty(),
-            onAvatar = navigator::openDrawer,
+            onAvatar = { if (wide && navigator.state.drawerOpen) navigator.closeDrawer() else navigator.openDrawer() },
             onButton = { push(AppScreen.of(it.route)) },
         )
         // Material fade through between tabs (a crossfade under reduce motion, Motion.kt)
@@ -915,7 +969,7 @@ private fun TabsRoot(
                 // RN notification screen: its own Notifications / Leaderboard tabs; only the first needs an account
                 tab == AppTab.NOTIFICATION -> NotificationsTab(
                     env, root, username, now,
-                    onOpen = { navigator.open(it, username != null) },
+                    onOpen = { navigator.open(it, username != null, fromList = true) },
                     onProfile = { feedx?.openProfile(it) },
                     onLogin = { push(AppScreen.Login) },
                 )
@@ -943,9 +997,69 @@ private fun TabsRoot(
                 else -> ComingSoon(tab.title)
             }
         } }
-        BottomTabBar(tab, badges, navigator::selectTab)
+        if (!wide) BottomTabBar(tab, badges, navigator::selectTab)
     }
 }
+
+/**
+ * The tabs on a wide window (README "Android tablets", iOS PaneViews.swift): the rail, then the side menu beside the
+ * list while nothing is open in the pane ([NavState.menuBesideList]), else the list and the pane with what it opened.
+ * Only the pane's top screen is drawn; the ones under it keep their models and scroll in their entries, so back
+ * finds them as they were.
+ */
+@Composable
+private fun PanedRoot(
+    navigator: Navigator,
+    rail: @Composable () -> Unit,
+    menu: @Composable () -> Unit,
+    list: @Composable () -> Unit,
+    pane: @Composable (StackEntry) -> Unit,
+) {
+    val colors = LocalEcencyColors.current
+    val menuShown = navigator.state.menuBesideList(wide = true)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
+        val listWidth = paneListWidth(maxWidth)
+        Row(Modifier.fillMaxSize()) {
+            rail()
+            PaneDivider()
+            if (menuShown) {
+                menu()
+                PaneDivider()
+            }
+            // one list in both layouts, so it keeps its scroll when the menu gives its place to the pane
+            Box((if (menuShown) Modifier.weight(1f) else Modifier.width(listWidth)).fillMaxHeight()) { list() }
+            if (!menuShown) {
+                PaneDivider()
+                Box(Modifier.weight(1f).fillMaxHeight().testTag("detailPane")) {
+                    navigator.pane.lastOrNull()?.let { top -> key(top.id) { pane(top) } }
+                }
+            }
+        }
+    }
+}
+
+/** The list's width beside the pane: a large phone's column, a little wider on a larger window (iOS listWidth). */
+internal fun paneListWidth(window: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = minOf(440.dp, maxOf(402.dp, window * 0.42f))
+
+@Composable
+private fun PaneDivider() {
+    Box(Modifier.width(1.dp).fillMaxHeight().background(LocalEcencyColors.current.border))
+}
+
+/**
+ * A screen on a window wider than a phone's reads in a centred column of a readable width ([READABLE_WIDTH]), as
+ * the web and iPad keep long lines short; the sides take the page colour. On a phone it changes nothing.
+ */
+@Composable
+fun ReadableWidth(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().background(LocalEcencyColors.current.background), contentAlignment = Alignment.TopCenter) {
+        // the column is exactly as wide as the window up to the cap, so a screen lays out as it did on a phone
+        Box(Modifier.widthIn(max = READABLE_WIDTH).fillMaxWidth().fillMaxHeight(), propagateMinConstraints = true) { content() }
+    }
+}
+
+/** The widest a screen's column grows on a large window. */
+val READABLE_WIDTH = 720.dp
 
 /** The Feed tab: RN's guest filters (TRENDING, HOT, NEW) over one feed each. */
 @Composable

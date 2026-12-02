@@ -542,7 +542,7 @@ data class NavState(
     val nextId: Long = 1,
     /**
      * Two panes on a wide window (README "iPhone Duo"): what the tab's list opened, shown beside the list, with what
-     * that opened in turn. Empty on a phone-sized window, and on Android, which never asks for it.
+     * that opened in turn. Empty on a phone-sized window (README "Android tablets" for Android's).
      */
     val pane: List<NavItem> = emptyList(),
     /**

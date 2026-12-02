@@ -111,6 +111,20 @@ fun SideMenuDrawer(
     }
 }
 
+/**
+ * The side menu as a column beside the list on a wide window (README "Android tablets", NavState.menuBesideList):
+ * the drawer's panel without the scrim, there while nothing is open in the pane.
+ */
+@Composable
+fun SideMenuColumn(
+    username: String?,
+    header: DrawerHeader?,
+    avatarUrl: String,
+    version: String,
+    onItem: (SideMenuItem) -> Unit,
+    onAccounts: () -> Unit,
+) = SideMenuPanel(username, header, avatarUrl, version, onItem, onAccounts)
+
 @Composable
 private fun SideMenuPanel(
     username: String?,
