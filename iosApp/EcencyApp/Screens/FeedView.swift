@@ -405,13 +405,32 @@ struct FilterPills: View {
     }
 }
 
-/// RN customiseFiltersModal: selected filters in order, then the available ones; APPLY needs three.
+/// The home feed's customise sheet: its filters, saved for the feed (`homeTabsVersion` reloads the tabs).
 struct CustomiseFiltersSheet: View {
     @EnvironmentObject private var app: AppContainer
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("homeTabsVersion") private var tabsVersion = 0
-    @State private var selected: [FeedFilter] = []
-    @State private var tooFew = false
+
+    var body: some View {
+        CustomiseTabsSheet(
+            initial: { FeedTabs.shared.saved(prefs: app.env.prefs) }, all: FeedFilter.entries,
+            label: { $0.label }, key: { $0.key },
+            apply: { FeedTabs.shared.save(prefs: app.env.prefs, tabs: $0) }, onApplied: { tabsVersion += 1 }
+        )
+    }
+}
+
+/// RN customiseFiltersModal: selected in order, then the available ones; APPLY needs three. The home feed's filters and
+/// another account's profile tabs (#3783). `apply` answers nil when saved (the sheet closes), else the alert text.
+struct CustomiseTabsSheet<T: Hashable>: View {
+    let initial: () -> [T]
+    let all: [T]
+    let label: (T) -> String
+    let key: (T) -> String
+    let apply: ([T]) -> String?
+    var onApplied: () -> Void = {}
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: [T] = []
+    @State private var refusal: String?
 
     var body: some View {
         NavigationStack {
@@ -423,7 +442,7 @@ struct CustomiseFiltersSheet: View {
                 }
                 .themedCardRow()
                 Section(ReadingUiCopy.shared.AVAILABLE_FILTERS) {
-                    ForEach(FeedFilter.entries.filter { !selected.contains($0) }, id: \.self) { f in row(f, on: false) }
+                    ForEach(all.filter { !selected.contains($0) }, id: \.self) { f in row(f, on: false) }
                 }
                 .themedCardRow()
             }
@@ -435,32 +454,34 @@ struct CustomiseFiltersSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CANCEL) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(ReadingUiCopy.shared.APPLY_CAPS) {
-                        if FeedTabs.shared.save(prefs: app.env.prefs, tabs: selected) != nil {
-                            tooFew = true
+                        if let alert = apply(selected) {
+                            refusal = alert
                         } else {
-                            tabsVersion += 1
+                            onApplied()
                             dismiss()
                         }
                     }
                     .accessibilityIdentifier("filters-apply")
                 }
             }
-            .alert(FeedTabs.shared.TOO_FEW, isPresented: $tooFew) { Button(UiCopy.shared.OK, role: .cancel) {} }
+            .alert(refusal ?? "", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })) {
+                Button(UiCopy.shared.OK, role: .cancel) {}
+            }
         }
-        .onAppear { selected = FeedTabs.shared.saved(prefs: app.env.prefs) }
+        .onAppear { selected = initial() }
     }
 
-    private func row(_ f: FeedFilter, on: Bool) -> some View {
+    private func row(_ f: T, on: Bool) -> some View {
         Button {
             if on { selected.removeAll { $0 == f } } else { selected.append(f) }
         } label: {
             HStack {
                 Image(appIcon: .checkbox, filled: on).accessibilityHidden(true)
-                Text(f.label)
+                Text(label(f))
             }
         }
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("filter-option-\(f.key)")
+        .accessibilityIdentifier("filter-option-\(key(f))")
     }
 }
 

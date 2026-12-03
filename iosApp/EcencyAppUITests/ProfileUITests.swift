@@ -14,6 +14,38 @@ final class ProfileUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// The profile's own tab of that name, not the app's tab bar item that shares the identifier.
+    private func profileTab(_ app: XCUIApplication, _ key: String) -> XCUIElement? {
+        let bar = app.tabBars.firstMatch
+        let top = bar.exists ? bar.frame.minY : .greatestFiniteMagnitude
+        return app.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.first { $0.exists && $0.frame.maxY <= top }
+    }
+
+    /// #3783, RN feedTabBar on a profile: another account's tab row ends in the customise button; Wallet checked and
+    /// applied shows that account's wallet as a tab; the own profile has no button.
+    func testAnotherAccountsTabsAreCustomisedWithTheWalletAmongThem() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
+        let customise = app.buttons["profile-customise"]
+        XCTAssertTrue(customise.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertNil(profileTab(app, "wallet"), "no wallet tab before")
+        customise.tap()
+        let wallet = app.buttons["filter-option-wallet"]
+        XCTAssertTrue(wallet.waitForExistence(timeout: 10), app.debugDescription)
+        wallet.tap()
+        app.buttons["filters-apply"].tap()
+        XCTAssertTrue(wallet.waitForNonExistence(timeout: 10), "the sheet closed")
+        let tab = profileTab(app, "wallet")
+        XCTAssertNotNil(tab, app.debugDescription)
+        tab?.tap()
+        XCTAssertTrue(element(app, "profile-wallet").waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    func testTheOwnProfileHasNoCustomiseButton() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-alice"])
+        XCTAssertTrue(app.buttons["tab-replies"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["profile-customise"].exists)
+    }
+
     func testOtherProfileShowsSummaryActionsAndFollowers() {
         let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
         XCTAssertTrue(element(app, "profile-name").waitForExistence(timeout: 20))

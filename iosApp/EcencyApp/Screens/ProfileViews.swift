@@ -136,6 +136,8 @@ struct ProfileScreen: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.motion) private var motion
     @State private var confirmReport = false
+    /// #3783: the customise sheet of another account's tabs.
+    @State private var customising = false
     /// Bumped by a tap on the selected tab (RN TabbedPosts onTabPress): the list goes to the top.
     @State private var scrollTop = 0
     @State private var momentum = ScrollMomentum()
@@ -187,6 +189,12 @@ struct ProfileScreen: View {
         .animation(motion.reveal, value: summaryGone)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile")
+        .themedSheet(isPresented: $customising) {
+            CustomiseTabsSheet(
+                initial: { profile.state.tabs }, all: ProfileTab.entries, label: { $0.label }, key: { $0.key },
+                apply: { model.customiseTabs(tabs: $0) }
+            )
+        }
         .alert(ProfileUiCopy.shared.CONFIRM_REPORT, isPresented: $confirmReport) {
             Button(UiCopy.shared.CANCEL, role: .cancel) {}
             Button(UiCopy.shared.CONFIRM) { model.report() }.accessibilityIdentifier("confirm-report")
@@ -228,7 +236,7 @@ struct ProfileScreen: View {
                                 pinAfterSwitch = summaryGone
                                 if summaryGone { filler.reserve(viewport: height) }
                                 model.selectTab(index: Int32(i))
-                            }, onReselect: { scrollTop += 1 })
+                            }, onReselect: { scrollTop += 1 }, onCustomise: state.canCustomiseTabs ? { customising = true } : nil)
                             .background(theme.background)
                         }
                     }
@@ -435,9 +443,28 @@ private struct ProfileTabsView: View {
     let onSelect: (Int) -> Void
     /// A tap on the selected tab (RN TabbedPosts: its list scrolls to the top).
     let onReselect: () -> Void
+    /// RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783); nil hides it.
+    let onCustomise: (() -> Void)?
     @Environment(\.appTheme) private var theme
 
     var body: some View {
+        HStack(spacing: 0) {
+            segments
+            if let onCustomise {
+                Button(action: onCustomise) {
+                    Image(appIcon: .add).scaledFont(16, weight: .semibold).foregroundStyle(theme.icon).tapTarget()
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 2)
+                .accessibilityLabel(ReadingUiCopy.shared.CUSTOMISE_FILTERS)
+                .accessibilityIdentifier("profile-customise")
+            }
+        }
+        .background(theme.background)
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.lightBackground).frame(height: 1) }
+    }
+
+    private var segments: some View {
         FittingSegments {
             ForEach(Array(state.tabs.enumerated()), id: \.offset) { i, tab in
                 let selected = i == Int(state.selectedTab)
@@ -456,8 +483,6 @@ private struct ProfileTabsView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .background(theme.background)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.lightBackground).frame(height: 1) }
     }
 }
 
