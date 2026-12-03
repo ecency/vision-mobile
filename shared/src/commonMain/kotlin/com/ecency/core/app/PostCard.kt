@@ -65,6 +65,8 @@ data class PostCard(
     val aiDisclosed: Boolean = false,
     /** A reply (it has a parent post): the vote sheet keeps the comment weight for it ([VoteWeights]). */
     val isComment: Boolean = false,
+    /** A wave: a reply to a waves container (RN `isWavesHost(parent_author)`); the vote sheet keeps the wave weight. */
+    val isWave: Boolean = false,
 ) {
     /** Without the reading fields (Swift sees no default arguments; keeps older callers and tests compiling). */
     constructor(
@@ -317,6 +319,7 @@ internal object Cards {
             isFromEcency = PostBadges.headerFromEcency(post.metadata.app),
             aiDisclosed = post.metadata.aiDisclosed,
             isComment = post.depth > 0 || !post.parentAuthor.isNullOrEmpty(),
+            isWave = com.ecency.core.api.waves.Waves.isWavesHost(post.parentAuthor),
         )
     }
 

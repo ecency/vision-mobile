@@ -291,7 +291,8 @@ final class AppContainer: ObservableObject {
         }
         // up to 4.0.0 one vote weight for posts and comments lived in its own key; it seeds the shared post and
         // comment weights (#3779). The key stays: the seed never overwrites a weight already kept
-        if let earlier = UserDefaults.standard.object(forKey: "voteWeightPercent") as? Double {
+        // (real runs only: fake-data runs start from their own store, as the theme move above)
+        if !options.fakeData, let earlier = UserDefaults.standard.object(forKey: "voteWeightPercent") as? Double {
             env.voteWeights.adoptEarlier(percent: KotlinDouble(value: earlier))
         }
         settings = Observed(env.settings, ownsModel: false)

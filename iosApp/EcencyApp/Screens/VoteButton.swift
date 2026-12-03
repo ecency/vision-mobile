@@ -44,8 +44,9 @@ struct VoteButton: View {
     @ScaledMetric(relativeTo: .body) private var iconScale: CGFloat = 1
     /// RN upvoteButton: the payout amount opens the payout breakdown of this post (no login needed).
     var payoutPost: (() -> Post?)? = nil
-    /// The card is a reply: the sheet opens at the comment weight (`PostCard.isComment`, #3779).
+    /// The card is a reply, or a wave: the sheet opens at the comment or wave weight (`PostCard.isComment`, `isWave`, #3779).
     var isComment: Bool = false
+    var isWave: Bool = false
     @State private var payoutDetails: PayoutPostRef?
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var votes: Observed<VoteState>
@@ -91,7 +92,7 @@ struct VoteButton: View {
         }
         .themedSheet(isPresented: $showWeights) {
             // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
-            let kind = app.env.voteWeights.kindOf(key: key, isComment: isComment)
+            let kind = app.env.voteWeights.kindOf(key: key, isComment: isComment, isWave: isWave)
             let start = VoteSheetState.companion.open(rememberedPercent: app.env.voteWeights.percent(kind: kind),
                                                      votedByMe: votedByMe, downvotedByMe: downvotedByMe)
             VoteWeightSheet(isVoted: votedByMe || downvotedByMe, start: start) { choice in

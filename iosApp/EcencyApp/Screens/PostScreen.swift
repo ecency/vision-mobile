@@ -360,7 +360,7 @@ struct PostScreen: View {
         let wraps = AccessibleFooter.wraps(typeSize, width: screenWidth > 0 ? screenWidth : .infinity)
         return FooterRow(spacing: 16, wraps: wraps) {
             VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                       payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { p }, isComment: card.isComment)
+                       payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { p }, isComment: card.isComment, isWave: card.isWave)
             Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
                 CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
             }
@@ -633,7 +633,7 @@ struct CommentRow: View {
 
     @ViewBuilder private func commentVote(_ card: PostCard) -> some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post }, isComment: card.isComment)
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post }, isComment: card.isComment, isWave: card.isWave)
         // RN commentView: the count opens the voters when there are votes (`isClickable={_totalVotes > 0}`)
         if card.votes > 0 {
             Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {

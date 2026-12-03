@@ -9,15 +9,16 @@ enum class VoteKind { POST, COMMENT, WAVE }
  * The vote sheet's remembered weights (#3779, RN upvotePopover `postUpvotePercent`, `commentUpvotePercent`,
  * `waveUpvotePercent`): a vote keeps its weight, in whole percent of both directions, for its own kind only, so a post
  * voted at 30 % and a comment at 10 % open the next post at 30 % and the next comment at 10 %. RN starts each at
- * 100 %. A wave is a reply too, so it is told apart first ([WavesService.isWave]) and keeps the weight Waves always
- * kept; a comment is any other reply ([PostCard.isComment]). Device settings, not account data: a wipe keeps them.
+ * 100 %. A wave is a reply too, so it is told apart first, by its parent as RN commentsView does ([PostCard.isWave])
+ * or because a Waves list showed it ([WavesService.isWave]), and keeps the weight Waves always kept; a comment is any
+ * other reply ([PostCard.isComment]). Device settings, not account data: a wipe keeps them.
  */
 class VoteWeights internal constructor(private val prefs: () -> Prefs, private val waves: WavesService) {
-    fun kindOf(card: PostCard): VoteKind = kindOf(card.key, card.isComment)
+    fun kindOf(card: PostCard): VoteKind = kindOf(card.key, card.isComment, card.isWave)
 
-    /** [key]'s kind, for a vote button that has the key and [PostCard.isComment] but not the card (iOS). */
-    fun kindOf(key: PostKey, isComment: Boolean): VoteKind = when {
-        waves.isWave(key) -> VoteKind.WAVE
+    /** [key]'s kind, for a vote button that has the key and the card's flags but not the card (iOS). */
+    fun kindOf(key: PostKey, isComment: Boolean, isWave: Boolean): VoteKind = when {
+        isWave || waves.isWave(key) -> VoteKind.WAVE
         isComment -> VoteKind.COMMENT
         else -> VoteKind.POST
     }

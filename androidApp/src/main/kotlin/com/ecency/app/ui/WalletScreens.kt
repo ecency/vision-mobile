@@ -573,8 +573,10 @@ internal fun Spacer8() = Spacer(Modifier.width(8.dp))
 fun GrowFlowRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
         val space = gap.roundToPx()
-        val max = constraints.maxWidth
-        val widths = measurables.map { minOf(it.maxIntrinsicWidth(Int.MAX_VALUE), max) }
+        val natural = measurables.map { it.maxIntrinsicWidth(Int.MAX_VALUE) }
+        // an unbounded width (a sideways scroller): one line at the children's own widths
+        val max = if (constraints.hasBoundedWidth) constraints.maxWidth else natural.sum() + space * (natural.size - 1).coerceAtLeast(0)
+        val widths = natural.map { minOf(it, max) }
         val lines = mutableListOf<MutableList<Int>>()
         var used = 0
         widths.forEachIndexed { i, w ->

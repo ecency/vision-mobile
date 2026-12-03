@@ -134,6 +134,16 @@ class WalletFlowsTest {
             assertEquals("a line ends at the row's end: $line", row.right, line.maxOf { it.right }, 1f)
         }
         actions.forEach { assertTrue("an action is at least 48 dp tall: $it", it.height >= min - 0.5f) }
+        // each action is at least as wide as its label: no label wraps (FlowRow weights split a line equally and did)
+        val labels = compose.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.SemanticsMatcher("an asset action") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("action:") == true
+        }) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("the actions' labels: ${labels.size}", labels.size == actions.size)
+        labels.forEach { n ->
+            val layout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
+            assertEquals("\"${layout.first().layoutInput.text}\" on one line", 1, layout.first().lineCount)
+        }
         compose.assertNoCrowdedTargets("asset details")
     }
 

@@ -457,7 +457,8 @@ struct WaveRowView: View {
 
     @ViewBuilder private func footerCounts(_ card: PostCard) -> some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post })
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post },
+                   isComment: card.isComment, isWave: card.isWave)
         CountLabel(appIcon: .heart, count: card.votes)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
@@ -1009,7 +1010,8 @@ struct ReelView: View {
         .overlay(alignment: .bottomTrailing) {
             VStack(spacing: 18) {
                 VoteButton(key: item.key, votedByMe: item.card.votedByMe, downvotedByMe: item.card.downvotedByMe,
-                           payoutText: item.card.payoutText, payoutDeclined: item.card.isPayoutDeclined, iconSize: 26)
+                           payoutText: item.card.payoutText, payoutDeclined: item.card.isPayoutDeclined, iconSize: 26,
+                           isComment: item.card.isComment, isWave: item.card.isWave)
                 Button {
                     if app.requireSignIn(to: .reply) { app.sheet = .reply(ReplyRequest(root: item.key, parent: item.post)) }
                 } label: {

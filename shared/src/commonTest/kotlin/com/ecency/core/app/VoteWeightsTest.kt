@@ -53,6 +53,22 @@ class VoteWeightsTest {
         assertEquals(30.0, weights.percentFor(post))
     }
 
+    /** Review: RN decides a wave by its parent (commentsView `isWavesHost`), not by where the reader saw it first. */
+    @Test
+    fun aWaveNeverShownInAWavesListIsStillAWave() = runTest {
+        val app = TestApp(this) { error("no network") }
+        val weights = app.env.voteWeights
+        // a wave met first in a profile's Comments tab: no Waves list has marked it
+        val wave = card(Post("carol", "a-wave", depth = 1, parentAuthor = com.ecency.core.api.waves.Waves.CONTAINER_HOSTS.first(), parentPermlink = "waves-2026"))
+        assertFalse(app.env.waves.isWave(wave.key))
+        assertTrue(wave.isWave)
+        assertEquals(VoteKind.WAVE, weights.kindOf(wave))
+        assertEquals(VoteKind.WAVE, weights.kindOf(wave.key, isComment = true, isWave = true))
+        weights.remember(wave, 20.0)
+        assertEquals(20.0, app.env.waves.voteWeightPercent)
+        assertEquals(100.0, weights.percent(VoteKind.COMMENT), "the comment weight is untouched")
+    }
+
     @Test
     fun theEarlierSingleWeightSeedsPostsAndCommentsOnce() = runTest {
         val app = TestApp(this) { error("no network") }
