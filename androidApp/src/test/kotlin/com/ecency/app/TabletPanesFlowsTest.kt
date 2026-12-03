@@ -210,6 +210,7 @@ class TabletPanesFlowsTest {
         val list = bounds("card:alice/trending-one").width
         val room = with(compose.density) { 360.dp.toPx() }
         assertTrue("the list keeps at least 360 dp, got ${list / compose.density.density} dp", list >= room - 1f)
+        assertEquals("the rail keeps the width the menu's cap counts on", with(compose.density) { com.ecency.app.ui.RailWidth.toPx() }, bounds("tabRail").width, 1f)
     }
 
     /**
