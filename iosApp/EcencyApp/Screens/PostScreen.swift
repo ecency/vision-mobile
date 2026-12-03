@@ -634,23 +634,7 @@ struct CommentRow: View {
     @ViewBuilder private func commentVote(_ card: PostCard) -> some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
                    payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post }, isComment: card.isComment, isWave: card.isWave)
-        // RN commentView: the count opens the voters when there are votes (`isClickable={_totalVotes > 0}`)
-        if card.votes > 0 {
-            Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
-                CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
-            }
-            .buttonStyle(.plain)
-            .touchArea()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
-            .accessibilityHint(L.Post.a11yVotersHint)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("comment-voters")
-        } else {
-            CountLabel(appIcon: .heart, count: card.votes)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
-        }
+        VoteCountButton(card: card, identifier: "comment-voters")
     }
 
     @ViewBuilder private func commentTools(_ card: PostCard) -> some View {

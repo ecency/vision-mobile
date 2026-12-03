@@ -379,29 +379,34 @@ private struct ProfileCommentRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                AvatarView(url: card.avatarUrl, size: 24)
-                Text(card.author).scaledFont(14, weight: .bold).foregroundStyle(theme.text)
+            // RN commentView, as on the post screen: a 40 point avatar, the name at 16, the text and actions lined up
+            // with the name (`CommentRow.bodyInset`)
+            HStack(spacing: CommentRow.bodyInset - CommentRow.avatarSize) {
+                AvatarView(url: card.avatarUrl, size: CommentRow.avatarSize)
+                Text(card.author).scaledFont(16, weight: .bold).foregroundStyle(theme.text)
                 Text(CardText.age(card)).scaledFont(12, relativeTo: .caption).foregroundStyle(theme.secondary)
                 Spacer(minLength: 0)
                 MenuButton { app.openMenu(key: card.key) }
             }
-            if hidden {
-                MutedHintButton(card: card) { revealed = true }
-            } else {
-                Button { app.openPost(card.key, fromList: !isInPane) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if !card.title.isEmpty {
-                            Text(card.title).scaledFont(13).foregroundStyle(theme.secondary).lineLimit(1)
+            Group {
+                if hidden {
+                    MutedHintButton(card: card) { revealed = true }
+                } else {
+                    Button { app.openPost(card.key, fromList: !isInPane) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !card.title.isEmpty {
+                                Text(card.title).scaledFont(13).foregroundStyle(theme.secondary).lineLimit(1)
+                            }
+                            Text(card.summary).scaledFont(15).foregroundStyle(theme.text).lineLimit(4).multilineTextAlignment(.leading)
                         }
-                        Text(card.summary).scaledFont(15).foregroundStyle(theme.text).lineLimit(4).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("comment-\(card.key.author)/\(card.key.permlink)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("comment-\(card.key.author)/\(card.key.permlink)")
             }
+            .padding(.leading, CommentRow.bodyInset)
             FooterRow(spacing: 16, wraps: AccessibleFooter.wraps(typeSize, width: width)) {
                 VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
                            payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment, isWave: card.isWave)
@@ -424,6 +429,8 @@ private struct ProfileCommentRow: View {
                     .footerTrailing()
                 TipButton(key: card.key, identifier: "comment-tip-\(card.key.author)/\(card.key.permlink)")
             }
+            // the vote's icon sits 4 points inside its frame, as on the post screen
+            .padding(.leading, CommentRow.bodyInset - 4)
         }
         .padding(.leading, 16)
         .padding(.trailing, 8)

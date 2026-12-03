@@ -175,6 +175,33 @@ struct CountLabel: View {
     }
 }
 
+/// RN commentView's vote count, on comments and waves: a button to the voters when there are votes
+/// (`isClickable={_totalVotes > 0}`), plain text at zero. Its 44 point touch area reaches past the count.
+struct VoteCountButton: View {
+    let card: PostCard
+    let identifier: String
+    @EnvironmentObject private var app: AppContainer
+
+    var body: some View {
+        if card.votes > 0 {
+            Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
+                CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
+            }
+            .buttonStyle(.plain)
+            .touchArea()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+            .accessibilityHint(L.Post.a11yVotersHint)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(identifier)
+        } else {
+            CountLabel(appIcon: .heart, count: card.votes)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+        }
+    }
+}
+
 /// Full-width message with an optional retry, for screens whose content failed to load.
 struct ErrorStateView: View {
     let error: AppError

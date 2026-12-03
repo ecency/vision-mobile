@@ -459,9 +459,8 @@ struct WaveRowView: View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
                    payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post },
                    isComment: card.isComment, isWave: card.isWave)
-        CountLabel(appIcon: .heart, count: card.votes)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+        // RN waves draw through commentView: the count opens the voters when there are votes
+        VoteCountButton(card: card, identifier: "wave-voters")
         Button { app.openPost(item.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
             .buttonStyle(.plain)
             .touchArea()
