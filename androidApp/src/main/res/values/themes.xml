@@ -22,7 +22,7 @@
         <item name="android:colorAccent">#2E6BD4</item>
     </style>
     <style name="Theme.Ecency.Picker.Dark" parent="@android:style/Theme.Material.Dialog">
-        <item name="android:colorBackground">#1E2835</item>
+        <item name="android:colorBackground">#131111</item>
         <item name="android:colorAccent">#7FB0F7</item>
     </style>
 </resources>

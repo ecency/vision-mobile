@@ -515,7 +515,7 @@ private struct ProfileSummaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                Rectangle().fill(scheme == .dark ? Color(hex: 0x2E3D51) : Color(hex: 0xE6EEF9))
+                Rectangle().fill(scheme == .dark ? Color(hex: 0x2C3747) : Color(hex: 0xE6EEF9))
                 if !header.coverUrl.isEmpty {
                     // decoded at least as wide as the window (it spans it, which changes as iPhone Duo folds and
                     // unfolds; 400 pt until measured) and wide enough to fill the height (#3754)

@@ -138,7 +138,7 @@ struct MessagesOverlay: View {
     @Environment(\.colorScheme) private var scheme
 
     /// RN's gray darkened in light mode for white text at WCAG AA (the toast's gray)
-    private var gray: Color { scheme == .dark ? Color(hex: 0x526D91) : Color(hex: ContrastPalette.lightMessageGray) }
+    private var gray: Color { scheme == .dark ? Color(hex: 0x364357) : Color(hex: ContrastPalette.lightMessageGray) }
     private var model: UiMessages { ui.model as! UiMessages }
 
     var body: some View {

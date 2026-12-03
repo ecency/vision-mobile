@@ -178,6 +178,21 @@ final class AccessibilityTests: XCTestCase {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
+    nonisolated static func hex(_ color: Color) -> UInt32 {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UInt32((r * 255).rounded()) << 16 | UInt32((g * 255).rounded()) << 8 | UInt32((b * 255).rounded())
+    }
+
+    /// #3784: the dark theme is ecency.com's night palette (`theme-night.scss`, tailwind `dark.*`), not RN's navy: the
+    /// page `dark.700`, raised surfaces `dark.600`; the post body draws on the same page. Contrast: the tests below.
+    func testTheDarkThemeIsTheWebsNight() {
+        XCTAssertEqual(Self.hex(AppTheme.dark.background), 0x131111, "page")
+        XCTAssertEqual(Self.hex(AppTheme.dark.lightBackground), 0x2C3747, "raised surfaces")
+        XCTAssertEqual(Self.hex(PostTheme.dark.background), 0x131111, "the post body's page")
+        XCTAssertEqual(Self.hex(PostTheme.dark.tableRow), 0x2C3747)
+    }
+
     func testContrastHelperMatchesKnownRatios() {
         XCTAssertEqual(Self.contrast(.white, .black), 21, accuracy: 0.01)
         XCTAssertEqual(Self.contrast(Color(hex: 0x767676), .white), 4.54, accuracy: 0.02)

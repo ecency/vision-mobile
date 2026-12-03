@@ -207,7 +207,7 @@ private fun IconBubble(icon: AppIcon, tint: Color, filled: Boolean = false) {
 @Composable
 private fun StreakRow(streak: Int, showOwned: Boolean, owned: Int, showBuy: Boolean, label: String, buying: Boolean, onBuy: () -> Unit) {
     val colors = LocalEcencyColors.current
-    val lightBlue = if (colors.isDark) Color(0xFF2E3D51) else Color(0xFFEAF2FC)
+    val lightBlue = if (colors.isDark) colors.lightBackground else Color(0xFFEAF2FC)
     Row(
         Modifier.padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(lightBlue).padding(horizontal = 12.dp, vertical = 6.dp).testTag("perksStreak"),
         verticalAlignment = Alignment.CenterVertically,

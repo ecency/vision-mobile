@@ -483,7 +483,7 @@ private fun ProfileSummary(
     Column(Modifier.fillMaxWidth().testTag("profileSummary")) {
         // cover edge to edge, the avatar overlapping its bottom by 40dp (RN avatarSection marginTop -40)
         Box(Modifier.fillMaxWidth().height(200.dp)) {
-            Box(Modifier.fillMaxWidth().height(160.dp).background(if (colors.isDark) Color(0xFF2E3D51) else Color(0xFFE6EEF9)).testTag("profileCover")) {
+            Box(Modifier.fillMaxWidth().height(160.dp).background(if (colors.isDark) colors.lightBackground else Color(0xFFE6EEF9)).testTag("profileCover")) {
                 if (header.coverUrl.isNotEmpty()) {
                     AsyncImage(header.coverUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().testTag("cover"))
                 }

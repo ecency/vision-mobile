@@ -25,7 +25,7 @@ final class LaunchSplashTests: XCTestCase {
             return UInt32((r * 255).rounded()) << 16 | UInt32((g * 255).rounded()) << 8 | UInt32((b * 255).rounded())
         }
         XCTAssertEqual(hex(.light), 0xFFFFFF)
-        XCTAssertEqual(hex(.dark), 0x1E2835)
+        XCTAssertEqual(hex(.dark), 0x131111, "the web night page (#3784)")
     }
 
     func testTheCoverFadesExceptWhenMotionIsOff() {
