@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * #3784: the dark theme is ecency.com's night palette (`theme-night.scss`, tailwind `dark.*`), not RN's navy: the
- * page `dark.700`, bars `dark.200`, raised surfaces `dark.600`, the message gray `dark.500`. Contrast stays checked by
+ * page `dark.700`, raised surfaces and bars `dark.600`; RN's message gray stays (it stands out on both). Contrast by
  * [ContrastTest].
  */
 class NightPaletteTest {
@@ -19,7 +19,7 @@ class NightPaletteTest {
         assertEquals("the page under cards", c.background, c.white)
         assertEquals("bars and panels: the raised surface, set apart from the page", c.lightBackground, c.grayBackground)
         assertEquals("raised surfaces", Color(0xFF2C3747), c.lightBackground)
-        assertEquals("message gray", Color(0xFF364357), c.darkGrayBackground)
+        assertEquals("RN's message gray", Color(0xFF526D91), c.darkGrayBackground)
     }
 
     @Test

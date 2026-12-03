@@ -7,7 +7,7 @@ import UIKit
 private enum PerksColors {
     static let green = Color(hex: 0x4FD688)
     static let darkBlue = Color(hex: 0x1A509A)
-    static func lightBlue(_ dark: Bool) -> Color { dark ? Color(hex: 0x2C3747) : Color(hex: 0xEAF2FC) }
+    static func lightBlue(_ dark: Bool) -> Color { dark ? Color(hex: 0x131111) : Color(hex: 0xEAF2FC) }
     static func grayBackground(_ dark: Bool) -> Color { dark ? Color(hex: 0x131111) : Color(hex: 0xF5F5F5) }
 }
 

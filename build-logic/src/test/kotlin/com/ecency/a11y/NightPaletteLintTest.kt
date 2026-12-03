@@ -13,7 +13,7 @@ class NightPaletteLintTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { it.resolve("src/config/locales/en-US.json").isFile }
     private val navy = Regex("""(?i)(?:0x|#|0xFF)(1E2835|2E3D51)\b""")
 
-    private val sources = listOf("androidApp/src/main", "iosApp/EcencyApp").flatMap { dir ->
+    private val sources = listOf("androidApp/src/main", "iosApp/EcencyApp", "iosApp/NotificationService", "shared/src/commonMain", "shared/src/androidMain", "shared/src/iosMain").flatMap { dir ->
         root.resolve(dir).walkTopDown().filter { it.isFile && it.extension in setOf("kt", "swift", "xml", "json") }.toList()
     }.sortedBy { it.path }
 

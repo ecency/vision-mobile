@@ -201,13 +201,15 @@ private fun Card(content: @Composable () -> Unit) {
 @Composable
 private fun IconBubble(icon: AppIcon, tint: Color, filled: Boolean = false) {
     val colors = LocalEcencyColors.current
-    Box(Modifier.size(36.dp).clip(CircleShape).background(colors.grayBackground), contentAlignment = Alignment.Center) { Glyph(icon, tint, 18.dp, filled = filled) }
+    // on the dark card the page colour, so the bubble shows (as iOS)
+    Box(Modifier.size(36.dp).clip(CircleShape).background(if (colors.isDark) colors.background else colors.grayBackground), contentAlignment = Alignment.Center) { Glyph(icon, tint, 18.dp, filled = filled) }
 }
 
 @Composable
 private fun StreakRow(streak: Int, showOwned: Boolean, owned: Int, showBuy: Boolean, label: String, buying: Boolean, onBuy: () -> Unit) {
     val colors = LocalEcencyColors.current
-    val lightBlue = if (colors.isDark) colors.lightBackground else Color(0xFFEAF2FC)
+    // on the dark card the page colour, so the pill has an edge
+    val lightBlue = if (colors.isDark) colors.background else Color(0xFFEAF2FC)
     Row(
         Modifier.padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(lightBlue).padding(horizontal = 12.dp, vertical = 6.dp).testTag("perksStreak"),
         verticalAlignment = Alignment.CenterVertically,

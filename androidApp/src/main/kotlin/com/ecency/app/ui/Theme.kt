@@ -100,7 +100,8 @@ data class EcencyColors(
             border = Color(0xFFC5C5C5),
             borderTop = Color(0xFF757575),
             white = Color(0xFF131111),
-            darkGrayBackground = Color(0xFF364357),
+            // RN's message gray stays: it stands out on the page and on the raised surfaces, white text 5.3:1
+            darkGrayBackground = Color(0xFF526D91),
             noConnection = Color(0xFF788187),
             darkText = Color(0xFFFCFCFC),
             headerGradient = listOf(Color(0xFF081C36), Color(0xFF43638E)),

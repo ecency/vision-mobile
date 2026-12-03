@@ -154,7 +154,7 @@ private fun KeyBox(row: KeyRow, onButton: () -> Unit, onCopy: () -> Unit) {
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)).background(colors.darkGrayBackground.copy(alpha = 0.12f))
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)).background(if (colors.isDark) colors.lightBackground else colors.darkGrayBackground.copy(alpha = 0.12f))
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {

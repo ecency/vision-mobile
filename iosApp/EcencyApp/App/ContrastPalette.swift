@@ -34,6 +34,6 @@ enum ContrastPalette {
     /// Unread notification rows (RN 0xEAF2FC: gray text on it 4.4:1): 4.6:1.
     static let lightUnreadRow: UInt32 = 0xF3F7FD
 
-    /// Gray message pills (toast, banners) under white text (RN 0x788187); dark the web's night 0x364357 (#3784; RN 0x526D91).
+    /// Gray message pills (toast, banners) under white text (RN 0x788187); dark keeps RN's 0x526D91 (also with the night palette, #3784).
     static let lightMessageGray: UInt32 = lightSecondary
 }
