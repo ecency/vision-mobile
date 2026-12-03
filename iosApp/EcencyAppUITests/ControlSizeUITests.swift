@@ -5,13 +5,13 @@ import XCTest
 /// rows' vote chevron (24 points, RN upvoteButton) and avatar (40 points, RN commentView); a comment's vote count
 /// opens its voters. Runs on fake data.
 final class ControlSizeUITests: XCTestCase {
-    /// Buttons that may be smaller than 44 by 44 points, by identifier, each with its reason. Only links inside
-    /// running text belong here (WCAG 2.5.8 exempts inline targets: their size is the line's).
+    /// Buttons that may be smaller than 44 by 44 points, by identifier, each with its reason: the two text links of a
+    /// card's or comment's byline, the author's name above the community or category, each one line of text tall
+    /// (WCAG 2.5.8's inline exception: their size is the line's; RN draws the same byline). The avatar beside them
+    /// opens the same profile and is a 44 point target.
     static let inlineLinks: [String: String] = [
-        // the name opens the same profile as the avatar beside it, which is a 44 point target (WCAG 2.5.8's
-        // equivalent control); as tall as its line of text, under it the age
-        "card-author-name": "the author's name beside the avatar, a link one line of text tall",
-        "card-category": "the community or tag under the author's name, a link one line of text tall",
+        "card-author-name": "the byline's author name, a text link one line tall",
+        "card-category": "the byline's community or category under the name, a text link one line tall",
     ]
 
     private func launch(_ extra: [String]) -> XCUIApplication {
@@ -96,6 +96,7 @@ final class ControlSizeUITests: XCTestCase {
         let app = launch(["-startTab", "WALLET"])
         XCTAssertTrue(app.buttons["asset-HIVE"].waitForExistence(timeout: 30))
         app.buttons["asset-HIVE"].tap()
+        XCTAssertTrue(app.buttons["action-transfer"].waitForExistence(timeout: 20), app.debugDescription)
         let actions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'action-'")).allElementsBoundByIndex.map(\.frame)
         XCTAssertGreaterThan(actions.count, 1, app.debugDescription)
         let left = actions.map(\.minX).min() ?? 0, right = actions.map(\.maxX).max() ?? 0
@@ -114,7 +115,16 @@ final class ControlSizeUITests: XCTestCase {
         app.buttons["chat-send"].tap()
         let mine = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chat-message-actions-'")).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "an own message shows")
+        // a reaction under the own message: its pill's touch area must not reach the options button's (a tap there
+        // would toggle the reaction)
+        let row = String(mine.identifier.dropFirst("chat-message-actions-".count))
+        mine.tap()
+        XCTAssertTrue(app.buttons["chat-quick-+1"].waitForExistence(timeout: 5))
+        app.buttons["chat-quick-+1"].tap()
+        let pill = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-reaction-\(row)-")).firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "the reaction shows under the message")
         try assertNoSmallButtons(app, "chat thread")
+        XCTAssertFalse(pill.frame.intersects(mine.frame.insetBy(dx: 0.5, dy: 0.5)), "options \(mine.frame), reaction \(pill.frame)")
         XCTAssertGreaterThanOrEqual(mine.frame.width, 44, "own message options \(mine.frame)")
         XCTAssertGreaterThanOrEqual(mine.frame.height, 44, "own message options \(mine.frame)")
     }

@@ -65,6 +65,15 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(large.height, 60, accuracy: 0.5)
     }
 
+    /// A label wider than the width offered keeps to that width and wraps (the chat's "people joined" pill with a long
+    /// translation, at AX5).
+    func testATouchAreaGivesALongLabelTheWidthOffered() {
+        let label = Text(verbatim: "spike-alice, spike-bob, spike-carol and spike-dave joined the channel").font(.footnote)
+        let fitted = size(label.touchArea(), .accessibility5, width: 200)
+        XCTAssertLessThanOrEqual(fitted.width, 200.5, "\(fitted)")
+        XCTAssertGreaterThan(fitted.height, size(Text(verbatim: "Ag").font(.footnote), .accessibility5).height * 1.5, "it wraps: \(fitted)")
+    }
+
     func testChipFlowKeepsALongChipInsideTheRow() {
         let flow = ChipFlow {
             Text(verbatim: "a-very-long-tag-name-that-never-fits").font(.footnote).padding(.horizontal, 10)
