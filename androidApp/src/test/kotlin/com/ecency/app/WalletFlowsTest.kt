@@ -137,6 +137,29 @@ class WalletFlowsTest {
         compose.assertNoCrowdedTargets("asset details")
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun hivePowersDelegationRowsAreFullTapTargets() {
+        val base = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/wallet-api/portfolio-v2")) {
+                HttpResult(200, portfolio.replace("\"actions\":[{\"id\":\"delegate_vesting_shares\"}],", "\"actions\":[{\"id\":\"delegate_vesting_shares\"}],\"extraData\":[{\"dataKey\":\"received_hive_power\",\"value\":\"+ 5.000 HP\"},{\"dataKey\":\"delegated_hive_power\",\"value\":\"- 2.000 HP\"}],"))
+            } else {
+                base?.invoke(r)
+            }
+        }
+        val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
+        launch(navigator)
+        until { exists("asset:HP") }
+        compose.onNodeWithTag("asset:HP").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        // the delegation rows open their lists and sit next to each other
+        until { compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("a summary row that opens a list") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("summary:") == true && it.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        }).fetchSemanticsNodes().size == 2 }
+        compose.assertNoCrowdedTargets("hive power details")
+    }
+
     @After
     fun tearDown() = SingletonImageLoader.reset()
 

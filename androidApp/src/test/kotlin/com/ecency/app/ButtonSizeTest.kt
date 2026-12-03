@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.ecency.app.ui.AlertDialog
 import com.ecency.app.ui.Button
+import com.ecency.app.ui.DialogChoices
 import com.ecency.app.ui.EcencyColors
 import com.ecency.app.ui.EcencyTheme
 import com.ecency.app.ui.OutlinedButton
@@ -75,6 +76,25 @@ class ButtonSizeTest {
         val image = compose.onNodeWithTag("confirm").captureToImage().asAndroidBitmap()
         val inside = image.getPixel(image.width / 2, image.height / 6)
         assertEquals(Integer.toHexString(EcencyColors.Light.blue.toArgb()), Integer.toHexString(inside))
+    }
+
+    @Test
+    fun aDestructiveConfirmIsFilledRedAndADialogsChoicesArePills() {
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Delete?") },
+                    text = { DialogChoices { TextButton(onClick = {}, modifier = Modifier.testTag("choice")) { Text("Top up") } } },
+                    confirmButton = { TextButton(destructive = true, onClick = {}, modifier = Modifier.testTag("delete")) { Text("Delete") } },
+                )
+            }
+        }
+        compose.waitForIdle()
+        fun fill(tag: String) = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height / 6) }
+        assertEquals(Integer.toHexString(EcencyColors.Light.red.toArgb()), Integer.toHexString(fill("delete")))
+        assertEquals(Integer.toHexString(EcencyColors.Light.blue.toArgb()), Integer.toHexString(fill("choice")))
+        assertTrue("a choice is at least 48 dp tall", heightDp("choice") >= 48f - 0.5f)
     }
 
     @Test

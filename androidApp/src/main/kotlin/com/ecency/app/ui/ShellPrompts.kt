@@ -64,11 +64,15 @@ fun ShellPrompts(env: AppEnvironment, host: AppHost, onEntry: (NavEntry) -> Unit
             text = {
                 androidx.compose.foundation.layout.Column {
                     Text(RcErrors.OFFER_BODY, modifier = Modifier.testTag("rcOffer"))
-                    TextButton(onClick = { choose(RcOfferChoice.TOP_UP) }, modifier = Modifier.testTag("rcTopUp")) { Text(RcErrors.TOP_UP) }
-                    TextButton(onClick = { choose(RcOfferChoice.BOOST) }, modifier = Modifier.testTag("rcBoost")) { Text(RcErrors.BOOST) }
+                    DialogChoices {
+                        TextButton(onClick = { choose(RcOfferChoice.TOP_UP) }, modifier = Modifier.testTag("rcTopUp")) { Text(RcErrors.TOP_UP) }
+                        TextButton(onClick = { choose(RcOfferChoice.BOOST) }, modifier = Modifier.testTag("rcBoost")) { Text(RcErrors.BOOST) }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { choose(RcOfferChoice.CANCEL) }, modifier = Modifier.testTag("rcCancel")) { Text(RcErrors.CANCEL) } },
+            // the choices are above; cancel is the dialog's secondary action
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { choose(RcOfferChoice.CANCEL) }, modifier = Modifier.testTag("rcCancel")) { Text(RcErrors.CANCEL) } },
         )
     }
 

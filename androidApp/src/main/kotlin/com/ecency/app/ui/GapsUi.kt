@@ -510,7 +510,9 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
                 LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
+        // the options are above; cancel is the dialog's secondary action
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
     )
 }
 

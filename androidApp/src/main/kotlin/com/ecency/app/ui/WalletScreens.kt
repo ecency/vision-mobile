@@ -300,7 +300,9 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                         }
                         state.summary.forEach { r ->
                             Row(
-                                Modifier.fillMaxWidth().padding(top = 10.dp).let { m -> r.opens?.let { o -> m.clickable(role = Role.Button) { sheet = o } } ?: m }.testTag("summary:${r.label}"),
+                                // a row that opens a list is a 48 dp target: the delegation rows sit next to each other
+                                Modifier.fillMaxWidth().padding(top = if (r.opens != null) 0.dp else 10.dp)
+                                    .let { m -> r.opens?.let { o -> m.clickable(role = Role.Button) { sheet = o }.heightIn(min = 48.dp) } ?: m }.testTag("summary:${r.label}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(r.label, color = if (r.opens != null) colors.blueText else colors.darkGray, fontSize = 13.sp, modifier = Modifier.weight(1f))

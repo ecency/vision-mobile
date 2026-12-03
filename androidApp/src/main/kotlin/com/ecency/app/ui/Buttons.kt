@@ -2,7 +2,11 @@ package com.ecency.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
@@ -11,6 +15,7 @@ import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,8 +76,8 @@ fun OutlinedButton(
 
 /**
  * A text button, except in a dialog's button row, where it is a pill at least 48 dp tall (RN ActionModal): the confirm
- * action filled blue with white text, a [destructive] confirm and the dismiss action on the light background (red
- * and plain text). A confirm's text sets no colour of its own (`ButtonSizeLintTest`): the pill decides it.
+ * action filled blue with white text (a [destructive] one filled red), the dismiss action on the light background. A
+ * confirm's text sets no colour of its own (`ButtonSizeLintTest`): the pill decides it.
  */
 @Composable
 fun TextButton(
@@ -84,22 +89,27 @@ fun TextButton(
 ) {
     val slot = LocalDialogSlot.current ?: return androidx.compose.material3.TextButton(onClick, modifier, enabled, content = content)
     val colors = LocalEcencyColors.current
-    val filled = slot == DialogSlot.Confirm && !destructive
+    val confirm = slot == DialogSlot.Confirm
     androidx.compose.material3.Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = ButtonMinHeight).widthIn(min = 96.dp),
         enabled = enabled,
         shape = DialogPill,
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (filled) colors.blue else colors.lightBackground,
-            contentColor = when {
-                filled -> Color.White
-                slot == DialogSlot.Confirm -> colors.redText
-                else -> colors.text
-            },
+            containerColor = if (!confirm) colors.lightBackground else if (destructive) colors.red else colors.blue,
+            contentColor = if (confirm) Color.White else colors.text,
         ),
         elevation = null,
         contentPadding = PaddingValues(horizontal = 20.dp),
         content = content,
     )
+}
+
+/**
+ * Choices a dialog lists in its text (an RC shortfall's top up and boost, a draft's update or save as new): each a
+ * filled pill, one per line, as the confirm action. The dialog's cancel goes in its dismiss slot.
+ */
+@Composable
+fun DialogChoices(content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalDialogSlot provides DialogSlot.Confirm) {
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }

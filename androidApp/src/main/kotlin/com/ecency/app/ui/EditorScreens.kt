@@ -709,12 +709,14 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         AlertDialog(
             onDismissRequest = { saveChoice = false }, title = { Text(EditorUiCopy.SAVING_DRAFT) },
             text = {
-                Column {
+                DialogChoices {
                     TextButton(onClick = { saveChoice = false; model.saveDraft() }, modifier = Modifier.testTag("draftUpdate")) { Text(EditorUiCopy.UPDATE_CURRENT_DRAFT) }
                     TextButton(onClick = { saveChoice = false; model.saveDraft(saveAsNew = true) }, modifier = Modifier.testTag("draftSaveNew")) { Text(EditorUiCopy.SAVE_AS_NEW_DRAFT) }
                 }
             },
-            confirmButton = { TextButton(onClick = { saveChoice = false }) { Text(UiCopy.CANCEL) } },
+            // the choices are above; cancel is the dialog's secondary action
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { saveChoice = false }) { Text(UiCopy.CANCEL) } },
         )
     }
     draftPrompt?.let { done ->
