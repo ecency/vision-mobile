@@ -57,7 +57,7 @@ scripts/android-emu.sh --shot out.png
 
 ## Versioning
 
-The app version lives in `gradle/libs.versions.toml` (`appVersion`, currently 4.0.0) and in `iosApp/project.yml` (`MARKETING_VERSION`). Tests fail if the apps and the core disagree. Android versionCode follows RN: `major * 10000 + minor * 100 + patch` locally (40000; RN 3.5.11 is 30511), and in store builds the build number, which CI sets to the Unix time exactly as the RN workflows did (about 1.79 billion in 2026), so every upload is above every RN store build. iOS CFBundleVersion is the build number (CI: the Unix time, as RN; 1 locally). `VersionTest` checks the Android rule. Details: [docs/release-builds.md](docs/release-builds.md).
+The app version lives in `gradle/libs.versions.toml` (`appVersion`, currently 4.0.1) and in `iosApp/project.yml` (`MARKETING_VERSION`). Tests fail if the apps and the core disagree. Android versionCode follows RN: `major * 10000 + minor * 100 + patch` locally (40001 for 4.0.1; RN 3.5.11 is 30511), and in store builds the build number, which CI sets to the Unix time exactly as the RN workflows did (about 1.79 billion in 2026), so every upload is above every RN store build. iOS CFBundleVersion is the build number (CI: the Unix time, as RN; 1 locally). `VersionTest` checks the Android rule. Details: [docs/release-builds.md](docs/release-builds.md).
 
 ## Release pipeline
 
