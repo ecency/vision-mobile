@@ -1267,7 +1267,14 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                 // 36 dp with 12 dp between neighbours: each reaches a 48 dp touch area
                 Box(Modifier.padding(horizontal = 6.dp).clickable(onClick = onClick, role = Role.Button).padding(8.dp).testTag(tag)) { Glyph(glyph, colors.darkGray, 20.dp, description = description) }
             val loading = if (state.tab == 1) state.loadingSchedules else state.loadingDrafts
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
+            val scroll = rememberScrollState()
+            // RN draftsScreen onEndReached (threshold 0.5, #3782): the next page loads once the end is within half a
+            // screen, a list shorter than the screen included; the model ignores a call while a page is loading
+            val nearEnd by remember(scroll) { androidx.compose.runtime.derivedStateOf { scroll.maxValue - scroll.value <= scroll.viewportSize / 2 } }
+            val rows = if (state.tab == 1) state.schedules.size else state.drafts.size + state.templates.size
+            LaunchedEffect(nearEnd, rows, state.tab, end, state.loaded) { if (nearEnd && !end && state.loaded) model.loadMore() }
+            Column(Modifier.weight(1f).verticalScroll(scroll).testTag("draftsList")) {
                 when (state.tab) {
                     0 -> {
                         state.localDraft?.let { local ->
@@ -1302,15 +1309,15 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                     }
                 }
                 if (loading) LoadingBlock(Modifier.padding(24.dp))
-                val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
-                if (!end && state.loaded && !loading) TextButton(onClick = model::loadMore, modifier = Modifier.testTag("draftsMore")) { Text(UiCopy.LOAD_MORE, color = colors.blueText) }
                 state.error?.let { ErrorBlock(it, Modifier.padding(24.dp), onRetry = model::refresh) }
+                // the last row ends above the navigation bar, not under its buttons
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
         if (state.hasSelection) {
             Button(
                 onClick = { confirm = EditorUiCopy.REMOVE_ALL_CONFIRM to model::deleteSelected },
-                colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.red), modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp).testTag("deleteSelected"),
+                colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.red), modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp).testTag("deleteSelected"),
             ) { Text(UiCopy.DELETE, color = Color.White) }
         }
     }

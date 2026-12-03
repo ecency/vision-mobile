@@ -21,7 +21,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -93,6 +96,18 @@ class EditorFlowsTest {
     private val storage = InMemoryDraftStorage()
     private val uploadGate = CompletableDeferred<Unit>()
 
+    /** When above 0, the drafts list answers this many pages of 20 ("Draft 1" newest), by the request's offset. */
+    @Volatile private var draftPages = 0
+
+    private fun pagedDrafts(path: String): HttpResult {
+        val offset = Regex("offset=(\\d+)").find(path)!!.groupValues[1].toInt()
+        val total = draftPages * 20
+        val rows = (offset + 1..minOf(offset + 20, total)).joinToString(",", "[", "]") {
+            """{"_id":"p$it","title":"Draft $it","body":"b","tags":"t","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":{}}"""
+        }
+        return HttpResult(200, """{"data":$rows,"pagination":{"total":$total,"limit":20,"offset":$offset,"has_next":${offset + 20 < total}}}""")
+    }
+
     private val drafts = """[{"_id":"d1","title":"Saved draft","body":"draft body","tags":"ecency test","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":{"rewardType":"sp"}}]"""
 
     private val http = AuthHttp { request ->
@@ -102,6 +117,7 @@ class EditorFlowsTest {
             if (apiDown) return@AuthHttp HttpResult(503, "{}")
             fun wrapped(data: String) = HttpResult(200, """{"data":$data,"pagination":{"total":1,"limit":20,"offset":0,"has_next":false}}""")
             when {
+                path.startsWith("drafts?") && draftPages > 0 -> pagedDrafts(path)
                 path.startsWith("drafts?") -> wrapped(drafts)
                 path == "drafts" -> HttpResult(200, drafts)
                 path == "drafts-add" -> HttpResult(200, """{"drafts":[{"_id":"d9","title":"t","body":"b","tags":"","modified":"2026-10-06T10:00:00.000Z","meta":{}}]}""")
@@ -1348,6 +1364,52 @@ class EditorFlowsTest {
         assertEquals("", model().current.title)
         assertEquals("", model().current.body)
         assertNull(storage.values[LocalDrafts.key("second", LocalDrafts.NEW_POST)])
+    }
+
+    /**
+     * #3782, RN draftsScreen `onEndReached`: scrolling down loads the older pages, with no button to find; on Android
+     * that button sat under the navigation bar, where taps reach the system's buttons.
+     */
+    @Test
+    fun theDraftsListLoadsOlderPagesAsItScrolls() {
+        draftPages = 3
+        launchSignedIn()
+        push(AppScreen.Drafts())
+        waitFor("draftRow:Draft 1")
+        assertFalse("no button: the next page loads at the end", exists("draftsMore"))
+        repeat(30) {
+            if (!exists("draftRow:Draft 60")) {
+                compose.onNodeWithTag("draftsList").performTouchInput { swipeUp() }
+                settle()
+            }
+        }
+        waitFor("draftRow:Draft 60")
+        assertEquals("each page once", 3, api.count { it.first.startsWith("drafts?") })
+    }
+
+    /** #3782: with 3-button navigation the list's end and the Delete button sit above the system's buttons. */
+    @Test
+    fun theDraftsListEndsAboveTheNavigationBar() {
+        draftPages = 1
+        launchSignedIn()
+        push(AppScreen.Drafts())
+        waitFor("draftRow:Draft 1")
+        val bar = with(compose.density) { 48.dp.roundToPx() }
+        compose.runOnUiThread {
+            val insets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, bar))
+                .build()
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(compose.activity.window.decorView, insets)
+        }
+        settle()
+        val window = compose.onRoot().fetchSemanticsNode().boundsInRoot.bottom
+        repeat(10) { compose.onNodeWithTag("draftsList").performTouchInput { swipeUp() }; settle() }
+        val last = compose.onNodeWithTag("draftRow:Draft 20").fetchSemanticsNode().boundsInRoot
+        assertTrue("the last row ${last.bottom} ends above the bar at ${window - bar}", last.bottom <= window - bar + 1)
+        compose.onNodeWithTag("draftRow:Draft 20").performTouchInput { longClick() }
+        settle()
+        val delete = compose.onNodeWithTag("deleteSelected").fetchSemanticsNode().boundsInRoot
+        assertTrue("the Delete button ${delete.bottom} ends above the bar at ${window - bar}", delete.bottom <= window - bar + 1)
     }
 
     @Test
