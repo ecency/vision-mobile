@@ -120,10 +120,11 @@ interface AppHost {
     /** A keys screen (Manage Authorities) came (true) or left (false), counted: FLAG_SECURE while any is drawn. */
     fun setSensitiveScreen(sensitive: Boolean) {}
 
-    /** The last vote weight in percent (1..100), offered again by the next vote sheet, as RN and iOS do. */
-    fun voteWeightPercent(): Float = 100f
-
-    fun setVoteWeightPercent(percent: Float) {}
+    /**
+     * The one vote weight (percent) builds up to 4.0.0 kept in the platform's storage for posts and comments, or null;
+     * it seeds the shared post and comment weights once ([com.ecency.core.app.VoteWeights.adoptEarlier]).
+     */
+    fun earlierVoteWeightPercent(): Float? = null
 
     /** The theme an earlier preview build kept in the platform's storage, or null; it moves to the settings once. */
     fun legacyThemeName(): String? = null
@@ -200,6 +201,7 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
     remember(env) {
         env.settings.start(host.deviceLocale())
         env.settings.adoptPlatformTheme(host.legacyThemeName())
+        env.voteWeights.adoptEarlier(host.earlierVoteWeightPercent()?.toDouble())
         true
     }
     val settings by env.settings.state.collectAsState()
@@ -829,13 +831,11 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
 
         voteTarget?.let { card ->
             val preview by produceState<com.ecency.core.app.VotePreview?>(null, session.username) { value = env.votePreview() }
-            // RN keeps the last weight for waves apart from posts and comments (waveUpvotePercent)
-            val wave = env.waves.isWave(card.key)
-            VoteSheet(card, preview = preview, initialPercent = if (wave) env.waves.voteWeightPercent.toFloat() else host.voteWeightPercent(), onVote = { weight ->
+            // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
+            VoteSheet(card, preview = preview, initialPercent = env.voteWeights.percentFor(card).toFloat(), onVote = { weight ->
                 voteTarget = null
                 haptics(com.ecency.core.app.HapticEvent.VOTE)
-                if (weight != 0 && wave) env.waves.voteWeightPercent = kotlin.math.abs(weight) / 100.0
-                else if (weight != 0) host.setVoteWeightPercent(kotlin.math.abs(weight) / 100f)
+                if (weight != 0) env.voteWeights.remember(card, kotlin.math.abs(weight) / 100.0)
                 env.votes.vote(card.key.author, card.key.permlink, weight)
             }, onDismiss = { voteTarget = null })
         }

@@ -565,9 +565,9 @@ class MainActivity : FragmentActivity() {
 
             private val prefs get() = getSharedPreferences("ecency.ui", MODE_PRIVATE)
 
-            override fun voteWeightPercent(): Float = prefs.getFloat("voteWeightPercent", 100f)
-
-            override fun setVoteWeightPercent(percent: Float) = prefs.edit().putFloat("voteWeightPercent", percent).apply()
+            // up to 4.0.0 the one post and comment vote weight lived here; it moves to the shared weights once
+            override fun earlierVoteWeightPercent(): Float? =
+                prefs.takeIf { it.contains("voteWeightPercent") }?.getFloat("voteWeightPercent", 100f)?.also { prefs.edit().remove("voteWeightPercent").apply() }
 
             // earlier preview builds kept the theme here; it moves to the shared settings once
             override fun legacyThemeName(): String? =

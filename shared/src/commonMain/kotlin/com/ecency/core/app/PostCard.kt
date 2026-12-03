@@ -63,6 +63,8 @@ data class PostCard(
     val isFromEcency: Boolean = false,
     /** RN "Author disclosed AI usage" (json_metadata.ai_tools). */
     val aiDisclosed: Boolean = false,
+    /** A reply (it has a parent post): the vote sheet keeps the comment weight for it ([VoteWeights]). */
+    val isComment: Boolean = false,
 ) {
     /** Without the reading fields (Swift sees no default arguments; keeps older callers and tests compiling). */
     constructor(
@@ -314,6 +316,7 @@ internal object Cards {
             crossPostLabel = if (original != null) L.post.crossPost(username = post.author, community = post.communityTitle ?: post.community ?: post.category) else null,
             isFromEcency = PostBadges.headerFromEcency(post.metadata.app),
             aiDisclosed = post.metadata.aiDisclosed,
+            isComment = post.depth > 0 || !post.parentAuthor.isNullOrEmpty(),
         )
     }
 
