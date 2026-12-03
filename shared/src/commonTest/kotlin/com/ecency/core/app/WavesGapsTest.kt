@@ -112,7 +112,7 @@ class WavesGapsTest {
             val draft = WavePublish.draft(alice, "ecency.waves", "waves-2026-10-06", listOf("ecency", "waves"), c.body, poll = p, videoThumbs = listOfNotNull(c.videoThumb))
             assertEquals(c.permlink, draft.permlink, c.name)
             val comment = draft.operations.first() as com.ecency.core.hive.Comment
-            assertEquals(c.jsonMetadata, comment.jsonMetadata, c.name)
+            assertEquals(c.jsonMetadata.atThisVersion(), comment.jsonMetadata, c.name)
         }
         // without a poll nothing changes: the key is empty and the metadata has no poll field
         assertEquals("", WavePublish.pollKey(null))
@@ -322,6 +322,9 @@ class WavesGapsTest {
 
     // ---- the wave composer: poll and the video seam ----
 
+    /** The goldens were recorded with app version 4.0.0; the app writes the version it is. */
+    private fun String.atThisVersion() = replace("\"ecency/4.0.0-mobile\"", "\"ecency/${com.ecency.core.EcencyCore.VERSION}-mobile\"")
+
     private fun broadcastComment(app: TestApp) =
         app.broadcasts().last().params.jsonArray[0].jsonObject.getValue("operations").jsonArray.first().jsonArray[1].jsonObject
 
@@ -340,7 +343,7 @@ class WavesGapsTest {
         val golden = WavesGapsGoldens.WAVE_POLLS.first { it.name == "plain" }
         val fields = broadcastComment(app)
         assertEquals(golden.permlink, fields.getValue("permlink").jsonPrimitive.content)
-        assertEquals(golden.jsonMetadata, fields.getValue("json_metadata").jsonPrimitive.content)
+        assertEquals(golden.jsonMetadata.atThisVersion(), fields.getValue("json_metadata").jsonPrimitive.content)
         assertNull(composer.current.poll, "RN removePollDraft after a publish")
         assertEquals(PostKey(alice, golden.permlink), composer.current.sent)
     }
@@ -360,7 +363,7 @@ class WavesGapsTest {
         val fields = broadcastComment(app)
         assertEquals(golden.body, fields.getValue("body").jsonPrimitive.content)
         assertEquals(golden.permlink, fields.getValue("permlink").jsonPrimitive.content)
-        assertEquals(golden.jsonMetadata, fields.getValue("json_metadata").jsonPrimitive.content)
+        assertEquals(golden.jsonMetadata.atThisVersion(), fields.getValue("json_metadata").jsonPrimitive.content)
         assertNull(composer.current.poll)
         assertNull(composer.current.videoEmbedUrl)
     }
