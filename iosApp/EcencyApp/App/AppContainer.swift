@@ -290,10 +290,9 @@ final class AppContainer: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "themeMode")
         }
         // up to 4.0.0 one vote weight for posts and comments lived in its own key; it seeds the shared post and
-        // comment weights once (#3779)
+        // comment weights (#3779). The key stays: the seed never overwrites a weight already kept
         if let earlier = UserDefaults.standard.object(forKey: "voteWeightPercent") as? Double {
             env.voteWeights.adoptEarlier(percent: KotlinDouble(value: earlier))
-            UserDefaults.standard.removeObject(forKey: "voteWeightPercent")
         }
         settings = Observed(env.settings, ownsModel: false)
         // seasonal app icons follow the phone's own region and language; fake-data runs (UI tests) switch nothing by

@@ -565,9 +565,11 @@ class MainActivity : FragmentActivity() {
 
             private val prefs get() = getSharedPreferences("ecency.ui", MODE_PRIVATE)
 
-            // up to 4.0.0 the one post and comment vote weight lived here; it moves to the shared weights once
+            // up to 4.0.0 the one post and comment vote weight lived here; it seeds the shared weights. The key stays: the
+            // seed never overwrites a weight already kept, and removing it first could lose both if the app died between
+            // the two files' writes
             override fun earlierVoteWeightPercent(): Float? =
-                prefs.takeIf { it.contains("voteWeightPercent") }?.getFloat("voteWeightPercent", 100f)?.also { prefs.edit().remove("voteWeightPercent").apply() }
+                prefs.takeIf { it.contains("voteWeightPercent") }?.getFloat("voteWeightPercent", 100f)
 
             // earlier preview builds kept the theme here; it moves to the shared settings once
             override fun legacyThemeName(): String? =
