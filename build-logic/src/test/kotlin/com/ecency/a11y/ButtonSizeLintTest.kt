@@ -91,6 +91,8 @@ class ButtonSizeLintTest {
                     while (k < src.length && depth > 0 && src[k] != '\n') {
                         when (src[k]) {
                             '"' -> k = stringEnd(src, k)
+                            // a char literal: '}' or '\''
+                            '\'' -> if (src.getOrNull(k + 1) == '\\') k += 3 else k += 2
                             '{' -> depth++
                             '}' -> depth--
                         }
@@ -137,6 +139,7 @@ class ButtonSizeLintTest {
         // review: a string inside a template's expression is part of the outer string
         assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { Text(\"\${\"}\"}\", color = red) })\n").size)
         assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { Text(\"a\${f(\"}\", \"{\")}b\", color = red) })\n").size)
+        assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { Text(\"\${'{'}\", color = red) })\n").size)
         // a real comment still hides what it says
         assertEquals(0, scan("A.kt", "// import androidx.compose.material3.TextButton\n/* androidx.compose.material3.Button( */\n").size)
     }
