@@ -294,6 +294,86 @@ class ProfileModelTest {
         model.close()
     }
 
+    /**
+     * #3783, RN customTabsReducer `profileTabs` and customiseFiltersModal (pageType `profile`): another account's tabs
+     * are the reader's choice of RN's six, at least 3, in the order chosen; RN DEFAULT_PROFILE_FILTERS until then.
+     */
+    @Test
+    fun profileTabsKeepTheChoiceOfAtLeastThreeInItsOrder() = runTest {
+        val prefs = app().env.prefs
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), ProfileTabs.saved(prefs))
+        assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET)))
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs), "a refused choice keeps the saved one")
+        assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.BLOG, ProfileTab.WALLET)), "a tab counts once")
+        assertNull(ProfileTabs.save(prefs, listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES), ProfileTabs.saved(prefs))
+        assertEquals("wallet,blog,replies", prefs.getString("customTabs.profileTabs"), "RN's key and values")
+        // the sheet: the chosen ones first in their order, then the rest in RN's map order
+        assertEquals(
+            listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS),
+            ProfileTabs.sheetOrder(ProfileTabs.saved(prefs)),
+        )
+        // what cannot be read falls back to the defaults
+        prefs.putString("customTabs.profileTabs", "wallet,nonsense,blog")
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs))
+    }
+
+    @Test
+    fun anotherAccountsProfileShowsTheChosenTabsAndTheOwnKeepsItsOwn() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        ProfileTabs.save(app.env.prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS))
+        val other = app.env.profileModel("alice", "")
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS), other.current.tabs)
+        assertTrue(other.current.canCustomiseTabs)
+        assertEquals(ProfileTab.defaults(true), own.current.tabs, "the own profile ignores the choice")
+        assertFalse(own.current.canCustomiseTabs, "the own wallet is the app's Wallet tab")
+        other.close()
+        own.close()
+    }
+
+    /** The sheet's Apply on a profile: the tabs change at once, the shown tab stays shown, the next profile follows. */
+    @Test
+    fun customisingTheTabsAppliesToThisProfileAndTheNext() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        testScheduler.advanceUntilIdle()
+        model.selectTab(1)
+        assertEquals(ProfileTab.POSTS, model.current.tab)
+        assertNull(model.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS), model.current.tabs)
+        assertEquals(ProfileTab.POSTS, model.current.tab, "the shown tab stays shown")
+        assertEquals(ProfileTabs.TOO_FEW, model.customiseTabs(listOf(ProfileTab.WALLET)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS), model.current.tabs, "refused: nothing changes")
+        // a shown tab taken away: the first one shows
+        assertNull(model.customiseTabs(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG)))
+        assertEquals(ProfileTab.COMMENTS, model.current.tab)
+        val next = app.env.profileModel("bob", "")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG), next.current.tabs)
+        // the own profile is never customised
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        own.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS))
+        assertEquals(ProfileTab.defaults(true), own.current.tabs)
+        model.close()
+        next.close()
+        own.close()
+    }
+
+    /** A link's section on another account's profile reads the chosen tabs: selected when there, else in the last one's place. */
+    @Test
+    fun aLinksSectionSelectsOrReplacesAmongTheChosenTabs() {
+        val chosen = listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS)
+        assertEquals(chosen to 1, ProfileTab.forSection(false, "wallet", chosen))
+        assertEquals(chosen to 1, ProfileTab.forSection(false, "points", chosen))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.REPLIES) to 2, ProfileTab.forSection(false, "replies", chosen))
+        assertEquals(ProfileTab.defaults(true) to 0, ProfileTab.forSection(true, "", chosen), "the own profile ignores the choice")
+    }
+
     @Test
     fun deepLinkSectionSelectsOrReplacesTheLastTab() {
         assertEquals(ProfileTab.defaults(false) to 3, ProfileTab.forSection(false, "comments"))

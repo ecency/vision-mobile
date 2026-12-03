@@ -57,10 +57,11 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
 
         /**
          * RN _renderTabs with a deep link filter: a tab already there is selected; another known tab replaces
-         * the last one and is selected (RN selects index 2 there, which is the waves tab: a bug not kept).
+         * the last one and is selected (RN selects index 2 there, which is the waves tab: a bug not kept). Another
+         * account's tabs are the reader's [chosen] ones ([ProfileTabs]); the own profile keeps its own.
          */
-        fun forSection(own: Boolean, section: String): Pair<List<ProfileTab>, Int> {
-            val tabs = defaults(own)
+        fun forSection(own: Boolean, section: String, chosen: List<ProfileTab> = defaults(false)): Pair<List<ProfileTab>, Int> {
+            val tabs = if (own) defaults(true) else chosen
             val key = if (section == "points") "wallet" else section
             val tab = entries.firstOrNull { it.key == key } ?: return tabs to 0
             val index = tabs.indexOf(tab)
@@ -68,6 +69,36 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
             return (tabs.dropLast(1) + tab) to tabs.size - 1
         }
     }
+}
+
+/**
+ * #3783, RN customTabsReducer `profileTabs` and customiseFiltersModal with pageType `profile`: the tabs of every other
+ * account's profile, chosen on the device from RN's six (PROFILE_SCREEN_FILTER_MAP, wallet included), at least
+ * [MIN_TABS], in the order chosen; RN DEFAULT_PROFILE_FILTERS until then. The own profile's tabs are fixed (its wallet
+ * is the app's Wallet tab). Kept under RN's key with RN's values; RN's own saved choice is not imported.
+ */
+object ProfileTabs {
+    const val PREFS_KEY = "customTabs.profileTabs"
+    const val MIN_TABS = 3
+    val TOO_FEW: String get() = L.alert.wrongFilterCount
+
+    fun saved(prefs: Prefs): List<ProfileTab> {
+        val keys = prefs.getString(PREFS_KEY)?.split(',')?.map { it.trim() }.orEmpty()
+        val tabs = keys.mapNotNull { k -> ProfileTab.entries.firstOrNull { it.key == k } }.distinct()
+        // a value this build cannot read whole (an unknown key, too few) is not half applied
+        return if (tabs.size >= MIN_TABS && tabs.size == keys.size) tabs else ProfileTab.defaults(false)
+    }
+
+    /** RN APPLY: null when saved, else the alert text (nothing saved). */
+    fun save(prefs: Prefs, tabs: List<ProfileTab>): String? {
+        val distinct = tabs.distinct()
+        if (distinct.size < MIN_TABS) return TOO_FEW
+        prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
+        return null
+    }
+
+    /** The sheet's list: the chosen tabs first in their order, then the rest in RN's map order (RN SelectionList). */
+    fun sheetOrder(selected: List<ProfileTab>): List<ProfileTab> = selected + ProfileTab.entries.filter { it !in selected }
 }
 
 /** The RN profile summary (components/profileSummary), ready to draw. */
@@ -129,6 +160,9 @@ data class ProfileState(
     /** Follow, Message, email digest and the menu: signed in, on someone else's profile. */
     val showsActions: Boolean get() = loggedIn && !isOwn
 
+    /** The tab row's customise button (#3783): another account's profile whose tabs show (a muted one shows none). */
+    val canCustomiseTabs: Boolean get() = !isOwn && !isMuted
+
     val menu: List<ProfileMenuItem> get() = if (showsActions) ProfileMenuItem.entries.toList() else emptyList()
 
     fun menuLabel(item: ProfileMenuItem): String = when (item) {
@@ -169,7 +203,7 @@ class ProfileModel internal constructor(
             env.session.state.map { if (it.isLoading) LOADING else it.username }.distinctUntilChanged().drop(1).collect { user ->
                 if (user == LOADING) return@collect
                 val own = user == username
-                val (tabs, selected) = ProfileTab.forSection(own, section)
+                val (tabs, selected) = ProfileTab.forSection(own, section, ProfileTabs.saved(env.prefs))
                 setState {
                     it.copy(
                         isOwn = own, loggedIn = user != null, isFollowing = false, isMuted = false, isFavorite = false, busy = false,
@@ -205,6 +239,23 @@ class ProfileModel internal constructor(
      * filter and without promoted waves. Owned and closed by this model, like the tab feeds.
      */
     fun waves(): WavesFeedModel = wavesModel ?: env.authorWavesModel(username).also { wavesModel = it }
+
+    /**
+     * The customise sheet's Apply (#3783): saves [tabs] for every other account's profile and shows them here at once,
+     * the shown tab kept when it is still there. Null when applied, else RN's alert text (nothing changes). Ignored
+     * on the own profile.
+     */
+    fun customiseTabs(tabs: List<ProfileTab>): String? {
+        if (current.isOwn) return null
+        ProfileTabs.save(env.prefs, tabs)?.let { return it }
+        val chosen = ProfileTabs.saved(env.prefs)
+        setState { s ->
+            if (s.isOwn) return@setState s
+            val shown = chosen.indexOf(s.tab)
+            s.copy(tabs = chosen, selectedTab = if (shown >= 0) shown else 0)
+        }
+        return null
+    }
 
     fun selectTab(index: Int) {
         if (index in current.tabs.indices) setState { it.copy(selectedTab = index) }
@@ -490,7 +541,7 @@ class ProfileModel internal constructor(
         private fun initialState(env: AppEnvironment, username: String, section: String): ProfileState {
             val observer = env.session.current.username
             val own = observer == username
-            val (tabs, selected) = ProfileTab.forSection(own, section)
+            val (tabs, selected) = ProfileTab.forSection(own, section, ProfileTabs.saved(env.prefs))
             return ProfileState(username = username, isOwn = own, loggedIn = observer != null, tabs = tabs, selectedTab = selected)
         }
 
