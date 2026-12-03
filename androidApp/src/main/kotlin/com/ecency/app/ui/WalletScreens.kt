@@ -311,9 +311,9 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                         }
                         if (state.actions.isNotEmpty()) {
                             // RN coinActions: the actions wrap, and each line's actions grow to fill it (flexGrow 1)
-                            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("assetActions"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GrowFlowRow(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("assetActions"), gap = 8.dp) {
                                 state.actions.forEach { a ->
-                                    Button(onClick = { push(a.screen) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.weight(1f).testTag("action:${a.actionName}")) {
+                                    Button(onClick = { push(a.screen) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.testTag("action:${a.actionName}")) {
                                         Text(a.label, color = Color.White, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
@@ -562,3 +562,42 @@ internal fun AccountAvatar(env: AppEnvironment, name: String, size: androidx.com
 
 @Composable
 internal fun Spacer8() = Spacer(Modifier.width(8.dp))
+
+/**
+ * RN's `flexDirection: 'row', flexWrap: 'wrap'` with `flexGrow: 1` on each child (coinActions): children go on a line
+ * while their own widths fit, then each line's spare width is shared out equally, so every line runs edge to edge
+ * and a child is never narrower than its content (Compose's FlowRow weights split a line equally and wrap a long
+ * label). A child wider than the row gets the row.
+ */
+@Composable
+fun GrowFlowRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val space = gap.roundToPx()
+        val max = constraints.maxWidth
+        val widths = measurables.map { minOf(it.maxIntrinsicWidth(Int.MAX_VALUE), max) }
+        val lines = mutableListOf<MutableList<Int>>()
+        var used = 0
+        widths.forEachIndexed { i, w ->
+            val line = lines.lastOrNull()
+            if (line == null || used + space + w > max) { lines += mutableListOf(i); used = w } else { line += i; used += space + w }
+        }
+        val placed = lines.map { line ->
+            val spare = max - line.sumOf { widths[it] } - space * (line.size - 1)
+            line.mapIndexed { k, i ->
+                val extra = spare / line.size + if (k < spare % line.size) 1 else 0
+                val w = widths[i] + extra
+                measurables[i].measure(androidx.compose.ui.unit.Constraints.fixedWidth(w).copy(minHeight = 0, maxHeight = constraints.maxHeight))
+            }
+        }
+        val height = placed.sumOf { l -> l.maxOf { it.height } } + space * (placed.size - 1).coerceAtLeast(0)
+        layout(max, height) {
+            var y = 0
+            placed.forEach { line ->
+                var x = 0
+                val h = line.maxOf { it.height }
+                line.forEach { p -> p.placeRelative(x, y + (h - p.height) / 2); x += p.width + space }
+                y += h + space
+            }
+        }
+    }
+}
