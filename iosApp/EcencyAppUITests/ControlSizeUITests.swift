@@ -251,6 +251,23 @@ final class ControlSizeUITests: XCTestCase {
         XCTAssertTrue(element(app, "voters-screen").waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    /// RN commentView in the profile tabs too: a count of no votes is text, not a button to an empty voters list.
+    func testAProfileCommentWithNoVotesHasNoVotersButton() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
+        XCTAssertTrue(app.buttons["tab-comments"].waitForExistence(timeout: 20))
+        app.buttons["tab-comments"].tap()
+        let body = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'comment-spike-bob/' AND identifier ENDSWITH '-fake-post-2'")).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 15), app.debugDescription)
+        for _ in 0..<4 where body.frame.maxY > app.frame.maxY - 200 { app.swipeUp() }
+        // the row's footer: the first vote button below its text
+        let vote = app.buttons.matching(identifier: "vote-button").allElementsBoundByIndex
+            .filter { $0.frame.minY >= body.frame.maxY - 1 }.min { $0.frame.minY < $1.frame.minY }
+        XCTAssertNotNil(vote, app.debugDescription)
+        guard let vote else { return }
+        let voters = app.buttons.matching(identifier: "card-voters").allElementsBoundByIndex.filter { abs($0.frame.midY - vote.frame.midY) < 15 }
+        XCTAssertTrue(voters.isEmpty, "no voters button on a comment with no votes: \(voters.map(\.frame))")
+    }
+
     /// RN profile comments render through commentView: a 40 point avatar, the text and actions lined up with the name.
     func testAProfileCommentRowDrawsA40PointAvatarAndLinesUpWithTheName() {
         let app = launch(["-openLink", "https://ecency.com/@spike-bob"])

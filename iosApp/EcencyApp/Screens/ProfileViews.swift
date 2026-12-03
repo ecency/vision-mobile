@@ -410,16 +410,7 @@ private struct ProfileCommentRow: View {
             FooterRow(spacing: 16, wraps: AccessibleFooter.wraps(typeSize, width: width)) {
                 VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
                            payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment, isWave: card.isWave)
-                Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
-                    CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
-                }
-                .buttonStyle(.plain)
-                .touchArea()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
-                .accessibilityHint(L.Post.a11yVotersHint)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("card-voters")
+                VoteCountButton(card: card, identifier: "card-voters")
                 Button { app.openPost(card.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
                     .buttonStyle(.plain)
                     .touchArea()
