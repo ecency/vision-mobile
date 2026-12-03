@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -99,6 +100,18 @@ internal fun NewCardsOnTop(listState: LazyListState, firstKey: Any?, firstCardIn
         if (shown[0] != null && firstKey != null && atTop) listState.requestScrollToItem(top)
         shown[0] = firstKey
     }
+}
+
+/**
+ * The feed's header row, never less than a pixel high. An empty header (a spotlight not answered yet) of no height is
+ * never the list's first visible item, so the list anchors on the first card and a header that gets its content later
+ * grows above the screen, out of sight. At a pixel it is the first visible item at the top: it grows in place, as RN's
+ * list header does, and a reader who scrolled down keeps the card they read.
+ */
+@Composable
+internal fun FeedHeaderRow(content: @Composable () -> Unit) {
+    val onePixel = with(androidx.compose.ui.platform.LocalDensity.current) { 1.toDp() }
+    Box(Modifier.fillMaxWidth().heightIn(min = onePixel)) { content() }
 }
 
 /**
@@ -239,7 +252,7 @@ fun FeedList(
         modifier = modifier.fillMaxSize().background(colors.background).testTag("feed"),
     ) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            if (header != null) item(key = "header") { header() }
+            if (header != null) item(key = "header") { FeedHeaderRow { header() } }
             if (pinned != null) stickyHeader(key = "pinned") { pinned() }
             // with a pinned row, an empty or error state is a screen tall: the header can still scroll away and the row
             // stay pinned. Loading rows keep their height; the filler stands in for them
