@@ -45,6 +45,9 @@ enum class ErrorKind {
     /** The chain or a node refused for another reason. */
     REJECTED,
 
+    /** A reward claim found the rewards already claimed (ChainRefusal.NOTHING_TO_CLAIM): nothing went wrong. */
+    NOTHING_TO_CLAIM,
+
     /** The user closed a signing screen or declined (auth upgrade, HiveSigner page, wallet). Show nothing. */
     CANCELLED,
 
@@ -245,6 +248,7 @@ val ChainRefusal.isUsersOwn: Boolean get() = this !in setOf(
 /** The [ErrorKind] a chain refusal is shown as (issue #3660). */
 val ChainRefusal.kind: ErrorKind get() = when (this) {
     ChainRefusal.RESOURCE_CREDITS -> ErrorKind.RESOURCE_CREDITS
+    ChainRefusal.NOTHING_TO_CLAIM -> ErrorKind.NOTHING_TO_CLAIM
     ChainRefusal.POST_COOLDOWN, ChainRefusal.COMMENT_COOLDOWN, ChainRefusal.EDIT_COOLDOWN -> ErrorKind.TOO_SOON
     ChainRefusal.IDENTICAL_VOTE -> ErrorKind.DUPLICATE_VOTE
     ChainRefusal.PAID_OUT -> ErrorKind.PAID_OUT

@@ -158,6 +158,120 @@ class WalletModelsTest {
         assertNull(w.env.wallet.current.rows.first { it.symbol == "HP" }.pendingText)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3V2, 3VH, 3VD, 3V3, 3VP: the account read still showed the reward (a node behind the chain,
+     * or a claim on the web between the read and the send), and the chain refused the claim with "Cannot claim that
+     * much VESTS ... Actual: 0". The reward is gone either way: no failure, no error report, the wallet is read again.
+     */
+    @Test
+    fun aClaimTheChainSaysWasAlreadyMadeIsNoFailure() = runTest {
+        val refusal = "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 0.000000 VESTS"
+        // the same refusal relayed by HiveSigner (its own words for the amounts) and by a HiveAuth wallet: the chain's
+        // verdict, never "may have gone through"
+        for (login in listOf(AuthType.POSTING_KEY, AuthType.HIVE_SIGNER, AuthType.HIVE_AUTH)) {
+            val w = world(this)
+            val reporter = RecordingReporter()
+            w.app.env.crashReporter = reporter
+            when (login) {
+                AuthType.HIVE_SIGNER -> {
+                    KeyVault(w.app.store).save(VaultAccount(w.user, AuthType.HIVE_SIGNER, accessToken = "access-${w.user}"))
+                    val world = w.app.authBackend.rest
+                    w.app.authBackend.rest = { r ->
+                        if (r.url.endsWith("/api/broadcast")) {
+                            HttpResult(500, """{"error":"server_error","error_description":"Cannot claim that much VESTS. Claim: [object Object] Actual: [object Object]"}""")
+                        } else {
+                            world?.invoke(r)
+                        }
+                    }
+                }
+                AuthType.HIVE_AUTH -> {
+                    KeyVault(w.app.store).save(
+                        VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+                    )
+                    w.app.relay.autoApproveSign = false
+                    w.app.relay.waitExpire = TestApp.NOW + 30_000
+                }
+                else -> w.broadcastAnswer = { FakeTransport.error(it, -32000, refusal) }
+            }
+            w.env.wallet.start()
+            testScheduler.advanceUntilIdle()
+            val portfolioReads = w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") }
+            w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+            // the read before the claim lags; the one after the refusal has the chain's answer: nothing left
+            var accountReads = 0
+            w.rpc["condenser_api.get_accounts"] = { r ->
+                val json = w.accountsJson(r, leo)
+                if (accountReads++ == 0) json else json.replace("\"reward_vesting_balance\":\"1234.567890 VESTS\"", "\"reward_vesting_balance\":\"0.000000 VESTS\"")
+            }
+            w.env.wallet.claim("HP")
+            if (login == AuthType.HIVE_AUTH) {
+                repeat(5) { testScheduler.runCurrent() }
+                w.app.relay.push(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                        put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                        put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt(refusal, HIVE_AUTH_KEY)))
+                    },
+                )
+            }
+            testScheduler.advanceUntilIdle()
+            val claims = when (login) {
+                AuthType.HIVE_SIGNER -> w.app.authBackend.sent.count { it.url.endsWith("/api/broadcast") }
+                AuthType.HIVE_AUTH -> w.app.relay.sent.count { it["cmd"]?.jsonPrimitive?.content == "sign_req" }
+                else -> w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() }
+            }
+            assertEquals(1, claims, "one claim, never sent again ($login)")
+            assertNull(w.app.env.ui.current.toast, "no failure shown ($login)")
+            assertTrue(reporter.reports.none { it.tags["where"] == "wallet.claim" }, "the claim reports nothing ($login)")
+            // the send is still counted, as the user's own refusal: one expected warning, no error code
+            val sends = reporter.reports.filter { it.tags["where"] == "wallet.send" }
+            assertEquals(listOf("true"), sends.map { it.tags["expected"] }, "one expected warning ($login): ${reporter.reports.map { it.tags }}")
+            assertTrue(reporter.reports.none { it.tags["error_code"] != null }, "no app error ($login): ${reporter.reports.map { it.tags }}")
+            assertTrue(w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } > portfolioReads, "the wallet is read again ($login)")
+            val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
+            assertFalse(hp.claiming, "$login")
+            assertNull(hp.pendingText, "the claimed reward reads 0 until the portfolio agrees ($login)")
+            w.env.wallet.close()
+        }
+    }
+
+    /**
+     * PR review (#3773): "Cannot claim that much" means the claim asked for more than is left, not that nothing is left.
+     * A read that lagged asked for 1234 VESTS while 400 remain: the account is read again, finds them, and the wallet
+     * shows what is left (no mask, no failure), so it can be claimed.
+     */
+    @Test
+    fun aClaimRefusedWhileSomeRewardRemainsKeepsTheRemainderClaimable() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = {
+            FakeTransport.error(it, -32000, "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 1234.567890 VESTS Actual: 400.000000 VESTS")
+        }
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        w.app.env.ui.current.toast?.let { w.app.env.ui.dismiss(it.id) }
+        var reads = 0
+        w.rpc["condenser_api.get_accounts"] = { r ->
+            val json = w.accountsJson(r, leo)
+            if (reads++ == 0) json else json.replace("\"reward_vesting_balance\":\"1234.567890 VESTS\"", "\"reward_vesting_balance\":\"400.000000 VESTS\"")
+        }
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.app.broadcasts().count { "claim_reward_balance" in it.params.toString() })
+        assertTrue(reads >= 2, "the account is read again after the refusal")
+        assertNull(w.app.env.ui.current.toast, "no failure shown")
+        val hp = w.env.wallet.current.rows.first { it.symbol == "HP" }
+        assertFalse(hp.claiming)
+        assertNotNull(hp.pendingText, "what is left stays claimable, never masked as claimed")
+        // claimed again: the account read now asks for exactly what is left
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        val claims = w.app.broadcasts().filter { "claim_reward_balance" in it.params.toString() }
+        assertEquals(2, claims.size)
+        assertTrue("400.000000 VESTS" in claims.last().params.toString(), "the second claim asks for the remainder")
+        w.env.wallet.close()
+    }
+
     /** PR review: an account read without the reward field says nothing about the reward; it is never masked as claimed. */
     @Test
     fun anAccountReadWithoutTheRewardFieldMasksNothing() = runTest {
@@ -1484,5 +1598,9 @@ class WalletModelsTest {
             com.ecency.core.auth.HiveUri.Params(),
         )
         assertEquals("spike-carol", TransferRecipientParser.extract(pay))
+    }
+
+    private companion object {
+        const val HIVE_AUTH_KEY = "3f0c2e9a-1b7d-4c55-9e2a-6d8f0b1c2a3e"
     }
 }

@@ -45,6 +45,11 @@ enum class ChainRefusal(private val pattern: Regex) {
         ),
     ),
     INSUFFICIENT_FUNDS(Regex("does not have sufficient (funds|hive power)", RegexOption.IGNORE_CASE)),
+    /**
+     * claim_reward_balance asked for more than the account holds: hived's "Cannot claim that much VESTS. Claim: ...
+     * Actual: ..." (HIVE and HBD alike). The rewards were claimed after the account was read (Sentry ECENCY-MOBILE-3V2).
+     */
+    NOTHING_TO_CLAIM(Regex("cannot claim that much", RegexOption.IGNORE_CASE)),
     HIVESIGNER_NO_PERMISSION(Regex("permission to broadcast", RegexOption.IGNORE_CASE)),
     MISSING_POSTING(Regex("missing (required )?posting authority", RegexOption.IGNORE_CASE)),
     MISSING_ACTIVE(Regex("missing (required )?active authority", RegexOption.IGNORE_CASE)),
@@ -70,6 +75,7 @@ enum class ChainRefusal(private val pattern: Regex) {
         BENEFICIARIES_REFUSED -> L.native.chainRefusal.beneficiariesRefused
         PAYOUT_RAISED -> L.native.chainRefusal.payoutRaised
         INSUFFICIENT_FUNDS -> L.native.chainRefusal.insufficientFunds
+        NOTHING_TO_CLAIM -> L.native.chainRefusal.nothingToClaim
         HIVESIGNER_NO_PERMISSION -> L.native.chainRefusal.hiveSignerNoPermission
         MISSING_POSTING -> L.native.chainRefusal.missingPosting
         MISSING_ACTIVE -> L.native.chainRefusal.missingActive

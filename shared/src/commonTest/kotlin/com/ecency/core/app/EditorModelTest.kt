@@ -607,6 +607,133 @@ class EditorModelTest {
         assertFalse(m.current.isSending)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3SV, 3VB: a post's first tag is its parent_permlink, which hived allows only as a-z, 0-9
+     * and "-"; a tag like "español" went out and came back as "Invalid permlink character". It is refused before
+     * anything is signed, for a scheduled post too (Ecency publishes it later with the same tag). Other tags only go
+     * in json_metadata, which the chain takes as it is (RN), so they never block.
+     */
+    @Test
+    fun aFirstTagTheChainCannotTakeIsRefusedBeforeAnythingIsSigned() = runTest {
+        for (scheduled in listOf(false, true)) {
+            val w = World(this)
+            val m = w.newPost(this)
+            w.fill(m, this)
+            m.removeTag("ecency")
+            m.removeTag("test")
+            m.setTagInput("español test ")
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("español", "test"), m.current.tags)
+            if (scheduled) m.setSchedule("2026-11-01T10:00:00+02:00")
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertTrue(w.app.broadcasts().isEmpty(), "nothing signed (scheduled=$scheduled)")
+            assertTrue(w.app.authBackend.sent.none { "schedule" in it.url }, "nothing scheduled")
+            assertEquals(listOf(L.editor.limitedCharacters), w.toasts(), "scheduled=$scheduled")
+            assertFalse(m.current.isSending)
+            assertNull(m.current.done)
+        }
+    }
+
+    /**
+     * PR review (#3773): after a lost answer the post may be on chain already. A first tag the chain cannot take does
+     * not hide that: the user is still asked, an update keeps the parent the chain holds, and only a new post is
+     * refused, before anything is signed.
+     */
+    @Test
+    fun aFirstTagTheChainCannotTakeStillOffersToUpdateAPostAlreadyOut() = runTest {
+        for (update in listOf(true, false)) {
+            val w = World(this)
+            val m = lostAnswer(w, this)
+            m.removeTag("ecency")
+            m.removeTag("test")
+            m.setTagInput("español test ")
+            testScheduler.advanceUntilIdle()
+            val sent = w.app.broadcasts().size
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.publishConflict, "already out, the tags changed: the user is asked (update=$update)")
+            assertTrue(w.toasts().none { it == L.editor.limitedCharacters }, "update=$update")
+            m.resolvePublishConflict(update = update)
+            testScheduler.advanceUntilIdle()
+            if (update) {
+                assertEquals(sent + 1, w.app.broadcasts().size)
+                assertEquals("ecency", field(w.ops().last(), 0, "parent_permlink"), "the parent the chain holds")
+                assertEquals("ecency", w.app.env.api.posts.localPost(com.ecency.core.api.model.PostKey(user, "my-first-post"))?.category, "the local copy keeps that parent")
+            } else {
+                assertEquals(sent, w.app.broadcasts().size, "a new post with that first tag is never signed")
+                assertEquals(L.editor.limitedCharacters, w.toasts().last())
+                assertFalse(m.current.isSending)
+            }
+        }
+    }
+
+    /**
+     * PR review (#3773): a token account without the posting grant is offered the grant only when something will be
+     * sent. A retry whose new post the first tag rules out asks about the post already out first, and refusing the
+     * new post never asks for a grant.
+     */
+    @Test
+    fun aRetryWithAFirstTagTheChainCannotTakeAsksForNoGrantBeforeTheChainCheck() = runTest {
+        val w = World(this)
+        val m = lostAnswer(w, this)
+        // the same account, now signing with a token and without the posting grant
+        w.postingAuths = "[]"
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.HIVE_SIGNER, accessToken = "token-$user"))
+        m.removeTag("ecency")
+        m.removeTag("test")
+        m.setTagInput("español test ")
+        testScheduler.advanceUntilIdle()
+        val sent = w.app.broadcasts().size
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.authorityPrompt, "no grant offered before the chain says what would be sent")
+        assertTrue(m.current.publishConflict)
+        m.resolvePublishConflict(update = false)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.authorityPrompt, "a new post the first tag rules out asks for no grant")
+        assertNull(w.app.env.signing.current.prompt)
+        assertEquals(sent, w.app.broadcasts().size)
+        assertEquals(L.editor.limitedCharacters, w.toasts().last())
+    }
+
+    /** PR review (#3773): "publish as new" on a token account asks for the grant, then publishes under a new permlink. */
+    @Test
+    fun aNewPostChosenOverAPostAlreadyOutIsOfferedTheGrantAndKeepsANewPermlink() = runTest {
+        val w = World(this)
+        val m = lostAnswer(w, this)
+        w.postingAuths = "[]"
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.HIVE_SIGNER, accessToken = "token-$user"))
+        m.setBody("Another body", TextSelection(0))
+        val sent = w.app.broadcasts().size
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.publishConflict)
+        m.resolvePublishConflict(update = false)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.authorityPrompt, "the grant is offered for the new post")
+        assertEquals(sent, w.app.broadcasts().size)
+        m.answerAuthorityPrompt(grant = false)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.publishConflict, "the choice was kept: not asked again")
+        val done = m.current.done as EditorDone.Published
+        assertTrue(done.permlink != "my-first-post", "a new permlink, never the post already out: ${done.permlink}")
+    }
+
+    @Test
+    fun aLaterTagTheChainNeverReadsDoesNotBlockThePublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("café ")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ecency", "test", "café"), m.current.tags)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency", field(w.ops().first(), 0, "parent_permlink"))
+        assertEquals(EditorDone.Published(user, "my-first-post", null), m.current.done)
+    }
+
     @Test
     fun aPublishWhoseAnswerWasLostIsNotPostedAgain() = runTest {
         val w = World(this)

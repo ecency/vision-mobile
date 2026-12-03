@@ -1348,14 +1348,24 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             )
             return
         }
+        // a new post's first tag goes out as its parent_permlink, which hived takes as a-z, 0-9 and "-" only; the
+        // warning under the tags already says so (RN), and the chain's "Invalid permlink character" says nothing.
+        // After a lost answer the post may be out already (an update keeps the chain's parent): submitPost checks it
+        // only when it builds a new post ([FirstTagRefused])
+        if (!s.isEdit && !s.isReply && (pending == null || s.scheduledFor != null) && !firstTagFits(s)) {
+            env.ui.toast(L.editor.limitedCharacters)
+            return
+        }
         saveJob?.cancel()
         sendsStarted++
         setState { it.copy(isSending = true, publishConflict = false, conflictChangedElsewhere = false, grantPrompt = false) }
         scope.launch {
             try {
                 saveLocal()
-                // scheduling has its own authority step (Ecency itself posts later)
-                if (s.scheduledFor == null || s.isEdit || s.isReply) postingAuthorityStep(owner)
+                // scheduling has its own authority step (Ecency itself posts later); a new post takes it in submitPost,
+                // once the chain said what will be sent (a retry may find the post out already, or a first tag that
+                // rules out a new one: no grant is offered for a post that is never sent)
+                if (s.isEdit || s.isReply) postingAuthorityStep(owner)
                 val done = when {
                     s.kind == EditorKind.REPLY -> submitReply(owner, s)
                     s.isEdit -> submitEdit(owner, s)
@@ -1373,6 +1383,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 setState { it.copy(isSending = false, authorityPrompt = true) }
             } catch (e: GrantNeeded) {
                 setState { it.copy(isSending = false, grantPrompt = true) }
+            } catch (e: FirstTagRefused) {
+                setState { it.copy(isSending = false) }
+                env.ui.toast(L.editor.limitedCharacters)
             } catch (e: PublishConflict) {
                 // already published, and the text changed since: nothing is sent until the user chose
                 env.localDrafts.save(owner, slot, localDraft(current))
@@ -1497,6 +1510,23 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private var postCountBefore: Int? = null
     private var postCountRead = false
 
+    /** The first tag, a new post's parent_permlink, is one hived takes (none: the default parent). */
+    private fun firstTagFits(s: EditorState): Boolean =
+        EditorMeta.publishTags(s.tags).firstOrNull()?.let { EditorMeta.isChainPermlink(it) } ?: true
+
+    /** [postingAuthorityStep] for a new post; when it asks, the answer runs the submit again with the same [choice]. */
+    private suspend fun authorityStepKeeping(owner: String, choice: Boolean?) {
+        try {
+            postingAuthorityStep(owner)
+        } catch (e: AuthorityPromptNeeded) {
+            conflictChoice = choice
+            throw e
+        }
+    }
+
+    /** A new post's first tag is one the chain refuses as a parent_permlink: nothing is signed. */
+    private class FirstTagRefused : Exception()
+
     private suspend fun submitPost(owner: String, s: EditorState): EditorDone {
         // RN first publish digest offer: whether this is the account's first post is asked before anything is sent
         // (a retry keeps the first answer: the post of a lost answer would already count)
@@ -1510,34 +1540,49 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // the json_metadata the chain holds, when the check reads it: a post found already published keeps it for its
         // local copy, never metadata made again here (it can differ, e.g. an image ratio not known after a restart)
         var chainJson: String? = null
+        var chainParent: String? = null
         val chainHash = { c: com.ecency.core.api.ChainContent ->
             chainJson = c.metadata?.toString()
+            chainParent = c.parentPermlink.ifEmpty { null }
             PendingPublish.hashOf("", "", c.title, c.body, c.tags)
         }
         val choice = conflictChoice
         conflictChoice = null
         val was = pending
         var permlink: String? = null
+        var authorized = false
         val verdict = PendingCheck.verdict(env, owner, was, hash, chainHash)
         when (verdict) {
-            PendingVerdict.PUBLISHED -> return finishPost(owner, was!!.permlink, s, chainJson ?: json)
+            PendingVerdict.PUBLISHED -> return finishPost(owner, was!!.permlink, s, chainJson ?: json, chainParent)
             PendingVerdict.CONFLICT, PendingVerdict.CONFLICT_CHANGED_ELSEWHERE -> when (choice) {
                 null -> throw PublishConflict(verdict == PendingVerdict.CONFLICT_CHANGED_ELSEWHERE)
                 true -> {
+                    authorityStepKeeping(owner, choice)
                     // the user chose to update the post that is already out (comment_options is create-only)
-                    val parent = env.api.hive.content(owner, was!!.permlink)?.parentPermlink.orEmpty()
-                        .ifEmpty { EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK }
-                    remember(owner, was.permlink, hash)
+                    // the parent the chain holds (an edit cannot move the post): as the check read it, else read again;
+                    // the first tag only when the chain says nothing and the chain could take it as a parent
+                    val parent = chainParent ?: env.api.hive.content(owner, was!!.permlink)?.parentPermlink.orEmpty()
+                        .ifEmpty { EditorMeta.publishTags(s.tags).firstOrNull()?.takeIf { EditorMeta.isChainPermlink(it) } ?: EditorMeta.DEFAULT_PARENT_PERMLINK }
+                    remember(owner, was!!.permlink, hash)
                     broadcast(owner, EditorMeta.editOperations(owner, was.permlink, "", parent, s.title, s.body, json))
-                    return finishPost(owner, was.permlink, s, json)
+                    return finishPost(owner, was.permlink, s, json, parent)
                 }
-                false -> pending = null // a new post: a new permlink below
+                false -> {
+                    // a new post: checked, and its grant asked for, while the post already out is still known, so a
+                    // submit the grant prompt runs again avoids that permlink too
+                    if (!firstTagFits(s)) throw FirstTagRefused()
+                    authorityStepKeeping(owner, choice)
+                    authorized = true
+                    pending = null // a new permlink below
+                }
             }
             PendingVerdict.RESEND -> permlink = was!!.permlink
             PendingVerdict.FRESH -> pending = null
         }
         // a resend with other content than was sent before, while the first transaction can still land
         val racing = permlink != null && was != null && hash !in was.hashes
+        if (!firstTagFits(s)) throw FirstTagRefused()
+        if (!authorized) authorityStepKeeping(owner, choice)
         if (permlink == null) permlink = newPermlink(owner, s.title, avoid = was?.permlink)
         remember(owner, permlink, hash)
         broadcast(owner, EditorMeta.newPostOperations(owner, permlink, s.title, s.body, s.tags, json, s.reward, beneficiaries), PointActivity.POST)
@@ -1552,10 +1597,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         return finishPost(owner, permlink, s, json)
     }
 
-    private suspend fun finishPost(owner: String, permlink: String, s: EditorState, json: String): EditorDone {
+    private suspend fun finishPost(owner: String, permlink: String, s: EditorState, json: String, parent: String? = null): EditorDone {
         // hivemind lags the chain: the author's own lists show the post from here until it lists it (live test:
         // the profile opened after a publish showed only older posts, also after two pulls)
-        env.api.posts.addLocalPost(localPost(owner, permlink, s, json))
+        env.api.posts.addLocalPost(localPost(owner, permlink, s, json, parent))
         env.ui.toast(L.alert.successShared)
         // RN maybeRequestReview: publishing is the moment the store rating prompt may be asked for, once
         env.maybeRequestReview()
@@ -1580,10 +1625,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     }
 
     /** A new post as the chain holds it after the publish ([json] as sent), for [PostRepository.addLocalPost]. */
-    private fun localPost(owner: String, permlink: String, s: EditorState, json: String): Post {
+    private fun localPost(owner: String, permlink: String, s: EditorState, json: String, parent: String? = null): Post {
         val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
-        // the parent permlink [EditorMeta.newPostOperations] sends
-        val category = EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK
+        // the parent permlink [EditorMeta.newPostOperations] sends, or the one an update of a post already out kept
+        val category = parent ?: EditorMeta.publishTags(s.tags).firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK
         return Post(
             author = owner, permlink = permlink, category = category, title = s.title, body = s.body,
             metadata = PostMetadata.parse(Json.parseToJsonElement(json)), created = now, updated = now, parentAuthor = "", parentPermlink = category,

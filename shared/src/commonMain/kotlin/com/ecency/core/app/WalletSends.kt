@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.BroadcastException
+import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.PendingBroadcast
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.SigningMethod
@@ -257,10 +258,22 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
         false
     }
 
-    /** Refusals before any request left the app are definite; anything else after a request may have been answered is not. */
+    /**
+     * Refusals before any request left the app are definite; anything else after a request may have been answered is
+     * not. A chain refusal HiveSigner or a HiveAuth wallet relays says nothing about an earlier transaction of the same
+     * request, so it stays undecided too, except "Cannot claim that much" (Sentry ECENCY-MOBILE-3VP): whichever
+     * transaction claimed it, the reward is gone, and the claim ends as claimed elsewhere.
+     */
     private fun mayHaveReachedSigner(e: Exception): Boolean =
         e !is AuthException.NotSignedIn && e !is AuthException.MissingKey && e !is BroadcastException.InvalidOperation &&
-            e !is com.ecency.core.api.InvalidInputException && !(e is AuthException.HiveAuth && e.reason in DEFINITE_HIVEAUTH)
+            e !is com.ecency.core.api.InvalidInputException && !(e is AuthException.HiveAuth && e.reason in DEFINITE_HIVEAUTH) &&
+            !nothingToClaim(e)
+
+    private fun nothingToClaim(e: Exception): Boolean = when (e) {
+        is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error) == ChainRefusal.NOTHING_TO_CLAIM
+        is AuthException.HiveAuth -> ChainRefusal.of(e.detail) == ChainRefusal.NOTHING_TO_CLAIM
+        else -> false
+    }
 
     private suspend fun set(send: WalletSend) = kotlinx.coroutines.withContext(env.dispatchers.main) {
         setState { it.copy(sends = it.sends + (send.actionId to send)) }

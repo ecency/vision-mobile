@@ -222,6 +222,16 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ClaimedAlready) {
+                // Sentry ECENCY-MOBILE-3V2: the account read still held the reward (a node behind the chain, or a claim
+                // elsewhere between the read and the send). The chain only says the claim asked for more than is left,
+                // so the account is read again: nothing left is a claim made elsewhere, as when the first read says so;
+                // anything left, or no answer, is the server's to show (never hidden), and can be claimed again
+                if (rewardLeft(user, symbol) == 0.0) return@launch finishClaimedElsewhere(user, symbol, key, claimed)
+                claimingNow -= key
+                publish()
+                if (owns(user)) load(refresh = true, quiet = true)
+                return@launch
             } catch (e: Exception) {
                 // a closed signing prompt says nothing
                 // reported either way; shown only to the account that claimed
@@ -267,6 +277,28 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
+    /** The reward of [symbol] the account holds now: null when the read fails or the node sent no such field. */
+    private suspend fun rewardLeft(user: String, symbol: String): Double? {
+        val account = try {
+            api.account(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // not reported: an unknown remainder is shown as the server has it
+            null
+        } ?: return null
+        if (!account.rewardsSent) return null
+        val left = when (symbol) {
+            "HIVE" -> account.rewardHive
+            "HBD" -> account.rewardHbd
+            else -> account.rewardVests
+        }
+        return left.trim().substringBefore(' ').toDoubleOrNull()
+    }
+
+    /** The chain refused a claim because its rewards were already claimed ([ErrorKind.NOTHING_TO_CLAIM]). */
+    private class ClaimedAlready : Exception()
+
     /** RN POINTS claim: a 406 or a failure is checked against a fresh portfolio (pending 0 counts as claimed). */
     private suspend fun claimPoints(user: String): Boolean {
         return try {
@@ -291,7 +323,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         return when (val p = final.phase) {
             is SendPhase.Done -> true
             is SendPhase.Cancelled -> false
-            is SendPhase.Failed -> throw AppException(p.error)
+            is SendPhase.Failed -> throw if (p.error.kind == ErrorKind.NOTHING_TO_CLAIM) ClaimedAlready() else AppException(p.error)
             // told only to the account that claimed (Account switching: results are checked against the current one)
             is SendPhase.Unconfirmed -> {
                 if (owns(user)) env.ui.toast(p.message)

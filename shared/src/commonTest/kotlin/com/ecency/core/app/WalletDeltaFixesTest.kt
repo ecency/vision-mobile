@@ -181,6 +181,26 @@ class WalletDeltaFixesTest {
         }
     }
 
+    /**
+     * A chain refusal a wallet relays does not prove that this send never landed (an earlier transaction of the same
+     * request may have, and the refusal be a later one's), so a value send stays "may have gone through". Only "Cannot
+     * claim that much" is definite: the reward is gone either way (WalletModelsTest.aClaimTheChainSaysWasAlreadyMadeIsNoFailure).
+     */
+    @Test
+    fun aRelayedRefusalOfAValueSendMayStillHaveGoneThrough() = runTest {
+        val w = hiveAuthWorld(this)
+        val done = CompletableDeferred<WalletSend>()
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1") { done.complete(it) }
+        repeat(5) { testScheduler.runCurrent() }
+        assertIs<SigningPrompt.HiveAuthBroadcast>(w.env.signing.current.prompt)
+        val refusal = "Assert Exception:_db.get_balance( from_account, o.amount.symbol ) >= o.amount: Account does not have sufficient funds for transfer."
+        w.app.relay.push(buildJsonObject { put("cmd", "sign_err"); put("uuid", "sign-1"); put("error", CryptoJsCipher.encrypt(refusal, HAS_KEY)) })
+        testScheduler.advanceUntilIdle()
+        val failed = assertIs<SendPhase.Failed>(done.await().phase)
+        assertEquals(BroadcastException.UNDECIDED_MESSAGE, failed.error.message)
+        assertFalse(failed.retryable)
+    }
+
     @Test
     fun aHiveAuthRejectionIsADefiniteFailure() = runTest {
         val w = hiveAuthWorld(this)

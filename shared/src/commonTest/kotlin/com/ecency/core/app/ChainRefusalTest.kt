@@ -61,6 +61,10 @@ class ChainRefusalTest {
         ChainRefusal.OPTIONS_LOCKED to "Assert Exception: Comment must not have been voted on before specifying beneficiaries.",
         ChainRefusal.PAYOUT_RAISED to "Assert Exception: A comment cannot accept a greater payout.",
         ChainRefusal.INSUFFICIENT_FUNDS to "Assert Exception: Account does not have sufficient funds for transfer.",
+        // Sentry ECENCY-MOBILE-3V2, 3VH, 3VD, 3V3, 3VP: the rewards were claimed after the account was read
+        ChainRefusal.NOTHING_TO_CLAIM to "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 44257.757454 VESTS Actual: 0.000000 VESTS",
+        ChainRefusal.NOTHING_TO_CLAIM to "Assert Exception: Cannot claim that much HIVE. Claim: 1.250 HIVE Actual: 0.000 HIVE",
+        ChainRefusal.NOTHING_TO_CLAIM to "HiveSigner error server_error: Cannot claim that much VESTS. Claim: [object Object] Actual: [object Object]",
         ChainRefusal.MISSING_POSTING to "missing required posting authority:Missing Posting Authority spike-voter",
         ChainRefusal.MISSING_ACTIVE to "missing required active authority:Missing Active Authority spike-voter",
         ChainRefusal.MISSING_OWNER to "missing required owner authority:Missing Owner Authority spike-voter",
