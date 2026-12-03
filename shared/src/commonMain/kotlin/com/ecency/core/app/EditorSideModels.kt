@@ -66,6 +66,10 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
     private var all: List<RemoteDraft> = emptyList()
     private var draftsNext: Int? = 0
     private var schedulesNext: Int? = 0
+
+    /** The cursors each list asked for since its first page: one offered again ends the list (#3782 review). */
+    private val draftsAsked = mutableSetOf<Int>()
+    private val schedulesAsked = mutableSetOf<Int>()
     private var draftsJob: Job? = null
     private var schedulesJob: Job? = null
     private var started = false
@@ -117,6 +121,8 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         all = if (keep && user == current.username) all else emptyList()
         draftsNext = 0
         schedulesNext = 0
+        draftsAsked.clear()
+        schedulesAsked.clear()
         // another account's rows never stay on screen
         setState { s -> if (keep && user == s.username) s.copy(error = null, draftsFailed = false, schedulesFailed = false) else DraftsState(username = user, tab = s.tab) }
         if (user == null) return
@@ -147,9 +153,14 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
                 var fresh = if (reset) emptyList() else all
                 // RN: a tab that is still empty (only templates so far, or none) keeps loading, 5 pages at most
                 do {
-                    val page = env.editorApi.drafts(user, next ?: break)
+                    val asking = next ?: break
+                    draftsAsked += asking
+                    val before = fresh.size
+                    val page = env.editorApi.drafts(user, asking)
                     fresh = (fresh + page.items).distinctBy { it.id }
-                    next = page.nextOffset
+                    // the list pages by itself while its end is in view: a page that brings nothing new, or a cursor
+                    // already asked for, is its end, never a loop over the same rows
+                    next = page.nextOffset?.takeIf { fresh.size > before && it !in draftsAsked }
                     pages++
                     val shown = if (current.tab == 2) fresh.count { it.isTemplate } else fresh.count { !it.isTemplate }
                 } while (next != null && shown == 0 && pages < AUTO_FETCH_PAGE_BUDGET)
@@ -172,11 +183,14 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         setState { it.copy(loadingSchedules = true) }
         schedulesJob = scope.launch {
             try {
+                schedulesAsked += offset
+                val known = if (reset) emptySet() else current.schedules.map { it.id }.toSet()
                 val page = env.editorApi.schedules(user, offset)
-                schedulesNext = page.nextOffset
+                // as the drafts: nothing new, or a cursor already asked for, ends the list
+                schedulesNext = page.nextOffset?.takeIf { page.items.any { it.id !in known } && it !in schedulesAsked }
                 setState { s ->
                     val list = ((if (reset) emptyList() else s.schedules) + page.items).distinctBy { it.id }
-                    s.copy(schedules = list, loadingSchedules = false, schedulesEnd = page.nextOffset == null, schedulesFailed = false)
+                    s.copy(schedules = list, loadingSchedules = false, schedulesEnd = schedulesNext == null, schedulesFailed = false)
                 }
             } catch (e: CancellationException) {
                 throw e

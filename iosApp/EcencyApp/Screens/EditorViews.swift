@@ -1530,6 +1530,8 @@ struct DraftsScreen: View {
     @StateObject private var drafts: Observed<DraftsState>
     @EnvironmentObject private var app: AppContainer
     @Environment(\.appTheme) private var theme
+    /// Pages only while on top: a draft opened over the list leaves it mounted below (README "iPhone Duo").
+    @Environment(\.isPaneTop) private var isPaneTop
     @State private var confirm: DraftConfirm?
     @State private var unsynced = false
 
@@ -1607,7 +1609,7 @@ struct DraftsScreen: View {
                     let loading = state.tab == 1 ? state.loadingSchedules : state.loadingDrafts
                     let rows = state.tab == 1 ? state.schedules.count : state.drafts.count + state.templates.count
                     ProgressView().frame(maxWidth: .infinity).listStateRow()
-                        .task(id: "\(state.tab)-\(rows)-\(loading)") { if !loading { model.loadMore() } }
+                        .task(id: "\(state.tab)-\(rows)-\(loading)-\(isPaneTop)") { if !loading, isPaneTop { model.loadMore() } }
                         .accessibilityIdentifier("drafts-loading-more")
                 }
                 if let error = state.error { ErrorStateView(error: error, esie: nil) { model.refresh() } }

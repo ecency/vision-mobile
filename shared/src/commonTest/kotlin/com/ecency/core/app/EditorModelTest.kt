@@ -68,6 +68,9 @@ class EditorModelTest {
         /** When set, the drafts list has a second page (offset 20) holding these. */
         var olderDrafts: List<JsonObject>? = null
 
+        /** When set, every drafts and schedules page is the first one again, with a next page always offered. */
+        var repeatingPages = false
+
         /** When set, `drafts-update` answers this status whatever the id (a server failure, not a gone draft). */
         var draftUpdateStatus: Int? = null
 
@@ -174,6 +177,10 @@ class EditorModelTest {
             api += path to body
             fun wrapped(items: List<JsonObject>) = HttpResult(200, """{"data":${JsonArray(items)},"pagination":{"total":${items.size},"limit":20,"offset":0,"has_next":false}}""")
             return when {
+                path.startsWith("drafts?") && repeatingPages ->
+                    HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
+                path.startsWith("schedules?") && repeatingPages ->
+                    HttpResult(200, """{"data":${JsonArray(schedules)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
                 path.startsWith("drafts?") && olderDrafts != null -> if ("offset=0" in path) {
                     HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":40,"limit":20,"offset":0,"has_next":true}}""")
                 } else {
@@ -2169,6 +2176,34 @@ class EditorModelTest {
         m.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals("See the Ecency site for @annephilbrick", m.current.summaries[linked])
+        m.close()
+    }
+
+    /**
+     * #3782 review: the list pages by itself while its end is in view, so a page that brings nothing new (a server that
+     * repeats a page or a cursor) ends it, rather than asking for the same rows again and again.
+     */
+    @Test
+    fun aPageThatBringsNothingNewEndsTheList() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.schedules += Json.parseToJsonElement("""{"_id":"s1","title":"Later","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}""").jsonObject
+        w.repeatingPages = true
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.draftsEnd, "the first page offers a next one")
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.draftsEnd, "the next page repeated the rows: the end")
+        val asked = w.api.count { it.first.startsWith("drafts?") }
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, w.api.count { it.first.startsWith("drafts?") }, "nothing more is asked")
+        m.setTab(1)
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.schedulesEnd, "schedules too")
         m.close()
     }
 
