@@ -42,13 +42,18 @@ fun Button(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = ButtonDefaults.shape,
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    /** Null keeps Material's own colours (as the Material button with no colours named). */
+    colors: ButtonColors? = null,
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+) = if (colors == null) {
+    androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content)
+} else {
+    androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+}
 
 @Composable
 fun OutlinedButton(
@@ -79,17 +84,20 @@ fun TextButton(
 ) {
     val slot = LocalDialogSlot.current ?: return androidx.compose.material3.TextButton(onClick, modifier, enabled, content = content)
     val colors = LocalEcencyColors.current
-    val (container, text) = when {
-        slot == DialogSlot.Confirm && !destructive -> colors.blue to Color.White
-        slot == DialogSlot.Confirm -> colors.lightBackground to colors.redText
-        else -> colors.lightBackground to colors.text
-    }
+    val filled = slot == DialogSlot.Confirm && !destructive
     androidx.compose.material3.Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = ButtonMinHeight).widthIn(min = 96.dp),
         enabled = enabled,
         shape = DialogPill,
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = text),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (filled) colors.blue else colors.lightBackground,
+            contentColor = when {
+                filled -> Color.White
+                slot == DialogSlot.Confirm -> colors.redText
+                else -> colors.text
+            },
+        ),
         elevation = null,
         contentPadding = PaddingValues(horizontal = 20.dp),
         content = content,
