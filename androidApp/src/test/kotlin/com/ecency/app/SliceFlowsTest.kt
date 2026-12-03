@@ -118,9 +118,26 @@ class SliceFlowsTest {
      * before the list settles (a late layout under the full suite's load, #3691), so the scroll is repeated, not
      * checked once.
      */
-    private fun backToTheLink(link: SemanticsMatcher) = compose.await("the link on screen, the destination off it") {
-        runCatching { compose.onNodeWithTag("postList").performScrollToNode(link) }.isSuccess &&
-            compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() && !onScreen("Destination heading")
+    private fun backToTheLink(link: SemanticsMatcher) = compose.await("the link on screen after the list settled, the destination off it") {
+        // #3769: under the full suite a late layout could still move the list after the scroll, and the click then
+        // landed beside the link. Scroll, let the list settle, then look without scrolling: the link inside the
+        // list's visible area and the destination off it, else scroll and settle again.
+        runCatching { compose.onNodeWithTag("postList").performScrollToNode(link) }
+        settle()
+        wholeOnScreen(link) && !onScreen("Destination heading")
+    }
+
+    /**
+     * [matcher]'s node lies wholly inside the post list's visible area, so a click on it lands on it. The node's own
+     * position and size, not boundsInRoot: that one is clipped to the list, so a link cut off at its edge would pass.
+     */
+    private fun wholeOnScreen(matcher: SemanticsMatcher): Boolean {
+        val list = compose.onNodeWithTag("postList").fetchSemanticsNode().boundsInRoot
+        return compose.onAllNodes(matcher).fetchSemanticsNodes().any {
+            val top = it.positionInRoot.y
+            val bottom = top + it.size.height
+            it.size.height > 0 && top >= list.top && bottom <= list.bottom
+        }
     }
 
     private fun settle() {
