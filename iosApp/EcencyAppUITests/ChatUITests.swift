@@ -74,13 +74,12 @@ final class ChatUITests: XCTestCase {
         // the reaction on the message just reacted to (other messages may carry reactions of their own)
         let pill = any(app, prefix: "chat-reaction-\(mineRow)-")
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the reaction shows under the message")
-        // the pill sits right under its message (tester report: too far from it). Measured from the centre of the
-        // bubble's last row (the time and the options button, whose 44 point touch area is centred on that row) on
-        // this own message: half the row, the bubble's padding and half the pill's 44 point touch area lie between
-        // them, 36 points; without the row's 8 point lift 44
-        let lastRow = mine.frame.midY
+        // the pill sits right under its message (tester report: too far from it). Measured from the bottom of the
+        // options button's touch area on this own message, which ends 4 points under the bubble's last row, where the
+        // pill's 44 point touch area starts: half that area, 22 points; without the reactions row's 8 point lift 30
+        let lastRow = mine.frame.maxY
         XCTAssertGreaterThan(lastRow, 0)
-        XCTAssertLessThan(pill.frame.midY - lastRow, 40, "the pill sits right under its message")
+        XCTAssertLessThan(pill.frame.midY - lastRow, 26, "the pill sits right under its message")
         // an own message's reaction sits on its side, under the bubble's trailing edge (tester report: on the left)
         XCTAssertGreaterThan(pill.frame.midX, app.windows.firstMatch.frame.midX, "the own message's reaction on the trailing side")
     }

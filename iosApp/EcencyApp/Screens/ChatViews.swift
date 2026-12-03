@@ -1154,10 +1154,11 @@ struct ChatMessageBubble: View {
                 Text(item.edited ? ChatUiCopy.shared.editedAt(time: item.time) : item.time).scaledFont(11).foregroundStyle(own ? Color.white.opacity(0.85) : theme.secondary)
                     .accessibilityHidden(true)
                 if own {
-                    // a 44 point touch area around the 28 by 20 button (#3778): it reaches into the bubble's padding and a
-                    // little past it, so the bubble keeps its drawn size
+                    // a 44 point touch area around the 28 by 20 button (#3778), the bubble's drawn size as it was. It
+                    // reaches at most 4 points under the button: below are the bubble's 8 point padding, the message's
+                    // 4 point gap and the reactions row, lifted 8 points, whose pills' touch areas start there
                     Button(action: onLongPress) { Image(appIcon: .more).scaledFont(12).foregroundStyle(.white).frame(minWidth: 28, minHeight: 20).fillsTouchArea() }
-                        .touchArea()
+                        .touchArea(maxBelow: 4)
                         .accessibilityLabel(ChatUiCopy.shared.MESSAGE_OPTIONS)
                         .largeContent(ChatUiCopy.shared.MESSAGE_OPTIONS, appIcon: .more)
                         .accessibilityIdentifier("chat-message-actions-\(item.rowId)")

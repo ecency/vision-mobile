@@ -19,19 +19,30 @@ enum Announce {
 /// The smallest touch target, Apple's 44 by 44 points.
 let minTapTarget: CGFloat = 44
 
-/// `touchArea()`: takes the control's ideal size and places it centred in a frame at least `size` square.
+/// `touchArea()`: takes the control's size (its ideal size, or the width offered when that is narrower, so a label
+/// wraps as it would without the area) and places it inside a frame at least `size` square. The frame grows evenly
+/// around the control, except that it reaches at most `maxBelow` under it (the rest goes above).
 struct TouchAreaLayout: Layout {
     var size: CGFloat
+    var maxBelow: CGFloat = .infinity
+
+    private func natural(_ view: LayoutSubview, width: CGFloat?) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        guard let width, width.isFinite, ideal.width > width else { return ideal }
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        subviews.first.map { natural($0, width: proposal.width) } ?? .zero
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let view = subviews.first else { return }
-        let natural = view.sizeThatFits(.unspecified)
-        view.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
-                   proposal: ProposedViewSize(width: max(natural.width, size), height: max(natural.height, size)))
+        let control = natural(view, width: bounds.width)
+        let frame = CGSize(width: max(control.width, size), height: max(control.height, size))
+        let extra = frame.height - control.height
+        let below = min(extra / 2, maxBelow)
+        view.place(at: CGPoint(x: bounds.midX, y: bounds.maxY + below), anchor: .bottom, proposal: ProposedViewSize(frame))
     }
 }
 
@@ -77,8 +88,10 @@ extension View {
     /// taking more room: the frame reaches past its place, so the neighbours stay where they were and must sit far
     /// enough apart that the frames never overlap (ControlSizeUITests). For controls of their ideal size (an icon, a
     /// count, an amount); the control's own label fills the frame (`fillsTouchArea()` on a button's label).
-    func touchArea(_ size: CGFloat = minTapTarget) -> some View {
-        TouchAreaLayout(size: size) { self }
+    /// [maxBelow]: how far the frame may reach under the control (the rest goes above), where a neighbour below sits
+    /// close.
+    func touchArea(_ size: CGFloat = minTapTarget, maxBelow: CGFloat = .infinity) -> some View {
+        TouchAreaLayout(size: size, maxBelow: maxBelow) { self }
     }
 
     /// A label that fills the frame `touchArea()` gives its button, so the whole frame takes the tap.
