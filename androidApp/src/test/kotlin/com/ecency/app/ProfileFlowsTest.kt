@@ -774,7 +774,8 @@ class ProfileFlowsTest {
         compose.onNodeWithTag("applyFilters").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.await("the sheet closed") { idleMain(); !exists("customiseSheet") }
         waitBelowSummary("tab:wallet")
-        compose.onNodeWithTag("tab:wallet").performClick()
+        // five tabs scroll on a narrow phone: the new last one is reached by the row's scroll
+        compose.onNodeWithTag("tab:wallet").performScrollTo().performClick()
         compose.await("the wallet") {
             idleMain()
             runCatching { compose.onNodeWithTag("profileList").performScrollToNode(hasTestTag("profileWallet")) }.isSuccess
@@ -807,7 +808,10 @@ class ProfileFlowsTest {
         waitFor("customiseSheet")
         compose.waitForIdle()
         fun checked(key: String) = compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("filter:$key")), useUnmergedTree = true)[0]
-            .fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+            .fetchSemanticsNode().config.let { c ->
+                val state = androidx.compose.ui.semantics.SemanticsProperties.ToggleableState
+                state in c && c[state] == androidx.compose.ui.state.ToggleableState.On
+            }
         assertFalse("the link's Wallet is not a saved choice", checked("wallet"))
         assertTrue("the saved Comments is", checked("comments"))
     }
