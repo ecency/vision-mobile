@@ -6,7 +6,8 @@ import XCTest
 /// `TEST_RUNNER_BG_SHOT_DIR` is set.
 final class ThemedBackgroundUITests: XCTestCase {
     /// AppTheme.background
-    private static let darkBackground = (0x1E, 0x28, 0x35)
+    /// The dark page: the web night palette (#3784; RN navy 0x1E2835 before)
+    private static let darkBackground = (0x13, 0x11, 0x11)
     private static let lightBackground = (0xFF, 0xFF, 0xFF)
 
     private func launch(dark: Bool, _ extra: [String]) -> XCUIApplication {
