@@ -1055,8 +1055,8 @@ private fun PanedRoot(
 /** What the list keeps beside the menu on a wide window (its header with the account needs about 220 dp). */
 private val MenuListRoom = 360.dp
 
-/** The navigation rail and the dividers beside it and the menu. */
-private val RailRoom = 82.dp
+/** The navigation rail ([RailWidth], set in code) and the two dividers beside it and the menu. */
+private val RailRoom = RailWidth + 2.dp
 
 internal fun paneListWidth(window: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = minOf(440.dp, maxOf(402.dp, window * 0.42f))
 

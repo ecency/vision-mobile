@@ -97,12 +97,16 @@ fun BottomTabBar(selected: AppTab, badges: Badges, onSelect: (AppTab) -> Unit) {
  * the bottom bar, as Material lays out large screens. The same tabs, icons only, badges, names and test tags as
  * [BottomTabBar]; the selected one sits on a tinted indicator.
  */
+/** The navigation rail's width, set rather than left to Material's default: the wide layout reserves it. */
+internal val RailWidth = 80.dp
+
 @Composable
 fun TabRail(selected: AppTab, badges: Badges, onSelect: (AppTab) -> Unit) {
     val colors = LocalEcencyColors.current
     androidx.compose.material3.NavigationRail(
         containerColor = colors.background,
-        modifier = Modifier.fillMaxHeight().testTag("tabRail"),
+        // a set width (Material's own), so the menu beside the list can count on it (EcencyApp's RailRoom)
+        modifier = Modifier.width(RailWidth).fillMaxHeight().testTag("tabRail"),
     ) {
         Spacer(Modifier.weight(1f))
         AppTab.entries.forEach { tab ->
