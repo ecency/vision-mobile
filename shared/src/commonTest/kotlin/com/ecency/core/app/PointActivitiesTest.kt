@@ -73,13 +73,20 @@ class PointActivitiesTest {
         assertEquals(listOf(alice), due)
     }
 
+    /** #3770: an edit earns nothing; a broadcast without a transaction id cannot be reported, and says so (web 2.10.0 `missing-tx-id`). */
     @Test
-    fun anEditOrABroadcastWithoutATransactionIdReportsNothing() = runTest {
+    fun anEditReportsNothingAndABroadcastWithoutATransactionIdIsALostActivity() = runTest {
         val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
         app.env.pointActivities.recordBroadcast(alice, PointActivity.content("parent", isUpdate = true), SignedBroadcast(SigningMethod.KEY, "t1"))
+        assertTrue(lost(reporter).isEmpty(), "an edit earns nothing, so nothing is lost")
         app.env.pointActivities.recordBroadcast(alice, PointActivity.VOTE, SignedBroadcast(SigningMethod.HIVEAUTH, null))
+        app.env.pointActivities.recordBroadcast(alice, PointActivity.REBLOG, SignedBroadcast(SigningMethod.HIVESIGNER_TOKEN, ""))
         testScheduler.advanceUntilIdle()
         assertTrue(app.reports().isEmpty())
+        assertEquals(listOf("missing-tx-id/120", "missing-tx-id/130"), lost(reporter).map { "${it.tags["points.reason"]}/${it.tags["points.type"]}" })
+        assertTrue(app.env.pointActivities.pending(alice).isEmpty())
         assertEquals(PointActivity.POST, PointActivity.content("", isUpdate = false))
         assertEquals(PointActivity.COMMENT, PointActivity.content("parent", isUpdate = false))
     }
@@ -347,4 +354,147 @@ class PointActivitiesTest {
         assertEquals(listOf(130), app.types())
         cross.close()
     }
+
+    /** #3770: a report the server refused (a 4xx other than 401 and 429, a redirect) can never go through: one try, not parked, reported with its status. */
+    @Test
+    fun aRefusedReportIsTriedOnceNotParkedAndReportedWithItsStatus() = runTest {
+        for (status in listOf(400, 403, 302)) {
+            val app = app()
+            val reporter = RecordingReporter()
+            app.env.crashReporter = reporter
+            activityStatus = status
+            app.env.pointActivities.recordBroadcast(alice, PointActivity.POST, SignedBroadcast(SigningMethod.KEY, "tx-$status", 9L))
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, app.reports().size, "one try ($status)")
+            assertTrue(app.env.pointActivities.pending(alice).isEmpty(), "not parked ($status)")
+            val report = lost(reporter).single()
+            assertEquals(mapOf("points.reason" to "request-failed", "points.type" to "100", "points.status" to "$status", "points.parked" to "false"), report.tags.filterKeys { it.startsWith("points.") })
+            assertEquals("points-activity: request-failed/100", report.message)
+            assertEquals(listOf("points-activity", "request-failed"), report.fingerprint)
+        }
+    }
+
+    /** #3770: a 5xx or a 429 may go through later: retried, parked, and the give-up names it. */
+    @Test
+    fun aReportThatMayGoThroughLaterIsStillRetriedAndParked() = runTest {
+        for (status in listOf(503, 429)) {
+            val app = app()
+            val reporter = RecordingReporter()
+            app.env.crashReporter = reporter
+            activityStatus = status
+            app.env.pointActivities.record(alice, PointActivity.COMMENT, "tx-$status", 3L)
+            testScheduler.advanceUntilIdle()
+            assertEquals(PointActivities.ATTEMPTS, app.reports().size, "retried ($status)")
+            assertEquals(listOf("tx-$status"), app.env.pointActivities.pending(alice).map { it.txId }, "parked ($status)")
+            assertEquals(1, lost(reporter).size, "the give-up is reported ($status)")
+            val report = lost(reporter).single()
+            assertEquals(mapOf("points.reason" to "request-failed", "points.type" to "110", "points.status" to "$status", "points.parked" to "true"), report.tags.filterKeys { it.startsWith("points.") })
+
+            // a replay that fails again keeps it parked and reports nothing new: it was reported when it was parked
+            app.env.pointActivities.replayPending()
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, lost(reporter).size, "one report per lost activity ($status)")
+            assertEquals(1, app.env.pointActivities.pending(alice).size)
+
+            // refused on a replay: it can never go through, so it leaves the device, reported
+            activityStatus = 400
+            app.env.pointActivities.replayPending()
+            testScheduler.advanceUntilIdle()
+            assertTrue(app.env.pointActivities.pending(alice).isEmpty(), "a refused replay is dropped ($status)")
+            assertEquals(listOf("true", "false"), lost(reporter).map { it.tags["points.parked"] })
+            assertEquals("400", lost(reporter).last().tags["points.status"])
+        }
+    }
+
+    /**
+     * #3770: a lost connection (status 0) is retried and parked without a report, as is a 401 the private API could not
+     * renew (not sent again now: the renewal already resent it); both are replayed later.
+     */
+    @Test
+    fun aLostConnectionOrARefusedSessionIsParkedUnreported() = runTest {
+        for (status in listOf(0, 401)) {
+            val app = app()
+            val reporter = RecordingReporter()
+            app.env.crashReporter = reporter
+            activityStatus = status
+            app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-$status", 3L)
+            testScheduler.advanceUntilIdle()
+            val sent = app.reports().size
+            assertEquals(if (status == 0) PointActivities.ATTEMPTS else 1, sent, "a lost connection is retried, a 401 parked at once ($status)")
+            assertEquals(listOf("tx-$status"), app.env.pointActivities.pending(alice).map { it.txId }, "parked ($status)")
+            assertTrue(lost(reporter).isEmpty(), "not reported ($status): ${lost(reporter).map { it.message }}")
+            if (status == 401) {
+                activityStatus = 200
+                app.env.pointActivities.replayPending()
+                testScheduler.advanceUntilIdle()
+                assertEquals(sent + 1, app.reports().size)
+                assertTrue(app.env.pointActivities.pending(alice).isEmpty(), "replayed once the session works")
+            }
+        }
+    }
+
+    /** #3770: a report the device could not keep (its preferences write failed) would never be replayed: it is reported lost. */
+    @Test
+    fun aReportTheDeviceCouldNotKeepIsReported() = runTest {
+        val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
+        val real = app.env.prefs
+        app.env.prefs = object : Prefs {
+            override fun getString(key: String) = real.getString(key)
+            override fun putString(key: String, value: String?) = if (key.startsWith(PointActivities.KEY_PREFIX)) throw IllegalStateException("disk full") else real.putString(key, value)
+            override fun keys() = real.keys()
+        }
+        activityStatus = 0
+        app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-full", 3L)
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.pointActivities.pending(alice).isEmpty())
+        assertEquals(listOf(mapOf("points.reason" to "request-failed", "points.type" to "120", "points.status" to "0", "points.parked" to "false")), lost(reporter).map { r -> r.tags.filterKeys { it.startsWith("points.") } })
+    }
+
+    /** #3770: as web, only broadcast activities (with a transaction id) are reported lost: a refused login or check-in is not. */
+    @Test
+    fun aRefusedLoginOrCheckInIsNotReported() = runTest {
+        val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
+        activityStatus = 400
+        app.env.pointActivities.record(alice, PointActivity.LOGIN)
+        app.env.pointActivities.record(alice, PointActivity.CHECKIN)
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, app.reports().size, "one try each")
+        assertTrue(app.env.pointActivities.pending(alice).isEmpty())
+        assertTrue(lost(reporter).isEmpty())
+    }
+
+    /** #3770: a refusing backend or an outage sends at most [PointActivities.MAX_LOST_REPORTS] reports in a run. */
+    @Test
+    fun lostActivityReportsAreCappedPerRun() = runTest {
+        val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
+        activityStatus = 400
+        repeat(PointActivities.MAX_LOST_REPORTS + 5) { app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-$it") }
+        testScheduler.advanceUntilIdle()
+        assertEquals(PointActivities.MAX_LOST_REPORTS, lost(reporter).size)
+    }
+
+    /** #3770: the cap on parked reports drops the oldest, and each one dropped is a lost activity. */
+    @Test
+    fun aParkedReportDroppedByTheCapIsReported() = runTest {
+        val app = app()
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
+        activityStatus = 0 // parked without a report of its own
+        repeat(PointActivities.MAX_PARKED) { app.env.pointActivities.record(alice, PointActivity.VOTE, "tx-$it") }
+        testScheduler.advanceUntilIdle()
+        assertTrue(lost(reporter).none { it.tags["points.reason"] == "parked-dropped" })
+        app.env.pointActivities.record(alice, PointActivity.REBLOG, "tx-new")
+        testScheduler.advanceUntilIdle()
+        val dropped = lost(reporter).filter { it.tags["points.reason"] == "parked-dropped" }
+        assertEquals(listOf("120"), dropped.map { it.tags["points.type"] }, "the oldest (a vote) gave way")
+        assertEquals("tx-1", app.env.pointActivities.pending(alice).first().txId)
+    }
+
+    private fun lost(reporter: RecordingReporter) = reporter.reports.filter { it.message.startsWith("points-activity: ") }
 }
