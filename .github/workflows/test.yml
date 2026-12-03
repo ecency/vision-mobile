@@ -58,6 +58,16 @@ jobs:
         if: steps.changes.outputs.app == 'true'
         run: ./gradlew --no-daemon :build-logic:test :shared:testAndroidHostTest :androidApp:testDebugUnitTest :androidApp:lintDebug
 
+      # A test JVM that dies natively (exit 134, #3769) leaves its crash report here
+      - name: Upload test JVM crash reports
+        if: failure() && steps.changes.outputs.app == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-jvm-crash
+          path: androidApp/build/test-crash/
+          if-no-files-found: ignore
+          retention-days: 14
+
       # The release APK script against a local fake of Google (no network, no secret): seconds
       - name: Release APK script
         if: steps.changes.outputs.app == 'true'

@@ -229,6 +229,17 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Issue #3769: the unit test JVM died once with a native abort (exit 134) about 6 minutes into the suite, with
+        // Gradle's default 512 MB heap and every Robolectric class in one process. A larger heap, a fresh process every
+        // 40 classes, and a crash report CI keeps (test.yml uploads build/test-crash when the job fails).
+        val crashDir = layout.buildDirectory.dir("test-crash").get().asFile
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            it.setForkEvery(40)
+            it.jvmArgs("-XX:ErrorFile=$crashDir/hs_err_pid%p.log")
+            // HotSpot writes the report only into a folder that exists
+            it.doFirst { crashDir.mkdirs() }
+        }
     }
 }
 

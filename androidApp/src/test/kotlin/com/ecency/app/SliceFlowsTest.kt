@@ -118,9 +118,14 @@ class SliceFlowsTest {
      * before the list settles (a late layout under the full suite's load, #3691), so the scroll is repeated, not
      * checked once.
      */
-    private fun backToTheLink(link: SemanticsMatcher) = compose.await("the link on screen, the destination off it") {
-        runCatching { compose.onNodeWithTag("postList").performScrollToNode(link) }.isSuccess &&
-            compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() && !onScreen("Destination heading")
+    private fun backToTheLink(link: SemanticsMatcher) {
+        val there = { runCatching { compose.onNodeWithTag("postList").performScrollToNode(link) }.isSuccess &&
+            compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() && !onScreen("Destination heading") }
+        compose.await("the link on screen, the destination off it", condition = there)
+        // #3769: under the full suite a late layout could still move the list after the scroll, and the click then
+        // landed beside the link; settle, then make sure the link is still where the click goes
+        settle()
+        compose.await("the link still on screen after the list settled", condition = there)
     }
 
     private fun settle() {
