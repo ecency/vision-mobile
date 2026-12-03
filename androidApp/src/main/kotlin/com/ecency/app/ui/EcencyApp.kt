@@ -782,7 +782,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                     else PanedRoot(
                         navigator,
                         rail = { TabRail(nav.tab, badges, navigator::selectTab) },
-                        menu = {
+                        menu = { menuWidth ->
                             SideMenuColumn(
                                 username = session.username,
                                 header = drawerHeader?.takeIf { it.username == session.username },
@@ -790,6 +790,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                                 version = SideMenu.versionText(host.appVersion(), host.buildNumber()),
                                 onItem = { routes.menu(it, otherAccounts) },
                                 onAccounts = { routes.menu(SideMenuItem.ADD_ACCOUNT, true) },
+                                maxWidth = menuWidth,
                             )
                         },
                         list = { TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = true) },
@@ -1021,7 +1022,7 @@ private fun TabsRoot(
 private fun PanedRoot(
     navigator: Navigator,
     rail: @Composable () -> Unit,
-    menu: @Composable () -> Unit,
+    menu: @Composable (maxWidth: androidx.compose.ui.unit.Dp) -> Unit,
     list: @Composable () -> Unit,
     pane: @Composable (StackEntry) -> Unit,
 ) {
@@ -1029,11 +1030,13 @@ private fun PanedRoot(
     val menuShown = navigator.state.menuBesideList(wide = true)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
         val listWidth = paneListWidth(maxWidth)
+        val menuWidth = (maxWidth - RailRoom - MenuListRoom).coerceAtLeast(0.dp)
         Row(Modifier.fillMaxSize()) {
             rail()
             PaneDivider()
             if (menuShown) {
-                menu()
+                // the drawer's width grows with the font; beside the list it leaves the list MenuListRoom
+                menu(menuWidth)
                 PaneDivider()
             }
             // one list in both layouts, so it keeps its scroll when the menu gives its place to the pane
@@ -1049,6 +1052,12 @@ private fun PanedRoot(
 }
 
 /** The list's width beside the pane: a large phone's column, a little wider on a larger window (iOS listWidth). */
+/** What the list keeps beside the menu on a wide window (its header with the account needs about 220 dp). */
+private val MenuListRoom = 360.dp
+
+/** The navigation rail and the dividers beside it and the menu. */
+private val RailRoom = 82.dp
+
 internal fun paneListWidth(window: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp = minOf(440.dp, maxOf(402.dp, window * 0.42f))
 
 @Composable

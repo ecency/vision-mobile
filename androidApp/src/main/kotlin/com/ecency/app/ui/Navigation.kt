@@ -334,8 +334,10 @@ fun AnimatedNavHost(
         }
     }
     LaunchedEffect(top, motion) {
+        // read on every change of the front screen, so a snap a turn asked for never outlives that change
+        val snap = navigator.consumeSnap()
         if (state.currentState === top && state.targetState === top) return@LaunchedEffect
-        if (motion.page == PageMotion.NONE || navigator.consumeSnap()) state.snapTo(top) else state.animateTo(top)
+        if (motion.page == PageMotion.NONE || snap) state.snapTo(top) else state.animateTo(top)
     }
     val transition = rememberTransition(state, label = "nav")
     // the outgoing screen is gone: its models close now

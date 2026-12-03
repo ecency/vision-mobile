@@ -20,7 +20,7 @@ internal object AvifProbe {
     const val KEY_BUILD = "build"
     const val KEY_STATE = "state"
     const val STATE_PROBING = "probing"
-    private const val STATE_YES = "yes"
+    const val STATE_YES = "yes"
     private const val STATE_NO = "no"
 
     @Volatile private var result: Boolean? = null
@@ -48,6 +48,19 @@ internal object AvifProbe {
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes)))
         (bitmap.width == 64 && bitmap.height == 64).also { bitmap.recycle() }
     }.getOrDefault(false)
+
+    /**
+     * The answer without decoding: what [decodes] found in this process, else what a past launch saved for this
+     * system build (a decode that never finished counts as no AVIF), else null (never probed here). Reads one small
+     * preferences file, so a body image can decide its URL before any image request has run the probe.
+     */
+    fun saved(context: Context, fingerprint: String = Build.FINGERPRINT): Boolean? {
+        result?.let { return it }
+        if (Build.VERSION.SDK_INT < 31) return false
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_BUILD, null) != fingerprint) return null
+        return prefs.getString(KEY_STATE, null)?.let { it == STATE_YES }
+    }
 
     /** What [decodes] found in this process, null while it has not run (tests set it with [override]). */
     fun known(): Boolean? = result

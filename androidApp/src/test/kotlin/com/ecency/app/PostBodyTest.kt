@@ -107,8 +107,10 @@ class PostBodyTest {
     @Before
     fun fakeImageLoader() {
         RevealedImages.clear()
-        // another test class may have run the real probe in this process (Robolectric decodes no AVIF)
-        AvifProbe.override(null)
+        // another test class may have run the real probe in this process (Robolectric decodes no AVIF): these tests
+        // stand for a device whose probe found AVIF, unless they say otherwise
+        AvifProbe.override(true)
+        avifPrefs().edit().clear().commit()
         val recorder = object : Interceptor {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                 requested += chain.request.data.toString()
@@ -330,6 +332,40 @@ class PostBodyTest {
         } finally {
             AvifProbe.override(null)
         }
+    }
+
+    private fun avifPrefs() = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        .getSharedPreferences(AvifProbe.PREFS, android.content.Context.MODE_PRIVATE)
+
+    /**
+     * Issue #3772 review: a cold start where the last launch died during the AVIF probe (a decoder crash). Nothing in
+     * this process has asked the probe yet; the first body image must still ask for WebP, as the saved answer says.
+     */
+    @Test
+    fun aColdStartAfterAProbeThatNeverFinishedRequestsTheWebpSizeFirst() {
+        AvifProbe.override(null)
+        avifPrefs().edit().putString(AvifProbe.KEY_BUILD, android.os.Build.FINGERPRINT).putString(AvifProbe.KEY_STATE, AvifProbe.STATE_PROBING).commit()
+        compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
+        waitForRequest(sized("webp", 600))
+        assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+    }
+
+    /** Before the probe has ever answered on this system build, a body image asks for WebP: AVIF only once it is known. */
+    @Test
+    fun aBodyImageBeforeAnyProbeAnswerRequestsTheWebpSize() {
+        AvifProbe.override(null)
+        compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
+        waitForRequest(sized("webp", 600))
+        assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+    }
+
+    /** A cold start on a device the probe found decoding AVIF asks for AVIF from the saved answer. */
+    @Test
+    fun aColdStartOnADeviceSavedAsDecodingAvifRequestsTheAvifSize() {
+        AvifProbe.override(null)
+        avifPrefs().edit().putString(AvifProbe.KEY_BUILD, android.os.Build.FINGERPRINT).putString(AvifProbe.KEY_STATE, AvifProbe.STATE_YES).commit()
+        compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
+        waitForRequest(sized("avif", 600))
     }
 
     @Test

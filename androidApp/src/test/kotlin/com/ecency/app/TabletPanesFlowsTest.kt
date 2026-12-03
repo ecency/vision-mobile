@@ -192,6 +192,45 @@ class TabletPanesFlowsTest {
         waitFor("card:alice/trending-one")
     }
 
+    /**
+     * Issue #3772 review: at the narrowest two pane window with large text, the menu beside the list leaves the list
+     * room for its header (the drawer's own width rule alone would take most of the window).
+     */
+    @Test
+    fun largeTextAtTheNarrowestTwoPaneWindowLeavesTheListItsRoom() {
+        width = 840.dp
+        compose.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, 2f)) {
+                Box(Modifier.width(840.dp)) { EcencyApp(env, host, navigator) }
+            }
+        }
+        waitFor("card:alice/trending-one")
+        assertTrue("the menu beside the list", exists("drawer"))
+        val list = bounds("card:alice/trending-one").width
+        val room = with(compose.density) { 360.dp.toPx() }
+        assertTrue("the list keeps at least 360 dp, got ${list / compose.density.density} dp", list >= room - 1f)
+    }
+
+    /**
+     * Issue #3772 review: a turn with page transitions off leaves no snap behind, so the next ordinary push still
+     * animates.
+     */
+    @Test
+    fun aTurnWithPageTransitionsOffLeavesNoSnapForTheNextPush() {
+        width = 1280.dp
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.ecency.app.ui.LocalMotion provides com.ecency.app.ui.Motion(com.ecency.core.app.MotionLevel.NONE)) {
+                Box(width?.let { Modifier.width(it) } ?: Modifier) { EcencyApp(env, host, navigator) }
+            }
+        }
+        openFirstPost()
+        width = 400.dp
+        compose.waitForIdle()
+        waitFor("postTitle")
+        assertFalse("the snap was used up by the turn", navigator.snapNext)
+    }
+
     /** A saved post comes back beside the list after process death, signed out as when it was saved. */
     @Test
     fun aRestoredPublicPostStaysInThePaneSignedOut() {

@@ -123,7 +123,8 @@ fun SideMenuColumn(
     version: String,
     onItem: (SideMenuItem) -> Unit,
     onAccounts: () -> Unit,
-) = SideMenuPanel(username, header, avatarUrl, version, onItem, onAccounts)
+    maxWidth: androidx.compose.ui.unit.Dp,
+) = SideMenuPanel(username, header, avatarUrl, version, onItem, onAccounts, maxWidth)
 
 @Composable
 private fun SideMenuPanel(
@@ -133,11 +134,12 @@ private fun SideMenuPanel(
     version: String,
     onItem: (SideMenuItem) -> Unit,
     onAccounts: () -> Unit,
+    maxWidth: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
 ) {
     val colors = LocalEcencyColors.current
     val loggedIn = username != null
     Column(
-        Modifier.width(drawerWidth(LocalDensity.current.fontScale, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp)).fillMaxHeight().background(colors.background).navigationBarsPadding()
+        Modifier.width(minOf(maxWidth, drawerWidth(LocalDensity.current.fontScale, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp))).fillMaxHeight().background(colors.background).navigationBarsPadding()
             .pointerInput(Unit) { detectTapGestures { } }.testTag("drawer"), // taps on the panel never reach the scrim
     ) {
         // header: 164 dp of the blue Ecency background, the account on its bottom edge; taller when the account's

@@ -361,9 +361,11 @@ internal class BodyImage(val url: String, val onError: () -> Unit)
 
 @Composable
 internal fun rememberBodyImage(src: String, widthPx: Int): BodyImage {
-    // not where the app already found this device cannot decode AVIF (AvifProbe, issue #3772; it runs on the first
-    // proxy request, before a post shows); until then the fallback below catches a failed AVIF
-    var avif by remember(src) { mutableStateOf(Build.VERSION.SDK_INT >= 31 && com.ecency.app.AvifProbe.known() != false) }
+    // AVIF only where the probe found this device decoding it, in this process or a past launch on this system build
+    // (AvifProbe, issue #3772); WebP while that is not known, so a URL that names AVIF never reaches a device whose
+    // decoder may crash on it. The fallback below still catches an AVIF that fails to load.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var avif by remember(src) { mutableStateOf(Build.VERSION.SDK_INT >= 31 && com.ecency.app.AvifProbe.saved(context.applicationContext) == true) }
     val url = remember(src, widthPx, avif) { ImageProxy.bodyVariant(src, widthPx, avif) }
     return BodyImage(url) { avif = false }
 }
