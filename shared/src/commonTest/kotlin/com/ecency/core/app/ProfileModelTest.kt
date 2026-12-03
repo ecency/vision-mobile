@@ -364,6 +364,43 @@ class ProfileModelTest {
         own.close()
     }
 
+    /** Review (#3783): a choice reaches every open profile (one below on the stack, the other pane), not only the next. */
+    @Test
+    fun aChoiceReachesTheOtherOpenProfiles() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val alice = app.env.profileModel("alice", "")
+        val bob = app.env.profileModel("bob", "")
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        bob.selectTab(1)
+        assertNull(alice.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.POSTS, ProfileTab.BLOG)))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.POSTS, ProfileTab.BLOG), bob.current.tabs)
+        assertEquals(ProfileTab.POSTS, bob.current.tab, "its shown tab stays shown")
+        assertEquals(ProfileTab.defaults(true), own.current.tabs)
+        listOf(alice, bob, own).forEach { it.close() }
+    }
+
+    /**
+     * Review (#3783): a link's tab is for that visit only. The saved choice never takes it in, and once the reader chose
+     * on that profile, a session change does not bring it back.
+     */
+    @Test
+    fun aLinksTabIsForTheVisitAndGoesOnceTheReaderChose() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "wallet")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET), model.current.tabs)
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(app.env.prefs), "the link's tab is not the reader's choice")
+        assertNull(model.customiseTabs(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS)))
+        app.env.session.signOut()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS), model.current.tabs, "the link's Wallet stays gone")
+        model.close()
+    }
+
     /** A link's section on another account's profile reads the chosen tabs: selected when there, else in the last one's place. */
     @Test
     fun aLinksSectionSelectsOrReplacesAmongTheChosenTabs() {

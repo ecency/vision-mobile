@@ -401,6 +401,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                 onWallet = { own -> if (own) navigator.selectTab(AppTab.WALLET) },
                 onWaves = { navigator.selectTab(AppTab.WAVES) },
                 onManageDigests = { push(AppScreen.of(RouteName.EMAIL_DIGESTS)) },
+                requireLogin = { requireLogin(it) },
             )
 
             fun menu(item: SideMenuItem, hasOtherAccounts: Boolean) {

@@ -185,8 +185,11 @@ data class ProfileState(
 class ProfileModel internal constructor(
     private val env: AppEnvironment,
     val username: String,
-    private val section: String,
-) : StateModel<ProfileState>(initialState(env, username, section), env.dispatchers) {
+    linkSection: String,
+) : StateModel<ProfileState>(initialState(env, username, linkSection), env.dispatchers) {
+
+    /** The link's section ("wallet", "comments"...): its tab shows for this visit until the reader chooses tabs here. */
+    private var section: String = linkSection
 
     private val feeds = mutableMapOf<ProfileTab, FeedModel>()
     private var job: Job? = null
@@ -217,6 +220,7 @@ class ProfileModel internal constructor(
             env.events.collect { event ->
                 // the edit put the new account in the cache: read it from there (the node may not have the block yet)
                 if (event is AppEvent.ProfileUpdated && event.username == username) load(refresh = false)
+                if (event == AppEvent.ProfileTabsChanged) followChosenTabs()
             }
         }
     }
@@ -248,13 +252,19 @@ class ProfileModel internal constructor(
     fun customiseTabs(tabs: List<ProfileTab>): String? {
         if (current.isOwn) return null
         ProfileTabs.save(env.prefs, tabs)?.let { return it }
-        val chosen = ProfileTabs.saved(env.prefs)
-        setState { s ->
-            if (s.isOwn) return@setState s
-            val shown = chosen.indexOf(s.tab)
-            s.copy(tabs = chosen, selectedTab = if (shown >= 0) shown else 0)
-        }
+        // the reader chose here: the link's tab was for the visit
+        section = ""
+        followChosenTabs()
+        env.emit(AppEvent.ProfileTabsChanged)
         return null
+    }
+
+    /** The saved choice on this profile (with the link's tab, until the reader chose here), the shown tab kept if there. */
+    private fun followChosenTabs() = setState { s ->
+        if (s.isOwn) return@setState s
+        val (tabs, linked) = ProfileTab.forSection(false, section, ProfileTabs.saved(env.prefs))
+        val shown = tabs.indexOf(s.tab)
+        s.copy(tabs = tabs, selectedTab = if (shown >= 0) shown else if (section.isNotEmpty()) linked else 0)
     }
 
     fun selectTab(index: Int) {

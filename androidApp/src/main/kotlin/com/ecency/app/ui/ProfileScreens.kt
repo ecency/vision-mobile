@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -174,6 +177,8 @@ class ProfileActions(
     val onWaves: () -> Unit,
     /** RN NewsletterSenderInfo's "Manage": the email digests screen. */
     val onManageDigests: () -> Unit = {},
+    /** Runs the action signed in, else opens the login (the tab row's customise button, RN `showLoginAlert`). */
+    val requireLogin: (() -> Unit) -> Unit = { it() },
 )
 
 /**
@@ -200,8 +205,9 @@ fun ProfileScreen(
     // #3783: the customise sheet of another account's tabs
     var customising by remember(model) { mutableStateOf(false) }
     if (customising) {
+        // the reader's saved choice, never the tab a link put in for this visit
         CustomiseTabsSheet(
-            saved = state.tabs, all = ProfileTab.entries, label = { it.label }, key = { it.key },
+            saved = remember { com.ecency.core.app.ProfileTabs.saved(env.prefs) }, all = ProfileTab.entries, label = { it.label }, key = { it.key },
             onApply = model::customiseTabs, onDismiss = { customising = false },
         )
     }
@@ -293,7 +299,17 @@ fun ProfileScreen(
                 // pinned once it reaches the top, then held under the compact bar (drawn over the rows below it)
                 stickyHeader(key = "tabs", contentType = "tabs") {
                     Column(Modifier.graphicsLayer { translationY = tabsShift.value }) {
-                        ProfileTabs(state, rememberTabTap(state.selectedTab, { listState }, selectTab), onCustomise = { customising = true })
+                        val walkthrough by env.walkthrough.state.collectAsState()
+                        val step = com.ecency.core.app.WalkthroughStep.CUSTOM_TABS_BTN
+                        ProfileTabs(
+                            state, rememberTabTap(state.selectedTab, { listState }, selectTab),
+                            customiseMarker = state.loggedIn && step !in walkthrough.shown,
+                            onCustomise = {
+                                // as the home feed's "+": the walkthrough step, and the login when signed out
+                                env.walkthrough.intercept(step, hidden = !state.loggedIn)
+                                actions.requireLogin { customising = true }
+                            },
+                        )
                     }
                 }
                 when (tab) {
@@ -616,17 +632,24 @@ private fun Bar(percent: String, track: Color, fill: Color) {
 }
 
 @Composable
-private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, onCustomise: () -> Unit) {
+private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseMarker: Boolean, onCustomise: () -> Unit) {
     val colors = LocalEcencyColors.current
+    // up to 4 tabs share the row; more scroll, each at least a third of a phone wide less the button (RN TabBar
+    // `scrollEnabled`, minWidth width / 3 - 14), so no label is squeezed onto two lines
+    val scrolls = state.tabs.size > 4
     Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs"), verticalAlignment = Alignment.CenterVertically) {
-        state.tabs.forEachIndexed { i, t ->
-            val selected = i == state.selectedTab
-            Column(Modifier.weight(1f).clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) colors.blueText else colors.darkGray, modifier = Modifier.padding(vertical = 12.dp),
-                )
-                Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+        Row(Modifier.weight(1f).then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)) {
+            state.tabs.forEachIndexed { i, t ->
+                val selected = i == state.selectedTab
+                // scrolling, a tab is as wide as its label (at least 96 dp) and its underline as wide as the tab
+                val width = if (scrolls) Modifier.widthIn(min = 96.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max) else Modifier.weight(1f)
+                Column(width.clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
+                        color = if (selected) colors.blueText else colors.darkGray, modifier = Modifier.padding(vertical = 12.dp, horizontal = 12.dp),
+                    )
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+                }
             }
         }
         // RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783; the home feed's button)
@@ -634,7 +657,10 @@ private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, onCustomis
             Box(
                 Modifier.padding(horizontal = 2.dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCustomise).testTag("profileCustomise"),
                 contentAlignment = Alignment.Center,
-            ) { Glyph(AppIcon.ADD, colors.darkGray, 22.dp, description = ReadingUiCopy.CUSTOMISE_FILTERS) }
+            ) {
+                Glyph(AppIcon.ADD, colors.darkGray, 22.dp, description = ReadingUiCopy.CUSTOMISE_FILTERS)
+                if (customiseMarker) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(8.dp).clip(CircleShape).background(colors.red))
+            }
         }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(colors.lightBackground))

@@ -787,6 +787,31 @@ class ProfileFlowsTest {
         waitBelowSummary("tab:wallet")
     }
 
+    /** Review (#3783): signed out, the "+" asks for the login, as the home feed's does (RN `showLoginAlert`). */
+    @Test
+    fun signedOutTheCustomiseButtonAsksForTheLogin() {
+        launch(AppScreen.Profile("alice"))
+        waitBelowSummary("profileCustomise")
+        compose.onNodeWithTag("profileCustomise").performClick()
+        compose.await("the login") { idleMain(); navigator.screens.last() == AppScreen.Login }
+        assertFalse(exists("customiseSheet"))
+    }
+
+    /** Review (#3783): a link's tab is for the visit: the sheet opened there starts from the reader's saved choice. */
+    @Test
+    fun theSheetOnALinkedProfileStartsFromTheSavedChoice() {
+        node.signIn()
+        launch(AppScreen.Profile("alice", "wallet"))
+        waitBelowSummary("tab:wallet")
+        compose.onNodeWithTag("profileCustomise").performClick()
+        waitFor("customiseSheet")
+        compose.waitForIdle()
+        fun checked(key: String) = compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("filter:$key")), useUnmergedTree = true)[0]
+            .fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+        assertFalse("the link's Wallet is not a saved choice", checked("wallet"))
+        assertTrue("the saved Comments is", checked("comments"))
+    }
+
     /** The own profile is not customised (#3783): its wallet is the app's Wallet tab. */
     @Test
     fun theOwnProfileHasNoCustomiseButton() {

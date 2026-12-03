@@ -138,12 +138,14 @@ struct ProfileScreen: View {
     @State private var confirmReport = false
     /// #3783: the customise sheet of another account's tabs.
     @State private var customising = false
+    @StateObject private var walkthrough: Observed<WalkthroughState>
     /// Bumped by a tap on the selected tab (RN TabbedPosts onTabPress): the list goes to the top.
     @State private var scrollTop = 0
     @State private var momentum = ScrollMomentum()
 
     init(author: String, section: String, env: AppEnvironment) {
         _profile = StateObject(wrappedValue: Observed(env.profileModel(username: author, section: section), ownsModel: true))
+        _walkthrough = StateObject(wrappedValue: Observed(env.walkthrough, ownsModel: false))
     }
 
     private var model: ProfileModel { profile.model as! ProfileModel }
@@ -191,7 +193,8 @@ struct ProfileScreen: View {
         .accessibilityIdentifier("profile")
         .themedSheet(isPresented: $customising) {
             CustomiseTabsSheet(
-                initial: { profile.state.tabs }, all: ProfileTab.entries, label: { $0.label }, key: { $0.key },
+                // the reader's saved choice, never the tab a link put in for this visit
+                initial: { ProfileTabs.shared.saved(prefs: app.env.prefs) }, all: ProfileTab.entries, label: { $0.label }, key: { $0.key },
                 apply: { model.customiseTabs(tabs: $0) }
             )
         }
@@ -236,7 +239,11 @@ struct ProfileScreen: View {
                                 pinAfterSwitch = summaryGone
                                 if summaryGone { filler.reserve(viewport: height) }
                                 model.selectTab(index: Int32(i))
-                            }, onReselect: { scrollTop += 1 }, onCustomise: state.canCustomiseTabs ? { customising = true } : nil)
+                            }, onReselect: { scrollTop += 1 }, onCustomise: state.canCustomiseTabs ? {
+                                // as the home feed's "+": the walkthrough step, and the login when signed out
+                                app.env.walkthrough.intercept(step: .customTabsBtn, hidden: !state.loggedIn)
+                                if state.loggedIn { customising = true } else { app.sheet = .login }
+                            } : nil, customiseMarker: state.loggedIn && !walkthrough.state.shown.contains(.customTabsBtn))
                             .background(theme.background)
                         }
                     }
@@ -445,14 +452,20 @@ private struct ProfileTabsView: View {
     let onReselect: () -> Void
     /// RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783); nil hides it.
     let onCustomise: (() -> Void)?
+    var customiseMarker = false
     @Environment(\.appTheme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         HStack(spacing: 0) {
             segments
             if let onCustomise {
                 Button(action: onCustomise) {
-                    Image(appIcon: .add).scaledFont(16, weight: .semibold).foregroundStyle(theme.icon).tapTarget()
+                    Image(appIcon: .add).scaledFont(16, weight: .semibold).foregroundStyle(theme.icon)
+                        .overlay(alignment: .topTrailing) {
+                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: layoutDirection == .rightToLeft ? -4 : 4, y: -3) }
+                        }
+                        .tapTarget()
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 2)

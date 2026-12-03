@@ -54,6 +54,9 @@ sealed interface AppEvent {
     /** The signed-in account's ignore list arrived ([AppEnvironment.mutedAuthors]): lists drop those authors. */
     data object MutesLoaded : AppEvent
 
+    /** The reader chose other accounts' profile tabs (#3783): every open profile follows. */
+    data object ProfileTabsChanged : AppEvent
+
     /** The signed-in account changed (sign-in, sign-out). */
     data class SessionChanged(val username: String?) : AppEvent
 
