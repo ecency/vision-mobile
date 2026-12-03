@@ -54,6 +54,17 @@ final class AccessibilityTests: XCTestCase {
                              "two lines at accessibility sizes: \(stacked)")
     }
 
+    /// #3778: `touchArea()` grows the frame, not the layout: a 28 by 20 control takes 28 by 20 points of its row, and
+    /// a control already larger than 44 points keeps its size.
+    func testATouchAreaKeepsTheControlsLayoutSize() {
+        let small = size(Color.red.frame(width: 28, height: 20).touchArea(), .large)
+        XCTAssertEqual(small.width, 28, accuracy: 0.5)
+        XCTAssertEqual(small.height, 20, accuracy: 0.5)
+        let large = size(Color.red.frame(width: 120, height: 60).touchArea(), .large)
+        XCTAssertEqual(large.width, 120, accuracy: 0.5)
+        XCTAssertEqual(large.height, 60, accuracy: 0.5)
+    }
+
     func testChipFlowKeepsALongChipInsideTheRow() {
         let flow = ChipFlow {
             Text(verbatim: "a-very-long-tag-name-that-never-fits").font(.footnote).padding(.horizontal, 10)

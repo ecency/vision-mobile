@@ -74,6 +74,7 @@ struct VoteButton: View {
                 .strikethrough(payoutDeclined)
                 .foregroundStyle(theme.secondary)
                 .frame(minHeight: minTapTarget)
+                .fillsTouchArea()
                 .accessibilityLabel(payoutDeclined ? L.Native.Ios.Vote.payoutDeclined(payout: payoutText) : L.Native.Ios.Vote.payout(payout: payoutText))
                 .contentShape(Rectangle())
                 .onTapGesture { if let p = payoutPost?() { payoutDetails = PayoutPostRef(post: p) } }
@@ -83,6 +84,8 @@ struct VoteButton: View {
                 .popover(item: $payoutDetails) { ref in
                     PayoutPopoverView(post: ref.post, env: app.env).presentationCompactAdaptation(.popover)
                 }
+                // a 44 point touch area around the amount; the 8 point gap keeps it off the vote button
+                .touchArea()
         }
         .themedSheet(isPresented: $showWeights) {
             // RN keeps the last weight for waves apart from posts and comments (waveUpvotePercent)

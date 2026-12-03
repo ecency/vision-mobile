@@ -339,7 +339,10 @@ struct WaveRowView: View {
     @State private var revealed = false
     @Environment(\.appTheme) private var theme
 
-    static let bodyInset: CGFloat = 46
+    /// RN commentView (waves draw it too): a 40 point avatar and a 16 point name.
+    static let avatarSize: CGFloat = 40
+    /// Body and footer line up with the name: the avatar and the 10 point gap after it.
+    static let bodyInset: CGFloat = avatarSize + 10
 
     private var actions: PostActions {
         PostActions(
@@ -369,15 +372,16 @@ struct WaveRowView: View {
         let hidden = card.isNsfw && !revealed && !app.env.mutedReveals.isRevealed(key: item.key)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Button { app.openQuickProfile(card.author) } label: { AvatarView(url: card.avatarUrl, size: 36) }
+                Button { app.openQuickProfile(card.author) } label: { AvatarView(url: card.avatarUrl, size: Self.avatarSize).fillsTouchArea() }
                     .buttonStyle(.plain)
+                    .touchArea()
                     .accessibilityLabel(UiCopy.shared.profileOf(username: card.author))
                     .accessibilityIdentifier("wave-avatar")
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         ProMemberReader(username: card.author) { pro in
                         Button { app.openQuickProfile(card.author) } label: {
-                            Text(card.author).scaledFont(15, weight: .bold).foregroundStyle(theme.text).lineLimit(1)
+                            Text(card.author).scaledFont(16, weight: .bold).foregroundStyle(theme.text).lineLimit(1)
                                 .frame(minHeight: minTapTarget).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -453,12 +457,13 @@ struct WaveRowView: View {
 
     @ViewBuilder private func footerCounts(_ card: PostCard) -> some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, iconSize: 18, payoutPost: { item.post })
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post })
         CountLabel(appIcon: .heart, count: card.votes)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
-        Button { app.openPost(item.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).frame(minHeight: minTapTarget) }
+        Button { app.openPost(item.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
             .buttonStyle(.plain)
+            .touchArea()
             .accessibilityLabel(L.Native.Ios.Waves.repliesOpenThread(count: Int(card.comments)))
             .accessibilityIdentifier("wave-thread")
     }
@@ -576,6 +581,9 @@ struct ChipFlow: Layout {
     /// Rows end at the trailing edge (own chat messages' reactions); the layout takes the whole proposed width, so
     /// an outer frame's alignment cannot move the chips.
     var trailing = false
+    /// Each line's room left is shared equally among its items, so every line runs edge to edge (RN flexWrap with
+    /// flexGrow 1: the asset actions), and the items of a line take its height.
+    var fill = false
 
     static func size(of view: LayoutSubview, in width: CGFloat) -> CGSize {
         let natural = view.sizeThatFits(.unspecified)
@@ -605,7 +613,16 @@ struct ChipFlow: Layout {
         var line: [(LayoutSubview, CGPoint, CGSize)] = []
         func flush() {
             // a trailing row moves right by the room left after its last chip
-            let shift = trailing ? max(0, bounds.maxX - ((line.last.map { $0.1.x + $0.2.width }) ?? bounds.maxX)) : 0
+            let room = max(0, bounds.maxX - ((line.last.map { $0.1.x + $0.2.width }) ?? bounds.maxX))
+            if fill, !line.isEmpty {
+                let extra = room / CGFloat(line.count)
+                for (i, (view, at, size)) in line.enumerated() {
+                    view.place(at: CGPoint(x: at.x + extra * CGFloat(i), y: at.y), proposal: ProposedViewSize(width: size.width + extra, height: row))
+                }
+                line.removeAll()
+                return
+            }
+            let shift = trailing ? room : 0
             for (view, at, size) in line { view.place(at: CGPoint(x: at.x + shift, y: at.y), proposal: ProposedViewSize(size)) }
             line.removeAll()
         }

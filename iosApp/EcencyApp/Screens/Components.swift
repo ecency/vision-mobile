@@ -56,10 +56,12 @@ struct AuthorLine: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onAuthor) {
-                AvatarView(url: card.avatarUrl, size: avatarSize)
+                AvatarView(url: card.avatarUrl, size: avatarSize).fillsTouchArea()
             }
             .buttonStyle(.plain)
+            .touchArea()
             .accessibilityLabel(UiCopy.shared.profileOf(username: card.author))
+            .accessibilityIdentifier("author-avatar")
             VStack(alignment: .leading, spacing: 2) {
                 // RN postHeaderDescription: the Pro badge after the name; the name button says it ("author, Ecency Pro member")
                 ProMemberReader(username: card.author) { pro in
@@ -111,6 +113,7 @@ struct AuthorLine: View {
                     .multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("card-category")
         }
     }
 

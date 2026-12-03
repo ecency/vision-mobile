@@ -869,7 +869,7 @@ private struct ListenPlayerRow: View {
                     HStack(spacing: 8) {
                         Button { controller.toggle() } label: {
                             ZStack {
-                                Circle().fill(theme.accent).frame(width: 40, height: 40).padding(2) // 44 pt of touch
+                                Circle().fill(theme.accent).frame(width: 40, height: 40).padding(2).contentShape(Rectangle()) // 44 pt of touch
                                 if state.showSpinner {
                                     ProgressView().tint(.white)
                                 } else {
@@ -904,7 +904,7 @@ private struct ListenPlayerRow: View {
                 HStack(spacing: 8) {
                     Button { controller.toggle() } label: {
                         ZStack {
-                            Circle().fill(theme.accent).frame(width: 40, height: 40).padding(2) // 44 pt of touch
+                            Circle().fill(theme.accent).frame(width: 40, height: 40).padding(2).contentShape(Rectangle()) // 44 pt of touch
                             if state.showSpinner {
                                 ProgressView().tint(.white)
                             } else {
@@ -976,8 +976,10 @@ private struct ListenChip: View {
             Text(label).font(.caption.monospacedDigit()).foregroundStyle(active ? theme.accentText : theme.text)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? theme.accent : theme.lightBackground, lineWidth: 1))
-                .frame(minHeight: minTapTarget).contentShape(Rectangle())
+                .frame(minHeight: minTapTarget).fillsTouchArea()
         }
         .buttonStyle(.plain)
+        // 44 points wide too ("1x" is 30), its layout as it was
+        .touchArea()
     }
 }

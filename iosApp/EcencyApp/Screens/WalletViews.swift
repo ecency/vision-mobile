@@ -134,6 +134,8 @@ struct WalletTabView: View {
                 Text(label).font(.caption).foregroundStyle(theme.text).multilineTextAlignment(.center)
                     .lineLimit(wraps ? 2 : 1).fixedSize(horizontal: !wraps, vertical: wraps)
             }
+            // at least 44 points wide (the circle is 42)
+            .frame(minWidth: minTapTarget)
         }
         .buttonStyle(.borderless).accessibilityIdentifier(id))
     }
@@ -205,6 +207,8 @@ struct AssetCardView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // a 44 point touch target (the name and balance lines are 36)
+                .frame(minHeight: minTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier("asset-\(row.symbol)")
@@ -460,20 +464,44 @@ struct AssetDetailsView: View {
                     // label and value stack at accessibility sizes instead of squeezing each other
                     AdaptiveStack { Text(r.label).foregroundStyle(r.opens != nil ? theme.accentText : theme.secondary); FormRowGap(minLength: 0); Text(r.value).bold().foregroundStyle(theme.text) }
                         .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                        // a row that opens a list is a 44 point touch target
+                        .frame(minHeight: r.opens != nil ? minTapTarget : nil)
                 }
                 .buttonStyle(.borderless).disabled(r.opens == nil)
                 .accessibilityElement(children: .combine)
                 .accessibilityRemoveTraits(r.opens == nil ? .isButton : [])
                 .accessibilityIdentifier("summary-\(r.label)")
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 8) {
+            // RN assetDetails actionsContainer: the actions wrap and each line's actions grow to fill it (flexGrow 1),
+            // pills at least 44 points tall (RN 40) with 14 point text that wraps at the largest sizes
+            ChipFlow(spacing: 8, fill: true) {
                 ForEach(s.actions, id: \.actionName) { a in
-                    Button(a.label) { app.push(a.screen) }.buttonStyle(.borderedProminent).tint(theme.accent).font(.footnote)
-                        .accessibilityIdentifier("action-\(a.actionName)")
+                    Button { app.push(a.screen) } label: {
+                        Text(a.label).scaledFont(14, weight: .medium).multilineTextAlignment(.center)
+                    }
+                    .buttonStyle(AssetActionStyle())
+                    .accessibilityIdentifier("action-\(a.actionName)")
                 }
             }
         }
         .padding(16).background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// An asset action: white text on the accent fill (as `.prominentFill`), a pill as wide and tall as its place in the
+/// actions' line, at least 44 points tall.
+private struct AssetActionStyle: ButtonStyle {
+    @Environment(\.appTheme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: minTapTarget, maxHeight: .infinity)
+            // a pill at one line; a taller (wrapped) label keeps the round ends' radius
+            .background(RoundedRectangle(cornerRadius: minTapTarget / 2, style: .continuous).fill(theme.accent))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: minTapTarget / 2, style: .continuous))
     }
 }
 
@@ -507,8 +535,12 @@ struct ActivityRowView: View {
                     FormRowGap(minLength: 0)
                     Text(row.displayValue).font(.footnote).foregroundStyle(theme.text)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                // the row's stop (it expands the row) is a 44 point touch target; one label over the texts (a combined
+                // element takes its frame from the texts, 36 points)
+                .frame(maxWidth: .infinity, minHeight: minTapTarget, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([copy.label(key: row.textKey), subtitle, row.displayValue].joined(separator: ", "))
                 .accessibilityAddTraits(expanded ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.toggle(key: row.key) }
                 if row.cancelable {

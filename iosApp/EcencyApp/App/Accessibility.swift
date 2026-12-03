@@ -19,6 +19,22 @@ enum Announce {
 /// The smallest touch target, Apple's 44 by 44 points.
 let minTapTarget: CGFloat = 44
 
+/// `touchArea()`: takes the control's ideal size and places it centred in a frame at least `size` square.
+struct TouchAreaLayout: Layout {
+    var size: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(.unspecified) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let natural = view.sizeThatFits(.unspecified)
+        view.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                   proposal: ProposedViewSize(width: max(natural.width, size), height: max(natural.height, size)))
+    }
+}
+
 extension DynamicTypeSize {
     /// From here on rows of side by side text switch to stacked (the accessibility sizes).
     static let stacksRows: DynamicTypeSize = .accessibility1
@@ -55,6 +71,19 @@ extension View {
     /// At least 44 by 44 points of touch, whatever the visible size; the whole frame takes the tap.
     func tapTarget(_ size: CGFloat = minTapTarget) -> some View {
         frame(minWidth: size, minHeight: size).contentShape(Rectangle())
+    }
+
+    /// A small control's touch and accessibility frame grown to at least 44 by 44 points around its drawn size, without
+    /// taking more room: the frame reaches past its place, so the neighbours stay where they were and must sit far
+    /// enough apart that the frames never overlap (ControlSizeUITests). For controls of their ideal size (an icon, a
+    /// count, an amount); the control's own label fills the frame (`fillsTouchArea()` on a button's label).
+    func touchArea(_ size: CGFloat = minTapTarget) -> some View {
+        TouchAreaLayout(size: size) { self }
+    }
+
+    /// A label that fills the frame `touchArea()` gives its button, so the whole frame takes the tap.
+    func fillsTouchArea() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
     }
 
     /// Photos and avatars keep their colours under Smart Invert.
