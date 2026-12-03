@@ -660,7 +660,10 @@ class MainActivity : FragmentActivity() {
             openScreen == "accountBoost" -> navigator.push(com.ecency.core.app.AppScreen.AccountBoost())
             openScreen?.startsWith("getPoints:") == true -> openScreen.split(':').let { navigator.push(com.ecency.core.app.AppScreen.GetPoints(it[1], it.getOrElse(2) { "" })) }
             openScreen == "emailDigests" -> navigator.push(com.ecency.core.app.AppScreen.Settings).also { navigator.push(com.ecency.core.app.AppScreen.EmailDigests) }
-            openScreen?.startsWith("profile:") == true -> navigator.push(com.ecency.core.app.AppScreen.Profile(openScreen.substringAfter(':')))
+            // `profile:<name>` or `profile:<name>:<section>` (a link's section, such as wallet)
+            openScreen?.startsWith("profile:") == true -> openScreen.split(':').let { p ->
+                navigator.push(com.ecency.core.app.AppScreen.Profile(p[1], p.getOrElse(2) { "" }))
+            }
             openScreen?.startsWith("follows:") == true -> navigator.push(com.ecency.core.app.AppScreen.Follows(openScreen.substringAfter(':'), false))
         }
         if (BuildConfig.DEBUG && savedInstanceState == null && intent.getStringExtra("demoSigning") == "upgrade") demoUpgrade(env)
@@ -672,6 +675,7 @@ class MainActivity : FragmentActivity() {
         if (BuildConfig.DEBUG && savedInstanceState == null && EcencyGraph.demoAuth) {
             com.ecency.app.ui.DebugLaunch.editorSheet = intent.getStringExtra("editorSheet")
             com.ecency.app.ui.DebugLaunch.editorText = intent.getStringExtra("editorText")
+            com.ecency.app.ui.DebugLaunch.customiseTabs = intent.getBooleanExtra("customiseTabs", false)
             if (intent.getBooleanExtra("openDigest", false)) {
                 lifecycleScope.launch {
                     val user = env.session.state.first { !it.isLoading }.username

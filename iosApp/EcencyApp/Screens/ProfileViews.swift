@@ -186,7 +186,11 @@ struct ProfileScreen: View {
                 }
             }
         }
-        .onAppear { model.start() }
+        .onAppear {
+            model.start()
+            // debug, fake data only (`-demoCustomiseTabs YES`): the tab customise sheet opens by itself, for the design shots
+            if app.options.fakeData, UserDefaults.standard.bool(forKey: "demoCustomiseTabs"), profile.state.canCustomiseTabs, profile.state.loggedIn { customising = true }
+        }
         .onReturnToForeground { model.start() }
         .animation(motion.reveal, value: summaryGone)
         .accessibilityElement(children: .contain)

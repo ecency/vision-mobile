@@ -204,6 +204,10 @@ fun ProfileScreen(
     val colors = LocalEcencyColors.current
     // #3783: the customise sheet of another account's tabs
     var customising by remember(model) { mutableStateOf(false) }
+    // debug, demo runs only (`--ez customiseTabs true`): the sheet opens by itself for the design shots
+    LaunchedEffect(state.canCustomiseTabs, state.loggedIn) {
+        if (DebugLaunch.customiseTabs && state.canCustomiseTabs && state.loggedIn) { DebugLaunch.customiseTabs = false; customising = true }
+    }
     if (customising) {
         // the reader's saved choice, never the tab a link put in for this visit
         CustomiseTabsSheet(
