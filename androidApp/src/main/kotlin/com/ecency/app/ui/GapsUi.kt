@@ -407,7 +407,7 @@ fun PostStatsSheet(model: com.ecency.core.app.PostStatsModel, onPromote: () -> U
                 },
                 fontSize = 14.sp, modifier = Modifier.padding(top = 20.dp),
             )
-            androidx.compose.material3.Button(
+            Button(
                 onClick = onPromote, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp).testTag("statsPromote"),
             ) { Text(com.ecency.core.app.StatsCopy.PROMOTE, color = Color.White, fontWeight = FontWeight.Bold) }
@@ -494,8 +494,8 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
             onDismissRequest = onDismiss,
             title = { Text(com.ecency.core.app.LinkSheet.EXPLORE_WARNING_TITLE) },
             text = { Text(com.ecency.core.app.LinkSheet.exploreWarning(url)) },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { onDismiss(); onExplore(explore) }, modifier = Modifier.testTag("linkExploreContinue")) { Text(com.ecency.core.app.LinkSheet.CONTINUE) } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
+            confirmButton = { TextButton(onClick = { onDismiss(); onExplore(explore) }, modifier = Modifier.testTag("linkExploreContinue")) { Text(com.ecency.core.app.LinkSheet.CONTINUE) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
         )
         return
     }
@@ -510,7 +510,7 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
                 LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
     )
 }
 

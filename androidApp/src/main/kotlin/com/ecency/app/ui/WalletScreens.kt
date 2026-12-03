@@ -32,13 +32,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -147,11 +145,11 @@ private fun WalletHeader(
                 Text(if (updating && total == "--.--") "--.--" else total, color = colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("walletTotal"))
                 Text(updated, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("walletUpdated"))
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onRefresh, role = Role.Button).testTag("walletRefresh"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onRefresh, role = Role.Button).testTag("walletRefresh"), contentAlignment = Alignment.Center) {
                 if (updating) Spinner(size = 18.dp)
                 else Glyph(AppIcon.REFRESH, colors.icon, 20.dp, description = WalletUiCopy.REFRESH)
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onManage, role = Role.Button).testTag("walletManage"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onManage, role = Role.Button).testTag("walletManage"), contentAlignment = Alignment.Center) {
                 Glyph(AppIcon.TUNE, colors.icon, 20.dp, description = WalletCopy.MANAGE_ASSETS)
             }
         }
@@ -310,10 +308,11 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                             }
                         }
                         if (state.actions.isNotEmpty()) {
-                            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // RN coinActions: the actions wrap, and each line's actions grow to fill it (flexGrow 1)
+                            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("assetActions"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 state.actions.forEach { a ->
-                                    Button(onClick = { push(a.screen) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.testTag("action:${a.actionName}")) {
-                                        Text(a.label, color = Color.White, fontSize = 13.sp)
+                                    Button(onClick = { push(a.screen) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.weight(1f).testTag("action:${a.actionName}")) {
+                                        Text(a.label, color = Color.White, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
                             }

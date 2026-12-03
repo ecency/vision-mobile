@@ -1,7 +1,6 @@
 package com.ecency.app.ui
 
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,7 +37,7 @@ fun ShellPrompts(env: AppEnvironment, host: AppHost, onEntry: (NavEntry) -> Unit
             text = { Text(DeleteAccountCopy.CONFIRM_BODY, modifier = Modifier.testTag("deleteConfirm")) },
             confirmButton = {
                 if (delete.isSending) Spinner(size = 24.dp)
-                else TextButton(onClick = env.deleteAccount::confirm, modifier = Modifier.testTag("deleteConfirmYes")) { Text(DeleteAccountCopy.DELETE, color = colors.redText) }
+                else TextButton(destructive = true, onClick = env.deleteAccount::confirm, modifier = Modifier.testTag("deleteConfirmYes")) { Text(DeleteAccountCopy.DELETE) }
             },
             dismissButton = {
                 TextButton(onClick = env.deleteAccount::cancel, enabled = !delete.isSending, modifier = Modifier.testTag("deleteConfirmNo")) { Text(DeleteAccountCopy.CANCEL) }

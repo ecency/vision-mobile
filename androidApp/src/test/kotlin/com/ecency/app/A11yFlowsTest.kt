@@ -219,6 +219,30 @@ class A11yFlowsTest {
     // ---- touch targets do not inflate layouts ----
 
     @Test
+    fun feedTapTargetsEachGetAFullTouchArea() {
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.assertNoCrowdedTargets("feed")
+    }
+
+    @Test
+    fun postTapTargetsEachGetAFullTouchArea() {
+        launch()
+        waitFor("open:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postActions")
+        compose.await("comments") { exists("commentAvatar") }
+        compose.assertNoCrowdedTargets("post")
+        // RN commentView: a 40 dp avatar
+        val avatar = compose.onAllNodes(hasTestTag("commentAvatar"), useUnmergedTree = true).fetchSemanticsNodes().first()
+        assertEquals(40f, with(compose.density) { avatar.size.height.toDp().value }, 0.5f)
+    }
+
+    @Test
+    fun signedInTabTapTargetsEachGetAFullTouchArea() =
+        eachSignedInTab(listOf(AppTab.WAVES, AppTab.NOTIFICATION, AppTab.WALLET, AppTab.CHATS), 1f) { compose.assertNoCrowdedTargets(it.name) }
+
+    @Test
     fun theSearchBarKeepsItsHeightWhenTheClearButtonAppears() {
         launch(NavState().push(AppScreen.Search))
         waitFor("searchBar")

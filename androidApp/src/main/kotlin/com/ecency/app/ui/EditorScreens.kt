@@ -66,7 +66,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,7 +74,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -650,7 +648,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false }, title = { Text(EditorUiCopy.DISCARD_CHANGES) }, text = { Text(EditorUiCopy.YOUR_EDITS_WERE_NOT) },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; model.leave(); nav.pop() }, modifier = Modifier.testTag("discardYes")) { Text(EditorUiCopy.DISCARD, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { confirmDiscard = false; model.leave(); nav.pop() }, modifier = Modifier.testTag("discardYes")) { Text(EditorUiCopy.DISCARD) } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(EditorUiCopy.KEEP_EDITING) } },
         )
     }
@@ -671,7 +669,9 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             },
             confirmButton = { TextButton(onClick = { model.resolvePublishConflict(update = true) }, modifier = Modifier.testTag("conflictUpdate")) { Text(UiCopy.UPDATE_IT) } },
             dismissButton = {
-                Row {
+                // two pills: they wrap at a large font instead of cutting the second
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = model::dismissPublishConflict) { Text(UiCopy.CANCEL) }
                     TextButton(onClick = { model.resolvePublishConflict(update = false) }, modifier = Modifier.testTag("conflictNew")) { Text(if (state.isReply) UiCopy.NEW_REPLY else EditorUiCopy.NEW_POST) }
                 }
@@ -701,7 +701,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false }, title = { Text(UiCopy.CLEAR) }, text = { Text(EditorUiCopy.CLEAR_CONFIRM) },
-            confirmButton = { TextButton(onClick = { confirmClear = false; model.clear() }, modifier = Modifier.testTag("clearYes")) { Text(UiCopy.CLEAR, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { confirmClear = false; model.clear() }, modifier = Modifier.testTag("clearYes")) { Text(UiCopy.CLEAR) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(UiCopy.CANCEL) } },
         )
     }
@@ -722,7 +722,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             onDismissRequest = {}, title = { Text(EditorUiCopy.POST_PUBLISHED) },
             // README "Esie": the publish succeeded
             icon = { EsieView(com.ecency.core.esie.EsiePlacement.SUCCESS) }, text = { Text(EditorUiCopy.PUBLISHED_DRAFT_DELETE_BODY) },
-            confirmButton = { TextButton(onClick = { draftPrompt = null; model.deletePublishedDraft(); replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("deleteDraftYes")) { Text(UiCopy.DELETE, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { draftPrompt = null; model.deletePublishedDraft(); replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("deleteDraftYes")) { Text(UiCopy.DELETE) } },
             dismissButton = { TextButton(onClick = { draftPrompt = null; replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("keepDraft")) { Text(EditorUiCopy.KEEP_DRAFT) } },
         )
     }
@@ -1315,7 +1315,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
     confirm?.let { (question, action) ->
         AlertDialog(
             onDismissRequest = { confirm = null }, title = { Text(question) },
-            confirmButton = { TextButton(onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (question.contains("move")) EditorUiCopy.MOVE else UiCopy.DELETE, color = if (question.contains("move")) colors.blueText else colors.redText) } },
+            confirmButton = { TextButton(destructive = !question.contains("move"), onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (question.contains("move")) EditorUiCopy.MOVE else UiCopy.DELETE) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text(UiCopy.CANCEL) } },
         )
     }

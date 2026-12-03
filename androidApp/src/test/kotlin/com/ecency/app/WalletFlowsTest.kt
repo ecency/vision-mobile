@@ -112,6 +112,31 @@ class WalletFlowsTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun anAssetsActionsFillTheirLinesAt48Dp() {
+        val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
+        launch(navigator)
+        until { exists("asset:POINTS") }
+        compose.scrollListTo("walletList", hasTestTag("asset:HIVE"))
+        compose.onNodeWithTag("asset:HIVE").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("action:transfer") }
+        val row = compose.onNodeWithTag("assetActions").fetchSemanticsNode().boundsInRoot
+        val actions = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("an asset action") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("action:") == true
+        }).fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue("HIVE offers several actions: $actions", actions.size > 1)
+        val min = with(compose.density) { 48.dp.toPx() }
+        // RN coinActions (flexGrow 1): each line of actions runs from the row's start to its end
+        actions.groupBy { it.top }.forEach { (_, line) ->
+            assertEquals("a line starts at the row's start: $line", row.left, line.minOf { it.left }, 1f)
+            assertEquals("a line ends at the row's end: $line", row.right, line.maxOf { it.right }, 1f)
+        }
+        actions.forEach { assertTrue("an action is at least 48 dp tall: $it", it.height >= min - 0.5f) }
+        compose.assertNoCrowdedTargets("asset details")
+    }
+
     @After
     fun tearDown() = SingletonImageLoader.reset()
 

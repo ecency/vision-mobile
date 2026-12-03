@@ -1,0 +1,89 @@
+package com.ecency.app
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import com.ecency.app.ui.AlertDialog
+import com.ecency.app.ui.Button
+import com.ecency.app.ui.EcencyColors
+import com.ecency.app.ui.EcencyTheme
+import com.ecency.app.ui.OutlinedButton
+import com.ecency.app.ui.TextButton
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Button sizes (README "Accessibility", Android "Button sizes"): Material draws its buttons 40 dp tall, RN's buttons
+ * were 50 to 56 and its confirmation dialogs filled pills. The app's buttons are at least 48 dp tall unless a screen
+ * sets a height, and a dialog's actions are pills.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h740dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ButtonSizeTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private fun heightDp(tag: String) = with(compose.density) { compose.onNodeWithTag(tag).fetchSemanticsNode().size.height.toDp().value }
+
+    @Test
+    fun aButtonWithoutAHeightIsDrawn48DpTall() {
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                androidx.compose.foundation.layout.Column {
+                    Button(onClick = {}, modifier = Modifier.testTag("filled")) { Text("Send") }
+                    OutlinedButton(onClick = {}, modifier = Modifier.testTag("outlined")) { Text("Cancel") }
+                    Button(onClick = {}, modifier = Modifier.height(32.dp).testTag("compact")) { Text("Follow") }
+                }
+            }
+        }
+        assertEquals(48f, heightDp("filled"), 0.5f)
+        assertEquals(48f, heightDp("outlined"), 0.5f)
+        assertEquals("a height the screen sets wins", 32f, heightDp("compact"), 0.5f)
+    }
+
+    @Test
+    fun aDialogsActionsArePillsAtLeast48DpTallTheConfirmFilled() {
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Delete?") },
+                    confirmButton = { TextButton(onClick = {}, modifier = Modifier.testTag("confirm")) { Text("OK") } },
+                    dismissButton = { TextButton(onClick = {}, modifier = Modifier.testTag("dismiss")) { Text("Cancel") } },
+                )
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("confirm ${heightDp("confirm")} dp", heightDp("confirm") >= 48f - 0.5f)
+        assertTrue("dismiss ${heightDp("dismiss")} dp", heightDp("dismiss") >= 48f - 0.5f)
+        // the confirm is filled with the app's blue: its corner area inside the pill shows the colour
+        val image = compose.onNodeWithTag("confirm").captureToImage().asAndroidBitmap()
+        val inside = image.getPixel(image.width / 2, image.height / 6)
+        assertEquals(Integer.toHexString(EcencyColors.Light.blue.toArgb()), Integer.toHexString(inside))
+    }
+
+    @Test
+    fun aTextButtonOutsideADialogStaysAText() {
+        compose.setContent {
+            EcencyTheme(dark = false) { TextButton(onClick = {}, modifier = Modifier.testTag("link")) { Text("More") } }
+        }
+        val image = compose.onNodeWithTag("link").captureToImage().asAndroidBitmap()
+        val corner = image.getPixel(2, image.height / 2)
+        assertTrue("no fill behind a plain text button: ${Integer.toHexString(corner)}", corner != EcencyColors.Light.blue.toArgb())
+    }
+}

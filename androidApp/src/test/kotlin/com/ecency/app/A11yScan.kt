@@ -4,9 +4,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertTrue
 
 /*
@@ -75,4 +78,60 @@ fun ComposeTestRule.assertNothingClipped(what: String) {
     waitForIdle()
     val clipped = clippedTexts()
     assertTrue("$what at font scale 2: cut text:\n" + clipped.joinToString("\n"), clipped.isEmpty())
+}
+
+/**
+ * Tap targets Compose cannot give a full 48 dp (README "Accessibility", Android "Touch targets"): Compose widens a
+ * pointer target smaller than 48 dp around its centre, but where two widened areas would overlap neither gets its
+ * full area and taps near the edge go to the nearer one. Each pair of tap targets in one window and one scrolling
+ * container (a list scrolls past fixed bars, so where its rows stop next to a bar depends on the scroll), neither
+ * inside the other, whose 48 dp areas overlap while their drawn boxes do not.
+ */
+/**
+ * Neighbours allowed to share touch area, by test tag: an avatar and its name open the same profile, and a card's name
+ * above its community or category is a byline of text links (WCAG 2.5.8 exempts targets inside text; RN the same).
+ */
+val SharedTouchPairs: Set<Set<String>> = setOf(setOf("avatar", "author"), setOf("author", "topic"), setOf("commentAvatar", "commentAuthor"))
+
+fun ComposeTestRule.crowdedTargets(): List<String> {
+    val min = with(density) { 48.dp.toPx() }
+    val out = mutableListOf<String>()
+    onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach { root ->
+        val targets = mutableListOf<SemanticsNode>()
+        fun walk(n: SemanticsNode) {
+            if (n.config.contains(SemanticsActions.OnClick) && !n.isTextLink() && !n.config.contains(SemanticsProperties.Disabled) &&
+                n.layoutInfo.isPlaced && n.size.width > 0 && n.size.height > 0
+            ) targets += n
+            n.children.forEach(::walk)
+        }
+        walk(root)
+        fun SemanticsNode.box() = Rect(positionInRoot, size.toSize())
+        fun Rect.widened() = Rect(center.x - maxOf(width, min) / 2, center.y - maxOf(height, min) / 2, center.x + maxOf(width, min) / 2, center.y + maxOf(height, min) / 2)
+        fun Rect.overlaps(o: Rect) = minOf(right, o.right) - maxOf(left, o.left) > 1f && minOf(bottom, o.bottom) - maxOf(top, o.top) > 1f
+        fun SemanticsNode.scroller() = generateSequence(parent) { it.parent }.firstOrNull {
+            it.config.contains(SemanticsProperties.VerticalScrollAxisRange) || it.config.contains(SemanticsProperties.HorizontalScrollAxisRange)
+        }?.id
+        fun SemanticsNode.isInside(o: SemanticsNode) = generateSequence(parent) { it.parent }.any { it.id == o.id }
+        for (i in targets.indices) for (j in i + 1 until targets.size) {
+            val a = targets[i]
+            val b = targets[j]
+            if (a.isInside(b) || b.isInside(a) || a.scroller() != b.scroller()) continue
+            if (setOf(a.config.getOrNull(SemanticsProperties.TestTag), b.config.getOrNull(SemanticsProperties.TestTag)) in SharedTouchPairs) continue
+            val ra = a.box()
+            val rb = b.box()
+            if (ra.overlaps(rb)) continue // layered, not neighbours
+            if (ra.width >= min && ra.height >= min && rb.width >= min && rb.height >= min) continue
+            if (ra.widened().overlaps(rb.widened())) {
+                fun SemanticsNode.dp() = with(density) { "${size.width.toDp().value.toInt()}x${size.height.toDp().value.toInt()} dp" }
+                out += "${a.where()} (${a.dp()}) and ${b.where()} (${b.dp()})"
+            }
+        }
+    }
+    return out.distinct()
+}
+
+fun ComposeTestRule.assertNoCrowdedTargets(what: String) {
+    waitForIdle()
+    val crowded = crowdedTargets()
+    assertTrue("$what: tap targets too close for a 48 dp touch area each:\n" + crowded.joinToString("\n"), crowded.isEmpty())
 }

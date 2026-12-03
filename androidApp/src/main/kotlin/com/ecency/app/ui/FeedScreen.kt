@@ -501,7 +501,7 @@ fun PostHeader(
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.darkGray, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
-                            .then(if (onCommunity != null) Modifier.clickable(onClick = onCommunity, role = Role.Button).inMergedRow(merged) else Modifier),
+                            .then(if (onCommunity != null) Modifier.clickable(onClick = onCommunity, role = Role.Button).inMergedRow(merged).testTag("topic") else Modifier),
                     )
                 }
                 Text(
