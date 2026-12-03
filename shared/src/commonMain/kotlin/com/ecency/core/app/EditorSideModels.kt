@@ -155,7 +155,9 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
                 } while (next != null && shown == 0 && pages < AUTO_FETCH_PAGE_BUDGET)
                 all = fresh
                 draftsNext = next
-                setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, error = null, draftsFailed = false) }
+                setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, draftsFailed = false,
+                    // the schedules list's failure keeps its message and Retry
+                    error = if (it.schedulesFailed) it.error else null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

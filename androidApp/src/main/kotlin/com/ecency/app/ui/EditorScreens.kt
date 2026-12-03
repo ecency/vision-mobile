@@ -1268,8 +1268,9 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                 Box(Modifier.padding(horizontal = 6.dp).clickable(onClick = onClick, role = Role.Button).padding(8.dp).testTag(tag)) { Glyph(glyph, colors.darkGray, 20.dp, description = description) }
             val loading = if (state.tab == 1) state.loadingSchedules else state.loadingDrafts
             val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
-            // each tab its own list and position, as RN's tab views: a switch never reads another tab's position
-            val scrolls = remember { List(3) { androidx.compose.foundation.ScrollState(0) } }
+            // each tab its own list and position, as RN's tab views: a switch never reads another tab's position, and
+            // another account starts at the top
+            val scrolls = remember(state.username) { List(3) { androidx.compose.foundation.ScrollState(0) } }
             val scroll = scrolls[state.tab]
             // RN draftsScreen onEndReached (threshold 0.5, #3782): the next page loads once the end is within half a
             // screen, a list shorter than the screen included, and again whenever a load ends with the end still in view
