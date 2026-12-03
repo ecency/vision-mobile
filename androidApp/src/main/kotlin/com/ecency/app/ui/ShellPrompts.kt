@@ -1,7 +1,6 @@
 package com.ecency.app.ui
 
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,7 +37,7 @@ fun ShellPrompts(env: AppEnvironment, host: AppHost, onEntry: (NavEntry) -> Unit
             text = { Text(DeleteAccountCopy.CONFIRM_BODY, modifier = Modifier.testTag("deleteConfirm")) },
             confirmButton = {
                 if (delete.isSending) Spinner(size = 24.dp)
-                else TextButton(onClick = env.deleteAccount::confirm, modifier = Modifier.testTag("deleteConfirmYes")) { Text(DeleteAccountCopy.DELETE, color = colors.redText) }
+                else TextButton(destructive = true, onClick = env.deleteAccount::confirm, modifier = Modifier.testTag("deleteConfirmYes")) { Text(DeleteAccountCopy.DELETE) }
             },
             dismissButton = {
                 TextButton(onClick = env.deleteAccount::cancel, enabled = !delete.isSending, modifier = Modifier.testTag("deleteConfirmNo")) { Text(DeleteAccountCopy.CANCEL) }
@@ -65,11 +64,15 @@ fun ShellPrompts(env: AppEnvironment, host: AppHost, onEntry: (NavEntry) -> Unit
             text = {
                 androidx.compose.foundation.layout.Column {
                     Text(RcErrors.OFFER_BODY, modifier = Modifier.testTag("rcOffer"))
-                    TextButton(onClick = { choose(RcOfferChoice.TOP_UP) }, modifier = Modifier.testTag("rcTopUp")) { Text(RcErrors.TOP_UP) }
-                    TextButton(onClick = { choose(RcOfferChoice.BOOST) }, modifier = Modifier.testTag("rcBoost")) { Text(RcErrors.BOOST) }
+                    DialogChoices {
+                        TextButton(onClick = { choose(RcOfferChoice.TOP_UP) }, modifier = Modifier.testTag("rcTopUp")) { Text(RcErrors.TOP_UP) }
+                        TextButton(onClick = { choose(RcOfferChoice.BOOST) }, modifier = Modifier.testTag("rcBoost")) { Text(RcErrors.BOOST) }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { choose(RcOfferChoice.CANCEL) }, modifier = Modifier.testTag("rcCancel")) { Text(RcErrors.CANCEL) } },
+            // the choices are above; cancel is the dialog's secondary action
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { choose(RcOfferChoice.CANCEL) }, modifier = Modifier.testTag("rcCancel")) { Text(RcErrors.CANCEL) } },
         )
     }
 

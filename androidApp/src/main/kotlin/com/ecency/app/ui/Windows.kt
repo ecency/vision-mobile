@@ -11,6 +11,7 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,9 +41,10 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) = androidx.compose.material3.AlertDialog(
     onDismissRequest = onDismissRequest,
-    confirmButton = { FollowAppLanguage(confirmButton) },
+    // the buttons draw as dialog pills (Buttons.kt TextButton)
+    confirmButton = { CompositionLocalProvider(LocalDialogSlot provides DialogSlot.Confirm) { FollowAppLanguage(confirmButton) } },
     modifier = modifier,
-    dismissButton = slot(dismissButton),
+    dismissButton = dismissButton?.let { d -> { CompositionLocalProvider(LocalDialogSlot provides DialogSlot.Dismiss) { FollowAppLanguage(d) } } },
     icon = slot(icon),
     title = slot(title),
     text = slot(text),

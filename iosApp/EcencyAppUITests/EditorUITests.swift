@@ -481,6 +481,19 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(body(app).value as? String, "start")
     }
 
+    /// #3782, RN draftsScreen `onEndReached`: scrolling down loads the older drafts, with no button to find (the demo
+    /// account has two pages).
+    func testTheDraftsListLoadsOlderDraftsAsItScrolls() {
+        let app = launch(["-openScreen", "drafts"])
+        XCTAssertTrue(element(app, "draft-row-Draft fixture").waitForExistence(timeout: 20), app.debugDescription)
+        let last = element(app, "draft-row-Older draft 28")
+        for _ in 0..<12 where !last.exists {
+            XCTAssertFalse(app.buttons["drafts-more"].exists, "no button: the next page loads at the end")
+            app.swipeUp()
+        }
+        XCTAssertTrue(last.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testDraftsScreenTabsAndOpeningADraft() {
         let app = launch(["-openScreen", "drafts"])
         XCTAssertTrue(element(app, "draft-row-Draft fixture").waitForExistence(timeout: 20), app.debugDescription)

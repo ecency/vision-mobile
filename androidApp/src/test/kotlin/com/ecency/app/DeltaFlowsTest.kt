@@ -47,8 +47,6 @@ class DeltaFlowsTest {
         override fun openExternal(url: String) {}
         override fun toast(text: String) {}
         override fun copy(text: String) {}
-        override fun voteWeightPercent() = 100f
-        override fun setVoteWeightPercent(percent: Float) {}
     }
 
     @Before

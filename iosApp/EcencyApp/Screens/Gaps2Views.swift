@@ -640,9 +640,11 @@ struct PostViewCountView: View {
                 }
             }
             .padding(.top, 8).padding(.leading, 8)
-            .frame(minHeight: minTapTarget, alignment: .top).contentShape(Rectangle())
+            .frame(minHeight: minTapTarget, alignment: .top).fillsTouchArea()
         }
         .buttonStyle(.plain)
+        // 44 points wide too, its layout as it was
+        .touchArea()
         .accessibilityLabel(StatsCopy.shared.views(count: model.state.stats.visits))
         .accessibilityHint(StatsCopy.shared.STATS_HINT)
         .accessibilityIdentifier("post-views")
@@ -851,9 +853,10 @@ struct ThreadTogglePill: View {
         Button(action: toggle.onToggle) {
             Image(appIcon: toggle.open ? .collapse : .expand).scaledFont(12, weight: .bold).foregroundStyle(.white)
                 .frame(minWidth: 40, minHeight: 22).background(theme.icon, in: Capsule())
-                .frame(minHeight: minTapTarget).contentShape(Rectangle())
+                .frame(minHeight: minTapTarget).fillsTouchArea()
         }
         .buttonStyle(.plain)
+        .touchArea()
         .accessibilityLabel(toggle.open ? CommentThreadCopy.shared.HIDE_REPLIES : CommentThreadCopy.shared.SHOW_REPLIES)
         .accessibilityIdentifier("thread-toggle")
     }

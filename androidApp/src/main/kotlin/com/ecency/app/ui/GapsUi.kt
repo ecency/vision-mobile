@@ -407,7 +407,7 @@ fun PostStatsSheet(model: com.ecency.core.app.PostStatsModel, onPromote: () -> U
                 },
                 fontSize = 14.sp, modifier = Modifier.padding(top = 20.dp),
             )
-            androidx.compose.material3.Button(
+            Button(
                 onClick = onPromote, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp).testTag("statsPromote"),
             ) { Text(com.ecency.core.app.StatsCopy.PROMOTE, color = Color.White, fontWeight = FontWeight.Bold) }
@@ -494,8 +494,8 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
             onDismissRequest = onDismiss,
             title = { Text(com.ecency.core.app.LinkSheet.EXPLORE_WARNING_TITLE) },
             text = { Text(com.ecency.core.app.LinkSheet.exploreWarning(url)) },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { onDismiss(); onExplore(explore) }, modifier = Modifier.testTag("linkExploreContinue")) { Text(com.ecency.core.app.LinkSheet.CONTINUE) } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
+            confirmButton = { TextButton(onClick = { onDismiss(); onExplore(explore) }, modifier = Modifier.testTag("linkExploreContinue")) { Text(com.ecency.core.app.LinkSheet.CONTINUE) } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
         )
         return
     }
@@ -505,21 +505,23 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
         text = {
             Column(Modifier.testTag("linkSheet")) {
                 Text(com.ecency.core.app.LinkSheet.display(url), color = colors.darkGray, fontSize = 12.sp, maxLines = 3, modifier = Modifier.padding(bottom = 8.dp))
-                LinkOption(com.ecency.core.app.LinkSheet.COPY, "linkCopy") { onDismiss(); onCopy() }
-                if (explore != null) LinkOption(com.ecency.core.app.LinkSheet.OPEN_EXPLORE, "linkExplore") { warn = true }
-                LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
+                // the dialog's choices are pills, its cancel the secondary action (#3778)
+                DialogChoices {
+                    LinkOption(com.ecency.core.app.LinkSheet.COPY, "linkCopy") { onDismiss(); onCopy() }
+                    if (explore != null) LinkOption(com.ecency.core.app.LinkSheet.OPEN_EXPLORE, "linkExplore") { warn = true }
+                    LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
+                }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
+        // the options are above; cancel is the dialog's secondary action
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("linkCancel")) { Text(com.ecency.core.app.LinkSheet.CANCEL) } },
     )
 }
 
 @Composable
 private fun LinkOption(label: String, tag: String, onClick: () -> Unit) {
-    Text(
-        label, color = LocalEcencyColors.current.blueText, fontSize = 16.sp,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).padding(vertical = 12.dp).testTag(tag),
-    )
+    TextButton(onClick = onClick, modifier = Modifier.testTag(tag)) { Text(label, fontSize = 16.sp) }
 }
 
 /** The collapse toggle of a top-level comment's replies: whether they show, and the tap. */

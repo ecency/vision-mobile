@@ -253,12 +253,6 @@ final class AppContainer: ObservableObject {
     }
     @Published var alert: AppAlert?
 
-    /// Default vote weight in percent, remembered like the RN app's upvote slider.
-    var voteWeightPercent: Double {
-        get { (UserDefaults.standard.object(forKey: "voteWeightPercent") as? Double) ?? 100 }
-        set { UserDefaults.standard.set(newValue, forKey: "voteWeightPercent") }
-    }
-
     init(env: AppEnvironment, options: LaunchOptions) {
         self.env = env
         self.options = options
@@ -294,6 +288,12 @@ final class AppContainer: ObservableObject {
             // earlier preview builds kept the theme in their own key; it moves to the shared settings once
             env.settings.adoptPlatformTheme(name: UserDefaults.standard.string(forKey: "themeMode"))
             UserDefaults.standard.removeObject(forKey: "themeMode")
+        }
+        // up to 4.0.0 one vote weight for posts and comments lived in its own key; it seeds the shared post and
+        // comment weights (#3779). The key stays: the seed never overwrites a weight already kept
+        // (real runs only: fake-data runs start from their own store, as the theme move above)
+        if !options.fakeData, let earlier = UserDefaults.standard.object(forKey: "voteWeightPercent") as? Double {
+            env.voteWeights.adoptEarlier(percent: KotlinDouble(value: earlier))
         }
         settings = Observed(env.settings, ownsModel: false)
         // seasonal app icons follow the phone's own region and language; fake-data runs (UI tests) switch nothing by

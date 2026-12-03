@@ -245,7 +245,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     }
 
     /// A demo comment and its replies: `author`'s comment `re-<parentAuthor>-fake-post-<i>` on `parentAuthor`'s
-    /// fake-post-<i>, with i - 1 replies; the third is gray (muted rows). The profile tabs list it, and opening it (get_post, get_discussion) reads the same one.
+    /// fake-post-<i>, with i - 1 replies; the second has no votes (a count that opens nothing), the third is gray (muted rows). The profile tabs list it, and opening it (get_post, get_discussion) reads the same one.
     static func commentThread(author: String, parentAuthor: String, i: Int) -> [[String: Any]] {
         let permlink = "re-\(parentAuthor)-fake-post-\(i)"
         let repliers = authors.filter { $0 != author }
@@ -253,7 +253,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             entry(author: repliers[j - 1], permlink: "re-\(author)-\(permlink)", parent: (author, permlink), depth: 2, body: "A reply to this comment.")
         }
         let comment = entry(author: author, permlink: permlink, parent: (parentAuthor, "fake-post-\(i)"), depth: 1,
-                            body: commentBodies[i - 1], votes: i * 2, replies: replies.map(key(of:)), gray: i == 3)
+                            body: commentBodies[i - 1], votes: i == 2 ? 0 : i * 2, replies: replies.map(key(of:)), gray: i == 3)
         return [comment] + replies
     }
 

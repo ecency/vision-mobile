@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -140,7 +139,8 @@ fun ActionsRow(
                 fontSize = 12.sp,
                 color = colors.darkGray,
                 textDecoration = if (card.isPayoutDeclined) TextDecoration.LineThrough else null,
-                modifier = Modifier.padding(start = 4.dp)
+                // 8 dp from the vote, so each keeps its 48 dp touch area
+                modifier = Modifier.padding(start = 8.dp)
                     .then(if (payoutPost != null) Modifier.clickable(onClickLabel = com.ecency.core.app.PayoutCopy.DETAILS, role = Role.Button) { details.value = payoutPost() } .inMergedRow(merged) else Modifier)
                     .testTag("payout"),
             )
@@ -161,7 +161,8 @@ fun ActionsRow(
         Spacer(Modifier.weight(1f))
         if (extras?.onReblogs != null) {
             Row(
-                Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = extras.onReblogs, role = Role.Button).inMergedRow(merged).padding(horizontal = 6.dp, vertical = 6.dp).testTag("reblogs"),
+                // 12 dp before the comments, as the other icon clusters, so each keeps its 48 dp touch area
+                Modifier.padding(end = 12.dp).clip(RoundedCornerShape(4.dp)).clickable(onClick = extras.onReblogs, role = Role.Button).inMergedRow(merged).padding(horizontal = 6.dp, vertical = 6.dp).testTag("reblogs"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Glyph(AppIcon.REBLOG, colors.icon, 22.dp, description = com.ecency.core.l10n.L.post.a11yReblogs(count = card.reblogs))

@@ -74,12 +74,12 @@ final class ChatUITests: XCTestCase {
         // the reaction on the message just reacted to (other messages may carry reactions of their own)
         let pill = any(app, prefix: "chat-reaction-\(mineRow)-")
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the reaction shows under the message")
-        // the pill sits right under its message (tester report: too far from it). Measured from the bubble's last
-        // row (the time and the options button) on this own message: the bubble's padding and half the pill's 44
-        // point touch area lie between them; without the row's 8 point lift the gap is 34
+        // the pill sits right under its message (tester report: too far from it). Measured from the bottom of the
+        // options button's touch area on this own message, which ends 4 points under the bubble's last row, where the
+        // pill's 44 point touch area starts: half that area, 22 points; without the reactions row's 8 point lift 30
         let lastRow = mine.frame.maxY
         XCTAssertGreaterThan(lastRow, 0)
-        XCTAssertLessThan(pill.frame.midY - lastRow, 30, "the pill sits right under its message")
+        XCTAssertLessThan(pill.frame.midY - lastRow, 26, "the pill sits right under its message")
         // an own message's reaction sits on its side, under the bubble's trailing edge (tester report: on the left)
         XCTAssertGreaterThan(pill.frame.midX, app.windows.firstMatch.frame.midX, "the own message's reaction on the trailing side")
     }
@@ -521,8 +521,13 @@ final class ChatUITests: XCTestCase {
             XCTAssertTrue(sent.waitForExistence(timeout: 10), "round \(round): the message shows")
             // the keyboard stays up on the field: the next message is typed straight away (the next round)
             guard hasKeyboard else { continue }
+            // a second for a keyboard that drops after the send to go down, then up to four more for one that is still
+            // settling on a loaded machine (#3781: read once at one second, it failed now and then in full class runs);
+            // a keyboard that really went down does not come back and still fails
             sleep(1)
-            XCTAssertTrue(keyboard.exists && keyboard.frame.minY < window.maxY - 150, "round \(round): the keyboard stayed up: \(keyboard.frame)")
+            let up = NSPredicate { _, _ in keyboard.exists && keyboard.frame.minY < window.maxY - 150 }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: up, object: nil)], timeout: 4), .completed,
+                           "round \(round): the keyboard stayed up: \(keyboard.frame)")
             XCTAssertEqual(composer.value(forKey: "hasKeyboardFocus") as? Bool, true, "round \(round): the field kept the focus")
         }
     }

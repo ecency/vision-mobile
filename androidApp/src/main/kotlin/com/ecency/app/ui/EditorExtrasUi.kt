@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
@@ -61,7 +60,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -170,7 +168,7 @@ internal fun UnresolvedNotice(notice: String?, unresolved: Boolean, running: Boo
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false }, title = { Text(PaidCopy.GIVE_UP) }, text = { Text(confirmText, Modifier.testTag("${tag}GiveUpText")) },
-            confirmButton = { TextButton(onClick = { confirm = false; onGiveUp() }, modifier = Modifier.testTag("${tag}GiveUpYes")) { Text(PaidCopy.GIVE_UP, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { confirm = false; onGiveUp() }, modifier = Modifier.testTag("${tag}GiveUpYes")) { Text(PaidCopy.GIVE_UP) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(UiCopy.CANCEL) } },
         )
     }

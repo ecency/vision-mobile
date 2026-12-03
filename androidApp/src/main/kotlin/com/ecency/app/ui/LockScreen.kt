@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -155,8 +154,8 @@ fun PinScreen(state: AppLockState, prompt: PinPrompt, avatarUrl: String?, action
             title = { Text(AccountCopy.WARNING) },
             text = { Text(AuthUiCopy.CLEAR_USER_DATA_CONFIRM) },
             confirmButton = {
-                TextButton(onClick = { confirmForgot = false; actions.onForgot() }, modifier = Modifier.testTag("pinForgotConfirm")) {
-                    Text(UiCopy.CLEAR, color = colors.redText)
+                TextButton(destructive = true, onClick = { confirmForgot = false; actions.onForgot() }, modifier = Modifier.testTag("pinForgotConfirm")) {
+                    Text(UiCopy.CLEAR)
                 }
             },
             dismissButton = { TextButton(onClick = { confirmForgot = false }) { Text(UiCopy.CANCEL) } },

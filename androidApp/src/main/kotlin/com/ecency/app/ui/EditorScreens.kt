@@ -66,7 +66,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,7 +74,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -650,7 +648,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false }, title = { Text(EditorUiCopy.DISCARD_CHANGES) }, text = { Text(EditorUiCopy.YOUR_EDITS_WERE_NOT) },
-            confirmButton = { TextButton(onClick = { confirmDiscard = false; model.leave(); nav.pop() }, modifier = Modifier.testTag("discardYes")) { Text(EditorUiCopy.DISCARD, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { confirmDiscard = false; model.leave(); nav.pop() }, modifier = Modifier.testTag("discardYes")) { Text(EditorUiCopy.DISCARD) } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(EditorUiCopy.KEEP_EDITING) } },
         )
     }
@@ -671,7 +669,9 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             },
             confirmButton = { TextButton(onClick = { model.resolvePublishConflict(update = true) }, modifier = Modifier.testTag("conflictUpdate")) { Text(UiCopy.UPDATE_IT) } },
             dismissButton = {
-                Row {
+                // two pills: they wrap at a large font instead of cutting the second
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = model::dismissPublishConflict) { Text(UiCopy.CANCEL) }
                     TextButton(onClick = { model.resolvePublishConflict(update = false) }, modifier = Modifier.testTag("conflictNew")) { Text(if (state.isReply) UiCopy.NEW_REPLY else EditorUiCopy.NEW_POST) }
                 }
@@ -701,7 +701,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false }, title = { Text(UiCopy.CLEAR) }, text = { Text(EditorUiCopy.CLEAR_CONFIRM) },
-            confirmButton = { TextButton(onClick = { confirmClear = false; model.clear() }, modifier = Modifier.testTag("clearYes")) { Text(UiCopy.CLEAR, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { confirmClear = false; model.clear() }, modifier = Modifier.testTag("clearYes")) { Text(UiCopy.CLEAR) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(UiCopy.CANCEL) } },
         )
     }
@@ -709,12 +709,14 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         AlertDialog(
             onDismissRequest = { saveChoice = false }, title = { Text(EditorUiCopy.SAVING_DRAFT) },
             text = {
-                Column {
+                DialogChoices {
                     TextButton(onClick = { saveChoice = false; model.saveDraft() }, modifier = Modifier.testTag("draftUpdate")) { Text(EditorUiCopy.UPDATE_CURRENT_DRAFT) }
                     TextButton(onClick = { saveChoice = false; model.saveDraft(saveAsNew = true) }, modifier = Modifier.testTag("draftSaveNew")) { Text(EditorUiCopy.SAVE_AS_NEW_DRAFT) }
                 }
             },
-            confirmButton = { TextButton(onClick = { saveChoice = false }) { Text(UiCopy.CANCEL) } },
+            // the choices are above; cancel is the dialog's secondary action
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { saveChoice = false }) { Text(UiCopy.CANCEL) } },
         )
     }
     draftPrompt?.let { done ->
@@ -722,7 +724,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             onDismissRequest = {}, title = { Text(EditorUiCopy.POST_PUBLISHED) },
             // README "Esie": the publish succeeded
             icon = { EsieView(com.ecency.core.esie.EsiePlacement.SUCCESS) }, text = { Text(EditorUiCopy.PUBLISHED_DRAFT_DELETE_BODY) },
-            confirmButton = { TextButton(onClick = { draftPrompt = null; model.deletePublishedDraft(); replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("deleteDraftYes")) { Text(UiCopy.DELETE, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { draftPrompt = null; model.deletePublishedDraft(); replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("deleteDraftYes")) { Text(UiCopy.DELETE) } },
             dismissButton = { TextButton(onClick = { draftPrompt = null; replace(AppScreen.Profile(done.author)) }, modifier = Modifier.testTag("keepDraft")) { Text(EditorUiCopy.KEEP_DRAFT) } },
         )
     }
@@ -1265,7 +1267,21 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                 // 36 dp with 12 dp between neighbours: each reaches a 48 dp touch area
                 Box(Modifier.padding(horizontal = 6.dp).clickable(onClick = onClick, role = Role.Button).padding(8.dp).testTag(tag)) { Glyph(glyph, colors.darkGray, 20.dp, description = description) }
             val loading = if (state.tab == 1) state.loadingSchedules else state.loadingDrafts
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
+            // each tab its own list and position, as RN's tab views: a switch never reads another tab's position, and
+            // another account starts at the top
+            val scrolls = remember(state.username) { List(3) { androidx.compose.foundation.ScrollState(0) } }
+            val scroll = scrolls[state.tab]
+            // RN draftsScreen onEndReached (threshold 0.5, #3782): the next page loads once the end is within half a
+            // screen, a list shorter than the screen included, and again whenever a load ends with the end still in view
+            // (a refresh that cancelled a page, a page that added no rows); the model ignores a call while one loads.
+            // A failed load waits for Retry rather than asking again by itself
+            val nearEnd by remember(scroll) { androidx.compose.runtime.derivedStateOf { scroll.maxValue - scroll.value <= scroll.viewportSize / 2 } }
+            val rows = if (state.tab == 1) state.schedules.size else state.drafts.size + state.templates.size
+            LaunchedEffect(nearEnd, rows, state.tab, end, state.loaded, loading) {
+                if (nearEnd && !end && state.loaded && !loading && !state.loadFailed) model.loadMore()
+            }
+            Column(Modifier.weight(1f).verticalScroll(scroll).testTag("draftsList")) {
                 when (state.tab) {
                     0 -> {
                         state.localDraft?.let { local ->
@@ -1300,22 +1316,22 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                     }
                 }
                 if (loading) LoadingBlock(Modifier.padding(24.dp))
-                val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
-                if (!end && state.loaded && !loading) TextButton(onClick = model::loadMore, modifier = Modifier.testTag("draftsMore")) { Text(UiCopy.LOAD_MORE, color = colors.blueText) }
                 state.error?.let { ErrorBlock(it, Modifier.padding(24.dp), onRetry = model::refresh) }
+                // the last row ends above the navigation bar, not under its buttons
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
         if (state.hasSelection) {
             Button(
                 onClick = { confirm = EditorUiCopy.REMOVE_ALL_CONFIRM to model::deleteSelected },
-                colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.red), modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp).testTag("deleteSelected"),
+                colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.red), modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp).testTag("deleteSelected"),
             ) { Text(UiCopy.DELETE, color = Color.White) }
         }
     }
     confirm?.let { (question, action) ->
         AlertDialog(
             onDismissRequest = { confirm = null }, title = { Text(question) },
-            confirmButton = { TextButton(onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (question.contains("move")) EditorUiCopy.MOVE else UiCopy.DELETE, color = if (question.contains("move")) colors.blueText else colors.redText) } },
+            confirmButton = { TextButton(destructive = !question.contains("move"), onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (question.contains("move")) EditorUiCopy.MOVE else UiCopy.DELETE) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text(UiCopy.CANCEL) } },
         )
     }

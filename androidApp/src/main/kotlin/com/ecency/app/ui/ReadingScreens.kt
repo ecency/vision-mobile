@@ -41,7 +41,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -183,7 +182,7 @@ fun SpotlightCardView(env: AppEnvironment, onTarget: (com.ecency.core.app.Announ
                 colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                 modifier = Modifier.heightIn(min = 40.dp).testTag("spotlightAction"),
             ) { Text(card.buttonText, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold) }
-            androidx.compose.material3.TextButton(onClick = env.spotlight::dismiss, modifier = Modifier.padding(start = 8.dp).testTag("spotlightDismiss")) {
+            TextButton(onClick = env.spotlight::dismiss, modifier = Modifier.padding(start = 8.dp).testTag("spotlightDismiss")) {
                 Text(com.ecency.core.app.SpotlightCopy.DISMISS, color = colors.darkGray)
             }
         }

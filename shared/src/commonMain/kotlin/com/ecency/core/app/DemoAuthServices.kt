@@ -204,7 +204,14 @@ object DemoAuthServices {
             path.startsWith("favorite-tags?") -> wrapped("""[{"tag":"photography"},{"tag":"spike"}]""")
             // editor area: drafts, schedules, gallery, snippets, support settings
             path.startsWith("drafts-add") -> HttpResult(200, """{"drafts":[{"_id":"demo-d9","title":"Saved","body":"","tags":"","modified":"2026-10-06T10:00:00.000Z","meta":{}}]}""")
-            path == "drafts" || path.startsWith("drafts?") -> DEMO_DRAFTS.let { if (path == "drafts") HttpResult(200, it) else wrapped(it) }
+            path == "drafts" -> HttpResult(200, DEMO_DRAFTS.joinToString(",", "[", "]"))
+            path.startsWith("drafts?") -> {
+                // paged as the API pages: the older drafts come as the list scrolls (#3782)
+                val offset = Regex("offset=(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val limit = Regex("limit=(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull() ?: 20
+                val page = DEMO_DRAFTS.drop(offset).take(limit).joinToString(",", "[", "]")
+                HttpResult(200, """{"data":$page,"pagination":{"total":${DEMO_DRAFTS.size},"limit":$limit,"offset":$offset,"has_next":${offset + limit < DEMO_DRAFTS.size}}}""")
+            }
             path.startsWith("schedules?") -> wrapped("""[{"_id":"demo-s1","title":"Scheduled fixture","body":"Goes out later.","permlink":"scheduled-fixture","tags_arr":["spike"],"schedule":"2026-11-01T10:00:00+00:00","status":1}]""")
             path.startsWith("images?") -> wrapped("""[{"_id":"demo-i1","url":"https://images.ecency.com/demo/one.jpg","created":"2026-10-01"},{"_id":"demo-i2","url":"https://images.ecency.com/demo/two.jpg","created":"2026-10-02"}]""")
             path.startsWith("fragments?") -> wrapped("""[{"id":"demo-f1","title":"Footer","body":"Thanks for reading!"},{"id":"demo-f2","title":"Disclaimer","body":"Synthetic fixture text."}]""")
@@ -357,9 +364,14 @@ object DemoAuthServices {
         ]"""
     }
 
-    private const val DEMO_DRAFTS =
-        """[{"_id":"demo-d1","title":"Draft fixture","body":"A synthetic draft body with **bold** text.","tags":"spike photography","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":{"rewardType":"sp"}},""" +
-            """{"_id":"demo-t1","title":"Weekly update","body":"## This week","tags":"spike","modified":"2026-10-04T10:00:00.000Z","created":"2026-10-04T10:00:00.000Z","meta":{"postTemplate":true,"templateName":"Weekly"}}]"""
+    /** The demo account's drafts, newest first: two fixtures, then 28 older ones, so the list has two pages of 20. */
+    private val DEMO_DRAFTS: List<String> = listOf(
+        """{"_id":"demo-d1","title":"Draft fixture","body":"A synthetic draft body with **bold** text.","tags":"spike photography","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":{"rewardType":"sp"}}""",
+        """{"_id":"demo-t1","title":"Weekly update","body":"## This week","tags":"spike","modified":"2026-10-04T10:00:00.000Z","created":"2026-10-04T10:00:00.000Z","meta":{"postTemplate":true,"templateName":"Weekly"}}""",
+    ) + (1..28).map { i ->
+        val day = (28 - i + 1).toString().padStart(2, '0')
+        """{"_id":"demo-o$i","title":"Older draft $i","body":"An older synthetic draft.","tags":"spike","modified":"2026-09-${day}T10:00:00.000Z","created":"2026-09-${day}T10:00:00.000Z","meta":{}}"""
+    }
 
     private fun demoWave(author: String, permlink: String, body: String, video: Boolean = false): String =
         """{"id":1,"author":"$author","permlink":"$permlink","title":"","body":${Json.encodeToString(body)},"json_metadata":{"app":"ecency/4.0.0-mobile","tags":["waves"]},""" +

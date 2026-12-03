@@ -62,6 +62,15 @@ class EditorModelTest {
         var supportPercent = 0
         var apiDown = false
 
+        /** When set, the schedules list fails (a 503) while the rest answers. */
+        var schedulesDown = false
+
+        /** When set, the drafts list has a second page (offset 20) holding these. */
+        var olderDrafts: List<JsonObject>? = null
+
+        /** When set, every drafts and schedules page is the first one again, with a next page always offered. */
+        var repeatingPages = false
+
         /** When set, `drafts-update` answers this status whatever the id (a server failure, not a gone draft). */
         var draftUpdateStatus: Int? = null
 
@@ -168,6 +177,15 @@ class EditorModelTest {
             api += path to body
             fun wrapped(items: List<JsonObject>) = HttpResult(200, """{"data":${JsonArray(items)},"pagination":{"total":${items.size},"limit":20,"offset":0,"has_next":false}}""")
             return when {
+                path.startsWith("drafts?") && repeatingPages ->
+                    HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
+                path.startsWith("schedules?") && repeatingPages ->
+                    HttpResult(200, """{"data":${JsonArray(schedules)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
+                path.startsWith("drafts?") && olderDrafts != null -> if ("offset=0" in path) {
+                    HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":40,"limit":20,"offset":0,"has_next":true}}""")
+                } else {
+                    HttpResult(200, """{"data":${JsonArray(olderDrafts!!)},"pagination":{"total":40,"limit":20,"offset":20,"has_next":false}}""")
+                }
                 path.startsWith("drafts?") -> wrapped(drafts)
                 path == "drafts" -> HttpResult(200, draftsListBody ?: JsonArray(drafts).toString())
                 path == "drafts-add" && draftAddStatus != null -> HttpResult(draftAddStatus!!, "{}")
@@ -185,6 +203,7 @@ class EditorModelTest {
                     drafts.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
                     HttpResult(200, "{}")
                 }
+                path.startsWith("schedules?") && schedulesDown -> HttpResult(503, "{}")
                 path.startsWith("schedules?") -> wrapped(schedules)
                 path == "schedules-add" -> HttpResult(200, "{}")
                 path == "schedules-delete" || path == "schedules-move" -> {
@@ -2157,6 +2176,63 @@ class EditorModelTest {
         m.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals("See the Ecency site for @annephilbrick", m.current.summaries[linked])
+        m.close()
+    }
+
+    /**
+     * #3782 review: the list pages by itself while its end is in view, so a page that brings nothing new (a server that
+     * repeats a page or a cursor) ends it, rather than asking for the same rows again and again.
+     */
+    @Test
+    fun aPageThatBringsNothingNewEndsTheList() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.schedules += Json.parseToJsonElement("""{"_id":"s1","title":"Later","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}""").jsonObject
+        w.repeatingPages = true
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.draftsEnd, "the first page offers a next one")
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.draftsEnd, "the next page repeated the rows: the end")
+        val asked = w.api.count { it.first.startsWith("drafts?") }
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, w.api.count { it.first.startsWith("drafts?") }, "nothing more is asked")
+        m.setTab(1)
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.schedulesEnd, "schedules too")
+        m.close()
+    }
+
+    /**
+     * #3782 review: the drafts list pages as it scrolls and stops for a failed load until Retry; each list stops only
+     * for its own failure, so schedules that fail never stop older drafts from loading.
+     */
+    @Test
+    fun aListStopsPagingOnlyForItsOwnFailure() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.olderDrafts = listOf(Json.parseToJsonElement("""{"_id":"d2","title":"Draft two","body":"b","tags":"a","modified":"2026-09-01T11:00:00.000Z","meta":{}}""").jsonObject)
+        w.schedulesDown = true
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.error, "the schedules failure is shown")
+        assertFalse(m.current.loadFailed, "the drafts list loaded: it may still page")
+        // older drafts loading after the schedules failed: the error, and with it the Retry, stays
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Draft one", "Draft two"), m.current.drafts.map { it.title })
+        assertNotNull(m.current.error, "the Retry stays while the schedules list failed")
+        m.setTab(1)
+        assertTrue(m.current.loadFailed, "the schedules list waits for Retry")
+        w.schedulesDown = false
+        m.refresh()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.loadFailed)
         m.close()
     }
 

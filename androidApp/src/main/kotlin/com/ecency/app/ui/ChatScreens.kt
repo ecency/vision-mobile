@@ -57,7 +57,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -700,7 +699,7 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
             onDismissRequest = { removeTarget = null },
             title = { Text(ChatThreadModel.REMOVE_TITLE) },
             text = { Text(ChatThreadModel.REMOVE_BODY) },
-            confirmButton = { TextButton(onClick = { removeTarget = null; model.remove(item) }, modifier = Modifier.testTag("confirmRemove")) { Text(ChatUiCopy.DELETE_MESSAGE, color = colors.redText) } },
+            confirmButton = { TextButton(destructive = true, onClick = { removeTarget = null; model.remove(item) }, modifier = Modifier.testTag("confirmRemove")) { Text(ChatUiCopy.DELETE_MESSAGE) } },
             dismissButton = { TextButton(onClick = { removeTarget = null }) { Text(UiCopy.CANCEL) } },
         )
     }

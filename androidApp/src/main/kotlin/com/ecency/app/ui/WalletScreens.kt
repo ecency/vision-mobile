@@ -32,13 +32,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -147,11 +145,11 @@ private fun WalletHeader(
                 Text(if (updating && total == "--.--") "--.--" else total, color = colors.text, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("walletTotal"))
                 Text(updated, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("walletUpdated"))
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onRefresh, role = Role.Button).testTag("walletRefresh"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onRefresh, role = Role.Button).testTag("walletRefresh"), contentAlignment = Alignment.Center) {
                 if (updating) Spinner(size = 18.dp)
                 else Glyph(AppIcon.REFRESH, colors.icon, 20.dp, description = WalletUiCopy.REFRESH)
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onManage, role = Role.Button).testTag("walletManage"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onManage, role = Role.Button).testTag("walletManage"), contentAlignment = Alignment.Center) {
                 Glyph(AppIcon.TUNE, colors.icon, 20.dp, description = WalletCopy.MANAGE_ASSETS)
             }
         }
@@ -302,7 +300,9 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                         }
                         state.summary.forEach { r ->
                             Row(
-                                Modifier.fillMaxWidth().padding(top = 10.dp).let { m -> r.opens?.let { o -> m.clickable(role = Role.Button) { sheet = o } } ?: m }.testTag("summary:${r.label}"),
+                                // a row that opens a list is a 48 dp target: the delegation rows sit next to each other
+                                Modifier.fillMaxWidth().padding(top = if (r.opens != null) 0.dp else 10.dp)
+                                    .let { m -> r.opens?.let { o -> m.clickable(role = Role.Button) { sheet = o }.heightIn(min = 48.dp) } ?: m }.testTag("summary:${r.label}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(r.label, color = if (r.opens != null) colors.blueText else colors.darkGray, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -310,10 +310,11 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                             }
                         }
                         if (state.actions.isNotEmpty()) {
-                            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // RN coinActions: the actions wrap, and each line's actions grow to fill it (flexGrow 1)
+                            GrowFlowRow(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("assetActions"), gap = 8.dp) {
                                 state.actions.forEach { a ->
                                     Button(onClick = { push(a.screen) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.testTag("action:${a.actionName}")) {
-                                        Text(a.label, color = Color.White, fontSize = 13.sp)
+                                        Text(a.label, color = Color.White, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
                             }
@@ -561,3 +562,44 @@ internal fun AccountAvatar(env: AppEnvironment, name: String, size: androidx.com
 
 @Composable
 internal fun Spacer8() = Spacer(Modifier.width(8.dp))
+
+/**
+ * RN's `flexDirection: 'row', flexWrap: 'wrap'` with `flexGrow: 1` on each child (coinActions): children go on a line
+ * while their own widths fit, then each line's spare width is shared out equally, so every line runs edge to edge
+ * and a child is never narrower than its content (Compose's FlowRow weights split a line equally and wrap a long
+ * label). A child wider than the row gets the row.
+ */
+@Composable
+fun GrowFlowRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val space = gap.roundToPx()
+        val natural = measurables.map { it.maxIntrinsicWidth(Int.MAX_VALUE) }
+        // an unbounded width (a sideways scroller): one line at the children's own widths
+        val max = if (constraints.hasBoundedWidth) constraints.maxWidth else natural.sum() + space * (natural.size - 1).coerceAtLeast(0)
+        val widths = natural.map { minOf(it, max) }
+        val lines = mutableListOf<MutableList<Int>>()
+        var used = 0
+        widths.forEachIndexed { i, w ->
+            val line = lines.lastOrNull()
+            if (line == null || used + space + w > max) { lines += mutableListOf(i); used = w } else { line += i; used += space + w }
+        }
+        val placed = lines.map { line ->
+            val spare = max - line.sumOf { widths[it] } - space * (line.size - 1)
+            line.mapIndexed { k, i ->
+                val extra = spare / line.size + if (k < spare % line.size) 1 else 0
+                val w = widths[i] + extra
+                measurables[i].measure(androidx.compose.ui.unit.Constraints.fixedWidth(w).copy(minHeight = 0, maxHeight = constraints.maxHeight))
+            }
+        }
+        val height = placed.sumOf { l -> l.maxOf { it.height } } + space * (placed.size - 1).coerceAtLeast(0)
+        layout(max, height) {
+            var y = 0
+            placed.forEach { line ->
+                var x = 0
+                val h = line.maxOf { it.height }
+                line.forEach { p -> p.placeRelative(x, y + (h - p.height) / 2); x += p.width + space }
+                y += h + space
+            }
+        }
+    }
+}

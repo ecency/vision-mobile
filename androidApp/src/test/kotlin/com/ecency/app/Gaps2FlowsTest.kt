@@ -1,5 +1,8 @@
 package com.ecency.app
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTextEquals
@@ -354,6 +357,7 @@ class Gaps2FlowsTest {
     }
 
     @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // real pixels for the fill
     fun theLinkSheetCopiesOrOpensTheBrowserAndHidesExploreUntilItIsBuilt() {
         val url = "https://example.org/page"
         var copies = 0
@@ -366,6 +370,14 @@ class Gaps2FlowsTest {
         }
         waitFor("linkSheet")
         assertEquals(com.ecency.core.app.LinkSheet.exploreScreen(url) != null, exists("linkExplore"))
+        // #3778: the options are the dialog's choices, pills at least 48 dp tall filled with the app's blue
+        for (tag in listOf("linkCopy", "linkSystem")) {
+            val node = compose.onNodeWithTag(tag)
+            val height = with(compose.density) { node.fetchSemanticsNode().size.height.toDp().value }
+            assertTrue("$tag is $height dp tall", height >= 48f - 0.5f)
+            val image = node.captureToImage().asAndroidBitmap()
+            assertEquals("$tag is a filled pill", Integer.toHexString(com.ecency.app.ui.EcencyColors.Light.blue.toArgb()), Integer.toHexString(image.getPixel(image.width / 2, image.height / 6)))
+        }
         click("linkCopy")
         assertEquals(1, copies)
         click("linkSystem")

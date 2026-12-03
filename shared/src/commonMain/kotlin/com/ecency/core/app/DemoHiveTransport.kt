@@ -219,14 +219,14 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
 
     /**
      * A demo comment and its replies: [author]'s comment `re-<parentAuthor>-fake-post-<i>` on [parentAuthor]'s
-     * fake-post-<i>, with i - 1 replies; the third is gray (muted rows). The profile tabs list it, and opening it (get_post, get_discussion) reads the same one.
+     * fake-post-<i>, with i - 1 replies; the second has no votes (a count that opens nothing), the third is gray (muted rows). The profile tabs list it, and opening it (get_post, get_discussion) reads the same one.
      */
     private fun commentThread(author: String, parentAuthor: String, i: Int): List<JsonObject> {
         val permlink = "re-$parentAuthor-fake-post-$i"
         val replies = (1 until i).map { j ->
             entry(AUTHORS.filter { it != author }[j - 1], "re-$author-$permlink", parent = author to permlink, depth = 2, body = "A reply to this comment.")
         }
-        return listOf(entry(author, permlink, parent = parentAuthor to "fake-post-$i", depth = 1, body = COMMENT_BODIES[i - 1], votes = i * 2, replies = replies.map(::keyOf), gray = i == 3)) + replies
+        return listOf(entry(author, permlink, parent = parentAuthor to "fake-post-$i", depth = 1, body = COMMENT_BODIES[i - 1], votes = if (i == 2) 0 else i * 2, replies = replies.map(::keyOf), gray = i == 3)) + replies
     }
 
     /** The comment thread a listed demo comment's key names, or null for any other key. */

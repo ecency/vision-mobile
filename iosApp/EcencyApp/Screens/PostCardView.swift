@@ -141,14 +141,15 @@ struct PostCardView: View {
 
     private var vote: some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost)
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment, isWave: card.isWave)
     }
 
     private var voters: some View {
         Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
-            CountLabel(appIcon: .heart, count: card.votes)
+            CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
         }
         .buttonStyle(.plain)
+        .touchArea()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
         .accessibilityHint(L.Post.a11yVotersHint)
@@ -158,16 +159,18 @@ struct PostCardView: View {
 
     private var reblogs: some View {
         Button { app.push(AppScreenReblogs(author: card.key.author, permlink: card.key.permlink)) } label: {
-            CountLabel(appIcon: .reblog, count: card.reblogs)
+            CountLabel(appIcon: .reblog, count: card.reblogs).fillsTouchArea()
         }
         .buttonStyle(.plain)
+        .touchArea()
         .accessibilityLabel(L.Post.a11yReblogs(count: Int(card.reblogs)))
         .accessibilityIdentifier("card-reblogs")
     }
 
     private var comments: some View {
-        Button { app.openPost(card.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments) }
+        Button { app.openPost(card.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
             .buttonStyle(.plain)
+            .touchArea()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L.Post.a11yComments(count: Int(card.comments)))
             .accessibilityAddTraits(.isButton)

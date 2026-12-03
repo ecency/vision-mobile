@@ -360,28 +360,31 @@ struct PostScreen: View {
         let wraps = AccessibleFooter.wraps(typeSize, width: screenWidth > 0 ? screenWidth : .infinity)
         return FooterRow(spacing: 16, wraps: wraps) {
             VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                       payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { p })
+                       payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { p }, isComment: card.isComment, isWave: card.isWave)
             Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
-                CountLabel(appIcon: .heart, count: card.votes)
+                CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
             }
             .buttonStyle(.plain)
+            .touchArea()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
             .accessibilityHint(L.Post.a11yVotersHint)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("post-voters")
             Button { app.push(AppScreenReblogs(author: card.key.author, permlink: card.key.permlink)) } label: {
-                CountLabel(appIcon: .reblog, count: card.reblogs)
+                CountLabel(appIcon: .reblog, count: card.reblogs).fillsTouchArea()
             }
             .buttonStyle(.plain)
-            .footerTrailing()
+            .touchArea()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L.Post.a11yReblogs(count: Int(card.reblogs)))
             .accessibilityHint(L.Post.a11yReblogsHint)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("post-reblogs")
-            Button { commentsJump += 1 } label: { CountLabel(appIcon: .comment, count: card.comments) }
+            .footerTrailing()
+            Button { commentsJump += 1 } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
                 .buttonStyle(.plain)
+                .touchArea()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L.Post.a11yComments(count: Int(card.comments)))
                 .accessibilityHint(L.Post.a11yCommentsHint)
@@ -540,7 +543,10 @@ struct CommentRow: View {
 
     /// Indent per level past the first, as in the RN comment list.
     static func indent(level: Int32) -> CGFloat { CGFloat(max(0, min(3, Int(level)) - 1)) * 22 }
-    static let bodyInset: CGFloat = 38
+    /// RN commentView: PostHeaderDescription at `avatarSize || 40`, the name at 16.
+    static let avatarSize: CGFloat = 40
+    /// Body and actions line up with the name: the avatar and AuthorLine's 10 point gap after it.
+    static let bodyInset: CGFloat = avatarSize + 10
 
 
     /// The screen's body actions, with a selection quoting, translating and sharing this comment (#3699).
@@ -553,12 +559,12 @@ struct CommentRow: View {
     }
     var body: some View {
         let indent = Self.indent(level: item.level)
-        // Body and actions line up with the name, as in the RN comment list (avatar 28 + gap 10).
+        // Body and actions line up with the name, as in the RN comment list (`bodyInset`).
         let bodyWidth = width - 32 - indent - Self.bodyInset
         let card = item.card
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                AuthorLine(card: card, avatarSize: 28, nameSize: 14, showCategory: false,
+                AuthorLine(card: card, avatarSize: Self.avatarSize, nameSize: 16, showCategory: false,
                            onAuthor: { app.openQuickProfile(card.author) })
                     // the comment's controls as actions on its author line, so they are one swipe away
                     .accessibilityAction(named: L.Native.Ios.Reading.replyTo(username: card.author), onReply)
@@ -587,8 +593,8 @@ struct CommentRow: View {
             // one row; at large text sizes the vote and count over the other controls, and at the largest the
             // replies (count and caret, kept together) on a line of their own
             ViewThatFits(in: .horizontal) {
-                // tight spacing: the 44 pt targets already space the icons apart
-                HStack(spacing: 6) {
+                // the 44 pt touch areas reach past the small counts and amounts: 12 points keep them apart
+                HStack(spacing: 12) {
                     commentVote(card)
                     Spacer(minLength: 4)
                     commentTools(card)
@@ -627,10 +633,8 @@ struct CommentRow: View {
 
     @ViewBuilder private func commentVote(_ card: PostCard) -> some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, iconSize: 18, payoutPost: { item.post })
-        CountLabel(appIcon: .heart, count: card.votes)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { item.post }, isComment: card.isComment, isWave: card.isWave)
+        VoteCountButton(card: card, identifier: "comment-voters")
     }
 
     @ViewBuilder private func commentTools(_ card: PostCard) -> some View {
@@ -641,9 +645,10 @@ struct CommentRow: View {
 
     /// The comments icon with the reply count is the reply button (no "Reply" text, so the caret stays on the line).
     @ViewBuilder private func commentReplies(_ card: PostCard) -> some View {
-        HStack(spacing: 6) {
-            Button(action: onReply) { CountLabel(appIcon: .comment, count: card.comments) }
+        HStack(spacing: 10) {
+            Button(action: onReply) { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
                 .buttonStyle(.plain)
+                .touchArea()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L.Native.Ios.Reading.replyTo(username: card.author))
                 .accessibilityValue(L.Post.a11yComments(count: Int(card.comments)))

@@ -1530,6 +1530,8 @@ struct DraftsScreen: View {
     @StateObject private var drafts: Observed<DraftsState>
     @EnvironmentObject private var app: AppContainer
     @Environment(\.appTheme) private var theme
+    /// Pages only while on top: a draft opened over the list leaves it mounted below (README "iPhone Duo").
+    @Environment(\.isPaneTop) private var isPaneTop
     @State private var confirm: DraftConfirm?
     @State private var unsynced = false
 
@@ -1600,7 +1602,16 @@ struct DraftsScreen: View {
                     if state.loaded, !state.loadingDrafts, state.templates.isEmpty { empty(EditorUiCopy.shared.TEMPLATES_EMPTY) }
                 }
                 let end = state.tab == 1 ? state.schedulesEnd : state.draftsEnd
-                if !end, state.loaded { Button(UiCopy.shared.LOAD_MORE) { model.loadMore() }.listStateRow().accessibilityIdentifier("drafts-more") }
+                if !end, state.loaded, !state.loadFailed {
+                    // RN draftsScreen onEndReached (#3782): the end coming into view loads the next page, and again whenever
+                    // a load ends with it still in view (a page that left it there, a refresh that cancelled one); the row
+                    // spins meanwhile (the model ignores a call while a page loads). A failed load waits for Retry
+                    let loading = state.tab == 1 ? state.loadingSchedules : state.loadingDrafts
+                    let rows = state.tab == 1 ? state.schedules.count : state.drafts.count + state.templates.count
+                    ProgressView().frame(maxWidth: .infinity).listStateRow()
+                        .task(id: "\(state.tab)-\(rows)-\(loading)-\(isPaneTop)") { if !loading, isPaneTop { model.loadMore() } }
+                        .accessibilityIdentifier("drafts-loading-more")
+                }
                 if let error = state.error { ErrorStateView(error: error, esie: nil) { model.refresh() } }
             }
             .listStyle(.plain)

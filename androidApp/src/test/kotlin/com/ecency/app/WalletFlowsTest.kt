@@ -112,6 +112,74 @@ class WalletFlowsTest {
         }
     }
 
+    @Test
+    // a common phone width where three actions share a line (an equal split wrapped "To Savings" there)
+    @Config(qualifiers = "w411dp-h891dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun anAssetsActionsFillTheirLinesAt48Dp() {
+        // HIVE's full set of actions, as the wallet API sends them: lines of three and more, with "To Savings"
+        val base = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/wallet-api/portfolio-v2")) {
+                HttpResult(200, portfolio.replace("\"actions\":[{\"id\":\"transfer\"},{\"id\":\"swap_token\"}]", "\"actions\":[{\"id\":\"transfer\"},{\"id\":\"transfer_to_savings\"},{\"id\":\"transfer_to_vesting\"},{\"id\":\"swap_token\"},{\"id\":\"recurrent_transfer\"}]"))
+            } else {
+                base?.invoke(r)
+            }
+        }
+        val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
+        launch(navigator)
+        until { exists("asset:POINTS") }
+        compose.scrollListTo("walletList", hasTestTag("asset:HIVE"))
+        compose.onNodeWithTag("asset:HIVE").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("action:transfer") }
+        val row = compose.onNodeWithTag("assetActions").fetchSemanticsNode().boundsInRoot
+        val actions = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("an asset action") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("action:") == true
+        }).fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue("HIVE offers several actions: $actions", actions.size > 1)
+        val min = with(compose.density) { 48.dp.toPx() }
+        // RN coinActions (flexGrow 1): each line of actions runs from the row's start to its end
+        actions.groupBy { it.top }.forEach { (_, line) ->
+            assertEquals("a line starts at the row's start: $line", row.left, line.minOf { it.left }, 1f)
+            assertEquals("a line ends at the row's end: $line", row.right, line.maxOf { it.right }, 1f)
+        }
+        actions.forEach { assertTrue("an action is at least 48 dp tall: $it", it.height >= min - 0.5f) }
+        // each action is at least as wide as its label: no label wraps (FlowRow weights split a line equally and did)
+        val labels = compose.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.SemanticsMatcher("an asset action") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("action:") == true
+        }) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("the actions' labels: ${labels.size}", labels.size == actions.size)
+        labels.forEach { n ->
+            val layout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            n.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
+            assertEquals("\"${layout.first().layoutInput.text}\" on one line", 1, layout.first().lineCount)
+        }
+        compose.assertNoCrowdedTargets("asset details")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun hivePowersDelegationRowsAreFullTapTargets() {
+        val base = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/wallet-api/portfolio-v2")) {
+                HttpResult(200, portfolio.replace("\"actions\":[{\"id\":\"delegate_vesting_shares\"}],", "\"actions\":[{\"id\":\"delegate_vesting_shares\"}],\"extraData\":[{\"dataKey\":\"received_hive_power\",\"value\":\"+ 5.000 HP\"},{\"dataKey\":\"delegated_hive_power\",\"value\":\"- 2.000 HP\"}],"))
+            } else {
+                base?.invoke(r)
+            }
+        }
+        val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
+        launch(navigator)
+        until { exists("asset:HP") }
+        compose.onNodeWithTag("asset:HP").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        // the delegation rows open their lists and sit next to each other
+        until { compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("a summary row that opens a list") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("summary:") == true && it.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        }).fetchSemanticsNodes().size == 2 }
+        compose.assertNoCrowdedTargets("hive power details")
+    }
+
     @After
     fun tearDown() = SingletonImageLoader.reset()
 

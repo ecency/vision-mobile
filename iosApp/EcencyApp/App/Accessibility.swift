@@ -19,6 +19,32 @@ enum Announce {
 /// The smallest touch target, Apple's 44 by 44 points.
 let minTapTarget: CGFloat = 44
 
+/// `touchArea()`: takes the control's size (its ideal size, or the width offered when that is narrower, so a label
+/// wraps as it would without the area) and places it inside a frame at least `size` square, centred on the control so
+/// a label drawn in the middle of the frame stays where it was laid out. Up and down the frame reaches at most
+/// `maxVertical` past the control on each side, where neighbours above and below sit close.
+struct TouchAreaLayout: Layout {
+    var size: CGFloat
+    var maxVertical: CGFloat = .infinity
+
+    private func natural(_ view: LayoutSubview, width: CGFloat?) -> CGSize {
+        let ideal = view.sizeThatFits(.unspecified)
+        guard let width, width.isFinite, ideal.width > width else { return ideal }
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first.map { natural($0, width: proposal.width) } ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let control = natural(view, width: bounds.width)
+        let frame = CGSize(width: max(control.width, size), height: min(max(control.height, size), control.height + 2 * maxVertical))
+        view.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(frame))
+    }
+}
+
 extension DynamicTypeSize {
     /// From here on rows of side by side text switch to stacked (the accessibility sizes).
     static let stacksRows: DynamicTypeSize = .accessibility1
@@ -55,6 +81,21 @@ extension View {
     /// At least 44 by 44 points of touch, whatever the visible size; the whole frame takes the tap.
     func tapTarget(_ size: CGFloat = minTapTarget) -> some View {
         frame(minWidth: size, minHeight: size).contentShape(Rectangle())
+    }
+
+    /// A small control's touch and accessibility frame grown to at least 44 by 44 points around its drawn size, without
+    /// taking more room: the frame reaches past its place, so the neighbours stay where they were and must sit far
+    /// enough apart that the frames never overlap (ControlSizeUITests). For controls of their ideal size (an icon, a
+    /// count, an amount); the control's own label fills the frame (`fillsTouchArea()` on a button's label).
+    /// [maxVertical]: how far the frame may reach above and below the control, where neighbours there sit close (the
+    /// frame is then less than `size` tall).
+    func touchArea(_ size: CGFloat = minTapTarget, maxVertical: CGFloat = .infinity) -> some View {
+        TouchAreaLayout(size: size, maxVertical: maxVertical) { self }
+    }
+
+    /// A label that fills the frame `touchArea()` gives its button, so the whole frame takes the tap.
+    func fillsTouchArea() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
     }
 
     /// Photos and avatars keep their colours under Smart Invert.

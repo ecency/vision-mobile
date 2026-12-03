@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -449,15 +450,21 @@ private fun CommentsHeader(count: Int, sort: CommentSort, onSort: (CommentSort) 
             listOf(CommentSort.TRENDING to ReadingUiCopy.TOP, CommentSort.REPUTATION to UiCopy.REPUTATION, CommentSort.VOTES to ReadingUiCopy.VOTES, CommentSort.AGE to ReadingUiCopy.AGE)
                 .forEach { (s, label) ->
                     val selected = s == sort
-                    Text(
-                        label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) colors.blueText else colors.darkGray,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Tab) { onSort(s) }
-                            .semantics { this.selected = selected }
-                            .padding(horizontal = 8.dp, vertical = 6.dp).testTag("sort:${s.name}"),
-                    )
+                    // a 48 dp target each: side by side, Compose cannot widen them
+                    Box(
+                        Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Tab) { onSort(s) }
+                            .semantics(mergeDescendants = true) { this.selected = selected }
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .padding(horizontal = 8.dp).testTag("sort:${s.name}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) colors.blueText else colors.darkGray,
+                        )
+                    }
                 }
         }
     }
@@ -509,7 +516,8 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
     }.joinToString(", ")
     Row(Modifier.fillMaxWidth().padding(start = indent, top = 12.dp).testTag("comment:${item.key}")) {
       androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides true) {
-        Avatar(item.card.avatarUrl, 36.dp, Modifier.clip(RoundedCornerShape(50)).avatarButton(item.card.author) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y))
+        // RN commentView: a 40 dp avatar
+        Avatar(item.card.avatarUrl, 40.dp, Modifier.clip(RoundedCornerShape(50)).avatarButton(item.card.author) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y).testTag("commentAvatar"))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Row(
@@ -518,7 +526,7 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
             ) {
                 Text(
                     item.card.author, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.text,
-                    modifier = Modifier.clickable(role = Role.Button) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y),
+                    modifier = Modifier.clickable(role = Role.Button) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y).testTag("commentAuthor"),
                 )
                 ProBadge(feedx?.env, item.card.author)
                 Text(

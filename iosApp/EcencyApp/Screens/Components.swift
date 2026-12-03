@@ -56,10 +56,12 @@ struct AuthorLine: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onAuthor) {
-                AvatarView(url: card.avatarUrl, size: avatarSize)
+                AvatarView(url: card.avatarUrl, size: avatarSize).fillsTouchArea()
             }
             .buttonStyle(.plain)
+            .touchArea()
             .accessibilityLabel(UiCopy.shared.profileOf(username: card.author))
+            .accessibilityIdentifier("author-avatar")
             VStack(alignment: .leading, spacing: 2) {
                 // RN postHeaderDescription: the Pro badge after the name; the name button says it ("author, Ecency Pro member")
                 ProMemberReader(username: card.author) { pro in
@@ -111,6 +113,7 @@ struct AuthorLine: View {
                     .multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("card-category")
         }
     }
 
@@ -169,6 +172,33 @@ struct CountLabel: View {
         }
         .frame(minHeight: minTapTarget)
         .contentShape(Rectangle())
+    }
+}
+
+/// RN commentView's vote count, on comments and waves: a button to the voters when there are votes
+/// (`isClickable={_totalVotes > 0}`), plain text at zero. Its 44 point touch area reaches past the count.
+struct VoteCountButton: View {
+    let card: PostCard
+    let identifier: String
+    @EnvironmentObject private var app: AppContainer
+
+    var body: some View {
+        if card.votes > 0 {
+            Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
+                CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
+            }
+            .buttonStyle(.plain)
+            .touchArea()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+            .accessibilityHint(L.Post.a11yVotersHint)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(identifier)
+        } else {
+            CountLabel(appIcon: .heart, count: card.votes)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L.Post.a11yVotes(count: Int(card.votes)))
+        }
     }
 }
 

@@ -69,15 +69,14 @@ class SliceFlowsTest {
     private val node = TestNode()
     private val env by lazy { node.env() }
     private val opened = mutableListOf<String>()
-    private var weight = 100f
-    private val savedWeights = mutableListOf<Float>()
+    /** The one vote weight an app up to 4.0.0 kept for posts and comments (null: none). */
+    private var earlierWeight: Float? = null
 
     private val host = object : AppHost {
         override fun openExternal(url: String) { opened += url }
         override fun toast(text: String) {}
         override fun copy(text: String) {}
-        override fun voteWeightPercent() = weight
-        override fun setVoteWeightPercent(percent: Float) { savedWeights += percent; weight = percent }
+        override fun earlierVoteWeightPercent() = earlierWeight
     }
 
     @Before
@@ -329,7 +328,8 @@ class SliceFlowsTest {
     @Test
     fun theVoteSheetStartsAtTheLastWeightAndRemembersTheNewOne() {
         node.signIn()
-        weight = 40f
+        // the weight an earlier build kept carries over
+        earlierWeight = 40f
         launch()
         waitFor("card:alice/trending-one")
         compose.onAllNodes(hasTestTag("vote"))[0].performClick()
@@ -340,14 +340,50 @@ class SliceFlowsTest {
         compose.waitForIdle()
         compose.await("the vote reaches the node") { node.broadcasts().isNotEmpty() }
         assertTrue(node.broadcasts().single().contains("\"weight\":4000"))
-        assertEquals(listOf(40f), savedWeights)
+        assertEquals(40.0, env.voteWeights.percent(com.ecency.core.app.VoteKind.POST), 0.0)
+        assertEquals("the earlier weight seeded comments too", 40.0, env.voteWeights.percent(com.ecency.core.app.VoteKind.COMMENT), 0.0)
+    }
+
+    /** User feedback (#3779, RN upvotePopover): a post's weight and a comment's weight are remembered apart. */
+    @Test
+    fun postsAndCommentsRememberTheirOwnVoteWeight() {
+        node.signIn()
+        node.extra = { method, _ ->
+            if (method == "bridge.get_discussion") {
+                """{"alice/trending-one":${node.entry("alice", "trending-one", children = 1)},""" +
+                    """"carol/re-one":${node.entry("carol", "re-one", parent = "alice" to "trending-one")}}"""
+            } else null
+        }
+        launch()
+        waitFor("card:alice/trending-one")
+        fun vote(target: SemanticsMatcher, preset: Int?, expectOpen: String) {
+            compose.onAllNodes(target, useUnmergedTree = true)[0].performSemanticsAction(SemanticsActions.OnClick)
+            waitFor("voteSheet")
+            settle()
+            compose.onNodeWithTag("votePercent").assertTextEquals(expectOpen)
+            if (preset != null) compose.onNodeWithTag("votePreset:$preset").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("voteSubmit").performSemanticsAction(SemanticsActions.OnClick)
+            compose.await("the vote sheet closed") { !exists("voteSheet") }
+        }
+        // a post at 75 %, then a comment at 25 %
+        vote(hasTestTag("vote") and hasAnyAncestor(hasTestTag("card:alice/trending-one")), 75, "100%")
+        compose.await("the post's vote reaches the node") { node.broadcasts().size == 1 }
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postActions")
+        compose.scrollListTo("postList", hasTestTag("comment:carol/re-one"))
+        val commentVote = hasTestTag("vote") and hasAnyAncestor(hasTestTag("comment:carol/re-one"))
+        vote(commentVote, 25, "100%")
+        compose.await("the comment's vote reaches the node") { node.broadcasts().size == 2 }
+        // the post opens at the post's weight, the comment at the comment's
+        vote(hasTestTag("vote") and hasAnyAncestor(hasTestTag("postActions")), null, "75%")
+        vote(commentVote, null, "25%")
     }
 
     /** Owner feedback: the compact sheet, a direction toggle, four presets and ONE vote button, no empty space. */
     @Test
     fun theCompactVoteSheetHasADirectionTogglePresetsAndOneVoteButton() {
         node.signIn()
-        weight = 12f
+        env.voteWeights.remember(com.ecency.core.app.VoteKind.POST, 12.0)
         launch()
         waitFor("card:alice/trending-one")
         compose.onAllNodes(hasTestTag("vote"))[0].performClick()
@@ -377,7 +413,7 @@ class SliceFlowsTest {
         compose.onNodeWithTag("voteSubmit").performSemanticsAction(SemanticsActions.OnClick)
         compose.await("the vote reaches the node") { node.broadcasts().isNotEmpty() }
         assertTrue(node.broadcasts().single(), node.broadcasts().single().contains("\"weight\":-5000"))
-        assertEquals(listOf(50f), savedWeights)
+        assertEquals(50.0, env.voteWeights.percent(com.ecency.core.app.VoteKind.POST), 0.0)
     }
 
     /** Owner (2026-11-27): the Down side shows the downvote power, a mana of its own, not the voting power. */

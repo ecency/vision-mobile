@@ -48,7 +48,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
@@ -165,7 +164,7 @@ fun VoteSheet(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("voteSubmit"),
             ) { Text(sheet.buttonLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
             if (card.votedByMe || card.downvotedByMe) {
-                androidx.compose.material3.TextButton(onClick = { onVote(0) }, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 44.dp).testTag("unvote")) {
+                TextButton(onClick = { onVote(0) }, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 44.dp).testTag("unvote")) {
                     Text(ReadingUiCopy.REMOVE_VOTE, color = colors.darkGray)
                 }
             }
@@ -238,12 +237,14 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
             onDismissRequest = model::dismissConflict,
             title = { Text(UiCopy.YOUR_REPLY_WAS_ALREADY) },
             text = { Text(UiCopy.UPDATE_IT_OR_POST) },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { model.resolveConflict(update = true) }, modifier = Modifier.testTag("replyConflictUpdate")) { Text(UiCopy.UPDATE_IT) } },
+            confirmButton = { TextButton(onClick = { model.resolveConflict(update = true) }, modifier = Modifier.testTag("replyConflictUpdate")) { Text(UiCopy.UPDATE_IT) } },
             dismissButton = {
-                Row {
+                // two pills: they wrap at a large font instead of cutting the second
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Cancel: nothing is sent, the text stays in the sheet
-                    androidx.compose.material3.TextButton(onClick = model::dismissConflict, modifier = Modifier.testTag("replyConflictCancel")) { Text(UiCopy.CANCEL) }
-                    androidx.compose.material3.TextButton(onClick = { model.resolveConflict(update = false) }, modifier = Modifier.testTag("replyConflictNew")) { Text(UiCopy.NEW_REPLY) }
+                    TextButton(onClick = model::dismissConflict, modifier = Modifier.testTag("replyConflictCancel")) { Text(UiCopy.CANCEL) }
+                    TextButton(onClick = { model.resolveConflict(update = false) }, modifier = Modifier.testTag("replyConflictNew")) { Text(UiCopy.NEW_REPLY) }
                 }
             },
         )
@@ -291,7 +292,7 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 // RN quick reply "expand": the same reply continues in the full editor
                 if (onExpand != null && !state.isSending) {
-                    androidx.compose.material3.TextButton(onClick = { model.expand(onExpand) }, enabled = !state.isAttaching, modifier = Modifier.testTag("replyExpand")) { Text(ReadingUiCopy.OPEN_EDITOR, color = colors.blueText) }
+                    TextButton(onClick = { model.expand(onExpand) }, enabled = !state.isAttaching, modifier = Modifier.testTag("replyExpand")) { Text(ReadingUiCopy.OPEN_EDITOR, color = colors.blueText) }
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 }
                 // the button turns into its own progress while the reply goes out (Motion.kt); the sheet closes on success
@@ -477,7 +478,7 @@ fun GallerySheet(urls: List<String>, index: Int, onDismiss: () -> Unit) {
             onDismissRequest = { alert = null },
             title = { Text(title, Modifier.testTag("galleryAlert")) },
             text = if (body.isNotEmpty()) ({ Text(body) }) else null,
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { alert = null }) { Text(com.ecency.core.app.UiCopy.OK) } },
+            confirmButton = { TextButton(onClick = { alert = null }) { Text(com.ecency.core.app.UiCopy.OK) } },
         )
     }
 }

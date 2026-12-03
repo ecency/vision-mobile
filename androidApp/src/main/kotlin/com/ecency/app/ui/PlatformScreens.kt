@@ -57,11 +57,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -618,7 +616,7 @@ fun QrScanScreen(env: AppEnvironment, entry: StackEntry, host: AppHost, onClose:
             onDismissRequest = { model.consumeOutcome(); onClose() },
             title = { Text(u.title) },
             text = { Text(u.message, modifier = Modifier.testTag("qrUnsupported")) },
-            confirmButton = { TextButton(onClick = { model.consumeOutcome(); onClose() }) { Text(UiCopy.CLOSE, color = colors.blueText) } },
+            confirmButton = { TextButton(onClick = { model.consumeOutcome(); onClose() }) { Text(UiCopy.CLOSE) } },
         )
     }
 }
@@ -652,7 +650,7 @@ fun QrScanner(model: QrScanModel, modifier: Modifier = Modifier, onDenied: () ->
                 TextButton(onClick = {
                     model.setPermissionDenied(false)
                     QrCamera.openSettings(context)
-                }) { Text(QrScanModel.PERMISSION_ALLOW, color = colors.blueText) }
+                }) { Text(QrScanModel.PERMISSION_ALLOW) }
             },
         )
     }
@@ -731,7 +729,7 @@ fun ProposalCard(env: AppEnvironment) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp).navigationBarsPadding().testTag("proposalDismissSheet")) {
                 Text(ProposalCopy.DISMISS_TITLE, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }.padding(bottom = 16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.OutlinedButton(onClick = { model.dismiss(ProposalDismiss.FOREVER) }, modifier = Modifier.weight(1f).testTag("proposalForever")) {
+                    OutlinedButton(onClick = { model.dismiss(ProposalDismiss.FOREVER) }, modifier = Modifier.weight(1f).testTag("proposalForever")) {
                         Text(ProposalCopy.FOREVER, color = colors.text)
                     }
                     Button(onClick = { model.dismiss(ProposalDismiss.LATER) }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.weight(1f).testTag("proposalLater")) {

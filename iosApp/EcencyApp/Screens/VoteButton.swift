@@ -44,6 +44,9 @@ struct VoteButton: View {
     @ScaledMetric(relativeTo: .body) private var iconScale: CGFloat = 1
     /// RN upvoteButton: the payout amount opens the payout breakdown of this post (no login needed).
     var payoutPost: (() -> Post?)? = nil
+    /// The card is a reply, or a wave: the sheet opens at the comment or wave weight (`PostCard.isComment`, `isWave`, #3779).
+    var isComment: Bool = false
+    var isWave: Bool = false
     @State private var payoutDetails: PayoutPostRef?
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var votes: Observed<VoteState>
@@ -74,6 +77,7 @@ struct VoteButton: View {
                 .strikethrough(payoutDeclined)
                 .foregroundStyle(theme.secondary)
                 .frame(minHeight: minTapTarget)
+                .fillsTouchArea()
                 .accessibilityLabel(payoutDeclined ? L.Native.Ios.Vote.payoutDeclined(payout: payoutText) : L.Native.Ios.Vote.payout(payout: payoutText))
                 .contentShape(Rectangle())
                 .onTapGesture { if let p = payoutPost?() { payoutDetails = PayoutPostRef(post: p) } }
@@ -83,18 +87,20 @@ struct VoteButton: View {
                 .popover(item: $payoutDetails) { ref in
                     PayoutPopoverView(post: ref.post, env: app.env).presentationCompactAdaptation(.popover)
                 }
+                // a 44 point touch area around the amount; the 8 point gap keeps it off the vote button
+                .touchArea()
         }
         .themedSheet(isPresented: $showWeights) {
-            // RN keeps the last weight for waves apart from posts and comments (waveUpvotePercent)
-            let wave = app.env.waves.isWave(key: key)
-            let start = VoteSheetState.companion.open(rememberedPercent: wave ? app.env.waves.voteWeightPercent : app.voteWeightPercent,
+            // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
+            let kind = app.env.voteWeights.kindOf(key: key, isComment: isComment, isWave: isWave)
+            let start = VoteSheetState.companion.open(rememberedPercent: app.env.voteWeights.percent(kind: kind),
                                                      votedByMe: votedByMe, downvotedByMe: downvotedByMe)
             VoteWeightSheet(isVoted: votedByMe || downvotedByMe, start: start) { choice in
                 showWeights = false
                 if let choice {
                     Haptics.play(.vote)
                     // one remembered weight for both directions (RN)
-                    if wave { app.env.waves.voteWeightPercent = Double(choice.percent) } else { app.voteWeightPercent = Double(choice.percent) }
+                    app.env.voteWeights.remember(kind: kind, percent: Double(choice.percent))
                     app.env.votes.vote(author: key.author, permlink: key.permlink, weight: choice.weight)
                 } else {
                     app.env.votes.vote(author: key.author, permlink: key.permlink, weight: 0)

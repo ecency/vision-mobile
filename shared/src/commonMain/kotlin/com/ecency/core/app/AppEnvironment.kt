@@ -670,6 +670,9 @@ class AppEnvironment(
     /** Waves API, the waves published here, the wave composer. One per app. */
     val waves: WavesService by lazy { WavesService(this) }
 
+    /** The vote sheet's remembered weights for posts, comments and waves (#3779). */
+    val voteWeights: VoteWeights by lazy { VoteWeights({ prefs }, waves) }
+
     /** The Waves tab's tabs and their lists. */
     fun wavesTabsModel(): WavesTabsModel = WavesTabsModel(this)
 
