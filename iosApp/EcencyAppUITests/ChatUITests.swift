@@ -521,10 +521,12 @@ final class ChatUITests: XCTestCase {
             XCTAssertTrue(sent.waitForExistence(timeout: 10), "round \(round): the message shows")
             // the keyboard stays up on the field: the next message is typed straight away (the next round)
             guard hasKeyboard else { continue }
-            // waits for the state rather than a fixed second (#3781): on a loaded machine the keyboard's frame can still be
-            // settling one second after the send; a keyboard that really went down does not come back and still fails
+            // a second for a keyboard that drops after the send to go down, then up to four more for one that is still
+            // settling on a loaded machine (#3781: read once at one second, it failed now and then in full class runs);
+            // a keyboard that really went down does not come back and still fails
+            sleep(1)
             let up = NSPredicate { _, _ in keyboard.exists && keyboard.frame.minY < window.maxY - 150 }
-            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: up, object: nil)], timeout: 5), .completed,
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: up, object: nil)], timeout: 4), .completed,
                            "round \(round): the keyboard stayed up: \(keyboard.frame)")
             XCTAssertEqual(composer.value(forKey: "hasKeyboardFocus") as? Bool, true, "round \(round): the field kept the focus")
         }
