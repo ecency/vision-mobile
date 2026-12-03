@@ -25,7 +25,7 @@ import java.util.Collections
 class ImageLoadingTest {
     private val accepts = Collections.synchronizedList(mutableListOf<String?>())
 
-    private fun acceptFor(url: String, sdk: Int): String? {
+    private fun acceptFor(url: String, sdk: Int, decodesAvif: Boolean = true): String? {
         accepts.clear()
         val network = OkHttpClient.Builder().addInterceptor { chain ->
             accepts += chain.request().header("Accept")
@@ -33,7 +33,7 @@ class ImageLoadingTest {
                 .body(ByteArray(0).toResponseBody()).build()
         }
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val loader = ImageLoading.loader(context, sdk, network)
+        val loader = ImageLoading.loader(context, sdk, network, avifProbe = { decodesAvif })
         // the disk cache is shared by every loader in the process: a response kept there would answer instead
         runBlocking { loader.execute(ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build()) }
         assertEquals("one request for $url", 1, accepts.size)
@@ -46,6 +46,16 @@ class ImageLoadingTest {
             assertEquals(url, "image/avif,image/webp,*/*", acceptFor(url, sdk = 31))
             assertEquals(url, "image/avif,image/webp,*/*", acceptFor(url, sdk = 35))
         }
+    }
+
+    /**
+     * Issue #3772: some Android 12+ devices cannot decode AVIF although their version should. The app decodes a tiny
+     * AVIF once ([AvifProbe]); where that fails it asks for WebP, so images never come back in a format it cannot show.
+     */
+    @Test
+    fun aDeviceThatCannotDecodeAvifAsksForWebP() {
+        assertEquals("image/webp,*/*", acceptFor("https://i.ecency.com/p/abc?format=match&mode=fit", sdk = 31, decodesAvif = false))
+        assertEquals("image/webp,*/*", acceptFor("https://images.ecency.com/u/someone/avatar/small", sdk = 35, decodesAvif = false))
     }
 
     /** Android 9 to 11 decode WebP, still and animated (Coil's animated decoder), but not AVIF. */

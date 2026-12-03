@@ -16,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import com.ecency.core.app.PageMotion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.ecency.core.app.AppScreen
 import com.ecency.core.app.AppTab
 import com.ecency.core.app.NavEntry
@@ -81,10 +83,13 @@ class Navigator(
     fun accountIs(current: String?) {
         if (!accountKnown) {
             accountKnown = true
-            if (restored) update(state.restoredFor(owner, current))
+            // judged as the saved stack (pane folded in), then beside the list again: a public post restored on a wide
+            // window keeps its place, as on a phone
+            if (restored) update(state.fitTo(false).restoredFor(owner, current).fitTo(wide))
         } else if (current != owner) {
             // a link that opened the login screen (NavState.afterLogin) opens now for whoever signed in
-            update(reopenAfterChange(state.afterAccountChange(signedIn = current != null), current))
+            // (beside the list on a wide window, as any link)
+            update(reopenAfterChange(state.afterAccountChange(signedIn = current != null), current).fitTo(wide))
         }
         restored = false
         owner = current
@@ -98,6 +103,38 @@ class Navigator(
     /** The entry on top: the last pushed screen, or [root]. */
     val top: StackEntry get() = state.stack.lastOrNull()?.let { entry(it.id, it.screen) } ?: root
 
+    /**
+     * Whether the window has room for two panes (README "Android tablets", [NavState.hasRoomForPanes]): a tablet held
+     * sideways, never a phone. Set by [fit] from the window's width.
+     */
+    var wide: Boolean by mutableStateOf(false)
+        private set
+
+    /** The pane's entries beside the list (bottom first); empty on a phone-sized window. Their models live as the stack's do. */
+    val pane: List<StackEntry> get() = state.pane.map { entry(it.id, it.screen) }
+
+    /**
+     * The window is [widthDp] wide (the first frame, a turn, a fold, a resize): narrower than two panes need, the
+     * pane's screens go on top of the stack (the same screen in front); wide again, they move back beside the list
+     * ([NavState.fitTo]). Their entries keep their ids, so their models and scroll positions stay.
+     */
+    fun fit(widthDp: Float) {
+        val next = NavState.hasRoomForPanes(widthDp.toDouble())
+        if (next == wide) return
+        wide = next
+        val top = state.stack.lastOrNull()?.id
+        update(state.fitTo(next))
+        // the screen in front moved between the stack and the pane: shown there at once, never drawn in both places
+        // during a page transition (one entry, one composition)
+        if (state.stack.lastOrNull()?.id != top) snapNext = true
+    }
+
+    /** The next change of [top] is shown without a page transition ([fit]); read once by the animated host. */
+    internal var snapNext = false
+        private set
+
+    internal fun consumeSnap(): Boolean = snapNext.also { snapNext = false }
+
     val screens: List<AppScreen> get() = state.screens
 
     private fun entry(id: Long, screen: AppScreen) = entries.getOrPut(id) { StackEntry(id, screen) }
@@ -109,7 +146,7 @@ class Navigator(
         // (known gap: such an entry may still be drawn as the start of a push transition that is running; rare, left)
         val leaving = state.stack.lastOrNull()?.id
         state = next
-        val live = next.stack.map { it.id }.toSet()
+        val live = (next.stack + next.pane).map { it.id }.toSet()
         entries.keys.filter { it !in live }.forEach { id ->
             entries.remove(id)?.let { if (holdsPopped && id == leaving) popped += it else it.close() }
         }
@@ -141,9 +178,23 @@ class Navigator(
         return entry(below.id, below.screen)
     }
 
-    fun push(screen: AppScreen) = update(state.push(screen))
+    /**
+     * Pushes [screen] as it is (no sign-in check). On a wide window a screen that fits a pane goes on in the pane
+     * while one shows ([NavState.pushIn]); otherwise it covers the window, as on a phone.
+     */
+    fun push(screen: AppScreen) = update(state.pushIn(screen, loggedIn = true, wide = wide))
 
-    fun pushGated(screen: AppScreen, loggedIn: Boolean) = update(state.pushGated(screen, loggedIn))
+    /** [push], or the login screen when [screen] needs an account and nobody is signed in. */
+    fun pushGated(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide))
+
+    /**
+     * A tap in a tab's list (a post card, a wave, a chat, an asset, a notification): on a wide window what the list
+     * opens takes the pane's place, as in Mail ([NavState.pushIn] `fromList`); on a phone a plain [pushGated].
+     */
+    fun pushFromList(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide, fromList = true))
+
+    /** The side menu's places: they cover the window on a wide one too, and the panes are there again after them. */
+    fun cover(screen: AppScreen, loggedIn: Boolean) = update(state.pushIn(screen, loggedIn, wide, cover = true))
 
     /** The system back action; false when nothing is left (the system then leaves the app). */
     fun back(): Boolean {
@@ -152,10 +203,15 @@ class Navigator(
         return true
     }
 
-    /** Pops one screen (a screen's own back arrow). */
+    /**
+     * Pops one screen (a screen's own back arrow): the top of the stack, or, with nothing pushed, the top of the pane
+     * (a pane screen is only drawn while nothing covers it). The pane's first screen popped gives its place back to
+     * the side menu ([NavState.menuBesideList]).
+     */
     fun pop(): Boolean {
-        if (state.stack.isEmpty()) return false
-        update(state.popTo(state.stack.size - 1))
+        if (state.stack.isNotEmpty()) update(state.popTo(state.stack.size - 1))
+        else if (state.pane.isNotEmpty()) update(state.popPaneTo(state.pane.size - 1))
+        else return false
         return true
     }
 
@@ -165,7 +221,20 @@ class Navigator(
 
     fun closeDrawer() = update(state.closeDrawer())
 
-    fun open(entry: NavEntry, loggedIn: Boolean) = update(state.open(entry, loggedIn))
+    /**
+     * A link, a notification or a banner. On a wide window a single screen opens as a push does ([fromList]: from a
+     * tab's list, e.g. a notification row, it takes the pane's place), and the latest link wins as in [NavState.open];
+     * a screen that asks for the sign-in first goes through [NavState.open], which keeps it for after the sign-in. The
+     * rest lands beside the list where it fits ([NavState.fitTo]), as iOS does.
+     */
+    fun open(entry: NavEntry, loggedIn: Boolean, fromList: Boolean = false) {
+        val single = entry.screens.singleOrNull()
+        if (wide && entry.tab == null && single != null && (loggedIn || !single.route.requiresLogin)) {
+            update(state.dropAfterLogin().pushIn(single, loggedIn, wide = true, fromList = fromList))
+        } else {
+            update(state.open(entry, loggedIn).fitTo(wide))
+        }
+    }
 
     /** The login screen left with nobody signed in: the link that waited for it ([NavState.afterLogin]) goes. */
     fun dropAfterLogin() = update(state.dropAfterLogin())
@@ -204,6 +273,19 @@ class NavigationViewModel(handle: SavedStateHandle) : ViewModel() {
     )
 
     public override fun onCleared() = navigator.closeAll()
+
+    /**
+     * Opens [entry] (a launch link, a widget shortcut) once [env]'s accounts were read. In this view model's scope, not
+     * the activity's: the activity may be recreated before the accounts are read (the orientation it asks for at a
+     * launch, README "Android tablets"), and the link must still open.
+     */
+    fun openWhenAccountsRead(env: com.ecency.core.app.AppEnvironment, entry: NavEntry) {
+        viewModelScope.launch {
+            env.session.state.first { !it.isLoading }
+            navigator.open(entry, env.session.current.isLoggedIn)
+            env.entryOpened()
+        }
+    }
 
     companion object {
         const val KEY = "ecency.navigation"
@@ -252,8 +334,10 @@ fun AnimatedNavHost(
         }
     }
     LaunchedEffect(top, motion) {
+        // read on every change of the front screen, so a snap a turn asked for never outlives that change
+        val snap = navigator.consumeSnap()
         if (state.currentState === top && state.targetState === top) return@LaunchedEffect
-        if (motion.page == PageMotion.NONE) state.snapTo(top) else state.animateTo(top)
+        if (motion.page == PageMotion.NONE || snap) state.snapTo(top) else state.animateTo(top)
     }
     val transition = rememberTransition(state, label = "nav")
     // the outgoing screen is gone: its models close now

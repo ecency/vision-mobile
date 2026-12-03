@@ -207,7 +207,6 @@ fun ProfileScreen(
     // previous tab's rows under the new tab (and measure the pinned tabs' filler on them, #3734)
     val wavesState = waves?.let { w -> androidx.compose.runtime.key(w) { w.state.collectAsState().value } }
     OnShow(waves) { waves?.start() }
-    val wavesWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 32.dp
     val feed: FeedModel? = remember(tab) { model.feed(tab) }
     val feedState = feed?.let { f -> androidx.compose.runtime.key(f) { f.state.collectAsState().value } }
     OnShow(feed) { feed?.start() }
@@ -232,7 +231,10 @@ fun ProfileScreen(
     val tabsShift = rememberTabsShift(listState, barPx)
     val filler = rememberPinFiller(listState)
     val toTop: () -> Unit = { scope.launch { listState.animateScrollToItem(0) } }
-    Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("profile")) {
+    // measured, not the screen's: a profile beside a list (the pane of a tablet held sideways) or in a tablet's readable
+    // column is narrower than the window (README "Android tablets"); the waves' bodies and image sizes follow it
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("profile")) {
+        val wavesWidth = maxWidth - 32.dp
         val header = state.header
         if (header == null) {
             Column(Modifier.fillMaxSize()) {
@@ -243,7 +245,7 @@ fun ProfileScreen(
                     ProfileHeaderSkeleton()
                 }
             }
-            return@Box
+            return@BoxWithConstraints
         }
         val selectTab: (Int) -> Unit = { i ->
             // the summary gone: the new tab starts at its top with the tabs still pinned under the bar

@@ -514,6 +514,55 @@ class ProfileFlowsTest {
         assertTrue(followers.bottom <= tabs.top)
     }
 
+    /**
+     * Issue #3772: a profile in the pane beside a list (a tablet held sideways) lays its waves out for the pane's width,
+     * not the window's, and asks the image proxy for a size that fits it.
+     */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun aProfileInThePaneLaysItsWavesOutForThePanesWidth() {
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        SingletonImageLoader.setUnsafe { ctx ->
+            ImageLoader.Builder(ctx).components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        requested += chain.request.data.toString()
+                        return ErrorResult(null, chain.request, IllegalStateException("no network in tests"))
+                    }
+                })
+            }.build()
+        }
+        env.waves.api = com.ecency.core.api.waves.WavesApi(com.ecency.core.auth.AuthHttp { request ->
+            com.ecency.core.api.rpc.HttpResult(
+                200,
+                if ("author=alice" in request.url && "cursor=" !in request.url) {
+                    """[{"id":1,"author":"alice","permlink":"wave-own","title":"","body":"A wave\n\n![](https://files.peakd.com/file/peakd-hive/alice/photo.jpg)","json_metadata":{"app":"ecency/4.0.0-mobile"},
+                       "timestamp":"2026-10-06T11:00:00+00:00","pending_payout_value":"0.100 HBD","net_votes":1,"children":0,"host":"ecency.waves","_cursor":"c1"}]"""
+                } else {
+                    "[]"
+                },
+            )
+        })
+        node.signIn()
+        // a post the list opened, then its author: both in the pane
+        launch(AppScreen.Post("alice", "trending-one"), AppScreen.Profile("alice"))
+        compose.await("the profile in the pane") { navigator.state.pane.lastOrNull()?.screen == AppScreen.Profile("alice") }
+        waitFor("profileSummary")
+        waitBelowSummary("tab:waves")
+        compose.onNodeWithTag("tab:waves").performClick()
+        compose.await("the wave") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("waves:alice/wave-own") }.isSuccess }
+        waitFor("wave:alice/wave-own")
+        compose.waitForIdle()
+        val pane = compose.onNodeWithTag("detailPane", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val body = compose.onAllNodes(hasTestTag("wave:body"), useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot
+        assertTrue("the wave's body ($body) within the pane ($pane)", body.width <= pane.width)
+        compose.await("the wave's image asked for") { requested.any { "width=" in it } }
+        val widths = requested.filter { "width=" in it }.map { it.substringAfter("width=").takeWhile(Char::isDigit).toInt() }
+        // the body is the pane's column less the row's insets (well under 800 px here): the 800 entry at most, never the
+        // window's 1280
+        assertTrue("image sizes $widths for a pane ${pane.width} px wide", widths.isNotEmpty() && widths.all { it <= 800 })
+    }
+
     @Test
     fun theWavesTabListsTheAuthorsWaves() {
         val asked = java.util.Collections.synchronizedList(mutableListOf<String>())

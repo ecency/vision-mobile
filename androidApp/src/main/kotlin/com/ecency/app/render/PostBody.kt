@@ -354,13 +354,18 @@ private fun ParagraphView(
 
 /**
  * The proxy size web loads for a body image [src] drawn [widthPx] device pixels wide ([ImageProxy.bodyVariant]):
- * AVIF on Android 12+, which decodes it, and WebP before that or once an AVIF fails to load (call [onError]).
+ * AVIF on Android 12+ unless the device was found not to decode it ([com.ecency.app.AvifProbe]), and WebP before
+ * that or once an AVIF fails to load (call [onError]).
  */
 internal class BodyImage(val url: String, val onError: () -> Unit)
 
 @Composable
 internal fun rememberBodyImage(src: String, widthPx: Int): BodyImage {
-    var avif by remember(src) { mutableStateOf(Build.VERSION.SDK_INT >= 31) }
+    // AVIF only where the probe found this device decoding it, in this process or a past launch on this system build
+    // (AvifProbe, issue #3772); WebP while that is not known, so a URL that names AVIF never reaches a device whose
+    // decoder may crash on it. The fallback below still catches an AVIF that fails to load.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var avif by remember(src) { mutableStateOf(Build.VERSION.SDK_INT >= 31 && com.ecency.app.AvifProbe.saved(context.applicationContext) == true) }
     val url = remember(src, widthPx, avif) { ImageProxy.bodyVariant(src, widthPx, avif) }
     return BodyImage(url) { avif = false }
 }

@@ -217,7 +217,7 @@ class BroadcastTest {
         assertEquals("alice", comment.parentAuthor)
         assertEquals("", comment.title)
         assertEquals(
-            """{"image":["https://img.example/a.png"],"links":["https://site.example/page"],"tags":["hive-100001"],"app":"ecency/4.0.0-mobile","format":"markdown+html"}""",
+            """{"image":["https://img.example/a.png"],"links":["https://site.example/page"],"tags":["hive-100001"],"app":"ecency/${com.ecency.core.EcencyCore.VERSION}-mobile","format":"markdown+html"}""",
             comment.jsonMetadata,
         )
 

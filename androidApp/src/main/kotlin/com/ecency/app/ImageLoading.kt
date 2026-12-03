@@ -15,11 +15,14 @@ internal object ImageLoading {
     /**
      * Coil decodes GIF and animated WebP only with an animated decoder registered: Android 9+ decodes both
      * (ImageDecoder), older versions GIF only. Requests to Ecency's image proxies name the formats this version
-     * decodes ([ImageAccept], issue #3686): AVIF on Android 12+, WebP on 9 to 11 (an animated source comes back as
-     * animated WebP), nothing before 9, where an animated WebP would stand still. [sdk] and [network] are for tests.
+     * decodes ([ImageAccept], issue #3686): AVIF on Android 12+ where the device really decodes it ([AvifProbe],
+     * issue #3772), else WebP from 9 on (an animated source comes back as animated WebP), nothing before 9, where an
+     * animated WebP would stand still. [sdk], [network] and [avifProbe] are for tests.
      */
-    fun loader(context: Context, sdk: Int = Build.VERSION.SDK_INT, network: OkHttpClient.Builder = OkHttpClient.Builder()): ImageLoader {
-        val avif = sdk >= 31
+    fun loader(context: Context, sdk: Int = Build.VERSION.SDK_INT, network: OkHttpClient.Builder = OkHttpClient.Builder(), avifProbe: () -> Boolean = { AvifProbe.decodes(context.applicationContext) }): ImageLoader {
+        // asked on the first image request (an OkHttp thread, never the main one), then kept; the probe itself decodes
+        // once per system build (AvifProbe)
+        val avif by lazy { sdk >= 31 && avifProbe() }
         val webp = sdk >= 28
         // first, so it runs before any interceptor a test puts after it
         network.interceptors().add(0, Interceptor { chain ->

@@ -187,7 +187,7 @@ final class ShellUITests: XCTestCase {
         let ys = ids.map { app.buttons[$0].frame.midY }
         XCTAssertEqual(ys, ys.sorted(), "top to bottom in RN order")
         XCTAssertFalse(app.buttons["menu-logout"].exists, "signed out: no logout")
-        XCTAssertTrue(element(app, "drawer-version").label.hasPrefix("v4.0.0, "))
+        XCTAssertTrue(element(app, "drawer-version").label.hasPrefix("v4.0.1, "))
         app.buttons["menu-settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["menu-settings"].exists, "the menu closed")

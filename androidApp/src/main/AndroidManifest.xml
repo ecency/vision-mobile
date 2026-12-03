@@ -48,7 +48,8 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         tools:ignore="UnusedTranslation">
-        <!-- Portrait only, like the RN app and iOS. Other configuration changes still recreate the activity
+        <!-- No orientation here: MainActivity asks for portrait on a phone and leaves a tablet free (DisplayOrientation,
+             README "Android tablets"; RN locked a tablet held sideways to landscape). Configuration changes still recreate the activity
              and keep the back stack (NavigationViewModel). A language change (the in-app picker sets the per-app
              language, or the system settings do) does not: the Compose root switches copy and direction live.
              adjustResize (as RN's manifest): the edge to edge window gets the keyboard as an inset that the screens'
@@ -60,9 +61,7 @@
             android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.Ecency.Starting"
-            tools:ignore="DiscouragedApi,LockedOrientationActivity">
+            android:theme="@style/Theme.Ecency.Starting">
             <!-- No launcher entry here: the launcher icon is one of the activity aliases below (README "App icons"). Every
                  link, share and widget keeps targeting this activity, whichever alias is enabled. -->
             <!-- Login and signing links (README "Login and accounts"); every one is confirmed in the app first. -->

@@ -431,6 +431,8 @@ class MainActivity : FragmentActivity() {
             splash.setOnExitAnimationListener { provider -> onSplashExit(provider.view, provider::remove) }
         }
         super.onCreate(savedInstanceState)
+        // portrait on a phone, any orientation on a tablet (DisplayOrientation, README "Android tablets")
+        requestedOrientation = DisplayOrientation.requested(this)
         // a recording the camera app is still making (or just made) for the previous process; on a cold start
         // nothing can be waiting, and whatever an earlier run left behind is deleted
         if (savedInstanceState == null) VideoCaptures.sweep(this) else videoCaptures.restore(savedInstanceState)
@@ -780,16 +782,10 @@ class MainActivity : FragmentActivity() {
 
     /**
      * Opens [entry] once the accounts were read: on a cold start the session is still loading here, and gating on
-     * it then would send a signed-in reader to the login screen.
+     * it then would send a signed-in reader to the login screen. The wait lives in the navigation's view model, so a
+     * recreation meanwhile (a phone held sideways turns to portrait at launch, README "Android tablets") keeps it.
      */
-    internal fun openEntry(entry: com.ecency.core.app.NavEntry) {
-        val env = EcencyGraph.env(this)
-        lifecycleScope.launch {
-            env.session.state.first { !it.isLoading }
-            navigation.navigator.open(entry, env.session.current.isLoggedIn)
-            env.entryOpened()
-        }
-    }
+    internal fun openEntry(entry: com.ecency.core.app.NavEntry) = navigation.openWhenAccountsRead(EcencyGraph.env(this), entry)
 
     /** Hands [url] to another app (a link's callback, the HiveAuth wallet); false when none takes it. */
     private fun openOtherApp(url: String): Boolean = try {
