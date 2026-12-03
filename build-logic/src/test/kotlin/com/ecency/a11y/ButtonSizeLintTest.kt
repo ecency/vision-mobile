@@ -9,7 +9,8 @@ import kotlin.test.assertEquals
  * draw at least 48 dp tall and turn a dialog's actions into pills. This scan fails when code reaches the Material
  * button past them, by import or by its full name, and when a dialog's confirm action colours its own text (the pill
  * decides it: red text on the blue pill is unreadable; a destructive confirm says `destructive = true`).
- * The scan reads source text with balanced brackets, no compiler.
+ * The scan reads source text with balanced brackets, no compiler: the inside of strings and comments is blanked first,
+ * so a `}` or a URL in a label never moves a bracket.
  */
 class ButtonSizeLintTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { it.resolve("src/config/locales/en-US.json").isFile }
@@ -23,13 +24,57 @@ class ButtonSizeLintTest {
     /** Problems in one file's [src]. */
     fun scan(name: String, src: String): List<String> {
         val out = mutableListOf<String>()
-        val code = src.lines().joinToString("\n") { it.substringBefore("//") }
+        val code = blank(src)
         material.findAll(code).forEach { m -> out += "$name:${line(code, m.range.first)}: ${m.value} bypasses ui/Buttons.kt" }
         confirmSlot.findAll(code).forEach { m ->
             val body = code.substring(m.range.last + 1, closing(name, code, m.range.last))
             if (ownColour.containsMatchIn(body)) out += "$name:${line(code, m.range.first)}: a dialog's confirm text sets its own colour"
         }
         return out
+    }
+
+    /**
+     * [src] with every comment and the inside of every string literal replaced by spaces (newlines kept, so line
+     * numbers hold): `"…"` with its escapes, raw triple quoted strings, `//` to the line's end, nested block comments. A
+     * template inside a string is blanked with it (a label's text, not a slot's code).
+     */
+    fun blank(src: String): String {
+        val out = StringBuilder(src)
+        var i = 0
+        fun blankTo(end: Int) { for (k in i until end) if (out[k] != '\n') out[k] = ' '; i = end }
+        while (i < src.length) {
+            when {
+                src.startsWith("//", i) -> blankTo(src.indexOf('\n', i).let { if (it < 0) src.length else it })
+                src.startsWith("/*", i) -> {
+                    var depth = 0
+                    var k = i
+                    while (k < src.length) {
+                        if (src.startsWith("/*", k)) { depth++; k += 2 } else if (src.startsWith("*/", k)) { depth--; k += 2; if (depth == 0) break } else k++
+                    }
+                    blankTo(k)
+                }
+                src.startsWith("\"\"\"", i) -> {
+                    val end = src.indexOf("\"\"\"", i + 3).let { if (it < 0) src.length else it }
+                    i += 3
+                    blankTo(end)
+                    i = minOf(end + 3, src.length)
+                }
+                src[i] == '"' -> {
+                    var k = i + 1
+                    while (k < src.length && src[k] != '"' && src[k] != '\n') k += if (src[k] == '\\') 2 else 1
+                    i++
+                    blankTo(minOf(k, src.length))
+                    i = minOf(k + 1, src.length)
+                }
+                src[i] == '\'' -> {
+                    // a char literal: '}' or '\''
+                    val end = if (src.getOrNull(i + 1) == '\\') i + 3 else i + 2
+                    if (src.getOrNull(end) == '\'') { i++; blankTo(end); i = end + 1 } else i++
+                }
+                else -> i++
+            }
+        }
+        return out.toString()
     }
 
     private fun line(src: String, at: Int) = src.substring(0, at).count { it == '\n' } + 1
@@ -59,5 +104,11 @@ class ButtonSizeLintTest {
         assertEquals(0, scan("A.kt", "import androidx.compose.material3.ButtonDefaults\n").size)
         assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(x, color = colors.redText) } })\n").size)
         assertEquals(0, scan("A.kt", "AlertDialog(confirmButton = { TextButton(destructive = true, onClick = {}) { Text(x) } }, dismissButton = { TextButton(onClick = {}) { Text(y, color = c) } })\n").size)
+        // review: a URL or a bracket in a label is text, not code
+        assertEquals(0, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"https://ecency.com\") } },\n    dismissButton = { TextButton(onClick = {}) { Text(y, color = c) } })\n").size)
+        assertEquals(0, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"}\") } }, dismissButton = { TextButton(onClick = {}) { Text(y, color = c) } })\n").size)
+        assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"}\", color = red) } })\n").size)
+        // a real comment still hides what it says
+        assertEquals(0, scan("A.kt", "// import androidx.compose.material3.TextButton\n/* androidx.compose.material3.Button( */\n").size)
     }
 }

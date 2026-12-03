@@ -505,9 +505,12 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
         text = {
             Column(Modifier.testTag("linkSheet")) {
                 Text(com.ecency.core.app.LinkSheet.display(url), color = colors.darkGray, fontSize = 12.sp, maxLines = 3, modifier = Modifier.padding(bottom = 8.dp))
-                LinkOption(com.ecency.core.app.LinkSheet.COPY, "linkCopy") { onDismiss(); onCopy() }
-                if (explore != null) LinkOption(com.ecency.core.app.LinkSheet.OPEN_EXPLORE, "linkExplore") { warn = true }
-                LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
+                // the dialog's choices are pills, its cancel the secondary action (#3778)
+                DialogChoices {
+                    LinkOption(com.ecency.core.app.LinkSheet.COPY, "linkCopy") { onDismiss(); onCopy() }
+                    if (explore != null) LinkOption(com.ecency.core.app.LinkSheet.OPEN_EXPLORE, "linkExplore") { warn = true }
+                    LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
+                }
             }
         },
         // the options are above; cancel is the dialog's secondary action
@@ -518,10 +521,7 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
 
 @Composable
 private fun LinkOption(label: String, tag: String, onClick: () -> Unit) {
-    Text(
-        label, color = LocalEcencyColors.current.blueText, fontSize = 16.sp,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).padding(vertical = 12.dp).testTag(tag),
-    )
+    TextButton(onClick = onClick, modifier = Modifier.testTag(tag)) { Text(label, fontSize = 16.sp) }
 }
 
 /** The collapse toggle of a top-level comment's replies: whether they show, and the tap. */

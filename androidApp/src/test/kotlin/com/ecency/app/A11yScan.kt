@@ -107,7 +107,8 @@ fun ComposeTestRule.crowdedTargets(): List<String> {
         walk(root)
         fun SemanticsNode.box() = Rect(positionInRoot, size.toSize())
         fun Rect.widened() = Rect(center.x - maxOf(width, min) / 2, center.y - maxOf(height, min) / 2, center.x + maxOf(width, min) / 2, center.y + maxOf(height, min) / 2)
-        fun Rect.overlaps(o: Rect) = minOf(right, o.right) - maxOf(left, o.left) > 1f && minOf(bottom, o.bottom) - maxOf(top, o.top) > 1f
+        // not named `overlaps`: Rect has a member of that name, which would win and drop the 1 px tolerance
+        fun Rect.sharesMoreThanAPixel(o: Rect) = minOf(right, o.right) - maxOf(left, o.left) > 1f && minOf(bottom, o.bottom) - maxOf(top, o.top) > 1f
         fun SemanticsNode.scroller() = generateSequence(parent) { it.parent }.firstOrNull {
             it.config.contains(SemanticsProperties.VerticalScrollAxisRange) || it.config.contains(SemanticsProperties.HorizontalScrollAxisRange)
         }?.id
@@ -119,9 +120,9 @@ fun ComposeTestRule.crowdedTargets(): List<String> {
             if (setOf(a.config.getOrNull(SemanticsProperties.TestTag), b.config.getOrNull(SemanticsProperties.TestTag)) in SharedTouchPairs) continue
             val ra = a.box()
             val rb = b.box()
-            if (ra.overlaps(rb)) continue // layered, not neighbours
+            if (ra.sharesMoreThanAPixel(rb)) continue // layered, not neighbours
             if (ra.width >= min && ra.height >= min && rb.width >= min && rb.height >= min) continue
-            if (ra.widened().overlaps(rb.widened())) {
+            if (ra.widened().sharesMoreThanAPixel(rb.widened())) {
                 fun SemanticsNode.dp() = with(density) { "${size.width.toDp().value.toInt()}x${size.height.toDp().value.toInt()} dp" }
                 out += "${a.where()} (${a.dp()}) and ${b.where()} (${b.dp()})"
             }
