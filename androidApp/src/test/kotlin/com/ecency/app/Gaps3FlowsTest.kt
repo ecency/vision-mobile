@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import coil3.ImageLoader
@@ -89,6 +90,15 @@ class Gaps3FlowsTest {
 
     private fun waitFor(tag: String) = until("$tag shown") { exists(tag) }
 
+    /**
+     * Taps [tag] once it is on screen: composed is not enough. A row that just appeared can be composed a frame before
+     * it is placed, and a tap then goes to the corner the unplaced node reports (#3776 follow-up).
+     */
+    private fun tapWhenShown(tag: String) {
+        until("$tag on screen") { runCatching { compose.onNodeWithTag(tag).assertIsDisplayed() }.isSuccess }
+        compose.onNodeWithTag(tag).performClick()
+    }
+
     private fun text(tag: String): String =
         compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty()
 
@@ -146,7 +156,7 @@ class Gaps3FlowsTest {
         launch()
         waitFor("spotlight:s1")
         assertEquals("Try Waves", text("spotlightTitle"))
-        compose.onNodeWithTag("spotlightDismiss").performClick()
+        tapWhenShown("spotlightDismiss")
         until("the spotlight gone after Dismiss") { !exists("spotlight:s1") }
         assertEquals("1", env.prefs.getString(com.ecency.core.app.SpotlightModel.DISMISSED_PREFIX + "s1_tester"))
     }
@@ -156,10 +166,29 @@ class Gaps3FlowsTest {
         signIn()
         spotlights("https://example.com/feature")
         launch()
-        waitFor("spotlightAction")
-        compose.onNodeWithTag("spotlightAction").performClick()
+        tapWhenShown("spotlightAction")
         until("the link opened") { opened == listOf("https://example.com/feature") }
         until("the spotlight gone") { !exists("spotlight:s1") }
+    }
+
+    /**
+     * #3776 follow-up: a spotlight answer that lands after the feed showed. The list keeps its first card in place for
+     * a frame, then scrolls up to the card (NewCardsOnTop): in that frame the button is composed but not placed yet, so
+     * a tap must wait for it on screen (a CI run tapped the corner the unplaced button reported and missed).
+     */
+    @Test
+    fun aSpotlightArrivingAfterTheFeedTakesItsTap() {
+        signIn()
+        spotlights("https://example.com/feature")
+        // Ecency's REST answers (the spotlights among them) wait until the feed showed; the feed reads the chain
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        node.auth.holdAll = held
+        launch()
+        waitFor("card:alice/trending-one")
+        held.complete(Unit)
+        // a reader at the top sees it there, as RN's list header grows in place
+        tapWhenShown("spotlightAction")
+        until("the link opened") { opened == listOf("https://example.com/feature") }
     }
 
     // ---- walkthrough marker ----
