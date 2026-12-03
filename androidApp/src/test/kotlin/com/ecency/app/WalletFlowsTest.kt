@@ -113,9 +113,19 @@ class WalletFlowsTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h740dp")
+    // a common phone width where three actions share a line (an equal split wrapped "To Savings" there)
+    @Config(qualifiers = "w411dp-h891dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun anAssetsActionsFillTheirLinesAt48Dp() {
+        // HIVE's full set of actions, as the wallet API sends them: lines of three and more, with "To Savings"
+        val base = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/wallet-api/portfolio-v2")) {
+                HttpResult(200, portfolio.replace("\"actions\":[{\"id\":\"transfer\"},{\"id\":\"swap_token\"}]", "\"actions\":[{\"id\":\"transfer\"},{\"id\":\"transfer_to_savings\"},{\"id\":\"transfer_to_vesting\"},{\"id\":\"swap_token\"},{\"id\":\"recurrent_transfer\"}]"))
+            } else {
+                base?.invoke(r)
+            }
+        }
         val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
         launch(navigator)
         until { exists("asset:POINTS") }
