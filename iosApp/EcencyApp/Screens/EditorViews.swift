@@ -1601,10 +1601,13 @@ struct DraftsScreen: View {
                 }
                 let end = state.tab == 1 ? state.schedulesEnd : state.draftsEnd
                 if !end, state.loaded, state.error == nil {
-                    // RN draftsScreen onEndReached (#3782): the end coming into view loads the next page, and again when a
-                    // page left it in view; the row spins meanwhile (the model ignores a call while a page loads)
+                    // RN draftsScreen onEndReached (#3782): the end coming into view loads the next page, and again whenever
+                    // a load ends with it still in view (a page that left it there, a refresh that cancelled one); the row
+                    // spins meanwhile (the model ignores a call while a page loads). A failed load waits for Retry
+                    let loading = state.tab == 1 ? state.loadingSchedules : state.loadingDrafts
+                    let rows = state.tab == 1 ? state.schedules.count : state.drafts.count + state.templates.count
                     ProgressView().frame(maxWidth: .infinity).listStateRow()
-                        .task(id: "\(state.tab)-\(state.tab == 1 ? state.schedules.count : state.drafts.count + state.templates.count)") { model.loadMore() }
+                        .task(id: "\(state.tab)-\(rows)-\(loading)") { if !loading { model.loadMore() } }
                         .accessibilityIdentifier("drafts-loading-more")
                 }
                 if let error = state.error { ErrorStateView(error: error, esie: nil) { model.refresh() } }

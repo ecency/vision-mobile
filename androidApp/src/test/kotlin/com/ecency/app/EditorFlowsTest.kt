@@ -99,11 +99,16 @@ class EditorFlowsTest {
     /** When above 0, the drafts list answers this many pages of 20 ("Draft 1" newest), by the request's offset. */
     @Volatile private var draftPages = 0
 
-    private fun pagedDrafts(path: String): HttpResult {
+    /** Paged drafts that are templates, by number; and, when set, a gate the later pages wait on. */
+    @Volatile private var templateDrafts: Set<Int> = emptySet()
+    @Volatile private var laterDraftPages: CompletableDeferred<Unit>? = null
+
+    private suspend fun pagedDrafts(path: String): HttpResult {
         val offset = Regex("offset=(\\d+)").find(path)!!.groupValues[1].toInt()
+        if (offset > 0) laterDraftPages?.await()
         val total = draftPages * 20
         val rows = (offset + 1..minOf(offset + 20, total)).joinToString(",", "[", "]") {
-            """{"_id":"p$it","title":"Draft $it","body":"b","tags":"t","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":{}}"""
+            """{"_id":"p$it","title":"Draft $it","body":"b","tags":"t","modified":"2026-10-05T10:00:00.000Z","created":"2026-10-05T10:00:00.000Z","meta":${if (it in templateDrafts) """{"postTemplate":true,"templateName":"Template $it"}""" else "{}"}}"""
         }
         return HttpResult(200, """{"data":$rows,"pagination":{"total":$total,"limit":20,"offset":$offset,"has_next":${offset + 20 < total}}}""")
     }
@@ -1385,6 +1390,26 @@ class EditorFlowsTest {
         }
         waitFor("draftRow:Draft 60")
         assertEquals("each page once", 3, api.count { it.first.startsWith("drafts?") })
+    }
+
+    /**
+     * Review (#3782): a refresh that cancels a next page in flight and brings back as many rows still asks for that page
+     * when the end is in view (the Templates tab: one template on the first page, more on the second).
+     */
+    @Test
+    fun aRefreshDuringANextPageStillLoadsItAfterwards() {
+        draftPages = 2
+        templateDrafts = setOf(1, 25)
+        val gate = CompletableDeferred<Unit>()
+        laterDraftPages = gate
+        launchSignedIn()
+        push(AppScreen.Drafts(tab = 2))
+        waitFor("draftRow:Template 1")
+        waitUntil { api.count { it.first.startsWith("drafts?") && "offset=20" in it.first } == 1 }
+        compose.runOnUiThread { navigator.top.peek<com.ecency.core.app.DraftsModel>("drafts")!!.refresh() }
+        settle()
+        gate.complete(Unit)
+        waitFor("draftRow:Template 25")
     }
 
     /** #3782: with 3-button navigation the list's end and the Delete button sit above the system's buttons. */
