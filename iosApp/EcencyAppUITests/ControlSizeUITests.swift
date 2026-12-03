@@ -14,6 +14,19 @@ final class ControlSizeUITests: XCTestCase {
         "card-category": "the byline's community or category under the name, a text link one line tall",
     ]
 
+    /// Buttons that may be less than 44 points tall or wide but never under WCAG 2.5.8's 24 by 24, by identifier prefix,
+    /// each with its reason.
+    static let smallTargets: [String: String] = [
+        // between the message's text (4 points above) and its reaction pills (whose touch areas start 4 points below)
+        // a 44 point height would share taps with a link at the end of the text or toggle a reaction: it is 44
+        // wide and 28 tall instead, the button and 4 points on each side
+        "chat-message-actions-": "an own message's options on the time's line, 28 tall between its text and its reactions",
+    ]
+
+    private static func smallTarget(_ identifier: String) -> Bool {
+        smallTargets.keys.contains { identifier.hasPrefix($0) }
+    }
+
     private func launch(_ extra: [String]) -> XCUIApplication {
         continueAfterFailure = true
         let app = XCUIApplication()
@@ -45,7 +58,8 @@ final class ControlSizeUITests: XCTestCase {
             if node.elementType == .navigationBar || node.elementType == .tabBar || node.elementType == .keyboard { return }
             if node.elementType == .button, node.isEnabled, visible.contains(node.frame), Self.inlineLinks[node.identifier] == nil,
                !holdsButtons(node) {
-                if node.frame.width < 44 - 0.5 || node.frame.height < 44 - 0.5 { found.append(describe(node)) }
+                let floor: CGFloat = Self.smallTarget(node.identifier) ? 24 : 44
+                if node.frame.width < 44 - 0.5 || node.frame.height < floor - 0.5 { found.append(describe(node)) }
                 targets.append((describe(node), node.frame))
             }
             node.children.forEach(walk)
@@ -126,7 +140,7 @@ final class ControlSizeUITests: XCTestCase {
         try assertNoSmallButtons(app, "chat thread")
         XCTAssertFalse(pill.frame.intersects(mine.frame.insetBy(dx: 0.5, dy: 0.5)), "options \(mine.frame), reaction \(pill.frame)")
         XCTAssertGreaterThanOrEqual(mine.frame.width, 44, "own message options \(mine.frame)")
-        XCTAssertGreaterThanOrEqual(mine.frame.height, 44, "own message options \(mine.frame)")
+        XCTAssertGreaterThanOrEqual(mine.frame.height, 24, "own message options \(mine.frame)")
     }
 
     /// The drawn width inside a button (the vote chevron, an avatar): the columns whose pixels differ from the
@@ -194,5 +208,95 @@ final class ControlSizeUITests: XCTestCase {
         XCTAssertTrue(count.waitForExistence(timeout: 10), "a comment's vote count is a button")
         count.tap()
         XCTAssertTrue(element(app, "voters-screen").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// The screenshot's RGBA bytes and its scale.
+    private func pixels(_ app: XCUIApplication) -> (bytes: [UInt8], width: Int, height: Int, scale: CGFloat) {
+        let image = app.screenshot().image
+        guard let cg = image.cgImage else { return ([], 0, 0, 1) }
+        let width = cg.width, height = cg.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return (bytes, width, height, image.scale)
+    }
+
+    /// The points of [rect] (window points) whose pixels pass [test], as (x, y) in points.
+    private func points(_ shot: (bytes: [UInt8], width: Int, height: Int, scale: CGFloat), in rect: CGRect,
+                        _ test: (UInt8, UInt8, UInt8) -> Bool) -> [CGPoint] {
+        var found: [CGPoint] = []
+        let x0 = max(0, Int(rect.minX * shot.scale)), x1 = min(shot.width, Int(rect.maxX * shot.scale))
+        let y0 = max(0, Int(rect.minY * shot.scale)), y1 = min(shot.height, Int(rect.maxY * shot.scale))
+        guard x0 < x1, y0 < y1 else { return [] }
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let i = (y * shot.width + x) * 4
+                if test(shot.bytes[i], shot.bytes[i + 1], shot.bytes[i + 2]) { found.append(CGPoint(x: CGFloat(x) / shot.scale, y: CGFloat(y) / shot.scale)) }
+            }
+        }
+        return found
+    }
+
+    /// RN waves render through commentView: the vote count opens the voters when there are votes.
+    func testAWavesVoteCountOpensItsVoters() {
+        let app = launch(["-startTab", "WAVES"])
+        let wave = element(app, "wave-spike-carol-wave-one")
+        XCTAssertTrue(wave.waitForExistence(timeout: 20))
+        let count = wave.buttons["wave-voters"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5), "a wave's vote count with votes is a button")
+        count.tap()
+        XCTAssertTrue(element(app, "voters-screen").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// RN profile comments render through commentView: a 40 point avatar, the text and actions lined up with the name.
+    func testAProfileCommentRowDrawsA40PointAvatarAndLinesUpWithTheName() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
+        XCTAssertTrue(app.buttons["tab-comments"].waitForExistence(timeout: 20))
+        app.buttons["tab-comments"].tap()
+        let body = app.buttons["comment-spike-bob/re-spike-alice-fake-post-1"]
+        XCTAssertTrue(body.waitForExistence(timeout: 15), app.debugDescription)
+        let name = app.staticTexts.matching(NSPredicate(format: "label == %@", "spike-bob")).allElementsBoundByIndex
+            .filter { $0.frame.maxY <= body.frame.minY }.max { $0.frame.minY < $1.frame.minY }
+        XCTAssertNotNil(name, app.debugDescription)
+        if let name { XCTAssertEqual(body.frame.minX, name.frame.minX, accuracy: 1, "the text lines up with the name: \(body.frame), \(name.frame)") }
+        // the avatar: what is drawn left of the text in the header line above it (the row's separator is higher up)
+        let shot = pixels(app)
+        let header = CGRect(x: 0, y: body.frame.minY - 48, width: body.frame.minX - 1, height: 45)
+        let i = (Int(header.minY * shot.scale) * shot.width + Int(1 * shot.scale)) * 4
+        let bg = (Int(shot.bytes[i]), Int(shot.bytes[i + 1]), Int(shot.bytes[i + 2]))
+        let drawn = points(shot, in: header) { r, g, b in abs(Int(r) - bg.0) > 40 || abs(Int(g) - bg.1) > 40 || abs(Int(b) - bg.2) > 40 }
+        let width = (drawn.map(\.x).max() ?? 0) - (drawn.map(\.x).min() ?? 0)
+        XCTAssertEqual(width, 41, accuracy: 2, "the avatar, 40 points and its ring, in \(header)")
+    }
+
+    /// An own message's options: the glyph stays on the time's line, and its touch area reaches neither the message's
+    /// text above (a link at its end) nor the reactions below.
+    func testAnOwnMessagesOptionsKeepToTheTimesLine() {
+        let app = launch(["-openScreen", "chat:ch-group:G"])
+        let composer = element(app, "chat-composer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        composer.focusAndType("Read this https://ecency.com/@spike-alice/fake-post-1")
+        app.buttons["chat-send"].tap()
+        let mine = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'chat-message-actions-'")).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 10), "an own message shows")
+        let row = String(mine.identifier.dropFirst("chat-message-actions-".count))
+        let text = element(app, "chat-text-\(row)")
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(text.frame.intersects(mine.frame.insetBy(dx: 0.5, dy: 0.5)), "options \(mine.frame), text \(text.frame)")
+        // light pixels (the white glyph, the time's white text) on the blue bubble: the glyph in the middle of the
+        // options' frame, the time left of it, both on the same line
+        let shot = pixels(app)
+        let light: (UInt8, UInt8, UInt8) -> Bool = { r, g, b in r > 180 && g > 180 && b > 180 }
+        // the time's line: it ends 4 points above the frame's bottom (the area reaches 4 points under it), about 20
+        // points tall; the text above ends 4 points over it
+        let band = CGRect(x: 0, y: mine.frame.maxY - 26, width: 0, height: 24)
+        let glyph = points(shot, in: CGRect(x: mine.frame.midX - 8, y: band.minY, width: 16, height: band.height), light)
+        let time = points(shot, in: CGRect(x: mine.frame.minX - 40, y: band.minY, width: 30, height: band.height), light)
+        XCTAssertFalse(glyph.isEmpty || time.isEmpty, "glyph \(glyph.count) px, time \(time.count) px")
+        func centre(_ p: [CGPoint]) -> CGFloat { ((p.map(\.y).max() ?? 0) + (p.map(\.y).min() ?? 0)) / 2 }
+        XCTAssertEqual(centre(glyph), centre(time), accuracy: 1, "the glyph on the time's line")
     }
 }
