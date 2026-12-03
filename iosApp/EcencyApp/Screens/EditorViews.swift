@@ -1600,7 +1600,13 @@ struct DraftsScreen: View {
                     if state.loaded, !state.loadingDrafts, state.templates.isEmpty { empty(EditorUiCopy.shared.TEMPLATES_EMPTY) }
                 }
                 let end = state.tab == 1 ? state.schedulesEnd : state.draftsEnd
-                if !end, state.loaded { Button(UiCopy.shared.LOAD_MORE) { model.loadMore() }.listStateRow().accessibilityIdentifier("drafts-more") }
+                if !end, state.loaded, state.error == nil {
+                    // RN draftsScreen onEndReached (#3782): the end coming into view loads the next page, and again when a
+                    // page left it in view; the row spins meanwhile (the model ignores a call while a page loads)
+                    ProgressView().frame(maxWidth: .infinity).listStateRow()
+                        .task(id: "\(state.tab)-\(state.tab == 1 ? state.schedules.count : state.drafts.count + state.templates.count)") { model.loadMore() }
+                        .accessibilityIdentifier("drafts-loading-more")
+                }
                 if let error = state.error { ErrorStateView(error: error, esie: nil) { model.refresh() } }
             }
             .listStyle(.plain)
