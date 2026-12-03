@@ -263,6 +263,9 @@ class EditorFlowsTest {
     @Before
     fun setUp() {
         acceptTerms()
+        // an established account: a new one gets the Feed tab's Getting started card, which on a short test window
+        // takes all the height and leaves the feed (whose first card these tests wait for) no room (#3728)
+        node.postCount = 50
         SingletonImageLoader.setUnsafe { ctx ->
             ImageLoader.Builder(ctx).components {
                 add(object : Interceptor {
