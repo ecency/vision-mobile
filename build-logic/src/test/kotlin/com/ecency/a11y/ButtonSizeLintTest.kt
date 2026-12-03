@@ -60,8 +60,7 @@ class ButtonSizeLintTest {
                     i = minOf(end + 3, src.length)
                 }
                 src[i] == '"' -> {
-                    var k = i + 1
-                    while (k < src.length && src[k] != '"' && src[k] != '\n') k += if (src[k] == '\\') 2 else 1
+                    val k = stringEnd(src, i)
                     i++
                     blankTo(minOf(k, src.length))
                     i = minOf(k + 1, src.length)
@@ -75,6 +74,33 @@ class ButtonSizeLintTest {
             }
         }
         return out.toString()
+    }
+
+    /**
+     * The index of the quote that closes the one-line string opening at [open] (or the line's end): past escapes and
+     * past each `${...}` template, whose own strings may hold quotes and brackets.
+     */
+    private fun stringEnd(src: String, open: Int): Int {
+        var k = open + 1
+        while (k < src.length && src[k] != '"' && src[k] != '\n') {
+            when {
+                src[k] == '\\' -> k += 2
+                src.startsWith("\${", k) -> {
+                    var depth = 1
+                    k += 2
+                    while (k < src.length && depth > 0 && src[k] != '\n') {
+                        when (src[k]) {
+                            '"' -> k = stringEnd(src, k)
+                            '{' -> depth++
+                            '}' -> depth--
+                        }
+                        k++
+                    }
+                }
+                else -> k++
+            }
+        }
+        return k
     }
 
     private fun line(src: String, at: Int) = src.substring(0, at).count { it == '\n' } + 1
@@ -108,6 +134,9 @@ class ButtonSizeLintTest {
         assertEquals(0, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"https://ecency.com\") } },\n    dismissButton = { TextButton(onClick = {}) { Text(y, color = c) } })\n").size)
         assertEquals(0, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"}\") } }, dismissButton = { TextButton(onClick = {}) { Text(y, color = c) } })\n").size)
         assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { TextButton(onClick = {}) { Text(\"}\", color = red) } })\n").size)
+        // review: a string inside a template's expression is part of the outer string
+        assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { Text(\"\${\"}\"}\", color = red) })\n").size)
+        assertEquals(1, scan("A.kt", "AlertDialog(confirmButton = { Text(\"a\${f(\"}\", \"{\")}b\", color = red) })\n").size)
         // a real comment still hides what it says
         assertEquals(0, scan("A.kt", "// import androidx.compose.material3.TextButton\n/* androidx.compose.material3.Button( */\n").size)
     }
