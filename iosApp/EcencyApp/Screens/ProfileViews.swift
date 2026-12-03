@@ -404,7 +404,7 @@ private struct ProfileCommentRow: View {
             }
             FooterRow(spacing: 16, wraps: AccessibleFooter.wraps(typeSize, width: width)) {
                 VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                           payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost)
+                           payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment)
                 Button { app.push(AppScreenVoters(author: card.key.author, permlink: card.key.permlink)) } label: {
                     CountLabel(appIcon: .heart, count: card.votes).fillsTouchArea()
                 }

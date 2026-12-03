@@ -141,7 +141,7 @@ struct PostCardView: View {
 
     private var vote: some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost)
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment)
     }
 
     private var voters: some View {

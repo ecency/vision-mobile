@@ -44,6 +44,8 @@ struct VoteButton: View {
     @ScaledMetric(relativeTo: .body) private var iconScale: CGFloat = 1
     /// RN upvoteButton: the payout amount opens the payout breakdown of this post (no login needed).
     var payoutPost: (() -> Post?)? = nil
+    /// The card is a reply: the sheet opens at the comment weight (`PostCard.isComment`, #3779).
+    var isComment: Bool = false
     @State private var payoutDetails: PayoutPostRef?
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var votes: Observed<VoteState>
@@ -88,16 +90,16 @@ struct VoteButton: View {
                 .touchArea()
         }
         .themedSheet(isPresented: $showWeights) {
-            // RN keeps the last weight for waves apart from posts and comments (waveUpvotePercent)
-            let wave = app.env.waves.isWave(key: key)
-            let start = VoteSheetState.companion.open(rememberedPercent: wave ? app.env.waves.voteWeightPercent : app.voteWeightPercent,
+            // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
+            let kind = app.env.voteWeights.kindOf(key: key, isComment: isComment)
+            let start = VoteSheetState.companion.open(rememberedPercent: app.env.voteWeights.percent(kind: kind),
                                                      votedByMe: votedByMe, downvotedByMe: downvotedByMe)
             VoteWeightSheet(isVoted: votedByMe || downvotedByMe, start: start) { choice in
                 showWeights = false
                 if let choice {
                     Haptics.play(.vote)
                     // one remembered weight for both directions (RN)
-                    if wave { app.env.waves.voteWeightPercent = Double(choice.percent) } else { app.voteWeightPercent = Double(choice.percent) }
+                    app.env.voteWeights.remember(kind: kind, percent: Double(choice.percent))
                     app.env.votes.vote(author: key.author, permlink: key.permlink, weight: choice.weight)
                 } else {
                     app.env.votes.vote(author: key.author, permlink: key.permlink, weight: 0)

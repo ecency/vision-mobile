@@ -1,5 +1,7 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.model.PostKey
+
 /** Which remembered weight the vote sheet opens at (RN `PostTypes` in upvotePopover). */
 enum class VoteKind { POST, COMMENT, WAVE }
 
@@ -11,9 +13,12 @@ enum class VoteKind { POST, COMMENT, WAVE }
  * kept; a comment is any other reply ([PostCard.isComment]). Device settings, not account data: a wipe keeps them.
  */
 class VoteWeights internal constructor(private val prefs: () -> Prefs, private val waves: WavesService) {
-    fun kindOf(card: PostCard): VoteKind = when {
-        waves.isWave(card.key) -> VoteKind.WAVE
-        card.isComment -> VoteKind.COMMENT
+    fun kindOf(card: PostCard): VoteKind = kindOf(card.key, card.isComment)
+
+    /** [key]'s kind, for a vote button that has the key and [PostCard.isComment] but not the card (iOS). */
+    fun kindOf(key: PostKey, isComment: Boolean): VoteKind = when {
+        waves.isWave(key) -> VoteKind.WAVE
+        isComment -> VoteKind.COMMENT
         else -> VoteKind.POST
     }
 
