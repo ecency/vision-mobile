@@ -127,12 +127,16 @@ class SliceFlowsTest {
         wholeOnScreen(link) && !onScreen("Destination heading")
     }
 
-    /** [matcher]'s node lies wholly inside the post list's visible area, so a click on it lands on it. */
+    /**
+     * [matcher]'s node lies wholly inside the post list's visible area, so a click on it lands on it. The node's own
+     * position and size, not boundsInRoot: that one is clipped to the list, so a link cut off at its edge would pass.
+     */
     private fun wholeOnScreen(matcher: SemanticsMatcher): Boolean {
         val list = compose.onNodeWithTag("postList").fetchSemanticsNode().boundsInRoot
         return compose.onAllNodes(matcher).fetchSemanticsNodes().any {
-            val b = it.boundsInRoot
-            b.height > 0f && b.top >= list.top && b.bottom <= list.bottom
+            val top = it.positionInRoot.y
+            val bottom = top + it.size.height
+            it.size.height > 0 && top >= list.top && bottom <= list.bottom
         }
     }
 
