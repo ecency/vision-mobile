@@ -497,30 +497,39 @@ private fun Stat(label: String, value: String?) {
     }
 }
 
-/** RN customiseFiltersModal: selected first (in tab order), then available; APPLY needs three. */
+@Composable
+private fun CustomiseFiltersSheet(ui: FeedxUi) = CustomiseTabsSheet(
+    saved = FeedTabs.saved(ui.env.prefs), all = FeedFilter.entries, label = { it.label }, key = { it.key },
+    onApply = { FeedTabs.save(ui.env.prefs, it) }, onDismiss = { ui.customise = false },
+)
+
+/**
+ * RN customiseFiltersModal: selected first (in tab order), then available; APPLY needs three. The home feed's filters and
+ * another account's profile tabs (#3783). [onApply] answers null when saved (the sheet closes), else the alert text.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomiseFiltersSheet(ui: FeedxUi) {
+internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> String, key: (T) -> String, onApply: (List<T>) -> String?, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
-    val selected = remember { mutableStateListOf<FeedFilter>().apply { addAll(FeedTabs.saved(ui.env.prefs)) } }
+    val selected = remember { mutableStateListOf<T>().apply { addAll(saved) } }
     var alert by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = { ui.customise = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         // scrolls: every filter, selected and available, is taller than a short window
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp).testTag("customiseSheet")) {
             Text(ReadingUiCopy.CUSTOMISE_FILTERS, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
             Text(ReadingUiCopy.SELECTED_FILTERS, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(top = 12.dp))
             if (selected.isEmpty()) Text(ReadingUiCopy.PLEASE_ADD_FROM_AVAILABLE, fontSize = 12.sp, color = colors.darkGray)
             selected.toList().forEachIndexed { index, f ->
-                FilterRow(f, true, onToggle = { selected.remove(f) },
+                FilterRow(label(f), key(f), true, onToggle = { selected.remove(f) },
                     onUp = if (index > 0) ({ selected.removeAt(index); selected.add(index - 1, f) }) else null,
                     onDown = if (index < selected.size - 1) ({ selected.removeAt(index); selected.add(index + 1, f) }) else null)
             }
             Text(ReadingUiCopy.AVAILABLE_FILTERS, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(top = 12.dp))
-            FeedFilter.entries.filter { it !in selected }.forEach { f -> FilterRow(f, false, onToggle = { selected.add(f) }, null, null) }
+            all.filter { it !in selected }.forEach { f -> FilterRow(label(f), key(f), false, onToggle = { selected.add(f) }, null, null) }
             Button(
                 onClick = {
-                    val error = FeedTabs.save(ui.env.prefs, selected.toList())
-                    if (error == null) ui.customise = false else alert = error
+                    val error = onApply(selected.toList())
+                    if (error == null) onDismiss() else alert = error
                 },
                 colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                 modifier = Modifier.align(Alignment.End).padding(top = 12.dp).testTag("applyFilters"),
@@ -533,11 +542,11 @@ private fun CustomiseFiltersSheet(ui: FeedxUi) {
 }
 
 @Composable
-private fun FilterRow(filter: FeedFilter, checked: Boolean, onToggle: () -> Unit, onUp: (() -> Unit)?, onDown: (() -> Unit)?) {
+private fun FilterRow(label: String, key: String, checked: Boolean, onToggle: () -> Unit, onUp: (() -> Unit)?, onDown: (() -> Unit)?) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().testTag("filter:${filter.key}"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().testTag("filter:$key"), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, { onToggle() })
-        Text(filter.label, color = colors.text, modifier = Modifier.weight(1f))
+        Text(label, color = colors.text, modifier = Modifier.weight(1f))
         if (onUp != null) Glyph(AppIcon.ARROW_UP, colors.darkGray, 20.dp, Modifier.clickable(onClick = onUp, role = Role.Button).padding(8.dp), description = UiCopy.MOVE_UP)
         if (onDown != null) Glyph(AppIcon.ARROW_DOWN, colors.darkGray, 20.dp, Modifier.clickable(onClick = onDown, role = Role.Button).padding(8.dp), description = UiCopy.MOVE_DOWN)
     }

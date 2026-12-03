@@ -197,6 +197,14 @@ fun ProfileScreen(
 ) {
     val state by model.state.collectAsState()
     val colors = LocalEcencyColors.current
+    // #3783: the customise sheet of another account's tabs
+    var customising by remember(model) { mutableStateOf(false) }
+    if (customising) {
+        CustomiseTabsSheet(
+            saved = state.tabs, all = ProfileTab.entries, label = { it.label }, key = { it.key },
+            onApply = model::customiseTabs, onDismiss = { customising = false },
+        )
+    }
     // README "Foreground refresh": the header, the open tab's posts or waves, shown and back in front
     OnShow(model) { model.start() }
     val tab = state.tab
@@ -285,7 +293,7 @@ fun ProfileScreen(
                 // pinned once it reaches the top, then held under the compact bar (drawn over the rows below it)
                 stickyHeader(key = "tabs", contentType = "tabs") {
                     Column(Modifier.graphicsLayer { translationY = tabsShift.value }) {
-                        ProfileTabs(state, rememberTabTap(state.selectedTab, { listState }, selectTab))
+                        ProfileTabs(state, rememberTabTap(state.selectedTab, { listState }, selectTab), onCustomise = { customising = true })
                     }
                 }
                 when (tab) {
@@ -608,9 +616,9 @@ private fun Bar(percent: String, track: Color, fill: Color) {
 }
 
 @Composable
-private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit) {
+private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, onCustomise: () -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs")) {
+    Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs"), verticalAlignment = Alignment.CenterVertically) {
         state.tabs.forEachIndexed { i, t ->
             val selected = i == state.selectedTab
             Column(Modifier.weight(1f).clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -620,6 +628,13 @@ private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit) {
                 )
                 Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
             }
+        }
+        // RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783; the home feed's button)
+        if (state.canCustomiseTabs) {
+            Box(
+                Modifier.padding(horizontal = 2.dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCustomise).testTag("profileCustomise"),
+                contentAlignment = Alignment.Center,
+            ) { Glyph(AppIcon.ADD, colors.darkGray, 22.dp, description = ReadingUiCopy.CUSTOMISE_FILTERS) }
         }
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(colors.lightBackground))

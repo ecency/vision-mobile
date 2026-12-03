@@ -753,6 +753,49 @@ class ProfileFlowsTest {
         assertTrue("the cards' reveal", env.mutedReveals.isRevealed(com.ecency.core.api.model.PostKey("alice", "re-gray")))
     }
 
+    private fun toggleInSheet(key: String) =
+        compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("filter:$key")), useUnmergedTree = true)[0]
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+
+    /**
+     * #3783, RN feedTabBar on a profile (customiseFiltersModal, pageType `profile`): another account's tab row ends in the
+     * customise button; checking Wallet and applying shows that account's wallet as a tab, and the next profile has it too.
+     */
+    @Test
+    fun anotherAccountsTabsAreCustomisedWithTheWalletAmongThem() {
+        node.signIn()
+        launch(AppScreen.Profile("alice"))
+        waitBelowSummary("profileCustomise")
+        assertFalse("no wallet tab before", exists("tab:wallet"))
+        compose.onNodeWithTag("profileCustomise").performClick()
+        waitFor("customiseSheet")
+        compose.waitForIdle()
+        toggleInSheet("wallet")
+        compose.onNodeWithTag("applyFilters").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("the sheet closed") { idleMain(); !exists("customiseSheet") }
+        waitBelowSummary("tab:wallet")
+        compose.onNodeWithTag("tab:wallet").performClick()
+        compose.await("the wallet") {
+            idleMain()
+            runCatching { compose.onNodeWithTag("profileList").performScrollToNode(hasTestTag("profileWallet")) }.isSuccess
+        }
+        waitFor("walletLine:Savings")
+        assertEquals("wallet should be saved with the defaults", "blog,posts,waves,comments,wallet", env.prefs.getString("customTabs.profileTabs"))
+        // a profile opened again (a new model) reads the choice: the fixture knows one other account
+        compose.runOnUiThread { navigator.pop(); navigator.push(AppScreen.Profile("alice")) }
+        compose.await("a fresh profile") { idleMain(); exists("profileSummary") }
+        waitBelowSummary("tab:wallet")
+    }
+
+    /** The own profile is not customised (#3783): its wallet is the app's Wallet tab. */
+    @Test
+    fun theOwnProfileHasNoCustomiseButton() {
+        node.signIn()
+        launch(AppScreen.Profile("tester"))
+        waitBelowSummary("tab:replies")
+        assertFalse(exists("profileCustomise"))
+    }
+
     /** The own Replies tab draws the same full comment rows (RN commentsTabContent, type "replies"). */
     @Test
     fun aRowOfTheOwnRepliesTabHasTheCardActions() {
