@@ -650,7 +650,10 @@ private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseM
                 Column(width.clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
-                        color = if (selected) colors.blueText else colors.darkGray, modifier = Modifier.padding(vertical = 12.dp, horizontal = 12.dp),
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        color = if (selected) colors.blueText else colors.darkGray,
+                        // side room only when the row scrolls: four tabs share the width as before (#3783)
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = if (scrolls) 12.dp else 2.dp),
                     )
                     Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
                 }

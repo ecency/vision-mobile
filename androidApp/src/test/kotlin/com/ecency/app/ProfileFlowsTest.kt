@@ -788,6 +788,27 @@ class ProfileFlowsTest {
         waitBelowSummary("tab:wallet")
     }
 
+    /** #3783: next to the "+", four tabs still show their whole labels on a phone (one was cut to "Comment"). */
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    // real text measurement: the default graphics mode lays text out at no width
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theTabLabelsBesideTheCustomiseButtonAreWhole() {
+        node.signIn()
+        launch(AppScreen.Profile("alice"))
+        waitBelowSummary("profileCustomise")
+        for (key in listOf("blog", "posts", "waves", "comments")) {
+            val label = compose.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(hasTestTag("tab:$key")), useUnmergedTree = true)
+                .fetchSemanticsNodes().first { androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult in it.config }
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            label.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+            val l = layouts.single()
+            // the whole label on its one line, not ellipsized (hasVisualOverflow trips on sub-pixel rounding here)
+            assertFalse("the $key label is ellipsized", l.isLineEllipsized(0))
+            assertEquals("the $key label is cut", l.layoutInput.text.length, l.getLineEnd(0, visibleEnd = true))
+        }
+    }
+
     /** Review (#3783): signed out, the "+" asks for the login, as the home feed's does (RN `showLoginAlert`). */
     @Test
     fun signedOutTheCustomiseButtonAsksForTheLogin() {
