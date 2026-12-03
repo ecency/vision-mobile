@@ -86,10 +86,11 @@ data class EcencyColors(
         val Dark = EcencyColors(
             isDark = true,
             // #3784: ecency.com's night palette (theme-night.scss, tailwind dark.*), near black, not RN's navy: the page
-            // dark.700, raised surfaces dark.600, bars dark.200 (a step above the page, as RN's tab bar was)
+            // dark.700, raised surfaces dark.600. Bars share the raised surface, as RN's did (#2E3D51 both): the token
+            // also fills panels on the page (notices, the Waves onboarding card), which a dark.200 hardly told apart
             background = Color(0xFF131111),
             lightBackground = Color(0xFF2C3747),
-            grayBackground = Color(0xFF131A22),
+            grayBackground = Color(0xFF2C3747),
             text = Color(0xFFFCFCFC),
             darkGray = Color(0xFFFCFCFC),
             // fills keep a blue and red that white text reads on; text, links and icons use the lighter variants

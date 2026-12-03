@@ -17,7 +17,7 @@ class NightPaletteTest {
         val c = EcencyColors.Dark
         assertEquals("page", Color(0xFF131111), c.background)
         assertEquals("the page under cards", c.background, c.white)
-        assertEquals("bars", Color(0xFF131A22), c.grayBackground)
+        assertEquals("bars and panels: the raised surface, set apart from the page", c.lightBackground, c.grayBackground)
         assertEquals("raised surfaces", Color(0xFF2C3747), c.lightBackground)
         assertEquals("message gray", Color(0xFF364357), c.darkGrayBackground)
     }

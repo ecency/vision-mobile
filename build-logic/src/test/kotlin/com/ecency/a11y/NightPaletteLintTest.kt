@@ -17,23 +17,30 @@ class NightPaletteLintTest {
         root.resolve(dir).walkTopDown().filter { it.isFile && it.extension in setOf("kt", "swift", "xml", "json") }.toList()
     }.sortedBy { it.path }
 
-    /** [src] without its comments (`//` to the line's end, block and XML comments), newlines kept. */
+    /** [src] without its comments (`//` to the line's end, not a URL's `://`; block and XML comments), newlines kept. */
     fun code(src: String): String = src
         .replace(Regex("""/\*[\s\S]*?\*/|<!--[\s\S]*?-->""")) { m -> m.value.replace(Regex("[^\n]"), " ") }
-        .replace(Regex("""//[^\n]*"""), "")
+        .replace(Regex("""(?<!:)//[^\n]*"""), "")
 
     fun scan(name: String, src: String): List<String> {
         val text = code(src)
         return navy.findAll(text).map { m -> "$name:${text.substring(0, m.range.first).count { it == '\n' } + 1}: ${m.value}" }.toList()
     }
 
-    /** An asset catalog colour gives its components as numbers: the navy as 0x1E 0x28 0x35. */
-    private fun catalogNavy(f: File): Boolean =
-        f.name == "Contents.json" && f.readText().replace(Regex("\\s"), "").let { it.contains("\"red\":\"0x1E\"") && it.contains("\"green\":\"0x28\"") }
+    /** An asset catalog colour gives its components one by one (`"red" : "0x1E"`): either navy, all three matching. */
+    fun catalogNavy(name: String, text: String): Boolean {
+        if (name != "Contents.json") return false
+        val component = Regex(""""(red|green|blue)"\s*:\s*"0x([0-9A-Fa-f]{2})"""")
+        // each colour's components sit in one object
+        return Regex("""\{[^{}]*\}""").findAll(text).any { obj ->
+            val c = component.findAll(obj.value).associate { it.groupValues[1] to it.groupValues[2].uppercase() }
+            c.size == 3 && "${c["red"]}${c["green"]}${c["blue"]}" in setOf("1E2835", "2E3D51")
+        }
+    }
 
     @Test
     fun theOldNavyIsDrawnNowhere() {
-        val problems = sources.flatMap { f -> scan(f.relativeTo(root).path, f.readText()) + if (catalogNavy(f)) listOf("${f.relativeTo(root).path}: navy colour") else emptyList() }
+        val problems = sources.flatMap { f -> scan(f.relativeTo(root).path, f.readText()) + if (catalogNavy(f.name, f.readText())) listOf("${f.relativeTo(root).path}: navy colour") else emptyList() }
         assertEquals("", problems.joinToString("\n"))
     }
 
@@ -44,5 +51,10 @@ class NightPaletteLintTest {
         assertEquals(1, scan("a.xml", "<color name=\"x\">#1E2835</color>\n").size)
         assertEquals(0, scan("A.kt", "// was 0xFF1E2835 in RN\nval bg = Color(0xFF131111)\n").size)
         assertEquals(0, scan("a.xml", "<!-- RN #2E3D51 -->\n").size)
+        // review: a URL's // is not a comment
+        assertEquals(1, scan("A.kt", "val u = \"https://ecency.com\"; val c = Color(0xFF2E3D51)\n").size)
+        // review: an asset catalog colour, either navy, by all three components
+        assertEquals(true, catalogNavy("Contents.json", "{ \"components\" : { \"alpha\" : \"1.000\", \"blue\" : \"0x51\", \"green\" : \"0x3D\", \"red\" : \"0x2E\" } }"))
+        assertEquals(false, catalogNavy("Contents.json", "{ \"components\" : { \"alpha\" : \"1.000\", \"blue\" : \"0x11\", \"green\" : \"0x28\", \"red\" : \"0x1E\" } }"))
     }
 }
