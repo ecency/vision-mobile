@@ -1600,7 +1600,7 @@ struct DraftsScreen: View {
                     if state.loaded, !state.loadingDrafts, state.templates.isEmpty { empty(EditorUiCopy.shared.TEMPLATES_EMPTY) }
                 }
                 let end = state.tab == 1 ? state.schedulesEnd : state.draftsEnd
-                if !end, state.loaded, state.error == nil {
+                if !end, state.loaded, !state.loadFailed {
                     // RN draftsScreen onEndReached (#3782): the end coming into view loads the next page, and again whenever
                     // a load ends with it still in view (a page that left it there, a refresh that cancelled one); the row
                     // spins meanwhile (the model ignores a call while a page loads). A failed load waits for Retry

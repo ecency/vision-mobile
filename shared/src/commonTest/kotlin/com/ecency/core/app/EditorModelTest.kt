@@ -62,6 +62,9 @@ class EditorModelTest {
         var supportPercent = 0
         var apiDown = false
 
+        /** When set, the schedules list fails (a 503) while the rest answers. */
+        var schedulesDown = false
+
         /** When set, `drafts-update` answers this status whatever the id (a server failure, not a gone draft). */
         var draftUpdateStatus: Int? = null
 
@@ -185,6 +188,7 @@ class EditorModelTest {
                     drafts.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
                     HttpResult(200, "{}")
                 }
+                path.startsWith("schedules?") && schedulesDown -> HttpResult(503, "{}")
                 path.startsWith("schedules?") -> wrapped(schedules)
                 path == "schedules-add" -> HttpResult(200, "{}")
                 path == "schedules-delete" || path == "schedules-move" -> {
@@ -2157,6 +2161,29 @@ class EditorModelTest {
         m.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals("See the Ecency site for @annephilbrick", m.current.summaries[linked])
+        m.close()
+    }
+
+    /**
+     * #3782 review: the drafts list pages as it scrolls and stops for a failed load until Retry; each list stops only
+     * for its own failure, so schedules that fail never stop older drafts from loading.
+     */
+    @Test
+    fun aListStopsPagingOnlyForItsOwnFailure() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.schedulesDown = true
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.error, "the schedules failure is shown")
+        assertFalse(m.current.loadFailed, "the drafts list loaded: it may still page")
+        m.setTab(1)
+        assertTrue(m.current.loadFailed, "the schedules list waits for Retry")
+        w.schedulesDown = false
+        m.refresh()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.loadFailed)
         m.close()
     }
 

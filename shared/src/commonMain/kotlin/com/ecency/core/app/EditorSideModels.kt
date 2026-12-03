@@ -49,10 +49,15 @@ data class DraftsState(
     /** Rows with a request running (clone, delete, move). */
     val busy: Set<String> = emptySet(),
     val error: AppError? = null,
+    /** The last load of the drafts list (drafts and templates), or of the schedules, failed: it pages again after Retry. */
+    val draftsFailed: Boolean = false,
+    val schedulesFailed: Boolean = false,
     /** Each row's summary by its body: RN's plain text of 100 characters, cut at a word. */
     val summaries: Map<String, String> = emptyMap(),
 ) {
     val hasSelection: Boolean get() = if (tab == 1) selectedSchedules.isNotEmpty() else selectedDrafts.isNotEmpty()
+    /** The shown tab's list stopped paging for its own failed load (#3782: the list pages as it scrolls, never in a loop). */
+    val loadFailed: Boolean get() = if (tab == 1) schedulesFailed else draftsFailed
 }
 
 class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int) :
@@ -113,7 +118,7 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         draftsNext = 0
         schedulesNext = 0
         // another account's rows never stay on screen
-        setState { s -> if (keep && user == s.username) s.copy(error = null) else DraftsState(username = user, tab = s.tab) }
+        setState { s -> if (keep && user == s.username) s.copy(error = null, draftsFailed = false, schedulesFailed = false) else DraftsState(username = user, tab = s.tab) }
         if (user == null) return
         loadDrafts(user, reset = true)
         loadSchedules(user, reset = true)
@@ -150,11 +155,11 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
                 } while (next != null && shown == 0 && pages < AUTO_FETCH_PAGE_BUDGET)
                 all = fresh
                 draftsNext = next
-                setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, error = null) }
+                setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, error = null, draftsFailed = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(loadingDrafts = false, loaded = true, refreshing = false, error = AppError.from(e, "drafts.loadDrafts")) }
+                setState { it.copy(loadingDrafts = false, loaded = true, refreshing = false, error = AppError.from(e, "drafts.loadDrafts"), draftsFailed = true) }
             }
         }
     }
@@ -169,12 +174,12 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
                 schedulesNext = page.nextOffset
                 setState { s ->
                     val list = ((if (reset) emptyList() else s.schedules) + page.items).distinctBy { it.id }
-                    s.copy(schedules = list, loadingSchedules = false, schedulesEnd = page.nextOffset == null)
+                    s.copy(schedules = list, loadingSchedules = false, schedulesEnd = page.nextOffset == null, schedulesFailed = false)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(loadingSchedules = false, error = AppError.from(e, "drafts.loadSchedules")) }
+                setState { it.copy(loadingSchedules = false, error = AppError.from(e, "drafts.loadSchedules"), schedulesFailed = true) }
             }
         }
     }

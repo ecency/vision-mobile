@@ -1268,8 +1268,9 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                 Box(Modifier.padding(horizontal = 6.dp).clickable(onClick = onClick, role = Role.Button).padding(8.dp).testTag(tag)) { Glyph(glyph, colors.darkGray, 20.dp, description = description) }
             val loading = if (state.tab == 1) state.loadingSchedules else state.loadingDrafts
             val end = if (state.tab == 1) state.schedulesEnd else state.draftsEnd
-            // each tab its own list, as RN's tab views: a switch never reads the previous tab's position
-            val scroll = remember(state.tab) { androidx.compose.foundation.ScrollState(0) }
+            // each tab its own list and position, as RN's tab views: a switch never reads another tab's position
+            val scrolls = remember { List(3) { androidx.compose.foundation.ScrollState(0) } }
+            val scroll = scrolls[state.tab]
             // RN draftsScreen onEndReached (threshold 0.5, #3782): the next page loads once the end is within half a
             // screen, a list shorter than the screen included, and again whenever a load ends with the end still in view
             // (a refresh that cancelled a page, a page that added no rows); the model ignores a call while one loads.
@@ -1277,7 +1278,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
             val nearEnd by remember(scroll) { androidx.compose.runtime.derivedStateOf { scroll.maxValue - scroll.value <= scroll.viewportSize / 2 } }
             val rows = if (state.tab == 1) state.schedules.size else state.drafts.size + state.templates.size
             LaunchedEffect(nearEnd, rows, state.tab, end, state.loaded, loading) {
-                if (nearEnd && !end && state.loaded && !loading && state.error == null) model.loadMore()
+                if (nearEnd && !end && state.loaded && !loading && !state.loadFailed) model.loadMore()
             }
             Column(Modifier.weight(1f).verticalScroll(scroll).testTag("draftsList")) {
                 when (state.tab) {
