@@ -2,6 +2,7 @@ package com.ecency.app
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -108,8 +109,11 @@ class SettingsFlowsTest {
         vault.setCurrentUsername("tester")
     }
 
-    private fun launch(navigator: Navigator = Navigator(NavState().push(AppScreen.Settings))) =
-        compose.setContent { EcencyTheme(dark = false) { EcencyApp(env, host, navigator) } }
+    private fun launch(navigator: Navigator = Navigator(NavState().push(AppScreen.Settings)), fontScale: Float = 1f) = compose.setContent {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, fontScale),
+        ) { EcencyTheme(dark = false) { EcencyApp(env, host, navigator) } }
+    }
 
     private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
@@ -129,6 +133,22 @@ class SettingsFlowsTest {
     }
 
     private fun toast(): String? = env.ui.current.toast?.text
+
+    /**
+     * Reader report (4.0.0, large text): a choice had at most half the row, so "Español" and the server's address
+     * broke mid-word; at large text the row puts the title above a full-width choice.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChoicesAreWholeWordsAtLargeText() {
+        signIn()
+        launch(fontScale = 2f)
+        waitFor("settings:language")
+        val values = SemanticsMatcher("a setting's choice") { it.config.getOrNull(SemanticsProperties.TestTag)?.endsWith(":value") == true }
+        assertTrue("choices on screen", compose.onAllNodes(values, useUnmergedTree = true).fetchSemanticsNodes().size >= 3)
+        assertEquals(emptyList<String>(), compose.midWordBreaks(values))
+    }
 
     @Test
     fun signedOutShowsTheDeviceSettingsOnly() {

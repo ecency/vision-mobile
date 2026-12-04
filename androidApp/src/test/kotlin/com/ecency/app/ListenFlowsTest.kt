@@ -142,8 +142,11 @@ class ListenFlowsTest {
         vault.setCurrentUsername("tester")
     }
 
-    private fun launch() = compose.setContent {
-        CompositionLocalProvider(LocalListenEngine provides engine) { EcencyTheme(dark = false) { EcencyApp(env, host) } }
+    private fun launch(fontScale: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(
+            LocalListenEngine provides engine,
+            androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, fontScale),
+        ) { EcencyTheme(dark = false) { EcencyApp(env, host) } }
     }
 
     private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
@@ -163,11 +166,25 @@ class ListenFlowsTest {
     private fun unlockCalls() = calls.filter { it.first == "listen" }.map { it.second }
     private fun statusCalls() = calls.filter { it.first == "listen-status" }.map { it.second }
 
-    private fun openPost() {
-        launch()
+    private fun openPost(fontScale: Float = 1f) {
+        launch(fontScale)
         waitFor("open:alice/trending-one")
         compose.onNodeWithTag("open:alice/trending-one").performClick()
         waitFor("postActions")
+    }
+
+    /**
+     * Reader report (4.0.0, large text): the unlock button took the bar's width and "Listen to this post" stood one
+     * letter a line beside it.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theBarIsWholeWordsAtLargeText() {
+        signInWithToken()
+        openPost(fontScale = 2f)
+        waitFor("listenUnlock")
+        assertEquals(emptyList<String>(), compose.midWordBreaks(textsIn("listenBar")))
     }
 
     @Test

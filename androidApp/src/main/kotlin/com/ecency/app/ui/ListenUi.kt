@@ -390,19 +390,26 @@ fun ListenSection(model: ListenModel, controller: ListenController, onLogin: () 
     ListenDialogs(s, model, onGetPoints)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ListenBarRow(s: ListenBarState, model: ListenModel, onLogin: () -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(
+    // at large text the progress and the button go under the title: beside it the button took the width and the
+    // title stood a letter a line (reader report, 4.0.0)
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE
+    FlowRow(
         Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, colors.lightBackground, RoundedCornerShape(12.dp))
             .background(colors.background).padding(horizontal = 12.dp, vertical = 10.dp).testTag("listenBar"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp, if (stacked) Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Glyph(AppIcon.HEADPHONES, colors.blueText, 22.dp)
-        Column(Modifier.weight(1f).widthIn(min = 120.dp)) {
-            Text(ReadingUiCopy.LISTEN_TO_THIS_POST, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
-            Text(s.subtitle, fontSize = 12.sp, color = colors.darkGray, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).testTag("listenSubtitle"))
+        Row(if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(AppIcon.HEADPHONES, colors.blueText, 22.dp)
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(ReadingUiCopy.LISTEN_TO_THIS_POST, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.text)
+                Text(s.subtitle, fontSize = 12.sp, color = colors.darkGray, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).testTag("listenSubtitle"))
+            }
         }
         if (s.preparing) Preparing(s)
         when (s.button) {

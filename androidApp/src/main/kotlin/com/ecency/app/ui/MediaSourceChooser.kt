@@ -50,7 +50,8 @@ import com.ecency.core.app.MediaSourceOption
 // a bottom sheet sized to its rows; the editor's uploads sheet shows the same options as tiles.
 
 /** From this font scale on, the icon gives its room to the words (as iOS at the accessibility text sizes). */
-private const val STACKED_FONT_SCALE = 1.5f
+/** From this font scale rows put their parts under each other (the chooser, settings choices, the listen bar). */
+internal const val STACKED_FONT_SCALE = 1.5f
 
 /** "Choose from Library" or "Choose from Files" for one [picker] (RN #3561: some surfaces had no files route). */
 @Composable

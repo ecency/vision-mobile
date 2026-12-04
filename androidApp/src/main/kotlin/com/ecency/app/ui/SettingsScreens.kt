@@ -254,16 +254,24 @@ private fun DropdownRow(
     val colors = LocalEcencyColors.current
     var open by remember { mutableStateOf(false) }
     val value = display ?: options.getOrNull(selected).orEmpty()
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // at large text the title goes above a full-width choice: beside it the choice had at most half the row and
+    // broke mid-word ("Españo / l", a server's address; reader report, 4.0.0)
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        maxItemsInEachRow = if (stacked) 1 else 2,
+    ) {
         // the title is read with the box (one TalkBack stop: "Language, English, drop down list")
         androidx.compose.material3.Text(
             title, color = colors.darkGray, fontSize = 14.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { hideFromAccessibility() },
         )
-        // up to half the row, wrapping a long choice (de, ru, large text) instead of cutting it
-        Box(Modifier.weight(1f, fill = false)) {
+        // beside the title up to half the row, wrapping a long choice (de, ru) instead of cutting it; under it, the row
+        Box(if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false)) {
             Row(
-                Modifier.widthIn(min = 120.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                Modifier.then(if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = 120.dp)).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp))
                     .clickable(enabled = enabled && options.isNotEmpty(), role = Role.DropdownList) { open = true }
                     .semantics {
                         contentDescription = title
