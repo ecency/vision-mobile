@@ -49,7 +49,8 @@ class SpeakThumbnailModel internal constructor(private val env: AppEnvironment, 
 
     /**
      * Each showing: asks unless a request is under way or the thumbnail came, so a view that keeps its model (iOS)
-     * asks again after a failure.
+     * asks again after a failure. Both checks only save work: [SpeakThumbnails] already shares a request in flight
+     * and keeps a thumbnail it found.
      */
     fun start() {
         if (current.thumbnail != null || request?.isActive == true) return
