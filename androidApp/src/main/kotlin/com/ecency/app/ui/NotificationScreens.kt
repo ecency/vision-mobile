@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -102,11 +105,15 @@ fun NotificationsTab(
     val listState = entry.get("notifications:list") { LazyListState() }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().background(colors.background).testTag("notificationsTab")) {
-        Row(Modifier.fillMaxWidth()) {
+        // half the row each; a label wider than that (large text, long languages) widens its tab and the row scrolls,
+        // as the profile tabs: in half the row it broke mid-word
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+          val half = maxWidth / 2
+          Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             listOf(ReadingUiCopy.NOTIFICATIONS, ReadingUiCopy.LEADERBOARD).forEachIndexed { index, title ->
                 val active = page.intValue == index
                 Column(
-                    Modifier.weight(1f).clickable(role = Role.Tab) {
+                    Modifier.widthIn(min = half).width(androidx.compose.foundation.layout.IntrinsicSize.Max).clickable(role = Role.Tab) {
                         // RN: tapping the selected tab scrolls its list to the top
                         if (active && index == 0) scope.launch { listState.animateScrollToItem(0) } else page.intValue = index
                     }.semantics { selected = active }.testTag("notificationsPage:" + listOf("Notifications", "Leaderboard")[index]),
@@ -114,11 +121,12 @@ fun NotificationsTab(
                 ) {
                     Text(
                         title, color = if (active) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                     )
                     Box(Modifier.fillMaxWidth().height(2.dp).background(if (active) colors.blue else Color.Transparent))
                 }
             }
+          }
         }
         if (page.intValue == 0) {
             if (username == null) LoginPrompt(ReadingUiCopy.LOGIN_TO_SEE, onLogin)

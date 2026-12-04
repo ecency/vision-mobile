@@ -165,7 +165,7 @@ fun AppHeader(
         Column(Modifier.weight(1f).padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
             if (username != null) {
                 displayName?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.darkText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Text("@$username", fontSize = 12.sp, color = colors.darkText, modifier = Modifier.testTag("headerUser"))
+                Text("@$username", fontSize = 12.sp, color = colors.darkText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("headerUser"))
             } else {
                 Text(ShellUiCopy.LOGIN_TO_CUSTOMIZE_FEED, fontSize = 14.sp, color = colors.darkGray, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("headerLogin"))
             }

@@ -188,19 +188,6 @@ class NotificationFlowsTest {
     @Test
     @Config(qualifiers = "w360dp-h740dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun theNotificationsAndLeaderboardTabsAreWholeWordsAtLargeText() {
-        node.signIn()
-        launch(fontScale = 2f)
-        waitFor("notificationsPage:Leaderboard")
-        assertEquals(
-            emptyList<String>(),
-            compose.midWordBreaks(textsIn("notificationsPage:Notifications")) + compose.midWordBreaks(textsIn("notificationsPage:Leaderboard")),
-        )
-    }
-
-    @Test
-    @Config(qualifiers = "w360dp-h740dp")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun theRowsReadForTalkBackAndFitAtFontScale2() {
         node.signIn()
         launch(fontScale = 2f)

@@ -132,6 +132,7 @@ fun WalletTab(env: AppEnvironment, username: String, list: LazyListState, push: 
     if (receive) ReceiveSheet(env, username, onDismiss = { receive = false })
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun WalletHeader(
     total: String, updated: String, updating: Boolean, onRefresh: () -> Unit, onManage: () -> Unit,
@@ -153,21 +154,24 @@ private fun WalletHeader(
                 Glyph(AppIcon.TUNE, colors.icon, 20.dp, description = WalletCopy.MANAGE_ASSETS)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            QuickAction(AppIcon.SEND, WalletCopy.SEND, "walletSend", onSend)
-            QuickAction(AppIcon.QR_SCAN, WalletCopy.RECEIVE, "walletReceive", onReceive)
-            QuickAction(AppIcon.SWAP, WalletCopy.SWAP, "walletSwap", onSwap)
-            QuickAction(AppIcon.ADD, WalletCopy.GET_POINTS, "walletGetPoints", onGetPoints)
+        // four in a row; two at large text, where a quarter of the row broke "Get Points" mid-word
+        val perRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE) 2 else 4
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp), maxItemsInEachRow = perRow, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val each = Modifier.weight(1f)
+            QuickAction(AppIcon.SEND, WalletCopy.SEND, "walletSend", onSend, each)
+            QuickAction(AppIcon.QR_SCAN, WalletCopy.RECEIVE, "walletReceive", onReceive, each)
+            QuickAction(AppIcon.SWAP, WalletCopy.SWAP, "walletSwap", onSwap, each)
+            QuickAction(AppIcon.ADD, WalletCopy.GET_POINTS, "walletGetPoints", onGetPoints, each)
         }
     }
 }
 
 @Composable
-private fun QuickAction(icon: AppIcon, label: String, tag: String, onClick: () -> Unit) {
+private fun QuickAction(icon: AppIcon, label: String, tag: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalEcencyColors.current
-    Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick, role = Role.Button).padding(6.dp).testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick, role = Role.Button).padding(6.dp).testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(42.dp).clip(CircleShape).background(colors.blue), contentAlignment = Alignment.Center) { Glyph(icon, Color.White, 20.dp, filled = true) }
-        Text(label, color = colors.text, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(label, color = colors.text, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

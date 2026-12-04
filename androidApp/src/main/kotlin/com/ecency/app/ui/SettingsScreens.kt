@@ -283,7 +283,8 @@ private fun DropdownRow(
             ) {
                 Text(
                     value, color = colors.darkGray, fontSize = 14.sp,
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp).testTag("$tag:value"),
+                    // stacked, the chevron sits at the box's end
+                    modifier = Modifier.weight(1f, fill = stacked).padding(end = 6.dp).testTag("$tag:value"),
                 )
                 Glyph(AppIcon.EXPAND, colors.darkGray, 18.dp)
             }
