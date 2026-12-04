@@ -2048,7 +2048,7 @@ RN uses react-native-bootsplash: its logo on the page colour (white, dark `#1E28
 
 ## Themed backgrounds
 
-Every screen, sheet, dialog and state (content, skeleton or spinner, empty, error, pull to refresh, a push or pop between screens, the window behind them) draws the app theme's page colour (`EcencyColors.background`: white, dark `#1E2835`) and follows a theme change at once, no restart. On iOS that includes Increase Contrast, which keeps the page colours; never a system black, white or grouped grey.
+Every screen, sheet, dialog and state (content, skeleton or spinner, empty, error, pull to refresh, a push or pop between screens, the window behind them) draws the app theme's page colour (`EcencyColors.background`: white, dark `#131111`, see "Dark palette") and follows a theme change at once, no restart. On iOS that includes Increase Contrast, which keeps the page colours; never a system black, white or grouped grey.
 
 ### Android
 

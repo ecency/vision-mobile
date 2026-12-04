@@ -78,6 +78,9 @@ class ProfileNode {
     /** How many posts an account's blog (and posts) list has: "{sort}-one", then "{sort}-2" on. */
     @Volatile var postCount = 1
 
+    /** Set, the chain's global properties (the wallet's read) wait for it. */
+    @Volatile var holdGlobals: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     private fun account(name: String, posting: String) = """{"name":"$name","created":"2018-05-01T10:00:00","reputation":0,"post_count":3,""" +
         """"vesting_shares":"1000.000000 VESTS","delegated_vesting_shares":"0.000000 VESTS","received_vesting_shares":"0.000000 VESTS",""" +
         """"vesting_withdraw_rate":"0.000000 VESTS","to_withdraw":0,"withdrawn":0,"voting_manabar":{"current_mana":"873000000","last_update_time":$nowS},""" +
@@ -129,9 +132,9 @@ class ProfileNode {
                 else if (sort == "comments") ok("[${post(account, "re-one", parent = "bob")},${post(account, "re-gray", parent = "bob", gray = true)}]")
                 else ok((1..postCount).joinToString(",", "[", "]") { post(account, if (it == 1) "$sort-one" else "$sort-$it") })
             }
-            "condenser_api.get_dynamic_global_properties" -> ok(
+            "condenser_api.get_dynamic_global_properties" -> { holdGlobals?.await(); ok(
                 """{"head_block_number":100003,"head_block_id":"000186a3${"11".repeat(16)}","time":"2026-10-06T11:59:00"}""",
-            )
+            ) }
             "condenser_api.get_block_header" -> ok("""{"previous":"000186a0${"22".repeat(16)}"}""")
             "condenser_api.broadcast_transaction" -> ok("null")
             else -> HttpResult(500, "no fixture")
@@ -811,7 +814,24 @@ class ProfileFlowsTest {
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun aLinkedTabAtTheEndOfTheRowIsScrolledIntoView() {
+    fun aLinkedTabAtTheEndOfTheRowIsScrolledIntoView() = linkedTabInView()
+
+    /** Review (#3783): the same right to left, where the row scrolls from the right edge (before: it scrolled away). */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aLinkedTabAtTheEndOfTheRowIsScrolledIntoViewRightToLeft() {
+        // the app's language sets the layout direction (AppLanguageRoot)
+        com.ecency.core.l10n.L10n.setLanguage("ar-SA")
+        try {
+            assertTrue(com.ecency.core.l10n.L10n.isRtl(com.ecency.core.l10n.L10n.language.value))
+            linkedTabInView()
+        } finally {
+            com.ecency.core.l10n.L10n.setLanguage(com.ecency.core.l10n.L10n.SOURCE)
+        }
+    }
+
+    private fun linkedTabInView() {
         node.signIn()
         com.ecency.core.app.ProfileTabs.save(env.prefs, com.ecency.core.app.ProfileTab.entries.filter { it.key != "replies" })
         launch(AppScreen.Profile("alice", "wallet"))
@@ -867,6 +887,51 @@ class ProfileFlowsTest {
         assertFalse("the link's Wallet is not a saved choice", checked("wallet"))
         assertTrue("the saved Comments is", checked("comments"))
     }
+
+    /**
+     * Review (#3783): a pull on another account's Wallet tab keeps the refresh indicator until the wallet was read
+     * again (before: it went away at once, the read still running).
+     */
+    @Test
+    fun aPullOnTheWalletTabKeepsTheIndicatorUntilTheWalletIsRead() {
+        node.signIn()
+        launch(AppScreen.Profile("alice", "wallet"))
+        waitBelowSummary("profileWallet")
+        waitFor("walletLine:Savings")
+        val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+        node.holdGlobals = hold
+        compose.onNodeWithTag("profileList").performTouchInput { swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400) }
+        compose.await("the indicator while the wallet is read") { idleMain(); exists("refreshing") }
+        hold.complete(Unit)
+        compose.await("the indicator gone once it was read") { idleMain(); !exists("refreshing") }
+    }
+
+    /** Review (#3783): the customise sheet keeps a choice not yet applied when the activity is recreated (a rotation). */
+    @Test
+    fun theSheetKeepsAnUnfinishedChoiceAcrossARotation() {
+        val restore = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        restore.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.ecency.app.ui.LocalEcencyColors provides com.ecency.app.ui.EcencyColors.Light) {
+                com.ecency.app.ui.CustomiseTabsSheet(
+                    saved = com.ecency.core.app.ProfileTab.defaults(false), all = com.ecency.core.app.ProfileTab.entries.toList(),
+                    label = { it.label }, key = { it.key }, onApply = { null }, onDismiss = {},
+                )
+            }
+        }
+        waitFor("customiseSheet")
+        toggleInSheet("wallet")
+        compose.waitForIdle()
+        assertTrue("checked before", checkedInSheet("wallet"))
+        restore.emulateSavedInstanceStateRestore()
+        waitFor("customiseSheet")
+        assertTrue("still checked after the restore", checkedInSheet("wallet"))
+    }
+
+    private fun checkedInSheet(key: String) = compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("filter:$key")), useUnmergedTree = true)[0]
+        .fetchSemanticsNode().config.let { c ->
+            val state = androidx.compose.ui.semantics.SemanticsProperties.ToggleableState
+            state in c && c[state] == androidx.compose.ui.state.ToggleableState.On
+        }
 
     /** The own profile is not customised (#3783): its wallet is the app's Wallet tab. */
     @Test

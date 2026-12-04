@@ -511,7 +511,12 @@ private fun CustomiseFiltersSheet(ui: FeedxUi) = CustomiseTabsSheet(
 @Composable
 internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> String, key: (T) -> String, onApply: (List<T>) -> String?, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
-    val selected = remember { mutableStateListOf<T>().apply { addAll(saved) } }
+    // the choice in progress by key, saved with the activity, so a rotation keeps what was not applied yet
+    var chosenKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(saved.map(key)) }
+    val selected = remember { mutableStateListOf<T>().apply { addAll(chosenKeys.mapNotNull { k -> all.firstOrNull { key(it) == k } }) } }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { selected.map(key) }.collect { chosenKeys = it }
+    }
     var alert by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         // scrolls: every filter, selected and available, is taller than a short window

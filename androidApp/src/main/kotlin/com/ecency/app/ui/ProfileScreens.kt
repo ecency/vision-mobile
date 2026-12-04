@@ -282,8 +282,20 @@ fun ProfileScreen(
                 }
             }
         }
+        // a pull lasts until the header and the shown tab were read again (the Wallet tab keeps its figures meanwhile)
+        var pulling by remember(model) { mutableStateOf(false) }
         PullToRefreshBox(
-            isRefreshing = feedState?.isRefreshing == true || wavesState?.isRefreshing == true, onRefresh = model::refresh,
+            isRefreshing = pulling || feedState?.isRefreshing == true || wavesState?.isRefreshing == true,
+            onRefresh = {
+                pulling = true
+                scope.launch {
+                    try {
+                        model.refreshAndWait()
+                    } finally {
+                        pulling = false
+                    }
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("profileList")) {
@@ -654,10 +666,15 @@ private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseM
             val spans = remember(state.tabs) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
             val viewport = constraints.maxWidth
             val span = spans[state.selectedTab]
-            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport) {
+            // the spans are measured from the left; right to left the scroll runs from the right edge
+            val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport, rtl) {
                 if (span == null) return@LaunchedEffect
-                if (span.first < scroll.value) scroll.scrollTo(span.first)
-                else if (span.last > scroll.value + viewport) scroll.scrollTo(span.last - viewport)
+                val content = scroll.maxValue + viewport
+                val start = if (rtl) content - span.last else span.first
+                val end = if (rtl) content - span.first else span.last
+                if (start < scroll.value) scroll.scrollTo(start)
+                else if (end > scroll.value + viewport) scroll.scrollTo(end - viewport)
             }
             Row(Modifier.horizontalScroll(scroll)) {
                 state.tabs.forEachIndexed { i, t ->
