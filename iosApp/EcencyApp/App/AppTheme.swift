@@ -37,8 +37,8 @@ struct AppTheme {
     /// The danger box (the dApp phishing and request warnings): RN's pink in light, a dark red surface in dark, under
     /// `text` and a `dangerText` icon; the same values as Android's `EcencyColors`.
     var dangerBackground = Color(hex: 0xFDEDED)
-    /// Full-width strips under the top bar (the feed and Waves filters, community tabs, the notifications filter, the
-    /// browser's tabs): `lightBackground` in light; at night the web's bars (`dark.200`), close to the page, so the
+    /// Full-width strips under the top bar (the feed and Waves filters, community tabs, the notifications filter, a
+    /// tag's sorts): `lightBackground` in light; at night the web's bars (`dark.200`), close to the page, so the
     /// strip does not stand out as a raised band (owner feedback). Cards and panels keep `lightBackground`.
     var barBackground = Color(hex: 0xF6F6F6)
 

@@ -387,7 +387,7 @@ struct DappBrowserScreen: View {
                 .accessibilityIdentifier("browser-add-tab")
         }
         .frame(minHeight: 48)
-        .background(theme.barBackground)
+        .background(theme.lightBackground)
     }
 }
 

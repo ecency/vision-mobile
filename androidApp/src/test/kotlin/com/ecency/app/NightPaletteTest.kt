@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.ecency.app.render.PostTheme
 import com.ecency.app.ui.EcencyColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -27,6 +28,19 @@ class NightPaletteTest {
     fun stripsUnderTheTopBarAreTheWebsBars() {
         assertEquals("the web's bars (dark.200), close to the page", Color(0xFF131A22), EcencyColors.Dark.barBackground)
         assertEquals("light mode unchanged", EcencyColors.Light.grayBackground, EcencyColors.Light.barBackground)
+    }
+
+    /** Every filter strip under a top bar draws [EcencyColors.barBackground]: a token test alone let two strips keep the raised colour. */
+    @Test
+    fun everyFilterStripDrawsTheBarColour() {
+        val ui = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+            .map { it.resolve("androidApp/src/main/kotlin/com/ecency/app/ui") }.first { it.isDirectory }
+        val strips = ui.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, l -> if ("testTag(\"filterStrip\")" in l || "testTag(\"filterBar\")" in l) "${f.name}:${i + 1}" to l else null }
+        }.toList()
+        assertTrue("found ${strips.size} strips", strips.size >= 5)
+        val wrong = strips.filter { "barBackground" !in it.second }.map { it.first }
+        assertEquals("strips not on barBackground", emptyList<String>(), wrong)
     }
 
     @Test

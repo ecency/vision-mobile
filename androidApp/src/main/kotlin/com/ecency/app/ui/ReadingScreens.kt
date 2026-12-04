@@ -116,7 +116,7 @@ fun FilterHomeFeeds(
     if (selected.intValue >= tabs.size) selected.intValue = 0
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().background(colors.grayBackground).padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("filterBar"),
+            Modifier.fillMaxWidth().background(colors.barBackground).padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("filterBar"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
@@ -231,7 +231,7 @@ fun TagFeedScreen(env: AppEnvironment, entry: StackEntry, tag: String, title: St
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().background(colors.grayBackground).padding(8.dp).testTag("filterStrip")) {
+        Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(8.dp).testTag("filterStrip")) {
             val tap = rememberTabTap(selected.intValue, { entry.get("list:${sorts[selected.intValue].first.name}") { LazyListState() } }) { selected.intValue = it }
             sorts.forEachIndexed { i, (_, id) -> Pill(sortLabels[i], i == selected.intValue, tag = id) { tap(i) } }
         }

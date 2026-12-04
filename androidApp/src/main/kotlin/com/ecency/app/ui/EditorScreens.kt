@@ -894,8 +894,8 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
             onDismissRequest = { adding = false; editing = null }, title = { Text(if (editing != null) EditorUiCopy.EDIT_SNIPPET else EditorUiCopy.ADD_SNIPPET) },
             text = {
                 Column {
-                    OutlinedTextField(title, { title = it.take(250) }, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
-                    OutlinedTextField(body, { body = it }, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
+                    OutlinedTextField(title, { title = it.take(250) }, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
+                    OutlinedTextField(body, { body = it }, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
                     if (incomplete) Text(EditorUiCopy.SNIPPET_INCOMPLETE, color = colors.redText, fontSize = 12.sp)
                 }
             },
@@ -927,13 +927,13 @@ internal fun PollSheet(current: PollDraft?, onAttach: (PollDraft) -> Unit, onRes
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().testTag("pollSheet")) {
             Text(EditorUiCopy.CREATE_A_POLL, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
             Text(EditorUiCopy.POLL_QUESTION, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
-            OutlinedTextField(poll.title, { poll = poll.copy(title = it) }, placeholder = { Text(EditorUiCopy.ADD_POLL_QUESTION) }, modifier = Modifier.fillMaxWidth().testTag("pollQuestion"))
+            OutlinedTextField(poll.title, { poll = poll.copy(title = it) }, placeholder = { Text(EditorUiCopy.ADD_POLL_QUESTION) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("pollQuestion"))
             Text(EditorUiCopy.CHOICES, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
             poll.choices.forEachIndexed { i, choice ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         choice, { text -> poll = poll.copy(choices = poll.choices.toMutableList().also { it[i] = text }) },
-                        placeholder = { Text(EditorUiCopy.choice(i + 1)) }, modifier = Modifier.weight(1f).padding(top = 4.dp).testTag("pollChoice$i"),
+                        placeholder = { Text(EditorUiCopy.choice(i + 1)) }, keyboardOptions = ProseKeyboard, modifier = Modifier.weight(1f).padding(top = 4.dp).testTag("pollChoice$i"),
                     )
                     if (i > 1) Box(Modifier.clickable(role = Role.Button) { poll = poll.copy(choices = poll.choices.filterIndexed { j, _ -> j != i }) }.padding(8.dp).testTag("pollChoiceRemove$i")) { Glyph(AppIcon.CLOSE, colors.darkGray, 18.dp, description = UiCopy.REMOVE) }
                 }
@@ -1059,7 +1059,7 @@ private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorS
                 }
             }
             Label(EditorUiCopy.SHORT_DESCRIPTION)
-            OutlinedTextField(state.description, model::setDescription, placeholder = { Text(EditorUiCopy.BRIEF_SUMMARY_OF_CONTENT) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("description"))
+            OutlinedTextField(state.description, model::setDescription, placeholder = { Text(EditorUiCopy.BRIEF_SUMMARY_OF_CONTENT) }, modifier = Modifier.fillMaxWidth().testTag("description"))
             if (!state.isEdit) {
                 Label(EditorUiCopy.BENEFICIARIES)
                 @Composable fun BenefRow(account: String, weight: Int, removable: Boolean) = Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("benef:$account"), verticalAlignment = Alignment.CenterVertically) {

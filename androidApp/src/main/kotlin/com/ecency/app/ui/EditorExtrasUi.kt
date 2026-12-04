@@ -260,6 +260,7 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
                     Text(EditorUiCopy.YOUR_TEXT, color = colors.darkGray, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
                     OutlinedTextField(
                         state.text, model::setText, enabled = !state.unresolved && !state.running, placeholder = { Text(EditorUiCopy.AI_TEXT_PLACEHOLDER) },
+                        keyboardOptions = ProseKeyboard,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 220.dp).testTag("aiText"),
                     )
                     Text(state.countText, color = if (state.text.length < state.minInput) colors.redText else colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("aiCount"))
@@ -342,6 +343,7 @@ internal fun AiImageBody(model: AiImageModel, showTitle: Boolean = true, onDismi
                 Text(AiImageModel.PROMPT_LABEL, color = colors.darkGray, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
                 OutlinedTextField(
                     state.prompt, model::setPrompt, enabled = editable, placeholder = { Text(AiImageModel.PROMPT_PLACEHOLDER) },
+                    keyboardOptions = ProseKeyboard,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 200.dp).testTag("aiImagePrompt"),
                 )
                 Text(state.remainingText, color = colors.darkGray, fontSize = 12.sp)
