@@ -26,6 +26,8 @@ import coil3.request.ImageResult
 import com.ecency.app.ui.AppHost
 import com.ecency.app.ui.EcencyApp
 import com.ecency.app.ui.EcencyTheme
+import com.ecency.app.ui.FeedxUi
+import com.ecency.app.ui.LocalFeedx
 import com.ecency.app.ui.ScrollTopPopup
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -233,6 +235,31 @@ class Gaps2FlowsTest {
 
     private fun summary(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().config
         .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }?.joinToString().orEmpty()
+
+    /** #3787: a 3Speak video linked as a bare player address, with no thumbnail in the post, shows 3Speak's. */
+    @Test
+    fun aBare3SpeakVideoShowsTheThumbnail3SpeakGives() {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        env.waves.api = com.ecency.core.api.waves.WavesApi(com.ecency.core.auth.AuthHttp { request ->
+            asked += request.url
+            if (request.url.startsWith("https://play.3speak.tv/api/watch")) {
+                com.ecency.core.api.rpc.HttpResult(200, """{"thumbnail":"https://cdn.example/alice-abcd1234.jpg"}""")
+            } else {
+                com.ecency.core.api.rpc.HttpResult(404, "")
+            }
+        })
+        val ui = FeedxUi(env, host, push = {}, reply = { _, _ -> }, login = {})
+        val video = com.ecency.core.render.blocks.Block.Video("https://play.3speak.tv/watch?v=alice/abcd1234", null)
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides ui) {
+                    com.ecency.app.render.PostBody(listOf(video), 360.dp, com.ecency.app.render.PostActions())
+                }
+            }
+        }
+        compose.await("3Speak's thumbnail") { compose.onAllNodes(hasTestTag("videoThumbnail"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("https://play.3speak.tv/api/watch?v=alice%2Fabcd1234&info=true"), asked.toList())
+    }
 
     @Test
     fun withShowImagesOnCardsShowTheirImages() {

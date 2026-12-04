@@ -79,13 +79,15 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         case "bridge.get_post":
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
-            result = demoThread(author: author, permlink: permlink)?.first
+            result = Self.speakVideoPost(author: author, permlink: permlink)
+                ?? demoThread(author: author, permlink: permlink)?.first
                 ?? discussion(rootAuthor: author, rootPermlink: permlink)["\(author)/\(permlink)"]
                 ?? entry(author: author, permlink: permlink)
         case "bridge.get_discussion":
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
-            result = demoThread(author: author, permlink: permlink).map { thread in
+            result = Self.speakVideoPost(author: author, permlink: permlink).map { ["\(author)/\(permlink)": $0] as [String: Any] }
+                ?? demoThread(author: author, permlink: permlink).map { thread in
                 Dictionary(uniqueKeysWithValues: thread.map { (key(of: $0), $0) })
             } ?? discussion(rootAuthor: author, rootPermlink: permlink)
         case "condenser_api.get_accounts":
@@ -313,6 +315,14 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         return map
     }
 
+    /// `-openPost spike-bob/speak-video` (#3787): a 3Speak video linked as a bare player address, with no image in
+    /// the body or metadata, so its thumbnail comes from 3Speak's watch API (`FakeRestHttp`).
+    static func speakVideoPost(author: String, permlink: String) -> [String: Any]? {
+        guard author == "spike-bob", permlink == "speak-video" else { return nil }
+        return entry(author: author, permlink: permlink, title: "A 3Speak video",
+                     body: "A video:\n\nhttps://play.3speak.tv/watch?v=spike-bob/speakvid1")
+    }
+
     static func entry(
         author: String, permlink: String, title: String = "", parent: (String, String)? = nil, depth: Int = 0,
         body: String = FakeHiveTransport.body, children: Int? = nil, votes: Int = 0, replies: [String] = [], gray: Bool = false,
@@ -390,6 +400,10 @@ final class FakeRestHttp: NSObject, AuthHttp {
             return #"{"meta":{"count":2},"list":[{"v":1,"title":"Fixture post","body":"First version of the fixture body.","tags":["spike"],"timestamp":"2026-10-01T10:00:00"},{"v":2,"title":"Fixture post, edited","body":"Second version of the fixture body, now longer.","tags":["spike","native"],"timestamp":"2026-10-02T10:00:00"}]}"#
         }
         if url.hasSuffix("/private-api/public/bots") { return #"["spike-bot"]"# }
+        // 3Speak's watch API in its info form (#3787), for the fake post with a bare 3Speak link
+        if url.hasPrefix("https://play.3speak.tv/api/watch?v=spike-bob%2Fspeakvid1") {
+            return #"{"thumbnail":"https://ecency.com/assets/ecency-wallet1.jpg"}"#
+        }
         if url.hasSuffix("/private-api/promoted-entries") { return "[]" }
         // waves and shorts (synthetic rows, shaped like the combined feed's)
         if url.contains("/private-api/promoted-entries?short_content") { return "[]" }

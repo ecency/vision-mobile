@@ -654,7 +654,7 @@ internal fun VideoThumb(thumbnail: String?, maxWidth: Dp, threeSpeak: Boolean, o
                 model = thumbnail,
                 contentDescription = null,
                 contentScale = if (threeSpeak) ContentScale.Fit else ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.matchParentSize().testTag("videoThumbnail"),
             )
         }
         Box(Modifier.size(60.dp).clip(CircleShape).background(theme.text), contentAlignment = Alignment.Center) {

@@ -396,7 +396,10 @@ private struct SpeakVideoThumbLoader: View {
     }
 
     var body: some View {
-        VideoThumbView(thumbnail: observed.state.thumbnail, maxWidth: maxWidth, threeSpeak: true, onTap: onTap)
+        let thumbnail = observed.state.thumbnail
+        // UI tests tell 3Speak's thumbnail apart by the identifier; VoiceOver reads the same label either way
+        VideoThumbView(thumbnail: thumbnail, maxWidth: maxWidth, threeSpeak: true, onTap: onTap,
+                       identifier: thumbnail == nil ? "video" : "video-speak-thumbnail")
             .onAppear { (observed.model as? SpeakThumbnailModel)?.start() }
     }
 }
@@ -406,6 +409,7 @@ struct VideoThumbView: View {
     let maxWidth: CGFloat
     let threeSpeak: Bool
     let onTap: () -> Void
+    var identifier = "video"
     @Environment(\.postTheme) private var theme
 
     var body: some View {
@@ -426,7 +430,7 @@ struct VideoThumbView: View {
         .accessibilityLabel(ReadingUiCopy.shared.PLAY)
         .accessibilityAddTraits([.isButton, .startsMediaSession])
         .accessibilityAction { onTap() }
-        .accessibilityIdentifier("video")
+        .accessibilityIdentifier(identifier)
         .padding(.vertical, 6)
     }
 }

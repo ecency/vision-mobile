@@ -75,6 +75,13 @@ final class FeedReadingUITests: XCTestCase {
         waitForExpectations(timeout: 10)
     }
 
+    /// #3787: a 3Speak video linked as a bare player address, with no image in the post, shows the thumbnail 3Speak's
+    /// watch API gives.
+    func testABare3SpeakVideoShowsTheThumbnail3SpeakGives() {
+        let app = launch(["-openPost", "spike-bob/speak-video"])
+        XCTAssertTrue(element(app, "video-speak-thumbnail").waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))
