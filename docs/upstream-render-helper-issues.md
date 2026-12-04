@@ -1,7 +1,7 @@
 # Upstream issues found while porting @ecency/render-helper
 
 Found during the native port (oracle: `@ecency/render-helper` 2.5.41). Each item says what the
-native port does instead, so the deviation is deliberate and tested. Status as of 2.5.59 under each.
+native port does instead, so the deviation is deliberate and tested. Status as of 2.6.0 under each.
 
 ## Iframe allow list is skipped by the sanitize-only fallback
 
