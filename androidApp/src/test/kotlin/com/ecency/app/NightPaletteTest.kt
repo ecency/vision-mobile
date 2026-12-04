@@ -38,7 +38,8 @@ class NightPaletteTest {
         val strips = ui.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
             f.readLines().mapIndexedNotNull { i, l -> if ("testTag(\"filterStrip\")" in l || "testTag(\"filterBar\")" in l) "${f.name}:${i + 1}" to l else null }
         }.toList()
-        assertTrue("found ${strips.size} strips", strips.size >= 5)
+        // feed, home feed filters, Waves, community, notifications, tag feed
+        assertTrue("found ${strips.size} strips", strips.size >= 6)
         val wrong = strips.filter { "barBackground" !in it.second }.map { it.first }
         assertEquals("strips not on barBackground", emptyList<String>(), wrong)
     }
