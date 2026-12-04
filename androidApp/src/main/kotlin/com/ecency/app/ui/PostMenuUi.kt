@@ -511,12 +511,13 @@ private fun CustomiseFiltersSheet(ui: FeedxUi) = CustomiseTabsSheet(
 @Composable
 internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> String, key: (T) -> String, onApply: (List<T>) -> String?, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
-    // the choice in progress by key, saved with the activity, so a rotation keeps what was not applied yet
-    var chosenKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(saved.map(key)) }
-    val selected = remember { mutableStateListOf<T>().apply { addAll(chosenKeys.mapNotNull { k -> all.firstOrNull { key(it) == k } }) } }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { selected.map(key) }.collect { chosenKeys = it }
-    }
+    // the choice in progress, saved by key with the activity, so a rotation keeps what was not applied yet
+    val selected = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<T>, String>(
+            save = { list -> list.map(key) },
+            restore = { keys -> mutableStateListOf<T>().apply { addAll(keys.mapNotNull { k -> all.firstOrNull { key(it) == k } }) } },
+        ),
+    ) { mutableStateListOf<T>().apply { addAll(saved) } }
     var alert by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         // scrolls: every filter, selected and available, is taller than a short window

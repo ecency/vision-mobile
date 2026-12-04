@@ -920,8 +920,7 @@ class ProfileFlowsTest {
         }
         waitFor("customiseSheet")
         toggleInSheet("wallet")
-        compose.waitForIdle()
-        assertTrue("checked before", checkedInSheet("wallet"))
+        // saved right after the tap, before any effect runs (review: a copy made later could miss it)
         restore.emulateSavedInstanceStateRestore()
         waitFor("customiseSheet")
         assertTrue("still checked after the restore", checkedInSheet("wallet"))
