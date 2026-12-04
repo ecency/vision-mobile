@@ -224,7 +224,8 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
             }
             if (s.precisionFailed) Warning(TransferCopy.PRECISION_FAILED, "precisionFailed")
             if (s.canSchedule) {
-                Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // the choices wrap: on one row a large text size left the last one a letter a line (reader report, 4.0.0)
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     (listOf<Recurrence?>(null) + Recurrence.entries).forEach { r ->
                         val selected = s.recurrenceHours == r?.hours
                         Text(

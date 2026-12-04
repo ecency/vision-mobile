@@ -135,16 +135,18 @@ class SettingsFlowsTest {
     private fun toast(): String? = env.ui.current.toast?.text
 
     /**
-     * Reader report (4.0.0, large text): a choice had at most half the row, so "Español" and the server's address
-     * broke mid-word; at large text the row puts the title above a full-width choice.
+     * Reader report (4.0.0, large text, Spanish): a choice had at most half the row, so "Español", the chat privacy and
+     * the server's address broke mid-word; at large text the row puts the title above a full-width choice.
      */
     @Test
     @Config(qualifiers = "w360dp-h740dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun theChoicesAreWholeWordsAtLargeText() {
         signIn()
+        env.settings.setLanguage("es-ES")
         launch(fontScale = 2f)
         waitFor("settings:language")
+        until { text("settings:language:value") == "Español" }
         val values = SemanticsMatcher("a setting's choice") { it.config.getOrNull(SemanticsProperties.TestTag)?.endsWith(":value") == true }
         assertTrue("choices on screen", compose.onAllNodes(values, useUnmergedTree = true).fetchSemanticsNodes().size >= 3)
         assertEquals(emptyList<String>(), compose.midWordBreaks(values))

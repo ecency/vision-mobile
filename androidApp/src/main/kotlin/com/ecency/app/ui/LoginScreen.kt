@@ -154,8 +154,8 @@ fun LoginScreen(env: AppEnvironment, host: AppHost, onBack: () -> Unit, onSigned
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) {
                 Text(LoginCopy.NO_ACCOUNT, color = colors.darkGray, fontSize = 14.sp)
                 Text(
-                    " ${LoginCopy.SIGN_UP}", color = colors.blueText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = onSignUp, role = Role.Button).testTag("loginSignUp"),
+                    LoginCopy.SIGN_UP, color = colors.blueText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 4.dp).clickable(onClick = onSignUp, role = Role.Button).testTag("loginSignUp"),
                 )
             }
         }

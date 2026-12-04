@@ -254,9 +254,17 @@ private fun DropdownRow(
     val colors = LocalEcencyColors.current
     var open by remember { mutableStateOf(false) }
     val value = display ?: options.getOrNull(selected).orEmpty()
-    // at large text the title goes above a full-width choice: beside it the choice had at most half the row and
-    // broke mid-word ("Españo / l", a server's address; reader report, 4.0.0)
-    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE
+    // the title goes above a full-width choice at large text, or when the choice's longest word does not fit in the
+    // half row beside it: there it broke mid-word ("Españo / l", a server's address; reader report, 4.0.0)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val longestWord = remember(value, density) {
+        value.split(' ').maxOfOrNull { measurer.measure(it, androidx.compose.ui.text.TextStyle(fontSize = 14.sp)).size.width } ?: 0
+    }
+    val rowWidth = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    // the box's own padding, the chevron and the row's side padding
+    val chrome = with(density) { 82.dp.toPx() }
+    val stacked = density.fontScale >= STACKED_FONT_SCALE || longestWord + chrome > rowWidth / 2
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),

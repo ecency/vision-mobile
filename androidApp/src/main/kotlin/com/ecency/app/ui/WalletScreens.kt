@@ -154,10 +154,15 @@ private fun WalletHeader(
                 Glyph(AppIcon.TUNE, colors.icon, 20.dp, description = WalletCopy.MANAGE_ASSETS)
             }
         }
-        // four in a row; two at large text, where a quarter of the row broke "Get Points" mid-word
-        val perRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE) 2 else 4
-        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp), maxItemsInEachRow = perRow, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val each = Modifier.weight(1f)
+        // four spread across the row; at large text two a row in halves, where the four broke "Get Points" mid-word
+        val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACKED_FONT_SCALE
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(top = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            maxItemsInEachRow = if (stacked) 2 else 4,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val each = if (stacked) Modifier.weight(1f) else Modifier
             QuickAction(AppIcon.SEND, WalletCopy.SEND, "walletSend", onSend, each)
             QuickAction(AppIcon.QR_SCAN, WalletCopy.RECEIVE, "walletReceive", onReceive, each)
             QuickAction(AppIcon.SWAP, WalletCopy.SWAP, "walletSwap", onSwap, each)
@@ -351,7 +356,8 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                     }
                     items(state.activities, key = { "a:" + it.key + it.textKey }) { row -> ActivityRow(env, host, row, state.expanded, model, pending = false, busy = false, push = push, decrypted = state.decryptedMemos[row.key]) }
                     item(key = "footer") {
-                        Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                        // at least the spinner's room; a failure's message at large text takes more lines
+                        Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
                             when {
                                 state.isLoading || state.isLoadingMore -> Spinner()
                                 state.historyFailed -> Text(WalletCopy.ACTIVITIES_FAILED, color = colors.darkGray, textAlign = TextAlign.Center, modifier = Modifier.testTag("historyFailed"))

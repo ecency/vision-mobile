@@ -1242,12 +1242,11 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
     Box(Modifier.fillMaxSize().testTag("drafts")) {
         Column(Modifier.fillMaxSize()) {
             TopBar(EditorUiCopy.DRAFTS, onBack = nav.pop)
-            Row(Modifier.fillMaxWidth()) {
-                listOf(EditorUiCopy.DRAFTS, EditorUiCopy.SCHEDULES, EditorUiCopy.TEMPLATES).forEachIndexed { i, name ->
-                    Column(Modifier.weight(1f).clickable(role = Role.Tab) { model.setTab(i) }.semantics { selected = state.tab == i }.testTag("draftsTab:" + listOf("Drafts", "Schedules", "Templates")[i]), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(name, color = if (state.tab == i) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
-                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (state.tab == i) colors.blue else Color.Transparent))
-                    }
+            val names = listOf(EditorUiCopy.DRAFTS, EditorUiCopy.SCHEDULES, EditorUiCopy.TEMPLATES)
+            EqualOrScrollingTabs(names.size, state.tab) { i, sizing ->
+                Column(sizing.clickable(role = Role.Tab) { model.setTab(i) }.semantics { selected = state.tab == i }.testTag("draftsTab:" + listOf("Drafts", "Schedules", "Templates")[i]), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(names[i], color = if (state.tab == i) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (state.tab == i) colors.blue else Color.Transparent))
                 }
             }
             @Composable fun RowCard(id: String, title: String, body: String, tag: String?, date: String, selected: Boolean, onClick: () -> Unit, trailing: @Composable () -> Unit) =
