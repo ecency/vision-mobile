@@ -93,6 +93,13 @@ class LargeTextEveryScreenTest {
             compose.runOnUiThread { route.tab?.let(navigator::selectTab); route.screen?.let(navigator::push) }
             // scanned once what it draws has settled: the same texts after two rounds of letting it run (the navigation
             // state changes at once, before the screen is drawn)
+            // a screen whose content loads later (a feed's cards) first shows it: its header alone can look settled
+            route.ready?.let { tag ->
+                compose.await("${route.name}: $tag") {
+                    idleMain()
+                    compose.onAllNodes(androidx.compose.ui.test.hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
             var drawn = emptyList<String>()
             compose.await("${route.name} drawn and settled") {
                 settle(5)
