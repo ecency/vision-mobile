@@ -19,9 +19,10 @@ paths:
 
 ## Broadcasts
 
-Every Hive write goes through `env.signing.broadcast(user, ops, authority, actionId)` (`app/SigningModel.kt`). A retry
-of the same action (`actionId` from `env.idempotencyKey()`) re-sends the same signed transaction; never rebuild
-operations or a reply draft to retry. Procedure: the `add-mutation` skill.
+Every Hive write goes through `env.signing.broadcast` (`app/SigningModel.kt`): `broadcast(user, ops)` for repeat-safe
+social and content writes, `broadcast(user, ops, authority, actionId)` for anything else (transfers, delegations,
+claims, active-auth custom_json), with `actionId` made once from `env.idempotencyKey()`. A retry re-sends the same
+action; never rebuild operations or a reply draft to retry. Procedure: the `add-mutation` skill.
 
 ## Swift interop and Kotlin/Native
 
