@@ -305,6 +305,7 @@ private fun CrossPostSheet(ui: FeedxUi, post: Post) {
             }
             OutlinedTextField(
                 state.message, model::setMessage, placeholder = { Text(ReadingUiCopy.SHARE_YOUR_THOUGHTS_HERE) },
+                keyboardOptions = ProseKeyboard,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 100.dp).testTag("crossPostMessage"),
             )
             Text(

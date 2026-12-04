@@ -270,6 +270,7 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
                     focusedTextColor = colors.text, unfocusedTextColor = colors.text,
                     focusedBorderColor = colors.blueText, unfocusedBorderColor = colors.icon,
                 ),
+                keyboardOptions = ProseKeyboard,
                 // RN quickPostModal inputContainer: 120 to 200 high, a longer reply scrolls inside, so Reply stays in sight
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 200.dp).padding(top = 8.dp).testTag("replyText"),
             )

@@ -81,6 +81,30 @@ class DeltaFlowsTest {
         settle()
     }
 
+    /** Reader feedback: a comment starts with a capital letter, as RN's TextInput (autoCapitalize "sentences"). */
+    @Test
+    fun theReplyKeyboardCapitalizesSentences() {
+        node.signIn()
+        compose.setContent { EcencyTheme(dark = false) { EcencyApp(env, host) } }
+        waitFor("open:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postActions")
+        openReply()
+        compose.onNodeWithTag("replyText").performClick()
+        compose.waitForIdle()
+        val info = android.view.inputmethod.EditorInfo()
+        compose.runOnIdle { assertTrue("a focused field", focusedView()?.onCreateInputConnection(info) != null) }
+        assertTrue("inputType ${info.inputType}", info.inputType and android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0)
+    }
+
+    /** The focused view in any of the app's windows (a sheet has its own). */
+    private fun focusedView(): android.view.View? {
+        val global = Class.forName("android.view.WindowManagerGlobal")
+        val instance = global.getMethod("getInstance").invoke(null)
+        val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<*>
+        return views.mapNotNull { (it as android.view.View).findFocus() }.lastOrNull()
+    }
+
     @Test
     fun theComposerOpensAgainEmptyAfterAReplyWasSent() {
         node.signIn()

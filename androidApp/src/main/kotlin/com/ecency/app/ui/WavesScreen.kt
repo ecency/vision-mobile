@@ -762,6 +762,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
                 enabled = !state.isSending,
                 placeholder = { Text(ReadingUiCopy.WHATS_HAPPENING, color = Color(0xFFC1C5C7)) },
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = colors.text, unfocusedTextColor = colors.text, focusedBorderColor = colors.blueText, unfocusedBorderColor = colors.icon),
+                keyboardOptions = ProseKeyboard,
                 modifier = Modifier.layoutId(FILL).fillMaxWidth().padding(top = 8.dp).focusRequester(focus).testTag("waveText"),
             )
             if (state.showsShortHint) {

@@ -501,6 +501,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
                             PlainField(
                                 state.title, model::setTitle, EditorUiCopy.TITLE, "editorTitle", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, textDirection = TextDirection.Content), maxLines = TITLE_MAX_LINES,
+                                keyboard = ProseKeyboard,
                             )
                             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 state.tags.forEach { tag ->
@@ -1058,7 +1059,7 @@ private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorS
                 }
             }
             Label(EditorUiCopy.SHORT_DESCRIPTION)
-            OutlinedTextField(state.description, model::setDescription, placeholder = { Text(EditorUiCopy.BRIEF_SUMMARY_OF_CONTENT) }, modifier = Modifier.fillMaxWidth().testTag("description"))
+            OutlinedTextField(state.description, model::setDescription, placeholder = { Text(EditorUiCopy.BRIEF_SUMMARY_OF_CONTENT) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("description"))
             if (!state.isEdit) {
                 Label(EditorUiCopy.BENEFICIARIES)
                 @Composable fun BenefRow(account: String, weight: Int, removable: Boolean) = Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("benef:$account"), verticalAlignment = Alignment.CenterVertically) {
