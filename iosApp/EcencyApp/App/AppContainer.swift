@@ -533,6 +533,10 @@ final class AppContainer: ObservableObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { DemoAuthServices.shared.chat?.typing(channelId: parts[1], who: "spike-bob") }
             }
             #endif
+        case let video? where video.hasPrefix("video:"):
+            // -openScreen video:<embed url> (debug, as Android's `--es video`): the video sheet for that embed, checked
+            // as a tapped video block is
+            handle(LinkTargetVideo(embedUrl: String(video.dropFirst("video:".count))))
         case let route? where route.hasPrefix("route:"):
             // -openScreen route:COMMUNITY:hive-125125 (screenshots): any RN route by name, with its argument
             let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
