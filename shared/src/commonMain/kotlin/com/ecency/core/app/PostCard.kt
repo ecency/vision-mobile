@@ -67,6 +67,11 @@ data class PostCard(
     val isComment: Boolean = false,
     /** A wave: a reply to a waves container (RN `isWavesHost(parent_author)`); the vote sheet keeps the wave weight. */
     val isWave: Boolean = false,
+    /**
+     * The card's images for its carousel (#3787): [image] first, then the rest of `json_metadata.image`, proxied the
+     * same way, at most [MAX_IMAGES]. Two or more show as a carousel; empty without [image].
+     */
+    val images: List<String> = emptyList(),
 ) {
     /** Without the reading fields (Swift sees no default arguments; keeps older callers and tests compiling). */
     constructor(
@@ -77,7 +82,7 @@ data class PostCard(
     ) : this(
         key, author, avatarUrl, reputation, title, summary, image, created, createdEpochMillis, category, community, communityTitle,
         payout, payoutText, isPayoutDeclined, votes, comments, votedByMe, downvotedByMe, isPinned, isMuted, rebloggedBy, crossPostAuthor,
-        false, false, false, null, 0, false, null,
+        false, false, false, null, 0, false, null, false, false, false, false, emptyList(),
     )
 
     /** RN `_featuredText`: "PROMOTED", "POLL" or both joined with " | ". */
@@ -85,6 +90,9 @@ data class PostCard(
         get() = listOfNotNull(L.post.promoted.takeIf { isPromoted }, L.post.poll.takeIf { hasPoll }).joinToString(" | ").ifEmpty { null }
 
     companion object {
+        /** The most images a card's carousel holds (#3787). */
+        const val MAX_IMAGES = 5
+
         /**
          * The proxy avatar of [account]. After a profile edit on this device the URL carries RN's cache stamp
          * (`?stamp=<time>`, [AvatarCacheStamps]), so every avatar of that account loads the new picture.
@@ -285,6 +293,8 @@ internal object Cards {
         val shown = shownPayout(post, vote.payout)
         val original = post.crossPostOriginal
         val display = original ?: post
+        val image = renderer.cardImage(display)
+        val nsfw = nsfwWarn && NsfwMode.isNsfw(display)
         return PostCard(
             key = post.key,
             author = post.author,
@@ -292,7 +302,7 @@ internal object Cards {
             reputation = post.authorReputation,
             title = display.title,
             summary = renderer.summary(display),
-            image = renderer.cardImage(display),
+            image = image,
             created = post.created,
             createdEpochMillis = PostCard.epochMillis(post.created),
             category = post.category,
@@ -311,7 +321,9 @@ internal object Cards {
             crossPostAuthor = original?.author,
             isPromoted = promoted,
             hasPoll = com.ecency.core.api.PostPoll.fromMetadata(display.metadata.rawJson) != null,
-            isNsfw = nsfwWarn && NsfwMode.isNsfw(display),
+            isNsfw = nsfw,
+            // an NSFW card shows the NSFW image alone, never a carousel
+            images = if (nsfw) listOfNotNull(image) else renderer.cardImages(display, image),
             mutedText = if (post.isMuted) MutedReveals.text(post.moderationReason, post.community) else null,
             reblogs = post.reblogs,
             isPinnedBlog = post.stats.isPinnedBlog == true,

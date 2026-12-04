@@ -1,0 +1,64 @@
+package com.ecency.core.app
+
+import com.ecency.core.api.model.Post
+import com.ecency.core.api.model.PostMetadata
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The feed card's carousel (#3787): the card image first, then the rest of `json_metadata.image`, proxied like the
+ * card image, distinct and capped. json_metadata is whatever the author's client wrote, so a list that is not a list,
+ * entries that are not addresses and duplicates never break a card.
+ */
+class CardImagesTest {
+    private val renderer = RenderHelperPostBodyRenderer(TestApp.PROXY)
+
+    private fun post(metadata: String, body: String = "Some text") = Post(
+        author = "alice", permlink = "p", body = body,
+        metadata = PostMetadata.parse(Json.parseToJsonElement(metadata)),
+    )
+
+    private fun card(metadata: String, body: String = "Some text", nsfwWarn: Boolean = false) =
+        Cards.of(post(metadata, body), renderer, null, null, TestApp.PROXY, nsfwWarn = nsfwWarn)
+
+    @Test
+    fun aPostWithSeveralImagesListsThemInOrderAfterTheCardImage() {
+        val c = card("""{"image":["https://i.example/a.jpg","https://i.example/b.jpg","https://i.example/c.jpg"]}""")
+        assertEquals(3, c.images.size, c.images.toString())
+        assertEquals(c.image, c.images.first(), "the card image comes first")
+        assertTrue(c.images.all { it.startsWith(TestApp.PROXY) }, "proxied like the card image")
+        assertEquals(c.images.distinct(), c.images)
+    }
+
+    @Test
+    fun duplicatesAndAddressesThatAreNotImagesAreLeftOut() {
+        val c = card("""{"image":["https://i.example/a.jpg"," https://i.example/a.jpg ","javascript:alert(1)","/rel.png","","https://i.example/b.jpg",42,null,{"u":"https://x.example/y.png"}]}""")
+        assertEquals(2, c.images.size, c.images.toString())
+    }
+
+    @Test
+    fun metadataOfTheWrongShapeGivesOneImageOrNone() {
+        // an object, a number, a nested list: no carousel, and the card still builds
+        for (meta in listOf("""{"image":{"0":"https://i.example/a.jpg"}}""", """{"image":42}""", """{"image":[["https://i.example/a.jpg"]]}""", """{"image":null}""", """{}""")) {
+            val c = card(meta)
+            assertTrue(c.images.size <= 1, "$meta -> ${c.images}")
+        }
+        // a body image alone: one image, no carousel
+        val bodyOnly = card("""{}""", body = "![x](https://i.example/body.jpg)")
+        assertEquals(listOfNotNull(bodyOnly.image), bodyOnly.images)
+    }
+
+    @Test
+    fun theCarouselHoldsAtMostFiveImages() {
+        val many = (1..9).joinToString(",") { "\"https://i.example/$it.jpg\"" }
+        assertEquals(PostCard.MAX_IMAGES, card("""{"image":[$many]}""").images.size)
+        assertEquals(5, PostCard.MAX_IMAGES)
+    }
+
+    @Test
+    fun aCardWithoutAnImageHasNoCarousel() {
+        assertEquals(emptyList(), card("""{"image":[]}""").images)
+    }
+}

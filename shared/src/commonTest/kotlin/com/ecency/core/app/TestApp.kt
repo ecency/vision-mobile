@@ -62,6 +62,17 @@ class RecordingRenderer(private val inner: PostBodyRenderer, private val render:
         if (!render.active) offRenderCalls += "cardImage ${post.permlink}"
         return inner.cardImage(post)
     }
+
+    override fun cardImages(post: Post, first: String?): List<String> {
+        if (!render.active) offRenderCalls += "cardImages ${post.permlink}"
+        return inner.cardImages(post, first)
+    }
+
+    override fun waveBlocks(post: Post): List<Block> {
+        blockCalls += post.permlink
+        if (!render.active) offRenderCalls += "waveBlocks ${post.permlink}"
+        return inner.waveBlocks(post)
+    }
 }
 
 /**
@@ -78,6 +89,8 @@ class TestApp(
     ioWrap: ((kotlinx.coroutines.CoroutineDispatcher) -> kotlinx.coroutines.CoroutineDispatcher)? = null,
     /** The secure store; an earlier [TestApp]'s stands for the same device after a relaunch. */
     val store: InMemorySecureStore = InMemorySecureStore(),
+    /** The body renderer the environment wraps ([RecordingRenderer]); the interim one unless a test needs the real port. */
+    bodyRenderer: PostBodyRenderer = InterimPostBodyRenderer(PROXY),
     val handler: suspend FakeTransport.(Sent) -> HttpResult,
 ) {
     /**
@@ -93,7 +106,7 @@ class TestApp(
     val main = StandardTestDispatcher(scope.testScheduler, "main")
     val render = TrackingDispatcher(StandardTestDispatcher(scope.testScheduler, "render"))
     val io = (if (separateIo) StandardTestDispatcher(scope.testScheduler, "io") else main).let { ioWrap?.invoke(it) ?: it }
-    val renderer = RecordingRenderer(InterimPostBodyRenderer(PROXY), render)
+    val renderer = RecordingRenderer(bodyRenderer, render)
     val authBackend = FakeAuthBackend()
     val relay = FakeHasRelay()
     var now = NOW

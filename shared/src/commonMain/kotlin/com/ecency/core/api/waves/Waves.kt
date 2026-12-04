@@ -288,6 +288,20 @@ class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.co
         null
     }
 
+    /**
+     * A 3Speak video's thumbnail from the watch API's info form (render-helper 2.6.0, #3787): the https address of its
+     * answer, or null when the video is unknown, the call fails or the answer has none. 3Speak's own host: the
+     * Ecency session never goes with it ([AuthHttp] signs Ecency's hosts only).
+     */
+    @Throws(CancellationException::class)
+    suspend fun threeSpeakThumbnail(videoId: String): String? = try {
+        com.ecency.core.render.ThreeSpeakThumbnail.readThumbnail(get(com.ecency.core.render.ThreeSpeakThumbnail.watchApiUrl(videoId), "3Speak watch"))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     private fun rows(element: JsonElement?, observer: String = ""): List<WaveEntry> =
         element.arr().orEmpty().mapNotNull { WaveEntry.fromJson(it, observer) }
 

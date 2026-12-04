@@ -304,19 +304,25 @@ class AppEnvironment(
     /** Rendered bodies by post and last update, so reopening a post never re-renders it. */
     private val bodies = MemoryCache<BodyKey, List<Block>>(BODY_CACHE_SIZE, Long.MAX_VALUE / 4, nowMillis)
 
-    private data class BodyKey(val key: PostKey, val updated: String, val proxy: String)
+    private data class BodyKey(val key: PostKey, val updated: String, val proxy: String, val wave: Boolean)
 
-    /** Blocks for [post]: from the cache, else rendered on [AppDispatchers.render]. */
-    internal suspend fun renderBody(post: Post): List<Block> {
+    /** Blocks for [post]: from the cache, else rendered on [AppDispatchers.render]; [wave]: as a wave ([PostBodyRenderer.waveBlocks]). */
+    internal suspend fun renderBody(post: Post, wave: Boolean = false): List<Block> {
         val r = renderer
-        val key = BodyKey(post.key, post.updated, proxyBase)
+        val key = BodyKey(post.key, post.updated, proxyBase, wave)
         bodies.get(key)?.let { return it }
-        val blocks = withContext(dispatchers.render) { r.blocks(post) }
+        val blocks = withContext(dispatchers.render) { if (wave) r.waveBlocks(post) else r.blocks(post) }
         bodies.put(key, blocks)
         return blocks
     }
 
-    internal suspend fun cachedBody(post: Post): List<Block>? = bodies.get(BodyKey(post.key, post.updated, proxyBase))
+    /** 3Speak thumbnails asked for video blocks with none (#3787); one per app. */
+    internal val speakThumbnails: SpeakThumbnails by lazy { SpeakThumbnails(this) }
+
+    /** A 3Speak video block's thumbnail when the body and metadata have none (#3787): one per video block on screen. */
+    fun speakThumbnailModel(embedUrl: String): SpeakThumbnailModel = SpeakThumbnailModel(this, embedUrl)
+
+    internal suspend fun cachedBody(post: Post): List<Block>? = bodies.get(BodyKey(post.key, post.updated, proxyBase, wave = false))
 
     /** The signed-in account and its vote/reply state. One per app. */
     val session: SessionModel by lazy { SessionModel(this) }

@@ -121,7 +121,7 @@ internal object WaveItems {
         return WaveItem(
             post = post,
             card = card,
-            blocks = env.renderBody(post),
+            blocks = env.renderBody(post, wave = true),
             host = entry.host.ifEmpty { post.parentAuthor.orEmpty() },
             isPromoted = promoted,
             isLocal = local,
@@ -276,7 +276,7 @@ class WavesFeedModel internal constructor(
             val warn = NsfwMode.of(env.prefs) == NsfwMode.WARN
             val rebuilt = withContext(dispatchers.render) {
                 val card = Cards.of(got, env.renderer, user, env.localVotes.get(key), env.proxyBase, promoted = false, nsfwWarn = warn)
-                card to env.renderBody(got)
+                card to env.renderBody(got, wave = true)
             }
             if (startedIn != generation) return@launch
             val update: (WaveItem) -> WaveItem? = update@{ item ->
