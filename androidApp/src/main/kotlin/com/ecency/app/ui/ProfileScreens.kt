@@ -668,7 +668,8 @@ private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseM
             val span = spans[state.selectedTab]
             // the spans are measured from the left; right to left the scroll runs from the right edge
             val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport, rtl) {
+            // the row's width too: right to left the target is measured from its right edge
+            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport, rtl, scroll.maxValue) {
                 if (span == null) return@LaunchedEffect
                 val content = scroll.maxValue + viewport
                 val start = if (rtl) content - span.last else span.first
