@@ -298,7 +298,7 @@ struct ProfileScreen: View {
                 PlaceholderTab(title: ProfileUiCopy.shared.WALLET, text: ProfileUiCopy.shared.YOUR_WALLET_IS_ON, action: ProfileUiCopy.shared.OPEN_WALLET) { app.selectTab(.wallet) }
             } else {
                 // RN profile wallet tab of another account: unclaimed rewards and Wallet Details, read only
-                ProfileWalletTab(username: state.username, env: app.env).id("wallet-\(state.username)")
+                ProfileWalletTab(model: model.wallet()).id("wallet-\(state.username)")
             }
         } else if let feed = feeds.feed(tab, model: model) {
             ProfileTabFeed(feed: feed, tab: tab, username: state.username, width: width).id(tab.key)
@@ -482,7 +482,7 @@ private struct ProfileTabsView: View {
     }
 
     private var segments: some View {
-        FittingSegments {
+        FittingSegments(selected: Int(state.selectedTab)) {
             ForEach(Array(state.tabs.enumerated()), id: \.offset) { i, tab in
                 let selected = i == Int(state.selectedTab)
                 Button { if selected { onReselect() } else { onSelect(i) } } label: {

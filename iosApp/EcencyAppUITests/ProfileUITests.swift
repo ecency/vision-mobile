@@ -40,6 +40,25 @@ final class ProfileUITests: XCTestCase {
         XCTAssertTrue(element(app, "profile-wallet").waitForExistence(timeout: 15), app.debugDescription)
     }
 
+    /// Review (#3783): at large text the tab row scrolls; a link's tab at its end is scrolled into view (before: the row
+    /// started at Blog and the selected Wallet tab was out of sight).
+    func testALinkedTabAtTheEndOfAScrollingRowIsInView() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob/wallet",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        XCTAssertTrue(app.buttons["profile-customise"].waitForExistence(timeout: 20), app.debugDescription)
+        // the profile's Wallet tab, not the app's tab bar item of that identifier (at this size the row can sit below
+        // the tab bar's top, which profileTab(_:_:) leaves out)
+        let barItems = app.tabBars.firstMatch.buttons.matching(identifier: "tab-wallet").allElementsBoundByIndex.map(\.frame)
+        guard let tab = app.buttons.matching(identifier: "tab-wallet").allElementsBoundByIndex.first(where: { !barItems.contains($0.frame) })
+        else { return XCTFail("no Wallet tab: \(app.debugDescription)") }
+        let window = app.windows.firstMatch.frame
+        func inView() -> Bool { tab.frame.minX >= window.minX - 1 && tab.frame.maxX <= window.maxX + 1 }
+        // the row scrolls once laid out
+        let deadline = Date().addingTimeInterval(5)
+        while !inView() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        XCTAssertTrue(inView(), "the selected Wallet tab \(tab.frame) is within the window \(window)")
+    }
+
     func testTheOwnProfileHasNoCustomiseButton() {
         let app = launch(["-openLink", "https://ecency.com/@spike-alice"])
         XCTAssertTrue(app.buttons["tab-replies"].waitForExistence(timeout: 20), app.debugDescription)
