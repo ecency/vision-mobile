@@ -439,19 +439,17 @@ struct ImageGridView: View {
     @Environment(\.postTheme) private var theme
     @Environment(\.displayScale) private var displayScale
 
-    @State private var revealed = false
-
     /// A wave's image set (RN `wave-image-grid`, #3787): one image at a time in a 16:9 frame, swiped sideways with page
     /// dots, so a wave with several images stays compact. A tap opens the gallery at that image. "Show Images" off:
     /// one placeholder that reveals the whole set.
     var body: some View {
         let height = maxWidth * 9 / 16
-        let hidden = !actions.showImages && !revealed && !grid.images.allSatisfy { RevealedImages.shared.isRevealed($0.src) }
+        // read from the observed set, not kept: a set revealed elsewhere shows here too, a changed set asks again
+        let hidden = !actions.showImages && !grid.images.allSatisfy { RevealedImages.shared.isRevealed($0.src) }
         Group {
             if hidden {
                 HiddenImageView(width: maxWidth, height: height) {
                     grid.images.forEach { RevealedImages.shared.reveal($0.src) }
-                    revealed = true
                 }
             } else {
                 ImageCarousel(count: grid.images.count, width: maxWidth, height: height, identifier: "image-set") { i in

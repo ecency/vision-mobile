@@ -356,8 +356,13 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             actions.onMenu?.let { add(a11yAction(ReadingUiCopy.POST_OPTIONS) { it(card) }) }
         }
     }
-    // "Show Images" off holds the carousel behind one placeholder: then no image count is said
-    val imagesShown = LocalFeedx.current?.env?.imageReveals?.hides(card, LocalShowImages.current) != true
+    // "Show Images" off holds the carousel behind one placeholder: then no image count is said. ImageReveals is
+    // not observed, so a reveal bumps this counter: the card recomposes and asks again, for every current image
+    val imageReveals = LocalFeedx.current?.env?.imageReveals
+    val showImages = LocalShowImages.current
+    var imageRevealTick by androidx.compose.runtime.remember(card.key) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val imageHidden = androidx.compose.runtime.remember(card, showImages, imageRevealTick) { imageReveals?.hides(card, showImages) == true }
+    val imagesShown = !imageHidden
     Column(
         modifier.fillMaxWidth().background(colors.background)
             .semantics(mergeDescendants = true) {
@@ -397,13 +402,11 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             card.featuredText?.let {
                 Text(it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(start = 17.dp, bottom = 6.dp).testTag("featured"))
             }
-            val imageReveals = LocalFeedx.current?.env?.imageReveals
-            var imageRevealed by androidx.compose.runtime.remember(card.image) { androidx.compose.runtime.mutableStateOf(false) }
-            if (card.image != null && !imageRevealed && imageReveals?.hides(card, LocalShowImages.current) == true) {
+            if (imageHidden && imageReveals != null) {
                 // RN HiddenImagePlaceholder: same frame, nothing fetched until tapped (that one image, this session)
                 HiddenImagePlaceholder(Modifier.padding(horizontal = 9.dp).fillMaxWidth().aspectRatio(16f / 9f).testTag("hiddenImage:${card.key}")) {
                     imageReveals.reveal(card)
-                    imageRevealed = true
+                    imageRevealTick++
                 }
             } else if (card.images.size >= 2 && !card.isNsfw) {
                 // #3787: several images swipe sideways in the card's 16:9 frame; a tap still opens the post

@@ -1,5 +1,6 @@
 package com.ecency.core.render.blocks
 
+import com.ecency.core.render.ThreeSpeakThumbnail
 import com.ecency.core.render.sanitize.SanitizeOptions
 import com.ecency.core.render.sanitize.AuthorAttributes
 import com.ecency.core.app.ErrorReports
@@ -18,13 +19,14 @@ import com.ecency.core.render.dom.XmlDomParser
  *
  * - [waves]: two or more consecutive image-only paragraphs become a [Block.ImageGrid], as the RN
  *   app does for waves (`metadata.type == "wave"`).
- * - [metadataImage]: the post's first `json_metadata.image`; video blocks without their own
- *   thumbnail use it (proxied), as the RN app does.
+ * - [metadataImages]: the post's `json_metadata.image`; a video block without its own thumbnail takes the first
+ *   (proxied), as the RN app does, and a 3Speak player the one render-helper 2.6.0 picks for it
+ *   ([com.ecency.core.render.ThreeSpeakThumbnail.pick]: one naming the video, then a 3Speak one, then the first).
  * - [proxyBase]: the image proxy the body was rendered with; only thumbnails it serves are kept.
  */
 data class BuildOptions(
     val waves: Boolean = false,
-    val metadataImage: String? = null,
+    val metadataImages: List<String> = emptyList(),
     val proxyBase: String = "https://images.ecency.com",
     /** The linking post's `links_meta` cards by "author/permlink" ([LinksMeta]). */
     val linkCards: Map<String, LinkCard> = emptyMap(),
@@ -314,7 +316,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     /** Ids met since the last block went out; the next block (or the end) gets a [Block.Anchor] before it. */
     private val pendingAnchors = ArrayList<String>()
     private var depth = 0
-    private val fallbackThumb: String? by lazy { SafeTarget.proxify(options.metadataImage, options.proxyBase) }
+    private val fallbackThumb: String? by lazy { SafeTarget.proxify(options.metadataImages.firstOrNull(), options.proxyBase) }
 
     fun top(body: Element): List<Block> {
         val ctx = Ctx(emptySet(), null, null, Style.None, null)
@@ -358,6 +360,11 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                         i = end + 1
                         continue
                     }
+                    // no later run inside this one has more images the proxy takes: render it once and move past it,
+                    // rather than proxying its rest again from each paragraph
+                    for (k in i..end) node(list[k], ctx)
+                    i = end + 1
+                    continue
                 }
             }
             node(list[i], ctx)
@@ -513,7 +520,14 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     private fun preview(author: String, permlink: String, el: Element) =
         Block.PostPreview(author, permlink, SafeTarget.httpUrl(el.getAttribute("data-href")), options.linkCards[LinksMeta.key(author, permlink)])
 
-    private fun thumbnail(src: String?): String? = SafeTarget.proxiedImage(src, options.proxyBase) ?: fallbackThumb
+    /** A video's own proxied thumbnail, else one from `json_metadata.image` ([BuildOptions.metadataImages]). */
+    private fun thumbnail(src: String?, embedUrl: String): String? =
+        SafeTarget.proxiedImage(src, options.proxyBase)
+            ?: if (ThreeSpeakThumbnail.videoId(embedUrl) != null) {
+                SafeTarget.proxify(ThreeSpeakThumbnail.pick(options.metadataImages, embedUrl), options.proxyBase)
+            } else {
+                fallbackThumb
+            }
 
     /**
      * An allowlisted player becomes a video. Any other http(s) iframe source becomes a link to it (the link
@@ -536,7 +550,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
             (c as? Element)?.takeIf { BlockBuilder.lower(it.localName) == "source" }?.getAttribute("src")
         }
         val url = src.firstNotNullOfOrNull { SafeTarget.embed(it) } ?: return null
-        return Block.Video(url, thumbnail(el.getAttribute("poster")))
+        return Block.Video(url, thumbnail(el.getAttribute("poster"), url))
     }
 
     // ---- links ----
@@ -618,7 +632,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
             ?: embed?.let { BlockBuilder.YOUTUBE_EMBED.find(it)?.groupValues?.get(1) }?.let { SafeTarget.youtubeId(it) }
         val url = embed ?: youtube?.let { "https://www.youtube.com/embed/$it" } ?: return null
         val thumbSrc = el.getElementsByTagName("img").firstOrNull { "video-thumbnail" in BlockBuilder.classes(it) }?.getAttribute("src")
-        return Block.Video(url, thumbnail(thumbSrc), youtube, maxOf(0, BlockBuilder.parseIntJs(el.getAttribute("data-start-time"))))
+        return Block.Video(url, thumbnail(thumbSrc, url), youtube, maxOf(0, BlockBuilder.parseIntJs(el.getAttribute("data-start-time"))))
     }
 
     // ---- past MAX_DEPTH ----

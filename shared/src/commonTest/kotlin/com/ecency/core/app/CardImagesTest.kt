@@ -33,6 +33,15 @@ class CardImagesTest {
     }
 
     @Test
+    fun anNsfwCardWithSeveralImagesKeepsItsOnePlaceholder() {
+        val meta = """{"tags":["nsfw"],"image":["https://i.example/a.jpg","https://i.example/b.jpg","https://i.example/c.jpg"]}"""
+        val warned = card(meta, nsfwWarn = true)
+        assertTrue(warned.isNsfw)
+        assertEquals(listOfNotNull(warned.image), warned.images, "no carousel behind the NSFW warning")
+        assertEquals(3, card(meta, nsfwWarn = false).images.size, "a reader who turned the warning off sees them all")
+    }
+
+    @Test
     fun duplicatesAndAddressesThatAreNotImagesAreLeftOut() {
         val c = card("""{"image":["https://i.example/a.jpg"," https://i.example/a.jpg ","javascript:alert(1)","/rel.png","","https://i.example/b.jpg",42,null,{"u":"https://x.example/y.png"}]}""")
         assertEquals(2, c.images.size, c.images.toString())

@@ -16,17 +16,18 @@ class SpeakThumbnails internal constructor(private val env: AppEnvironment) {
     private val pending = mutableMapOf<String, Deferred<String?>>()
 
     /**
-     * The request runs in the app's own scope, not the asking model's: a block leaving the screen mid-request
-     * (its model closed) only stops waiting; another block showing the same video still gets the answer.
+     * The video's thumbnail through the image proxy, like every other image in a post; an answer the proxy refuses
+     * is not kept. The request runs in the app's own scope, not the asking model's: a block leaving the screen
+     * mid-request (its model closed) only stops waiting; another block showing the same video still gets the answer.
      */
     internal suspend fun thumbnail(videoId: String): String? {
         found[videoId]?.let { return it }
         val request = pending.getOrPut(videoId) {
             env.background.async {
-                val answer = env.waves.api.threeSpeakThumbnail(videoId)
+                val proxied = SafeTarget.proxify(env.waves.api.threeSpeakThumbnail(videoId), env.proxyBase)
                 pending.remove(videoId)
-                if (answer != null) found[videoId] = answer
-                answer
+                if (proxied != null) found[videoId] = proxied
+                proxied
             }
         }
         return request.await()
@@ -51,9 +52,8 @@ class SpeakThumbnailModel internal constructor(private val env: AppEnvironment, 
         started = true
         val videoId = ThreeSpeakThumbnail.videoId(embedUrl) ?: return
         scope.launch {
-            val raw = env.speakThumbnails.thumbnail(videoId) ?: return@launch
-            // like every other image in a post, through the image proxy
-            SafeTarget.proxify(raw, env.proxyBase)?.let { proxied -> setState { it.copy(thumbnail = proxied) } }
+            val proxied = env.speakThumbnails.thumbnail(videoId) ?: return@launch
+            setState { it.copy(thumbnail = proxied) }
         }
     }
 }

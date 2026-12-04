@@ -279,32 +279,41 @@ struct BalanceChartView: View {
 // MARK: Show Images
 
 /// RN useImageReveal on cards: with "Show Images" off the content image is not loaded; the placeholder's tap loads
-/// that one image for the session (`ImageReveals`).
+/// that one image for the session (`ImageReveals`). Whether it is held back is asked of `ImageReveals` on every
+/// drawing, for every current image (a refreshed card with a new image asks again), and reported to the card for its
+/// VoiceOver label ([hidden]).
 struct GatedCardImage: View {
     let card: PostCard
     let src: String
     let width: CGFloat
     @ObservedObject var notifications: Observed<NotificationsState>
+    @Binding var hidden: Bool
     @EnvironmentObject private var app: AppContainer
-    @State private var revealed = false
+    /// `ImageReveals` is not observed: a reveal bumps this, so the view draws again and asks again.
+    @State private var revealTick = 0
 
     var body: some View {
-        if !revealed, app.env.imageReveals.hides(card: card, showImages: notifications.state.showImages) {
-            HiddenImagePlaceholder(width: width) {
-                app.env.imageReveals.reveal(card: card)
-                revealed = true
+        let _ = revealTick
+        let hides = app.env.imageReveals.hides(card: card, showImages: notifications.state.showImages)
+        Group {
+            if hides {
+                HiddenImagePlaceholder(width: width) {
+                    app.env.imageReveals.reveal(card: card)
+                    revealTick += 1
+                }
+                .accessibilityIdentifier("hidden-image-\(card.key.author)/\(card.key.permlink)")
+            } else if card.images.count >= 2 {
+                // #3787: several images swipe sideways in a 16:9 frame; a tap still opens the post (the card's button)
+                ImageCarousel(count: card.images.count, width: width, height: width * 9 / 16,
+                              identifier: "card-carousel-\(card.key.author)/\(card.key.permlink)") { i in
+                    CarouselImage(src: card.images[i], width: width)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                CardImageView(src: src, width: width)
             }
-            .accessibilityIdentifier("hidden-image-\(card.key.author)/\(card.key.permlink)")
-        } else if card.images.count >= 2 {
-            // #3787: several images swipe sideways in a 16:9 frame; a tap still opens the post (the card's button)
-            ImageCarousel(count: card.images.count, width: width, height: width * 9 / 16,
-                          identifier: "card-carousel-\(card.key.author)/\(card.key.permlink)") { i in
-                CarouselImage(src: card.images[i], width: width)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-        } else {
-            CardImageView(src: src, width: width)
         }
+        .onChange(of: hides, initial: true) { _, now in hidden = now }
     }
 }
 

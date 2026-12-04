@@ -83,7 +83,7 @@ class RenderHelperPostBodyRenderer(
         val rendered = helper.renderPostBodySafe(post.body, forApp = true)
         // A Speak voice post: the native player replaces the body's own audio markup (RN postHtmlRenderer).
         val html = if (speak != null) SpeakAudio.stripBodyAudio(rendered) else rendered
-        val blocks = BlockBuilder.build(html, BuildOptions(waves = waves, metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
+        val blocks = BlockBuilder.build(html, BuildOptions(waves = waves, metadataImages = post.metadata.images, proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
         if (speak == null) blocks else blocks + Block.SpeakAudio(SpeakAudio.streamUrl(post.author, post.permlink), speak.durationMs, speak.waveformPeaks)
     }
 
@@ -131,7 +131,7 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
     override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
 
     private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
-        BlockBuilder.build(html(post.body), BuildOptions(waves = waves, metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
+        BlockBuilder.build(html(post.body), BuildOptions(waves = waves, metadataImages = post.metadata.images, proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
             .map(::proxied)
     }
 

@@ -500,12 +500,9 @@ private fun ImageGlyph(size: Dp, color: Color) {
 @Composable
 private fun ImageGridView(block: Block.ImageGrid, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
     val height = maxWidth * 9 / 16
-    var revealed by remember(block) { mutableStateOf(block.images.all { RevealedImages.isRevealed(it.src) }) }
-    if (!actions.showImages && !revealed) {
-        HiddenImage(maxWidth, height) {
-            block.images.forEach { RevealedImages.reveal(it.src) }
-            revealed = true
-        }
+    // read from the observed set, not remembered: a set revealed elsewhere shows here too, a changed set asks again
+    if (!actions.showImages && !block.images.all { RevealedImages.isRevealed(it.src) }) {
+        HiddenImage(maxWidth, height) { block.images.forEach { RevealedImages.reveal(it.src) } }
         return
     }
     val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }

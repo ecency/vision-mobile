@@ -103,6 +103,22 @@ class SpeakThumbnailModelTest {
     }
 
     @Test
+    fun anHttpsAnswerTheProxyRefusesIsNotKept() = runTest {
+        val app = TestApp(this) { HttpResult(500, "") }
+        // https with a host, so 3Speak's answer reads, but longer than the image proxy takes
+        val tooLong = "https://example.com/" + "a".repeat(3000) + ".jpg"
+        val fake = Fake().apply { answer = HttpResult(200, """{"thumbnail":"$tooLong"}""") }
+        app.env.waves.api = WavesApi(fake)
+        val first = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertNull(first.current.thumbnail)
+        val second = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, fake.asked.size, "a later showing asks again")
+        listOf(first, second).forEach { it.close() }
+    }
+
+    @Test
     fun anythingButA3SpeakPlayerAddressAsksNothing() = runTest {
         val app = TestApp(this) { HttpResult(500, "") }
         val fake = Fake()

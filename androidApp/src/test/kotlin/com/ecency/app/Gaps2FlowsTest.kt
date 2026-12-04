@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
@@ -208,6 +209,30 @@ class Gaps2FlowsTest {
         click("hiddenImage:alice/trending-one")
         compose.await("the carousel") { inCard("carousel:alice/trending-one") }
     }
+
+    /**
+     * Review (#3787): whether a carousel is held back is asked of every current image, so a refresh that adds one
+     * brings the placeholder back; and the card's TalkBack summary counts the images once they show.
+     */
+    @Test
+    fun aRevealedCarouselAsksAgainWhenItsImagesChangeAndItsSummaryFollowsTheReveal() {
+        node.metadataExtra = threeImages
+        env.notifications.setShowImages(false)
+        launch()
+        waitFor("hiddenImage:alice/trending-one")
+        val count = com.ecency.core.l10n.L.native.feed.carouselImages(count = 3)
+        assertTrue(summary("card:alice/trending-one"), !summary("card:alice/trending-one").contains(count))
+        click("hiddenImage:alice/trending-one")
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
+        compose.await("the summary counts the images") { summary("card:alice/trending-one").contains(count) }
+        // the author adds an image, the first one unchanged
+        node.metadataExtra = threeImages.replace("c.png\"]", "c.png\",\"https://images.ecency.com/DQm/d.png\"]")
+        compose.onNodeWithTag("feed").performTouchInput { swipeDown() }
+        waitFor("hiddenImage:alice/trending-one")
+    }
+
+    private fun summary(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().config
+        .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }?.joinToString().orEmpty()
 
     @Test
     fun withShowImagesOnCardsShowTheirImages() {

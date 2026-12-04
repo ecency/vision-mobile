@@ -17,6 +17,9 @@ struct PostCardView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// RN useMutedReveal: revealed this session.
     @State private var revealed = false
+    /// The card's image held back behind its "Show Images" placeholder, as `GatedCardImage` last drew it: the label
+    /// says the image count only when they show.
+    @State private var imagesHidden = false
     /// This card's zoom source (unique per card on screen, so the same post in two lists never shares one).
     @State private var heroID = UUID().uuidString
 
@@ -75,7 +78,7 @@ struct PostCardView: View {
                         if card.isNsfw {
                             CardImageView(src: NsfwMode.companion.NSFW_IMAGE, width: width - 18).heroSource(heroID)
                         } else if let image = card.image {
-                            GatedCardImage(card: card, src: image, width: width - 18, notifications: app.notifications).heroSource(heroID)
+                            GatedCardImage(card: card, src: image, width: width - 18, notifications: app.notifications, hidden: $imagesHidden).heroSource(heroID)
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             if let featured = card.featuredText {
@@ -109,7 +112,7 @@ struct PostCardView: View {
             .buttonStyle(PressableStyle())
             .padding(.horizontal, 9)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(CardText.accessibilityLabel(card, imagesShown: !app.env.imageReveals.hides(card: card, showImages: app.notifications.state.showImages)))
+            .accessibilityLabel(CardText.accessibilityLabel(card, imagesShown: !imagesHidden))
             .accessibilityHint(L.Native.Ios.Reading.opensPost)
             .accessibilityAddTraits(.isButton)
             // the card's other controls as actions on the one stop (the vote button stays its own stop: it opens
