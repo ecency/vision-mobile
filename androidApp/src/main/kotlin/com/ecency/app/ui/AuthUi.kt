@@ -1,5 +1,7 @@
 package com.ecency.app.ui
 
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.LiveRegionMode
 
 import androidx.compose.ui.semantics.liveRegion
@@ -361,6 +363,7 @@ private fun LinkPrompts(env: AppEnvironment, host: AppHost, onOpenLogin: () -> U
             "authTransfer", links,
         )
         is LinkPrompt.CodeLogin -> ConfirmAlert(AuthUiCopy.VERIFY_DIRECT_LOGIN, "codeLogin", links, title = AuthUiCopy.easyLogin(prompt.username))
+        is LinkPrompt.Grant -> GrantAlert(prompt, links)
         null -> Unit
     }
 }
@@ -373,6 +376,41 @@ private fun ConfirmAlert(message: String, tag: String, links: AuthLinkModel, tit
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
         title = { Text(title) },
         text = { Text(message, modifier = Modifier.testTag(tag)) },
+        confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(AccountCopy.APPROVE) } },
+        dismissButton = { TextButton(onClick = links::decline, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) } },
+    )
+}
+
+/**
+ * #3641: one of our own apps asks to sign in. The app's name is the app list's, never the link's; with more than one
+ * account here the reader picks which signs in. Cancel / Approve as the other link questions.
+ */
+@Composable
+private fun GrantAlert(prompt: LinkPrompt.Grant, links: AuthLinkModel) {
+    val colors = LocalEcencyColors.current
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        title = { Text(AuthLinkModel.grantTitle(prompt.appName), modifier = Modifier.semantics { heading() }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(AuthLinkModel.grantMessage(prompt.appName, prompt.username), modifier = Modifier.testTag("grantMessage"))
+                if (prompt.accounts.size > 1) {
+                    Text(AuthLinkModel.GRANT_ACCOUNT, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                    prompt.accounts.forEach { name ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(selected = name == prompt.username, role = Role.RadioButton) { links.chooseGrantAccount(name) }
+                                .testTag("grantAccount-$name"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = name == prompt.username, onClick = null)
+                            Text("@$name", color = colors.text, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+            }
+        },
         confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(AccountCopy.APPROVE) } },
         dismissButton = { TextButton(onClick = links::decline, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) } },
     )

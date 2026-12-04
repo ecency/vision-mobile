@@ -425,6 +425,34 @@ class LoginFlowsTest {
         assertFalse("posting_key" in callbacks.single())
     }
 
+    /**
+     * #3641: Waves's sign-in request names Waves (from the app's own list) and the account; nothing reaches Waves's
+     * callback before Approve, then a PKCE code does (no key). With two accounts here the reader picks which.
+     */
+    @Test
+    fun aWavesSignInAsksNamingWavesAndAnswersOnlyAfterApprove() {
+        store(tester())
+        launch()
+        waitFor("account")
+        val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        compose.runOnIdle {
+            env.authLinks.handle(
+                "ecency://auth-request?client_id=ecency.app&redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin" +
+                    "&code_challenge=$challenge&code_challenge_method=S256&request_id=w1",
+            )
+        }
+        waitFor("grantMessage")
+        assertTrue(compose.onAllNodes(hasText(AuthLinkModel.grantTitle("Waves")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText(AuthLinkModel.grantMessage("Waves", "tester")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue("nothing before Approve", callbacks.isEmpty())
+        compose.onNodeWithTag("linkApprove").performClick()
+        until { callbacks.isNotEmpty() }
+        val answer = callbacks.single()
+        assertTrue(answer, answer.startsWith("https://ecency.com/waves-signin?") && "status=success" in answer)
+        assertEquals("a code only: no key, no token", setOf("status", "username", "code", "request_id"), android.net.Uri.parse(answer).queryParameterNames)
+    }
+
     @Test
     fun welcomeNeedsTheTermsFirst() {
         terms = false
