@@ -11,6 +11,7 @@ import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
 import com.ecency.core.hive.GoldenVectors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -23,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Shared fixtures of the profile area tests: a chain with accounts, follows and RC; the Ecency API scripted. */
@@ -308,11 +310,6 @@ class ProfileModelTest {
         assertNull(ProfileTabs.save(prefs, listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES)))
         assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES), ProfileTabs.saved(prefs))
         assertEquals("wallet,blog,replies", prefs.getString("customTabs.profileTabs"), "RN's key and values")
-        // the sheet: the chosen ones first in their order, then the rest in RN's map order
-        assertEquals(
-            listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS),
-            ProfileTabs.sheetOrder(ProfileTabs.saved(prefs)),
-        )
         // what cannot be read falls back to the defaults
         prefs.putString("customTabs.profileTabs", "wallet,nonsense,blog")
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs))
@@ -332,6 +329,73 @@ class ProfileModelTest {
         assertFalse(own.current.canCustomiseTabs, "the own wallet is the app's Wallet tab")
         other.close()
         own.close()
+    }
+
+    /**
+     * Review (#3783): while the session is still read (a cold start link) the observer is unknown, so no profile offers
+     * the "+" yet (before: the own profile showed it, and a tap asked a signed in reader to log in).
+     */
+    @Test
+    fun theCustomiseButtonWaitsForTheSession() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        val vault = KeyVault(app.store)
+        vault.save(VaultAccount(TestApp.USER, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "access"))
+        vault.setCurrentUsername(TestApp.USER)
+        val own = app.env.profileModel(TestApp.USER, "")
+        val other = app.env.profileModel("alice", "")
+        assertFalse(own.current.canCustomiseTabs, "the own profile before the session was read")
+        assertFalse(other.current.canCustomiseTabs, "another profile before the session was read")
+        assertNull(other.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)))
+        assertNull(app.env.prefs.getString(ProfileTabs.PREFS_KEY), "nothing saved before the session was read")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(own.current.canCustomiseTabs)
+        assertTrue(other.current.canCustomiseTabs)
+        own.close()
+        other.close()
+    }
+
+    /**
+     * Review (#3783): pull to refresh on the Wallet tab reads the wallet again, and iOS's spinner waits for it (before:
+     * only the header was read; the tab kept its own model).
+     */
+    @Test
+    fun aRefreshOnTheWalletTabReadsTheWalletAgain() = runTest {
+        var balance = "1.000"
+        // once armed, the second read of alice's account (the header's comes first, then the wallet's) waits for the gate
+        var armed = false
+        var reads = 0
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = app(rpc = { req ->
+            if (req.method == "condenser_api.get_accounts" && req.params.toString().contains("\"alice\"")) {
+                if (armed && ++reads == 2) gate.await()
+                FakeTransport.result(req, "[" + ProfileFixtures.account("alice").replace("\"1.000 HIVE\"", "\"$balance HIVE\"") + "]")
+            } else null
+        })
+        val model = app.env.profileModel("alice", "wallet")
+        model.start()
+        val wallet = model.wallet()
+        assertSame(wallet, model.wallet(), "one wallet per profile")
+        val watching = wallet.watch {}
+        wallet.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(ProfileTab.WALLET, model.current.tab)
+        fun hive() = wallet.current.lines.first().value
+        assertTrue(hive().startsWith("1"), hive())
+        balance = "2.000"
+        armed = true
+        val done = async { model.refreshAndWait() }
+        // no time passes: a held read would otherwise time out and go to the next node
+        testScheduler.runCurrent()
+        assertEquals(2, reads, "the wallet is read again")
+        assertFalse(done.isCompleted, "the spinner waits for the wallet")
+        assertFalse(wallet.current.loading, "the wallet on screen stays while it is read again")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(done.isCompleted)
+        assertTrue(hive().startsWith("2"), hive())
+        model.close()
+        assertTrue(watching.isClosed, "the wallet is closed with the profile")
     }
 
     /** The sheet's Apply on a profile: the tabs change at once, the shown tab stays shown, the next profile follows. */

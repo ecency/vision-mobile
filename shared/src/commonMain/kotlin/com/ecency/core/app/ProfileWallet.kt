@@ -45,6 +45,7 @@ data class ProfileWalletState(
 class ProfileWalletModel internal constructor(private val env: AppEnvironment, val username: String) :
     StateModel<ProfileWalletState>(ProfileWalletState(), env.dispatchers) {
     private var started = false
+    private var job: kotlinx.coroutines.Job? = null
 
     fun start() {
         if (started) return
@@ -52,11 +53,16 @@ class ProfileWalletModel internal constructor(private val env: AppEnvironment, v
         load()
     }
 
+    /** Reads the wallet again; what is on screen stays until the new figures come (the profile's pull to refresh). */
     fun refresh() = load()
 
+    /** The read in progress, if any ([ProfileModel.refreshAndWait]). */
+    internal suspend fun awaitLoad() { job?.join() }
+
     private fun load() {
-        setState { it.copy(loading = true, error = null) }
-        scope.launch {
+        job?.cancel()
+        setState { it.copy(loading = it.lines.isEmpty(), error = null) }
+        job = scope.launch {
             try {
                 val (account, perMVests) = coroutineScope {
                     val a = async { env.walletApi.account(username) }

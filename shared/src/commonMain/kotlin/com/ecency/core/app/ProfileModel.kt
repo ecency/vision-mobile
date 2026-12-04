@@ -96,9 +96,6 @@ object ProfileTabs {
         prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
         return null
     }
-
-    /** The sheet's list: the chosen tabs first in their order, then the rest in RN's map order (RN SelectionList). */
-    fun sheetOrder(selected: List<ProfileTab>): List<ProfileTab> = selected + ProfileTab.entries.filter { it !in selected }
 }
 
 /** The RN profile summary (components/profileSummary), ready to draw. */
@@ -156,12 +153,15 @@ data class ProfileState(
     val selectedTab: Int = 0,
     /** A failed action, shown as RN's "Fail!" alert until [ProfileModel.dismissAlert]. */
     val alert: AppError? = null,
+    /** The session was read, so [isOwn] and [loggedIn] are known (a cold start link opens before it is). */
+    val observerKnown: Boolean = true,
 ) {
     /** Follow, Message, email digest and the menu: signed in, on someone else's profile. */
     val showsActions: Boolean get() = loggedIn && !isOwn
 
-    /** The tab row's customise button (#3783): another account's profile whose tabs show (a muted one shows none). */
-    val canCustomiseTabs: Boolean get() = !isOwn && !isMuted
+    /** The tab row's customise button (#3783): another account's profile whose tabs show (a muted one shows none), once
+     * the session was read (before it, the own profile looks like another's). */
+    val canCustomiseTabs: Boolean get() = observerKnown && !isOwn && !isMuted
 
     val menu: List<ProfileMenuItem> get() = if (showsActions) ProfileMenuItem.entries.toList() else emptyList()
 
@@ -209,7 +209,7 @@ class ProfileModel internal constructor(
                 val (tabs, selected) = ProfileTab.forSection(own, section, ProfileTabs.saved(env.prefs))
                 setState {
                     it.copy(
-                        isOwn = own, loggedIn = user != null, isFollowing = false, isMuted = false, isFavorite = false, busy = false,
+                        isOwn = own, loggedIn = user != null, observerKnown = true, isFollowing = false, isMuted = false, isFavorite = false, busy = false,
                         tabs = tabs, selectedTab = if (tabs == it.tabs) it.selectedTab else selected,
                     )
                 }
@@ -244,13 +244,18 @@ class ProfileModel internal constructor(
      */
     fun waves(): WavesFeedModel = wavesModel ?: env.authorWavesModel(username).also { wavesModel = it }
 
+    private var walletModel: ProfileWalletModel? = null
+
+    /** The Wallet tab's read only wallet (#3783), owned and closed by this model, read again with the profile. */
+    fun wallet(): ProfileWalletModel = walletModel ?: env.profileWalletModel(username).also { walletModel = it }
+
     /**
      * The customise sheet's Apply (#3783): saves [tabs] for every other account's profile and shows them here at once,
      * the shown tab kept when it is still there. Null when applied, else RN's alert text (nothing changes). Ignored
      * on the own profile.
      */
     fun customiseTabs(tabs: List<ProfileTab>): String? {
-        if (current.isOwn) return null
+        if (current.isOwn || !current.observerKnown) return null
         ProfileTabs.save(env.prefs, tabs)?.let { return it }
         // the reader chose here: the link's tab was for the visit
         section = ""
@@ -286,6 +291,7 @@ class ProfileModel internal constructor(
         load(refresh = true)
         feeds[current.tab]?.refresh()
         if (current.tab == ProfileTab.WAVES) wavesModel?.refresh()
+        if (current.tab == ProfileTab.WALLET) walletModel?.refresh()
     }
 
     /** iOS `.refreshable` awaits this: its spinner stays until the profile and the shown tab were read again (#3704). */
@@ -295,11 +301,13 @@ class ProfileModel internal constructor(
         val header = job
         val feed = feeds[current.tab]
         val waves = wavesModel.takeIf { current.tab == ProfileTab.WAVES }
+        val wallet = walletModel.takeIf { current.tab == ProfileTab.WALLET }
         // waits in the model's scope, so closing the model ends the wait instead of leaving it hanging
         scope.async {
             header?.join()
             feed?.state?.first { !it.isRefreshing && !it.isLoading }
             waves?.state?.first { !it.isRefreshing && !it.isLoading }
+            wallet?.awaitLoad()
         }.await()
     }
 
@@ -535,6 +543,8 @@ class ProfileModel internal constructor(
         feeds.clear()
         wavesModel?.close()
         wavesModel = null
+        walletModel?.close()
+        walletModel = null
         super.close()
     }
 
@@ -552,7 +562,10 @@ class ProfileModel internal constructor(
             val observer = env.session.current.username
             val own = observer == username
             val (tabs, selected) = ProfileTab.forSection(own, section, ProfileTabs.saved(env.prefs))
-            return ProfileState(username = username, isOwn = own, loggedIn = observer != null, tabs = tabs, selectedTab = selected)
+            return ProfileState(
+                username = username, isOwn = own, loggedIn = observer != null, tabs = tabs, selectedTab = selected,
+                observerKnown = !env.session.current.isLoading,
+            )
         }
 
         private suspend fun <T> quiet(block: suspend () -> T): T? = try {
