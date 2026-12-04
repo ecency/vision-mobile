@@ -94,6 +94,9 @@ struct LaunchOptions {
     var openScreen: String?
     /// Debug only: handle this auth link at launch, as if the system opened it.
     var openLink: String?
+    /// Debug only, with fakeData: the app that opened [openLink] (`sourceApplication`), as iOS would report it; a UI
+    /// test cannot open a link as another app (#3641).
+    var openLinkFrom: String?
     /// Debug only, with fakeData: "upgrade" starts a transfer for the current account, which shows the auth
     /// upgrade sheet (UI tests, screenshots; the fake transport refuses every broadcast).
     var demoSigning: String?
@@ -112,6 +115,7 @@ struct LaunchOptions {
                              startTab: defaults.string(forKey: "startTab"), openDrawer: defaults.bool(forKey: "openDrawer"),
                              seedAccounts: defaults.bool(forKey: "seedAccounts"), showWelcome: defaults.bool(forKey: "showWelcome"),
                              openScreen: defaults.string(forKey: "openScreen"), openLink: defaults.string(forKey: "openLink"),
+                             openLinkFrom: defaults.bool(forKey: "fakeData") ? defaults.string(forKey: "openLinkFrom") : nil,
                              demoSigning: defaults.string(forKey: "demoSigning"), demoPush: defaults.string(forKey: "demoPush"))
         #else
         return LaunchOptions()
@@ -490,6 +494,8 @@ final class AppContainer: ObservableObject {
             guard let self, self.themeMode != s.theme else { return }
             self.themeMode = s.theme
         }
+        // iOS says which app opened a link: a grant is answered only for the listed app's own bundle (#3641)
+        env.authLinks.sourceAppsReported = true
         linkWatcher = env.authLinks.watch { [weak self] state in MainActor.assumeIsolated { self?.linkEffects(state) } }
         switch options.openScreen {
         case "login": sheet = .login
@@ -564,7 +570,7 @@ final class AppContainer: ObservableObject {
             }
         default: break
         }
-        if let link = options.openLink, let url = URL(string: link) { handle(url: url) }
+        if let link = options.openLink, let url = URL(string: link) { handle(url: url, sourceApplication: options.openLinkFrom) }
         #if DEBUG
         if options.fakeData, options.demoSigning == "upgrade" { demoUpgrade() }
         #endif
@@ -678,13 +684,15 @@ final class AppContainer: ObservableObject {
     /// ecency://, hive:// and the ecency.com /auth and /signup links; the shared model asks before acting.
     /// Content links (ecency.com posts, profiles, feeds) open in the navigation, gated like every entry; while
     /// locked they open behind the lock.
-    func handle(url incoming: URL) {
+    /// [sourceApplication]: the app that opened the link, as iOS reports it (`UIOpenURLContext`, [LinkSources]); a
+    /// sign-in grant for our own apps is answered only when it is the listed app (#3641).
+    func handle(url incoming: URL, sourceApplication: String? = nil) {
         let url = URL(string: ContentLinks.shared.legacyScheme(url: incoming.absoluteString)) ?? incoming
         // RN #2627: a first launch from a link shows the welcome screen (a full screen cover); a sheet the link would
         // open (login for a gated screen, the in-app browser, a link prompt) cannot show over it and was lost. The
         // link waits for the terms and is handled once they are accepted; the newest wins.
         guard termsAccepted else {
-            linkAfterTerms = url
+            linkAfterTerms = (url, sourceApplication)
             return
         }
         // the share extension's hand-over (README "Share into the app"): only a folder id travels in the link
@@ -692,7 +700,7 @@ final class AppContainer: ObservableObject {
             if let shared = ShareInbox.read(url) { env.share.receive(texts: shared.texts, images: shared.images.map { $0.absoluteString }) }
             return
         }
-        if env.authLinks.handle(url: url.absoluteString) { return }
+        if env.authLinks.handleFromApp(url: url.absoluteString, sourceApplication: sourceApplication) { return }
         // the widgets' shortcuts (README "Widgets"): a place in the app, gated like every entry
         if let entry = env.shortcutEntry(url: url.absoluteString) {
             openAfterAccountsLoaded(entry)
@@ -719,14 +727,14 @@ final class AppContainer: ObservableObject {
     func acceptTerms() {
         _ = env.acceptWelcome(consent: true)
         termsAccepted = true
-        if let url = linkAfterTerms {
+        if let (url, source) = linkAfterTerms {
             linkAfterTerms = nil
-            handle(url: url)
+            handle(url: url, sourceApplication: source)
         }
     }
 
     /// A link that arrived while the welcome screen showed ([handle]).
-    private(set) var linkAfterTerms: URL?
+    private(set) var linkAfterTerms: (URL, String?)?
 
     /// An https page in the in-app browser.
     func sheetURL(_ url: URL) { sheet = .browser(url) }

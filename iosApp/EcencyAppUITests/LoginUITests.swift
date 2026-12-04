@@ -100,6 +100,39 @@ final class LoginUITests: XCTestCase {
         XCTAssertFalse(app2.buttons["link-approve"].exists)
     }
 
+    /// #3641: Waves's sign-in request, as iOS hands it over from Waves (`-openLinkFrom` stands in for sourceApplication).
+    private let wavesGrant = "ecency://auth-request?client_id=ecency.app&redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin"
+        + "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&request_id=w1"
+
+    /// #3641: the consent names Waves (from the app's list) and the account, the reader can pick the other account,
+    /// and only Approve answers: the answer opens Waves's https callback, so the app leaves the front then, not before.
+    func testAWavesSignInNamesWavesAndAnswersOnlyAfterApprove() {
+        let app = launch(["-seedAccounts", "YES", "-openLink", wavesGrant, "-openLinkFrom", "com.ecency.waves"])
+        let message = app.staticTexts["grant-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(message.label.contains("Waves") && message.label.contains("@spike-alice"), message.label)
+        let bob = app.buttons["grant-account-spike-bob"]
+        XCTAssertTrue(bob.exists)
+        bob.tap()
+        XCTAssertTrue(app.staticTexts["grant-message"].label.contains("@spike-bob"))
+        XCTAssertTrue(bob.isSelected)
+        sleep(1)
+        XCTAssertEqual(app.state, .runningForeground, "nothing answers before Approve")
+        app.buttons["link-approve"].tap()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "the answer opened Waves's callback")
+    }
+
+    /// #3641: the same request from another app, or with no app named, is refused before any question.
+    func testASignInRequestNotFromWavesIsRefused() {
+        for sender in [["-openLinkFrom", "com.example.other"], []] {
+            let app = launch(["-seedAccounts", "YES", "-openLink", wavesGrant] + sender)
+            XCTAssertTrue(app.staticTexts["link-refused"].waitForExistence(timeout: 15), "\(sender): \(app.debugDescription)")
+            XCTAssertFalse(app.staticTexts["grant-message"].exists)
+            XCTAssertFalse(app.buttons["link-approve"].exists)
+            app.terminate()
+        }
+    }
+
     func testALongMemoCannotPushTheRecipientAndAmountOutOfView() {
         let memo = String(repeating: #"\n"#, count: 500) + String(repeating: "x", count: 1500)
         let link = "hive://sign/op/" + b64u(#"["transfer",{"memo":""# + memo + #"","from":"__signer","to":"spike-mallory","amount":"1000.000 HIVE"}]"#)

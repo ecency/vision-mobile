@@ -261,6 +261,27 @@ private struct LinkPromptView: View {
             Button(UiCopy.shared.CLOSE) { links.dismiss() }.frame(maxWidth: .infinity)
         case let p as LinkPromptAuthRequest:
             confirm(AccountCopy.shared.authRequest(requester: p.requester, username: p.username), id: "auth-request")
+        case let p as LinkPromptGrant:
+            // #3641: one of our own apps asks to sign in; its name is the app list's, never the link's
+            Text(AuthLinkModel.companion.grantTitle(app: p.appName)).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(AuthLinkModel.companion.grantMessage(app: p.appName, username: p.username)).accessibilityIdentifier("grant-message")
+            if p.accounts.count > 1 {
+                Text(AuthLinkModel.companion.GRANT_ACCOUNT).font(.footnote).foregroundStyle(theme.secondary)
+                ForEach(p.accounts, id: \.self) { name in
+                    Button { links.chooseGrantAccount(username: name) } label: {
+                        HStack {
+                            Text("@" + name)
+                            Spacer(minLength: 0)
+                            if name == p.username { Image(appIcon: .check).foregroundStyle(theme.accentText).accessibilityHidden(true) }
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(name == p.username ? [.isSelected] : [])
+                    .accessibilityIdentifier("grant-account-\(name)")
+                }
+            }
+            buttons(cancel: UiCopy.shared.CANCEL, approve: AccountCopy.shared.APPROVE)
         case let p as LinkPromptAuthTransfer:
             confirm(AccountCopy.shared.authTransfer(username: p.username)
                 + AccountCopy.shared.authTransferStored(username: p.username, method: p.accountStored ? p.storedMethod : nil), id: "auth-transfer")
