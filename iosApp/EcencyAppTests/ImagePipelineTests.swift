@@ -63,6 +63,9 @@ final class ImagePipelineTests: XCTestCase {
 
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
+    /// The hosted window's display scale, the `\.displayScale` the views size their requests by (not the main screen's).
+    private var scale: CGFloat { window?.traitCollection.displayScale ?? 1 }
+
     private func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
         if let hit = view as? T { return hit }
         for sub in view.subviews { if let hit = find(type, in: sub) { return hit } }
@@ -342,7 +345,7 @@ final class ImagePipelineTests: XCTestCase {
 
     func testBodyImageRequestsWebsAvifSizeForItsWidthInPixels() throws {
         _ = host(PostBodyView(blocks: [BlockImage(src: src, alt: nil, link: nil)], contentWidth: 320, actions: PostActions()))
-        let expected = sized(src, "avif", pick(320 * UIScreen.main.scale))
+        let expected = sized(src, "avif", pick(320 * scale))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
         XCTAssertEqual(counter.all, [expected])
     }
@@ -352,14 +355,14 @@ final class ImagePipelineTests: XCTestCase {
         let grid = BlockImageGrid(images: [BlockImage(src: src, alt: nil, link: nil), BlockImage(src: src, alt: nil, link: nil)])
         _ = host(PostBodyView(blocks: [grid], contentWidth: 320, actions: PostActions()))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
-        XCTAssertEqual(Set(counter.all), [sized(src, "avif", pick(320 * UIScreen.main.scale))])
+        XCTAssertEqual(Set(counter.all), [sized(src, "avif", pick(320 * scale))])
     }
 
     func testAnimatedSourceKeepsWebsMatchSize() throws {
         let gif = ImageProxy(base: ImageProxy.companion.DEFAULT_BASE).proxify(url: "https://media.giphy.com/media/abc/giphy.gif", width: 0, height: 0, blur: false, forceProxy: true)
         _ = host(PostBodyView(blocks: [BlockImage(src: gif, alt: nil, link: nil)], contentWidth: 320, actions: PostActions()))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
-        XCTAssertEqual(counter.all, [sized(gif, "match", pick(320 * UIScreen.main.scale))])
+        XCTAssertEqual(counter.all, [sized(gif, "match", pick(320 * scale))])
     }
 
     func testAnAvifThatFailsFallsBackToWebp() throws {
@@ -369,8 +372,8 @@ final class ImagePipelineTests: XCTestCase {
             return url.absoluteString.contains("format=avif") ? nil : png
         }
         ImageLoader.shared.setFetch(failAvif)
-        let width = pick(320 * UIScreen.main.scale)
         let page = host(PostBodyView(blocks: [BlockImage(src: src, alt: nil, link: nil)], contentWidth: 320, actions: PostActions()))
+        let width = pick(320 * scale)
         for _ in 0..<30 where counter.all.count < 2 { spin(0.1) }
         XCTAssertEqual(counter.all, [sized(src, "avif", width), sized(src, "webp", width)])
         for _ in 0..<30 where find(UIImageView.self, in: page.view)?.image == nil { spin(0.1) }
@@ -392,7 +395,7 @@ final class ImagePipelineTests: XCTestCase {
         let page = host(ZoomableImageView(src: src, size: CGSize(width: 390, height: 520)) { _ in })
         for _ in 0..<50 where find(UIImageView.self, in: page.view)?.image == nil { spin(0.1) }
         let image = try XCTUnwrap(find(UIImageView.self, in: page.view)?.image)
-        XCTAssertEqual(image.size.width * image.scale, 2400, accuracy: 1, "the whole file, not \(390 * UIScreen.main.scale) px")
+        XCTAssertEqual(image.size.width * image.scale, 2400, accuracy: 1, "the whole file, not \(390 * scale) px")
     }
 
     func testDecodeKeepsAHugeImageUnderThePixelBudget() throws {
