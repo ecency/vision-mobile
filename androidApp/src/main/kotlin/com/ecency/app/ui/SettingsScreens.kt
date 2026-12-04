@@ -261,51 +261,54 @@ private fun DropdownRow(
     val longestWord = remember(value, density) {
         value.split(' ').maxOfOrNull { measurer.measure(it, androidx.compose.ui.text.TextStyle(fontSize = 14.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content)).size.width } ?: 0
     }
-    val rowWidth = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
-    // the box's own padding, the chevron and the row's side padding
-    val chrome = with(density) { 82.dp.toPx() }
-    val stacked = density.fontScale >= STACKED_FONT_SCALE || longestWord + chrome > rowWidth / 2
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-        maxItemsInEachRow = if (stacked) 1 else 2,
-    ) {
-        // the title is read with the box (one TalkBack stop: "Language, English, drop down list")
-        androidx.compose.material3.Text(
-            title, color = colors.darkGray, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { hideFromAccessibility() },
-        )
-        // beside the title up to half the row, wrapping a long choice (de, ru) instead of cutting it; under it, the row
-        Box(if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false)) {
-            Row(
-                Modifier.then(if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = 120.dp)).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp))
-                    .clickable(enabled = enabled && options.isNotEmpty(), role = Role.DropdownList) { open = true }
-                    .semantics {
-                        contentDescription = title
-                        stateDescription = value
-                        if (open) collapse { open = false; true } else expand { open = true; true }
-                    }
-                    .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp).testTag(tag),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    value, color = colors.darkGray, fontSize = 14.sp,
-                    // stacked, the chevron sits at the box's end
-                    modifier = Modifier.weight(1f, fill = stacked).padding(end = 6.dp).testTag("$tag:value"),
-                )
-                Glyph(AppIcon.EXPAND, colors.darkGray, 18.dp)
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 420.dp)) {
-                options.forEachIndexed { i, label ->
-                    DropdownMenuItem(
-                        text = { Text(label, fontSize = 13.sp, color = if (i == selected) colors.blueText else colors.darkGray) },
-                        onClick = {
-                            open = false
-                            if (i != selected) onSelect(i)
-                        },
-                        modifier = Modifier.semantics { this.selected = i == selected }.testTag(itemTag(i)),
+    // the row's own width (a card's padding, a tablet's pane), not the screen's
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val rowWidth = constraints.maxWidth
+        // the box's own padding and the chevron
+        val chrome = with(density) { 50.dp.toPx() }
+        val stacked = density.fontScale >= STACKED_FONT_SCALE || longestWord + chrome > rowWidth / 2
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            maxItemsInEachRow = if (stacked) 1 else 2,
+        ) {
+            // the title is read with the box (one TalkBack stop: "Language, English, drop down list")
+            androidx.compose.material3.Text(
+                title, color = colors.darkGray, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { hideFromAccessibility() },
+            )
+            // beside the title up to half the row, wrapping a long choice (de, ru) instead of cutting it; under it, the row
+            Box(if (stacked) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false)) {
+                Row(
+                    Modifier.then(if (stacked) Modifier.fillMaxWidth() else Modifier.widthIn(min = 120.dp)).heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                        .clickable(enabled = enabled && options.isNotEmpty(), role = Role.DropdownList) { open = true }
+                        .semantics {
+                            contentDescription = title
+                            stateDescription = value
+                            if (open) collapse { open = false; true } else expand { open = true; true }
+                        }
+                        .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp).testTag(tag),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        value, color = colors.darkGray, fontSize = 14.sp,
+                        // stacked, the chevron sits at the box's end
+                        modifier = Modifier.weight(1f, fill = stacked).padding(end = 6.dp).testTag("$tag:value"),
                     )
+                    Glyph(AppIcon.EXPAND, colors.darkGray, 18.dp)
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 420.dp)) {
+                    options.forEachIndexed { i, label ->
+                        DropdownMenuItem(
+                            text = { Text(label, fontSize = 13.sp, color = if (i == selected) colors.blueText else colors.darkGray) },
+                            onClick = {
+                                open = false
+                                if (i != selected) onSelect(i)
+                            },
+                            modifier = Modifier.semantics { this.selected = i == selected }.testTag(itemTag(i)),
+                        )
+                    }
                 }
             }
         }
