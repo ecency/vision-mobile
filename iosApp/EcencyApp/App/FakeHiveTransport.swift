@@ -25,7 +25,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
 
     /// Markdown for every fake post: a heading, text, a mention, an external link on its own line and a video.
     /// Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787).
-    static let carouselImages = ["https://ecency.com/assets/cover-fallback-day.png", "https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg"]
+    static let carouselImages = ["https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg", "https://ecency.com/assets/cover-fallback-day.png"]
 
     static let body = """
     ## Spike fixture

@@ -322,7 +322,7 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
 
         /** Markdown for every demo post: a heading, text, a mention, an external link and emphasis. */
         /** Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787). */
-        val CAROUSEL_IMAGES = listOf("https://ecency.com/assets/cover-fallback-day.png", "https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg")
+        val CAROUSEL_IMAGES = listOf("https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg", "https://ecency.com/assets/cover-fallback-day.png")
 
         const val BODY = "## Spike fixture\n\nThis post is synthetic test content for the native app. Hi @spike-bob, thanks for reading.\n\n" +
             "[Example link](https://example.com/spike)\n\nA second paragraph with **bold** and *italic* text, long enough to wrap over a few lines on a phone screen."
