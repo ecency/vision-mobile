@@ -192,12 +192,18 @@ fun EqualOrScrollingTabs(count: Int, selected: Int, modifier: Modifier = Modifie
         // where each tab sits in the row, to scroll only the row to the selected one (bringIntoView would also scroll
         // the lists around the row: a community's pinned tabs pulled its feed back to the details card)
         val spans = remember(count) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
-        LaunchedEffect(selected, spans[selected], scroll.viewportSize) {
+        // the spans are measured from the left; right to left the scroll runs from the row's right edge (as ProfileTabs)
+        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        LaunchedEffect(selected, spans[selected], scroll.viewportSize, scroll.maxValue, rtl) {
             val span = spans[selected] ?: return@LaunchedEffect
             val viewport = scroll.viewportSize
+            if (viewport <= 0) return@LaunchedEffect
+            val content = scroll.maxValue + viewport
+            val start = if (rtl) content - span.last else span.first
+            val end = if (rtl) content - span.first else span.last
             when {
-                span.first < scroll.value -> scroll.animateScrollTo(span.first)
-                viewport > 0 && span.last > scroll.value + viewport -> scroll.animateScrollTo(span.last - viewport)
+                start < scroll.value -> scroll.animateScrollTo(start)
+                end > scroll.value + viewport -> scroll.animateScrollTo(end - viewport)
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {

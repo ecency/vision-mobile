@@ -48,9 +48,10 @@ fun ComposeTestRule.midWordBreaks(matcher: SemanticsMatcher): List<String> {
                 val after = text[end]
                 if (!before.isLetterOrDigit() || !after.isLetterOrDigit()) continue
                 if (before.wrapsBetweenLetters() || after.wrapsBetweenLetters()) continue
-                // the whole word, from the space before it to the space after it: its letters' boxes on whatever lines
-                val start = text.lastIndexOf(' ', end - 1) + 1
-                val stop = text.indexOf(' ', end).let { if (it < 0) text.length else it }
+                // the whole word, from the whitespace before it to the whitespace after it (a newline too): its
+                // letters' boxes on whatever lines
+                val start = (end - 1 downTo 0).firstOrNull { text[it].isWhitespace() }?.plus(1) ?: 0
+                val stop = (end until text.length).firstOrNull { text[it].isWhitespace() } ?: text.length
                 val width = (start until stop).sumOf { r.getBoundingBox(it).width.toDouble() }
                 if (width > window * 0.75f) continue
                 found += "\"$text\" breaks after \"${text.substring(r.getLineStart(line), end)}\""
