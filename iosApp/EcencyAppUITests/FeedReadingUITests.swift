@@ -35,9 +35,16 @@ final class FeedReadingUITests: XCTestCase {
             settled = card.frame.minY
         }
         let top = card.frame.minY
-        // the carousel is the top of the card (its image frame, above title and summary): swipe there, and the page
-        // dots move (the fake images do not load, the dots do)
-        let before = card.screenshot().pngRepresentation
+        // the first page's image loads without moving the card (the frame is fixed): wait until the card stops
+        // changing, so the only change left after the swipe is the carousel's next page
+        var before = card.screenshot().pngRepresentation
+        for _ in 0..<10 {
+            sleep(1)
+            let now = card.screenshot().pngRepresentation
+            if now == before { break }
+            before = now
+        }
+        // the carousel is the top of the card (its image frame, above title and summary): swipe there
         let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.2))
         from.press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)))
         sleep(1)
