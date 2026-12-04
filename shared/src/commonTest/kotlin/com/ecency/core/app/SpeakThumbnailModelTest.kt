@@ -102,6 +102,27 @@ class SpeakThumbnailModelTest {
         listOf(first, second).forEach { it.close() }
     }
 
+    /** Review (#3787): a view that keeps its model (iOS StateObject) asks again on its next showing after a failure. */
+    @Test
+    fun aModelStartedAgainAfterAFailureAsksAgain() = runTest {
+        val app = TestApp(this) { HttpResult(500, "") }
+        val fake = Fake().apply { answer = HttpResult(500, "down") }
+        app.env.waves.api = WavesApi(fake)
+        val model = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.thumbnail)
+        fake.answer = HttpResult(200, """{"thumbnail":"https://cdn.example/t.jpg"}""")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, fake.asked.size, "asked again")
+        assertTrue(model.current.thumbnail.orEmpty().startsWith(TestApp.PROXY), model.current.thumbnail.toString())
+        // shown once more with its thumbnail: nothing asked
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, fake.asked.size)
+        model.close()
+    }
+
     @Test
     fun aKeptThumbnailFollowsAChangedImageServer() = runTest {
         val app = TestApp(this) { HttpResult(500, "") }

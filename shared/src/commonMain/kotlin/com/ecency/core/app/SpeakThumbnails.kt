@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.render.ThreeSpeakThumbnail
 import com.ecency.core.render.blocks.SafeTarget
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
@@ -44,13 +45,16 @@ data class SpeakThumbnailState(
  */
 class SpeakThumbnailModel internal constructor(private val env: AppEnvironment, val embedUrl: String) :
     StateModel<SpeakThumbnailState>(SpeakThumbnailState(), env.dispatchers) {
-    private var started = false
+    private var request: Job? = null
 
+    /**
+     * Each showing: asks unless a request is under way or the thumbnail came, so a view that keeps its model (iOS)
+     * asks again after a failure.
+     */
     fun start() {
-        if (started) return
-        started = true
+        if (current.thumbnail != null || request?.isActive == true) return
         val videoId = ThreeSpeakThumbnail.videoId(embedUrl) ?: return
-        scope.launch {
+        request = scope.launch {
             val proxied = env.speakThumbnails.thumbnail(videoId) ?: return@launch
             setState { it.copy(thumbnail = proxied) }
         }
