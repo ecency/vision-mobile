@@ -6,7 +6,7 @@ argument-hint: [operation-name]
 
 # Add Mutation
 
-Every write goes through the shared core; the UIs call a model action and draw its state. CLAUDE.md "Broadcasts"
+Every write goes through the shared core; the UIs call a model action and draw its state. `.claude/rules/shared-core.md` "Broadcasts"
 and README "Data layer", "Node failover", "Authentication core" and "Wallet" hold the rules. Read them before
 touching signing.
 

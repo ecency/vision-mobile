@@ -6,7 +6,7 @@ argument-hint: [file-or-branch]
 
 # Code Review
 
-Architecture, commands and rules are in CLAUDE.md; each area's rules are in README.md. This file is the checklist
+Commands and rules are in CLAUDE.md and `.claude/rules/`; each area's rules are in README.md. This file is the checklist
 of traps this codebase has actually hit. Confirm every finding against the code on disk (open the file, quote the
 line) before reporting it, and say which test would catch it.
 
@@ -18,7 +18,7 @@ line) before reporting it, and say which test would catch it.
 - [ ] **New guards bite.** For each new guard (an account check, a cancel, a dedupe), removing it must fail a test
       (README "Mutation checks"). Two guards for one risk: say which test fails only when both go.
 - [ ] **RN parity.** Behaviour matches `git show rn-3.x-final:<path>` unless README lists the difference; a new
-      deliberate difference is added to the area's "Deliberate differences" list.
+      deliberate difference is written into the area's README bullet as "a deliberate difference from RN <file>".
 - [ ] README section for the area updated when behaviour or a rule changed.
 - [ ] No PR labels added; no infrastructure details, real keys or tokens in code, tests, comments or the PR.
 
@@ -50,8 +50,8 @@ line) before reporting it, and say which test would catch it.
 - [ ] **Kotlin/Native.** No `combine` of 5+ flows (`NativeCompilerGuardTest`); the arm64 link tasks were run for
       shared changes. Public suspend entry points have `@Throws(EcencyException::class, CancellationException::class)`;
       types Swift constructs have overloads instead of relying on default arguments.
-- [ ] **Objective-C names.** No copy member named `YES`, `NO`, `id`, `init...`, `new...`, `copy...`
-      (`ObjcNamesTest`).
+- [ ] **Objective-C names.** No copy member named like an Objective-C reserved word or `init...`/`new...`/`copy...`
+      (the list is in `ObjcNamesTest`).
 
 ## Async state (most review findings land here)
 

@@ -6,7 +6,7 @@ argument-hint: [issue-description]
 
 # Debug Guide
 
-Triage procedure. Commands and layout are in CLAUDE.md; each area's rules in README.md. Reproduce on the real code
+Triage procedure. Commands are in CLAUDE.md, per-area layout in `.claude/rules/`; each area's rules in README.md. Reproduce on the real code
 path before fixing, and turn the reproduction into the failing test the fix makes green.
 
 ## 0. Start from a tester report
@@ -61,7 +61,7 @@ Screens to compare across platforms or to show the owner: the design-shots skill
 
   ```sh
   adb shell am start -n app.esteem.mobile.android/com.ecency.app.MainActivity \
-    --ez demoAuth true --ez seedAccounts true --es openScreen settings
+    --ez demoAuth true --ez seedAccounts true --ez acceptTerms true --es openScreen settings
   ```
 
   `demoAuth` is Android's offline mode (demo Hive transport, token endpoint, HiveAuth relay); also
@@ -96,7 +96,7 @@ Screens to compare across platforms or to show the owner: the design-shots skill
 | Text does not switch with the language | copy cached in a stored `val`, `by lazy` or Swift `static let`; `CachedCopyTest`, `SwiftCopyLintTest` |
 | Latin text reversed in Arabic (Android) | a `TextStyle(...)` or `BasicTextField` without `textDirection`; reproduce with `pseudoLocale ar-XB` |
 | Wrong colour in dark mode | raw `.sheet(` / system colours (iOS), `MaterialTheme.colorScheme` or a non-theme `containerColor` (Android); `-forceDarkTheme YES`; the themed background tests name the file and line |
-| iOS layout wrong on iPhone Duo | `UIScreen.main` or idiom use; pane rules (`isInPane`, `isPaneTop`, `screenBarItem`); run `ECENCY_SIM_DEVICE="iPhone Duo" scripts/ios-sim.sh` |
+| iOS layout wrong on iPhone Duo | `UIScreen.main` or idiom use; pane rules (`isInPane`, `isPaneTop`, `screenBarItem`); run `ECENCY_SIM_NAME="Ecency Duo" ECENCY_SIM_DEVICE="iPhone Duo" scripts/ios-sim.sh` (the name too, or the existing Spike simulator is reused) |
 
 ## 4. Build failures
 
@@ -105,7 +105,7 @@ Screens to compare across platforms or to show the owner: the design-shots skill
   `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 :shared:linkReleaseFrameworkIosArm64`.
 - **Xcode "Build Kotlin shared core" phase fails**: run `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64`
   in a terminal to see the Kotlin error. Every Swift file failing at once after a shared change: a copy member
-  named like an Objective-C macro (`YES`, `NO`; `ObjcNamesTest`).
+  named like an Objective-C reserved word (the list is in `ObjcNamesTest`).
 - **Unknown `L...` accessor or a changed signature**: the generator writes `shared/build/generated/l10n`
   (`./gradlew :shared:generateL10n`); Swift reads the copy at `iosApp/Generated/L10n.generated.swift`, refreshed by
   the Xcode build phase. A placeholder added or renamed in en-US changes the call signature on purpose; a broken

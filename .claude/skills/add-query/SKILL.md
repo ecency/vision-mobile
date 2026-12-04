@@ -6,7 +6,7 @@ argument-hint: [query-name]
 
 # Add Query
 
-Reads live in the shared core; the UIs only draw a model's state. CLAUDE.md has the layout; README "Data layer" and
+Reads live in the shared core; the UIs only draw a model's state. `.claude/rules/shared-core.md` has the layout; README "Data layer" and
 "Node failover" have the RPC rules. Writes are the `add-mutation` skill.
 
 ## Step 0: find what RN asked for, write the failing test
