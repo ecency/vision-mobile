@@ -44,19 +44,23 @@ final class ProfileUITests: XCTestCase {
     /// started at Blog and the selected Wallet tab was out of sight).
     func testALinkedTabAtTheEndOfAScrollingRowIsInView() {
         let app = launch(["-openLink", "https://ecency.com/@spike-bob/wallet",
-                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.buttons["profile-customise"].waitForExistence(timeout: 20), app.debugDescription)
         // the profile's Wallet tab, not the app's tab bar item of that identifier (at this size the row can sit below
         // the tab bar's top, which profileTab(_:_:) leaves out)
-        let barItems = app.tabBars.firstMatch.buttons.matching(identifier: "tab-wallet").allElementsBoundByIndex.map(\.frame)
-        guard let tab = app.buttons.matching(identifier: "tab-wallet").allElementsBoundByIndex.first(where: { !barItems.contains($0.frame) })
-        else { return XCTFail("no Wallet tab: \(app.debugDescription)") }
+        func rowTab(_ key: String) -> XCUIElement? {
+            let barItems = app.tabBars.firstMatch.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.map(\.frame)
+            return app.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.first { !barItems.contains($0.frame) }
+        }
+        guard let tab = rowTab("wallet"), let blog = rowTab("blog") else { return XCTFail("no profile tabs: \(app.debugDescription)") }
         let window = app.windows.firstMatch.frame
         func inView() -> Bool { tab.frame.minX >= window.minX - 1 && tab.frame.maxX <= window.maxX + 1 }
         // the row scrolls once laid out
         let deadline = Date().addingTimeInterval(5)
         while !inView() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
         XCTAssertTrue(inView(), "the selected Wallet tab \(tab.frame) is within the window \(window)")
+        // the row is wider than the window at this size: it scrolled, so the first tab went off the leading edge
+        XCTAssertLessThan(blog.frame.minX, window.minX, "the row scrolls at this size (Blog \(blog.frame))")
     }
 
     func testTheOwnProfileHasNoCustomiseButton() {
