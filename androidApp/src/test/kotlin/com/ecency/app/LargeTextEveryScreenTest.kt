@@ -88,6 +88,11 @@ class LargeTextEveryScreenTest {
         val found = mutableListOf<String>()
         for (route in EveryScreen.routes) {
             compose.runOnUiThread { route.tab?.let(navigator::selectTab); route.screen?.let(navigator::push) }
+            // the route is the one showing before its content gets time to load (fake data answers at once)
+            compose.await("${route.name} showing") {
+                idleMain()
+                navigator.state.top == route.screen && (route.tab == null || navigator.state.tab == route.tab)
+            }
             settle()
             found += (compose.clippedTexts().map { "cut $it" } + compose.midWordBreaks(texts)).map { "${route.name}: $it" }
             if (route.screen != null) compose.runOnUiThread { navigator.pop() }
