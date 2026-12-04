@@ -308,7 +308,7 @@ final class ThemedBackgroundUITests: XCTestCase {
     private static let contentIds = ["skeleton-profile", "profile-loading", "profile-cover"]
 
     /// The theme's card colour (AppTheme.lightBackground): RN's filter strips, zebra rows and card separators.
-    private static let darkCard = (0x2E, 0x3D, 0x51)
+    private static let darkCard = (0x2C, 0x37, 0x47) // the night palette (#3784; RN 0x2E3D51 before)
     private static let lightCard = (0xF6, 0xF6, 0xF6)
 
     /// The header's avatar pill (a brand gradient) on every tab.
