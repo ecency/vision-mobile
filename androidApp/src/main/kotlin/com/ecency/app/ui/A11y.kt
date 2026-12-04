@@ -44,6 +44,8 @@ fun postCardSummary(card: PostCard, nowMillis: Long, pro: Boolean = false): Stri
     if (card.isFromEcency) add(com.ecency.core.app.PostBadges.SOURCE_ECENCY)
     if (card.aiDisclosed) add(com.ecency.core.app.PostBadges.AI_DISCLOSED)
     if (card.summary.isNotEmpty()) add(card.summary)
+    // a carousel's pages are not their own stops: the count says there is more than one image (#3787)
+    if (card.images.size >= 2 && !card.isNsfw) add(L.native.feed.carouselImages(count = card.images.size))
     add(L.post.a11yVotes(count = card.votes))
     add(L.post.a11yComments(count = card.comments))
     add(card.payoutText)

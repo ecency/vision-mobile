@@ -205,7 +205,9 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
     }
 
     private fun feed(author: String?) = JsonArray((1..6).map { i ->
-        entry(author ?: AUTHORS[(i - 1) % AUTHORS.size], "fake-post-$i", title = "Fixture post number $i", children = 4, votes = i * 3)
+        // the second post lists three images: its card is a carousel (#3787)
+        entry(author ?: AUTHORS[(i - 1) % AUTHORS.size], "fake-post-$i", title = "Fixture post number $i", children = 4, votes = i * 3,
+            images = if (i == 2) (1..3).map { "https://images.ecency.com/DQmSpikeCarousel$it/carousel-$it.jpg" } else emptyList())
     })
 
     /** A profile's Comments tab (the account's comments on others' posts) or Replies tab (others' replies to its posts). */
@@ -269,11 +271,13 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
     private fun entry(
         author: String, permlink: String, title: String = "", parent: Pair<String, String>? = null, depth: Int = 0,
         body: String = BODY, children: Int? = null, votes: Int = 0, replies: List<String> = emptyList(), gray: Boolean = false,
+        images: List<String> = emptyList(),
     ) = buildJsonObject {
         put("author", author); put("permlink", permlink); put("category", COMMUNITY); put("title", title); put("body", body)
         putJsonObject("json_metadata") {
             putJsonArray("tags") { add(COMMUNITY); add("spike") }
             put("app", "ecency/4.0.0-mobile"); put("format", "markdown+html")
+            if (images.isNotEmpty()) putJsonArray("image") { images.forEach { add(it) } }
         }
         put("created", "2026-10-01T10:00:00"); put("updated", "2026-10-01T10:00:00"); put("depth", depth)
         put("children", children ?: replies.size); put("net_rshares", 1000); put("author_reputation", 60.0); put("payout", 1.234)

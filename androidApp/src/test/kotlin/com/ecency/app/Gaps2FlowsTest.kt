@@ -11,6 +11,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -164,6 +166,47 @@ class Gaps2FlowsTest {
         waitFor("hiddenImage:alice/trending-one")
         click("hiddenImage:alice/trending-one")
         compose.await("the image replaced its placeholder") { !exists("hiddenImage:alice/trending-one") }
+    }
+
+    private val threeImages = ""","image":["https://images.ecency.com/DQm/a.png","https://images.ecency.com/DQm/b.png","https://images.ecency.com/DQm/c.png"]"""
+
+    /** Inside the card's merged node (one TalkBack stop): its parts are found in the unmerged tree. */
+    private fun inCard(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** #3787: a card whose json_metadata.image lists several images swipes them sideways; a tap still opens the post. */
+    @Test
+    fun aCardWithSeveralImagesSwipesThemSidewaysAndATapOpensThePost() {
+        node.metadataExtra = threeImages
+        launch()
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
+        val carousel = compose.onNodeWithTag("carousel:alice/trending-one", useUnmergedTree = true)
+        assertTrue("the first image shows", inCard("carouselPage:0"))
+        carousel.performTouchInput { swipeLeft() }
+        compose.await("the second image after a swipe") { inCard("carouselPage:1") }
+        carousel.performClick()
+        waitFor("postActions")
+    }
+
+    /** #3787: one image stays the card image it was, no carousel. */
+    @Test
+    fun aCardWithOneImageHasNoCarousel() {
+        node.metadataImage = "https://images.ecency.com/DQm/{permlink}.png"
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.waitForIdle()
+        assertTrue(!inCard("carousel:alice/trending-one"))
+    }
+
+    /** #3787: with Show Images off a carousel is one placeholder; its tap reveals the whole carousel. */
+    @Test
+    fun withShowImagesOffACarouselIsOnePlaceholder() {
+        node.metadataExtra = threeImages
+        env.notifications.setShowImages(false)
+        launch()
+        waitFor("hiddenImage:alice/trending-one")
+        assertTrue(!inCard("carousel:alice/trending-one"))
+        click("hiddenImage:alice/trending-one")
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
     }
 
     @Test

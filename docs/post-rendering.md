@@ -136,7 +136,7 @@ Images
 - Tap opens the gallery over every body image in document order. An image inside a link follows the link.
 - GIF badge; GIFs animate only while visible in feeds.
 - "Show images" off: placeholder of the same size, tap reveals. Bytes are never fetched while hidden.
-- Waves: two or more consecutive images become a half-width 4:3 grid; a trailing video becomes a thumbnail under the body.
+- Waves: two or more consecutive images become one image set, drawn as a swipeable 16:9 carousel (#3787; RN drew a half-width 4:3 grid); a trailing video becomes a thumbnail under the body.
 
 Tables
 - Header cells bold 14pt on `$darkIconColor`, body cells on `$tableTrColor` with 0.5 `$tableBorderColor` borders, padding 10, centered.
@@ -290,7 +290,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | Video thumbnail 16:9 (3Speak 4:3), play button | Done | Done | Inline YouTube player in posts: not yet. |
 | Post preview card | Done | Done | Title, summary and thumbnail of the linked post, read when the card shows (`PostLinkCards`, #3705); the linking post's `links_meta` text until then. See README "Post link cards". |
 | Details / spoiler | Done | Done | iOS summary is plain text (chips not separately tappable). |
-| Waves image grid | Done | Done | Hidden mode supported. |
+| Waves image grid | Done | Done | Switched on for wave bodies in #3787 (it had been ported but never used), drawn as a carousel; hidden mode: one placeholder for the set. |
 | Speak audio player | Done | Done | See "Speak voice posts". The renderer demo ends with a sample player (no stream). |
 | Comment mode (narrower width, paragraph tap toggles menu, low-rated reveal) | Not started | Not started | |
 | RTL paragraphs right aligned | Gap | Gap | Arabic sample renders left aligned on both. |

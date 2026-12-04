@@ -2513,7 +2513,8 @@
       "community_not_found": "Community not found."
     },
     "feed": {
-      "tag_has_no_posts": "There are no posts with this tag yet."
+      "tag_has_no_posts": "There are no posts with this tag yet.",
+      "carousel_images": "{count, plural, one {# image} other {# images}}"
     },
     "transfer": {
       "one_recipient": "Only one recipient can be used for this transfer.",

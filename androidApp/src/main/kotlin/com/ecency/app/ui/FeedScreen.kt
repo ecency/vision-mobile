@@ -403,6 +403,16 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
                     card.image?.let { imageReveals.reveal(it) }
                     imageRevealed = true
                 }
+            } else if (card.images.size >= 2 && !card.isNsfw) {
+                // #3787: several images swipe sideways in the card's 16:9 frame; a tap still opens the post
+                ImageCarousel(
+                    count = card.images.size,
+                    modifier = Modifier.padding(horizontal = 9.dp).fillMaxWidth().aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(8.dp)).background(colors.lightBackground),
+                    testTag = "carousel:${card.key}",
+                ) { i ->
+                    AsyncImage(model = card.images[i], contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().testTag("carouselPage:$i"))
+                }
             } else if (card.image != null) {
                 AsyncImage(
                     model = if (card.isNsfw) com.ecency.core.app.NsfwMode.NSFW_IMAGE else card.image,

@@ -101,13 +101,7 @@ class RenderHelperPostBodyRenderer(
      * distinct, at most [PostCard.MAX_IMAGES] (#3787).
      */
     override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
-        if (first == null) return@safely emptyList()
-        val rest = post.metadata.images.asSequence()
-            .map { it.trim() }
-            .filter { SafeTarget.httpUrl(it) != null }
-            .map { helper.proxy.proxify(it, 600, 500, forceProxy = true) }
-            .filter { it.isNotEmpty() }
-        (sequenceOf(first) + rest).distinct().take(PostCard.MAX_IMAGES).toList()
+        CardImageList.of(post, first, helper.proxy)
     }
 
     private inline fun <T> safely(fallback: T, block: () -> T): T = try {
@@ -132,8 +126,12 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
 
     override fun withProxyBase(base: String): PostBodyRenderer = InterimPostBodyRenderer(base)
 
-    override fun blocks(post: Post): List<Block> = safely(emptyList()) {
-        BlockBuilder.build(html(post.body), BuildOptions(metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
+    override fun blocks(post: Post): List<Block> = build(post, waves = false)
+
+    override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
+
+    private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
+        BlockBuilder.build(html(post.body), BuildOptions(waves = waves, metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
             .map(::proxied)
     }
 
@@ -146,6 +144,10 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
         val first = post.metadata.images.firstNotNullOfOrNull { SafeTarget.httpUrl(it) } ?: return@safely null
         // catchPostImage(post, 600, 500, 'match') in the RN app
         proxy.proxify(first, 600, 500).takeIf { it.startsWith("$proxyBase/") }
+    }
+
+    override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
+        CardImageList.of(post, first, proxy)
     }
 
     private fun html(markdown: String): String {
@@ -192,5 +194,22 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
     } catch (e: Exception) {
         ErrorReports.quiet(e, "render.safely")
         fallback
+    }
+}
+
+/**
+ * The card's carousel images (#3787), one rule for every renderer: [first] (the card image), then the rest of
+ * `json_metadata.image` (already read defensively: a list or a whitespace separated string of http addresses), each
+ * through [proxy] at the card's 600x500, distinct, at most [PostCard.MAX_IMAGES]; empty without [first].
+ */
+internal object CardImageList {
+    fun of(post: Post, first: String?, proxy: ImageProxy): List<String> {
+        if (first == null) return emptyList()
+        val rest = post.metadata.images.asSequence()
+            .map { it.trim() }
+            .filter { SafeTarget.httpUrl(it) != null }
+            .map { proxy.proxify(it, 600, 500, forceProxy = true) }
+            .filter { it.startsWith("${proxy.base}/") }
+        return (sequenceOf(first) + rest).distinct().take(PostCard.MAX_IMAGES).toList()
     }
 }

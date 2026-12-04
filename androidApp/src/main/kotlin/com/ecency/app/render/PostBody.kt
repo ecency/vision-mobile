@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -293,7 +294,9 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
         is Block.Table -> TableView(block, maxWidth, actions, images)
         // With "Show images" off the thumbnail is not fetched; the play button stays, as in RN.
         is Block.Video -> VideoThumb(
-            block.thumbnail.takeIf { actions.showImages },
+            // a 3Speak video with no thumbnail in the body or metadata takes 3Speak's (#3787)
+            (block.thumbnail ?: speakThumbnail(block.embedUrl, ask = actions.showImages && THREE_SPEAK.containsMatchIn(block.embedUrl)))
+                .takeIf { actions.showImages },
             maxWidth,
             threeSpeak = THREE_SPEAK.containsMatchIn(block.embedUrl),
         ) {
@@ -489,32 +492,38 @@ private fun ImageGlyph(size: Dp, color: Color) {
     )
 }
 
+/**
+ * A wave's image set (RN `wave-image-grid`, #3787): one image at a time in a 16:9 frame, swiped sideways with page
+ * dots ([com.ecency.app.ui.ImageCarousel]), so a wave with several images stays compact. A tap opens the gallery at
+ * that image. "Show Images" off: one placeholder that reveals the whole set.
+ */
 @Composable
 private fun ImageGridView(block: Block.ImageGrid, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
-    val tile = (maxWidth - 2.dp) / 2
-    Column(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        block.images.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                row.forEach { img ->
-                    if (!actions.showImages && !RevealedImages.isRevealed(img.src)) {
-                        HiddenImage(tile, tile * 3 / 4) { RevealedImages.reveal(img.src) }
-                        return@forEach
-                    }
-                    val image = rememberBodyImage(img.src, with(LocalDensity.current) { tile.roundToPx() })
-                    AsyncImage(
-                        model = image.url,
-                        contentDescription = img.alt,
-                        onError = { image.onError() },
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(tile)
-                            .aspectRatio(4f / 3f)
-                            .background(LocalPostTheme.current.placeholder)
-                            .clickable(role = Role.Button) { actions.openGallery(img.src, images) },
-                    )
-                }
-            }
+    val height = maxWidth * 9 / 16
+    var revealed by remember(block) { mutableStateOf(block.images.all { RevealedImages.isRevealed(it.src) }) }
+    if (!actions.showImages && !revealed) {
+        HiddenImage(maxWidth, height) {
+            block.images.forEach { RevealedImages.reveal(it.src) }
+            revealed = true
         }
+        return
+    }
+    val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
+    com.ecency.app.ui.ImageCarousel(
+        count = block.images.size,
+        modifier = Modifier.padding(top = 4.dp).width(maxWidth).height(height).clip(RoundedCornerShape(12.dp))
+            .background(LocalPostTheme.current.placeholder),
+        testTag = "imageSet",
+    ) { i ->
+        val img = block.images[i]
+        val image = rememberBodyImage(img.src, widthPx)
+        AsyncImage(
+            model = image.url,
+            contentDescription = img.alt,
+            onError = { image.onError() },
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().clickable(role = Role.Button) { actions.openGallery(img.src, images) },
+        )
     }
 }
 
@@ -613,6 +622,20 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
             }
         }
     }
+}
+
+/**
+ * The thumbnail 3Speak gives a video whose body and metadata have none (#3787, [com.ecency.core.app.SpeakThumbnailModel]);
+ * null until it comes, and when [ask] is false (not a 3Speak video, or "Show Images" off: nothing is fetched).
+ */
+@Composable
+private fun speakThumbnail(embedUrl: String, ask: Boolean): String? {
+    if (!ask) return null
+    val env = com.ecency.app.ui.LocalFeedx.current?.env ?: return null
+    val model = remember(embedUrl) { env.speakThumbnailModel(embedUrl) }
+    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.close() } }
+    androidx.compose.runtime.LaunchedEffect(model) { model.start() }
+    return model.state.collectAsState().value.thumbnail
 }
 
 @Composable

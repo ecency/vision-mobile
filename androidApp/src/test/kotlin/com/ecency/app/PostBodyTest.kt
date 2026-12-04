@@ -235,19 +235,20 @@ class PostBodyTest {
         waitForRequest("https://img.youtube.com/vi/abc/0.jpg")
     }
 
+    /** #3787: a wave's image set is one placeholder; its tap shows the set, which loads the page on screen only. */
     @Test
-    fun hiddenImageGridTilesAreNotFetchedUntilTapped() {
+    fun aHiddenImageSetIsOnePlaceholderAndLoadsOnlyThePageOnScreen() {
         val grid = Block.ImageGrid(listOf(Block.Image("https://example.com/g1.png", null), Block.Image("https://example.com/g2.png", null)))
         compose.setContent { PostBody(listOf(grid), 360.dp, PostActions(showImages = false)) }
-        compose.onAllNodesWithTag("image-hidden").assertCountEquals(2)
+        compose.onAllNodesWithTag("image-hidden").assertCountEquals(1)
         compose.waitForIdle()
         Thread.sleep(200)
         compose.waitForIdle()
         assertEquals(emptyList<String>(), requested.toList())
         compose.onAllNodesWithTag("image-hidden")[0].performClick()
-        compose.onAllNodesWithTag("image-hidden").assertCountEquals(1)
+        compose.onAllNodesWithTag("image-hidden").assertCountEquals(0)
         waitForRequest("https://example.com/g1.png")
-        assertEquals(listOf("https://example.com/g1.png"), requested.toList())
+        assertEquals("the next page waits for a swipe", listOf("https://example.com/g1.png"), requested.toList())
     }
 
     @Test
@@ -308,9 +309,9 @@ class PostBodyTest {
         val tile = com.ecency.core.render.ImageProxy().proxify("https://files.peakd.com/file/peakd-hive/alice/tile.png", forceProxy = true)
         val grid = Block.ImageGrid(listOf(Block.Image(tile, null), Block.Image(tile, null)))
         compose.setContent { PostBody(listOf(Block.Image(src, null), grid), 360.dp, actions) }
-        // 360dp at 3x is 1080 px: the 1280 entry; a grid tile is 179dp, 537 px: the 600 entry.
+        // 360dp at 3x is 1080 px: the 1280 entry; a wave's image set is as wide as the body (#3787), so the 1280 entry too
         waitForRequest(sized("avif", 1280))
-        waitForRequest(tile.replace("?format=match&mode=fit", "?format=avif&mode=fit&width=600"))
+        waitForRequest(tile.replace("?format=match&mode=fit", "?format=avif&mode=fit&width=1280"))
         assertTrue("full size requested: $requested", requested.none { it == src || it == tile })
     }
 
