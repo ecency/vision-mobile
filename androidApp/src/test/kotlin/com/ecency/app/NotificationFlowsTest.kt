@@ -182,9 +182,14 @@ class NotificationFlowsTest {
 
     private lateinit var navigator: Navigator
 
-    private fun launch(tab: AppTab = AppTab.NOTIFICATION, fontScale: Float = 1f) {
+    private fun launch(tab: AppTab = AppTab.NOTIFICATION, fontScale: Float = 1f, rtl: Boolean = false) {
         navigator = Navigator(NavState(tab = tab))
-        compose.setContent { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, fontScale)) { EcencyApp(env, host, navigator) } }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, fontScale),
+                androidx.compose.ui.platform.LocalLayoutDirection provides if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
+            ) { EcencyApp(env, host, navigator) }
+        }
     }
 
     @Test
@@ -416,20 +421,29 @@ class NotificationFlowsTest {
     @Test
     @Config(qualifiers = "w320dp-h640dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun theChosenTabScrollsIntoViewWhenTheTabsDoNotFit() {
+    fun theChosenTabScrollsIntoViewWhenTheTabsDoNotFit() = chosenTabScrollsIntoView(rtl = false)
+
+    /** Review: right to left the row scrolls from the right; the chosen tab still comes into view whole. */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChosenTabScrollsIntoViewRightToLeft() = chosenTabScrollsIntoView(rtl = true)
+
+    private fun chosenTabScrollsIntoView(rtl: Boolean) {
         node.signIn()
-        launch(fontScale = 2f)
+        launch(fontScale = 2f, rtl = rtl)
         waitFor("notification:n-1")
         val width = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
         // where the tab is, not clipped to what shows (boundsInRoot would stop at the screen's edge)
         fun box(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().let {
             androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
         }
-        assertTrue("the tabs do not fit: the second runs past the edge", box("notificationsPage:Leaderboard").right > width + 1f)
+        fun whole(tag: String) = box(tag).let { it.left >= -1f && it.right <= width + 1f }
+        assertFalse("the tabs do not fit: the second runs past the edge", whole("notificationsPage:Leaderboard"))
         compose.onNodeWithTag("notificationsPage:Leaderboard").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); box("notificationsPage:Leaderboard").let { it.left >= -1f && it.right <= width + 1f } }
+        compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Leaderboard") }
         compose.onNodeWithTag("notificationsPage:Notifications").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.await("Notifications whole on screen") { compose.mainClock.advanceTimeBy(100); box("notificationsPage:Notifications").left >= -1f }
+        compose.await("Notifications whole on screen") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Notifications") }
     }
 
     @Test

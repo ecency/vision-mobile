@@ -141,10 +141,21 @@ class SettingsFlowsTest {
     @Test
     @Config(qualifiers = "w360dp-h740dp")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun theChoicesAreWholeWordsAtLargeText() {
+    fun theChoicesAreWholeWordsAtLargeText() = choicesAreWholeWords(fontScale = 2f)
+
+    /**
+     * Below the large text rule (1.5) a choice still goes under its title when its longest word does not fit beside it
+     * (review: the reported server address broke mid-word at 1.0 to 1.4 in half the row).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aChoiceTooWideForHalfTheRowGoesUnderItsTitleBelowLargeText() = choicesAreWholeWords(fontScale = 1.3f)
+
+    private fun choicesAreWholeWords(fontScale: Float) {
         signIn()
         env.settings.setLanguage("es-ES")
-        launch(fontScale = 2f)
+        launch(fontScale = fontScale)
         waitFor("settings:language")
         until { text("settings:language:value") == "Español" }
         val values = SemanticsMatcher("a setting's choice") { it.config.getOrNull(SemanticsProperties.TestTag)?.endsWith(":value") == true }
