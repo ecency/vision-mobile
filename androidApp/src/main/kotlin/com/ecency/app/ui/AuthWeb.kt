@@ -59,7 +59,7 @@ fun HiveSignerWebView(
         modifier = modifier.testTag("hiveSignerWeb"),
         factory = { context ->
             clearWebData()
-            val web = WebView(context)
+            val web = WebView(context).fillsItsBox()
             try {
                 web.apply {
                     settings.javaScriptEnabled = true
