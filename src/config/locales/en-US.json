@@ -2746,7 +2746,13 @@
       "not_supported": "Ecency cannot sign this operation in this version yet.",
       "key_request_refused_title": "Posting key not shared",
       "key_request_retired": "An app outside Ecency ({scheme}) asked for your posting key. Ecency no longer shares keys with other apps: sign in to that app with HiveSigner or HiveAuth instead.",
-      "key_request_content": "A link in a post, a chat or a web page asked for your posting key. Ecency never shares a key with a link from content."
+      "key_request_content": "A link in a post, a chat or a web page asked for your posting key. Ecency never shares a key with a link from content.",
+      "grant_title": "Sign in to {app}",
+      "grant_message": "{app} wants to sign in as @{username}. It will be able to post, comment and vote for this account through HiveSigner. No key leaves Ecency.",
+      "grant_account": "Account",
+      "grant_refused_title": "Sign-in not allowed",
+      "grant_from_content": "A link in a post, a chat or a web page asked to sign an app in. Start the sign-in from the app itself.",
+      "grant_unverified": "This sign-in request did not come from {app}. Start the sign-in from {app} itself."
     },
     "chats": {
       "group_members": "Group members",

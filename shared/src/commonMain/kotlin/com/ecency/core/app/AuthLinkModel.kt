@@ -47,6 +47,12 @@ sealed interface LinkPrompt {
     /** RN deep_link.auth_request_*: another app asks for a sign-in proof (never a key). */
     data class AuthRequest(val username: String?, val requester: String) : LinkPrompt
 
+    /**
+     * #3641: one of our own apps asks to sign in ([appName] from the fixed list, never from the link) as [username],
+     * one of [accounts] (the accounts here; [AuthLinkModel.chooseGrantAccount] picks another).
+     */
+    data class Grant(val appName: String, val username: String, val accounts: List<String>) : LinkPrompt
+
     /** RN qr.auth_transfer_confirm. [accountStored]: the account is already signed in here (its keys stay). */
     data class AuthTransfer(
         val username: String,
@@ -102,11 +108,30 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
             val actionId: String = com.ecency.core.secure.secureRandomBytes(16).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
         }
         class Proof(val link: AuthLink.AuthRequest, val quiet: Boolean) : Pending
+        class Grant(val link: AuthLink.Grant, val username: String, val accounts: List<String>) : Pending
         class Transfer(val link: AuthLink.AuthTransfer) : Pending
         class Code(val link: AuthLink.CodeLogin) : Pending
 
         /** A refusal the user is looking at; its requester hears [payload] once the user closed it. */
         class Answer(val callback: String, val requestId: String?, val payload: List<Pair<String, String>>) : Pending
+    }
+
+    /**
+     * True on a platform that says which app opened a link (iOS `sourceApplication`, set at start): a grant (#3641) is
+     * then answered only when it is the listed app's own bundle, and a link opened without saying ([handle]) is refused.
+     * Android cannot tell who sent an intent; there the verified https callback alone keeps the code in the app.
+     */
+    var sourceAppsReported: Boolean = false
+
+    /** As [handle], for a link another app opened, with the app the system reported ([sourceApplication], null: none). */
+    fun handleFromApp(url: String, sourceApplication: String?): Boolean = open(url, pageHost = null, quiet = false, sourceApplication = sourceApplication)
+
+    /** The grant prompt signs in [username] instead, when it is one of the accounts here. */
+    fun chooseGrantAccount(username: String) {
+        val grant = pending as? Pending.Grant ?: return
+        if (username !in grant.accounts) return
+        pending = Pending.Grant(grant.link, username, grant.accounts)
+        setState { s -> s.copy(prompt = (s.prompt as? LinkPrompt.Grant)?.copy(username = username) ?: s.prompt) }
     }
 
     /** True when [url] was an auth link (handled here); false for everything else (the regular link router). */
@@ -134,7 +159,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
      */
     fun handleFromPush(url: String): Boolean = open(url, pageHost = null, quiet = true, silentRefusal = true)
 
-    private fun open(url: String, pageHost: String?, quiet: Boolean, silentRefusal: Boolean = false): Boolean {
+    private fun open(url: String, pageHost: String?, quiet: Boolean, silentRefusal: Boolean = false, sourceApplication: String? = null): Boolean {
         val fromContent = quiet
         val link = AuthLinks.parse(url) ?: return false
         if (current.isWorking) {
@@ -164,7 +189,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 if (env.appLock.hasStarted) env.appLock.state.first { !it.hidesContent } else env.appLock.state.first { !it.isLocked }
                 if (waiting?.first === job) waiting = null
                 // carried with the link, never shared: another link routed meanwhile cannot change it
-                route(link, pageHost, quiet = fromContent, silent = silentRefusal)
+                route(link, pageHost, quiet = fromContent, silent = silentRefusal, sourceApplication = sourceApplication)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -181,7 +206,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
 
     /** [quiet]: the link came from content, its requester hears nothing before the user was asked ([handleFromContent]). */
     /** [silent]: a refusal shows nothing (a tapped push, [handleFromPush]); carried with this one link. */
-    private suspend fun route(link: AuthLink, pageHost: String?, quiet: Boolean, silent: Boolean) {
+    private suspend fun route(link: AuthLink, pageHost: String?, quiet: Boolean, silent: Boolean, sourceApplication: String?) {
         val user = env.session.current.username
         when (link) {
             is AuthLink.Invalid -> {
@@ -261,6 +286,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 setState { it.copy(navigation = LinkNavigation.Signup(url, referral)) }
             }
             is AuthLink.Purchase -> purchaseLink(link)
+            is AuthLink.Grant -> grant(link, fromContent = quiet, silent = silent, sourceApplication = sourceApplication)
         }
     }
 
@@ -301,6 +327,25 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val scheme = AuthLinks.callbackScheme(link.callback) ?: AuthLinks.requesterLabel(link.callback)
         pending = Pending.Answer(link.callback, link.requestId, listOf("status" to "error", "error" to "not_supported", "message" to CallbackText.KEYS_NOT_SHARED))
         setState { it.copy(prompt = LinkPrompt.Refused(KEY_REQUEST_TITLE, keyRequestRetired(scheme))) }
+    }
+
+    /**
+     * #3641: a grant is asked about only when the link came from outside the app (never from content, a page or a
+     * push) and, where the platform reports the sender, from the listed app itself. A refusal answers no one: the
+     * callback is the real app's, which did not ask.
+     */
+    private fun grant(link: AuthLink.Grant, fromContent: Boolean, silent: Boolean, sourceApplication: String?) {
+        if (fromContent) return refuse(GRANT_REFUSED_TITLE, GRANT_FROM_CONTENT, silent)
+        if (sourceAppsReported && sourceApplication != link.app.iosBundleId) return refuse(GRANT_REFUSED_TITLE, grantUnverified(link.app.name), silent)
+        val session = env.session.current
+        val accounts = session.accounts.map { it.username }
+        val username = link.username?.takeIf { it in accounts } ?: session.username?.takeIf { it in accounts } ?: accounts.firstOrNull()
+        if (username == null) {
+            answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "not_logged_in"), quiet = false)
+            return goLogin(link.username)
+        }
+        pending = Pending.Grant(link, username, accounts)
+        setState { it.copy(prompt = LinkPrompt.Grant(link.app.name, username, accounts)) }
     }
 
     private suspend fun sign(user: String, decoded: HiveUri.Decoded, callback: String?, requestId: String?, pageHost: String?, quiet: Boolean, silent: Boolean) {
@@ -384,6 +429,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 when (action) {
                     is Pending.Sign -> confirmSign(action)
                     is Pending.Proof -> answerAuthRequest(action.link)
+                    is Pending.Grant -> answerGrant(action)
                     is Pending.Transfer -> {
                         env.session.loginWithAuthTransfer(action.link)
                         setState { it.copy(notice = SUCCESSFUL) }
@@ -413,6 +459,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         when (action) {
             is Pending.Sign -> action.callback?.let { answer(it, action.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = action.quiet) }
             is Pending.Proof -> answer(action.link.callback, action.link.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = action.quiet)
+            is Pending.Grant -> answer(action.link.app.callback, action.link.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = false)
             // the user saw why: the requester hears it
             is Pending.Answer -> answer(action.callback, action.requestId, action.payload, quiet = false)
             else -> Unit
@@ -488,6 +535,23 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         answer(link.callback, link.requestId, listOf("status" to "success", "username" to username, "code" to proof), quiet = false)
     }
 
+    /**
+     * #3641: the picked account's posting key signs a HiveSigner PKCE code for the app's account with the request's
+     * challenge; the app exchanges it with its verifier. No key or token leaves the app. The PIN is asked first.
+     */
+    private suspend fun answerGrant(action: Pending.Grant) {
+        val link = action.link
+        fun refuseWith(code: String) = answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to code), quiet = false)
+        if (env.session.current.accounts.none { it.username == action.username }) return refuseWith("not_logged_in")
+        if (!env.appLock.verifyPin(whenOff = true)) return refuseWith("pin_required")
+        val stored = env.accounts.vaultAccount(action.username) ?: return refuseWith("not_logged_in")
+        // the posting key signs (HiveSigner accepts posting, active or owner): never the active key
+        val wif = stored.postingKey?.takeIf { it.isNotEmpty() } ?: return refuseWith("use_hivesigner")
+        val key = runCatching { PrivateKey.fromWif(wif) }.getOrNull() ?: return refuseWith("internal_error")
+        val code = HiveSignerMessages.pkceCode(action.username, key, link.app.clientId, link.challenge, env.nowMillis())
+        answer(link.app.callback, link.requestId, listOf("status" to "success", "username" to action.username, "code" to code), quiet = false)
+    }
+
     /** [callback] passed [AuthLinks.isAcceptableCallback] in the parser; nothing else is ever opened. */
     /** [quiet]: a content link not asked about yet ([handleFromContent]): nothing goes back to its requester. Required: every call site says which it is. */
     private fun answer(callback: String, requestId: String?, payload: List<Pair<String, String>>, quiet: Boolean) {
@@ -504,6 +568,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         is AuthLink.HiveSign -> link.decoded.params.callback?.let { it to null }
         is AuthLink.Transfer -> link.callback?.let { it to link.requestId }
         is AuthLink.AuthRequest -> link.callback to link.requestId
+        is AuthLink.Grant -> link.app.callback to link.requestId
         is AuthLink.LoginRequest -> link.callback to link.requestId
         is AuthLink.Invalid -> link.callback?.let { it to link.requestId }
         else -> null
@@ -573,6 +638,9 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val KEY_REQUEST_TITLE: String get() = L.native.authLink.keyRequestRefusedTitle
         val KEY_REQUEST_CONTENT: String get() = L.native.authLink.keyRequestContent
         fun keyRequestRetired(scheme: String) = L.native.authLink.keyRequestRetired(scheme = scheme)
+        val GRANT_REFUSED_TITLE: String get() = L.native.authLink.grantRefusedTitle
+        val GRANT_FROM_CONTENT: String get() = L.native.authLink.grantFromContent
+        fun grantUnverified(app: String) = L.native.authLink.grantUnverified(app = app)
 
         fun signWarning(authority: String) = L.qr.signWarning(authority = authority)
     }

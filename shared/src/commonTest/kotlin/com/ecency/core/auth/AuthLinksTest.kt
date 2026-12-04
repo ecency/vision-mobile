@@ -42,6 +42,47 @@ class AuthLinksTest {
         assertNull(AuthLinks.parseAuthRequest("garbage"))
     }
 
+    private val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    private val wavesCallback = "https%3A%2F%2Fecency.com%2Fwaves-signin"
+    private fun grant(extra: String) = "ecency://auth-request?client_id=ecency.app&request_id=r9&$extra"
+
+    /**
+     * #3641: an auth request with a PKCE challenge is a grant for one of our own apps: a listed app, its own verified
+     * https callback exactly, an S256 challenge. Anything else is refused with nowhere to answer.
+     */
+    @Test
+    fun aGrantRequestNamesAListedAppItsCallbackAndAnS256Challenge() {
+        assertEquals(
+            AuthLink.Grant(FirstPartyApps.WAVES, "r9", "alice", challenge),
+            AuthLinks.parse(grant("redirect_uri=$wavesCallback&code_challenge=$challenge&code_challenge_method=S256&username=%40alice")),
+        )
+        assertEquals("https://ecency.com/waves-signin", FirstPartyApps.WAVES.callback)
+        val refused = AuthLink.Invalid("invalid_request")
+        for (bad in listOf(
+            // a custom scheme callback, even with a valid challenge
+            "redirect_uri=waves%3A%2F%2Fsignin&code_challenge=$challenge&code_challenge_method=S256",
+            // an https callback that is not a listed app's
+            "redirect_uri=https%3A%2F%2Fevil.example%2Fwaves-signin&code_challenge=$challenge&code_challenge_method=S256",
+            "redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin%2Fx&code_challenge=$challenge&code_challenge_method=S256",
+            "redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin%3Fa%3D1&code_challenge=$challenge&code_challenge_method=S256",
+            "redirect_uri=https%3A%2F%2Fecency.com%3A8443%2Fwaves-signin&code_challenge=$challenge&code_challenge_method=S256",
+            // no challenge, plain, a missing method, a challenge that is no S256 hash
+            "redirect_uri=$wavesCallback",
+            "redirect_uri=$wavesCallback&code_challenge=$challenge&code_challenge_method=plain",
+            "redirect_uri=$wavesCallback&code_challenge=$challenge",
+            "redirect_uri=$wavesCallback&code_challenge=short&code_challenge_method=S256",
+            "redirect_uri=$wavesCallback&code_challenge=${challenge.dropLast(1)}%2B&code_challenge_method=S256",
+            // a username that is no Hive name
+            "redirect_uri=$wavesCallback&code_challenge=$challenge&code_challenge_method=S256&username=a%20b",
+        )) assertEquals(refused, AuthLinks.parse(grant(bad)), bad)
+        // another client id
+        assertEquals(refused, AuthLinks.parse("ecency://auth-request?client_id=other.app&redirect_uri=$wavesCallback&code_challenge=$challenge&code_challenge_method=S256"))
+        // a challenge without a client id is still a grant request, and refused
+        assertEquals(refused, AuthLinks.parse("ecency://auth-request?callback=honeyback%3A%2F%2Fhive&code_challenge=$challenge&code_challenge_method=S256"))
+        // a sign-in proof request (no client id, no challenge) is unchanged
+        assertIs<AuthLink.AuthRequest>(AuthLinks.parse("ecency://auth-request?callback=honeyback%3A%2F%2Fhive"))
+    }
+
     @Test
     fun authRequestUsernameMustBeAHiveName() {
         val base = "ecency://auth-request?callback=honeyback%3A%2F%2Fhive"

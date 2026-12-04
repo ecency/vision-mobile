@@ -401,6 +401,141 @@ class AuthLinkModelTest {
         assertEquals("otherapp://done", proof.audience)
     }
 
+    private val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    private val wavesGrant = "ecency://auth-request?client_id=ecency.app&redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin" +
+        "&code_challenge=$challenge&code_challenge_method=S256&request_id=g1"
+
+    /**
+     * #3641: a grant request from a listed app asks first, naming the app from the list, and only Approve answers its
+     * verified callback with a HiveSigner PKCE code for ecency.app that carries the challenge: never a key or a token.
+     */
+    @Test
+    fun aGrantFromAListedAppAnswersWithASignedPkceCodeOnlyAfterApprove() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        val prompt = assertIs<LinkPrompt.Grant>(links.current.prompt)
+        assertEquals("Waves", prompt.appName)
+        assertEquals(alice, prompt.username)
+        assertNull(links.current.callback, "nothing answers before Approve")
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        val answer = links.current.callback!!
+        assertTrue(answer.startsWith("https://ecency.com/waves-signin?"), answer)
+        val p = params(answer)
+        assertEquals("success", p["status"])
+        assertEquals(alice, p["username"])
+        assertEquals("g1", p["request_id"])
+        assertEquals(setOf("status", "username", "code", "request_id"), p.keys, "a code only: no key, no token")
+        val code = HiveSignerMessages.decode(p["code"]!!)
+        assertEquals("code", code.type)
+        assertEquals("ecency.app", code.app)
+        assertEquals(listOf(alice), code.authors)
+        assertTrue(code.unsignedJson.contains("\"code_challenge\":\"$challenge\",\"code_challenge_method\":\"S256\""), code.unsignedJson)
+        assertEquals(
+            com.ecency.core.hive.PrivateKey.fromWif(AppTestKeys.wif(alice, KeyRole.POSTING)).publicKey().toString(),
+            HiveSignerMessages.recoverSigner(code.unsignedJson, code.signatures.single()).toString(),
+        )
+    }
+
+    /** #3641: the reader picks which of the accounts here signs in to the app; the code is that account's. */
+    @Test
+    fun theGrantSignsInTheAccountTheReaderPicks() = runTest {
+        val app = signedIn(this)
+        val bob = "spike-bob"
+        KeyVault(app.store).save(VaultAccount(bob, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(bob, KeyRole.POSTING), accessToken = "access-$bob"))
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(alice, bob), assertIs<LinkPrompt.Grant>(links.current.prompt).accounts.sorted())
+        links.chooseGrantAccount(bob)
+        assertEquals(bob, assertIs<LinkPrompt.Grant>(links.current.prompt).username)
+        links.chooseGrantAccount("not-here")
+        assertEquals(bob, assertIs<LinkPrompt.Grant>(links.current.prompt).username, "only an account here can be picked")
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        val p = params(links.current.callback!!)
+        assertEquals(bob, p["username"])
+        assertEquals(listOf(bob), HiveSignerMessages.decode(p["code"]!!).authors)
+    }
+
+    /** #3641: Decline tells the app the reader said no, and nothing else. */
+    @Test
+    fun aDeclinedGrantAnswersUserCancelled() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.decline()
+        val p = params(links.current.callback!!)
+        assertEquals(mapOf("status" to "error", "error" to "user_cancelled", "request_id" to "g1"), p)
+    }
+
+    /**
+     * #3641: a grant request from content (a post, a chat, a web page, a push) is refused before any prompt and answers
+     * no one, as is a request with a custom scheme callback, an unlisted app or no challenge.
+     */
+    @Test
+    fun aGrantFromContentOrWithoutItsChecksIsRefusedBeforeAnyPrompt() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        fun refusedSilently(open: () -> Boolean) {
+            assertTrue(open())
+            testScheduler.advanceUntilIdle()
+            // refused (or, for a push, nothing shown): never a grant, nor the sign-in proof prompt it once fell into
+            val prompt = links.current.prompt
+            assertTrue(prompt == null || prompt is LinkPrompt.Refused, prompt.toString())
+            assertNull(links.current.callback)
+            links.dismiss()
+        }
+        refusedSilently { links.handleFromContent(wavesGrant) }
+        refusedSilently { links.handle(wavesGrant, pageHost = "dapp.example") }
+        refusedSilently { links.handleFromPush(wavesGrant) }
+        refusedSilently { links.handle(wavesGrant.replace("https%3A%2F%2Fecency.com%2Fwaves-signin", "waves%3A%2F%2Fsignin")) }
+        refusedSilently { links.handle(wavesGrant.replace("https%3A%2F%2Fecency.com", "https%3A%2F%2Fevil.example")) }
+        refusedSilently { links.handle(wavesGrant.replace("&code_challenge=$challenge", "")) }
+    }
+
+    /**
+     * #3641: where the platform reports which app opened the link (iOS, sourceApplication), a grant is answered only
+     * when that is the listed app's own bundle; another sender, or none, is refused before any prompt.
+     */
+    @Test
+    fun whereTheSenderIsReportedOnlyTheListedAppGetsTheGrant() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.sourceAppsReported = true
+        for (sender in listOf("com.example.impostor", null)) {
+            links.handleFromApp(wavesGrant, sender)
+            testScheduler.advanceUntilIdle()
+            assertIs<LinkPrompt.Refused>(links.current.prompt, "$sender")
+            assertNull(links.current.callback)
+            links.dismiss()
+        }
+        // handle() without a sender, on a platform that reports one, is refused as well
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.Refused>(links.current.prompt)
+        links.dismiss()
+        links.handleFromApp(wavesGrant, "com.ecency.waves")
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.Grant>(links.current.prompt)
+    }
+
+    /** #3641: an account without its posting key here (HiveSigner, HiveAuth, active key only) is told to use HiveSigner. */
+    @Test
+    fun aGrantForAnAccountWithoutItsPostingKeyAnswersUseHiveSigner() = runTest {
+        val app = signedIn(this, VaultAccount(alice, AuthType.ACTIVE_KEY, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"))
+        app.env.authLinks.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        app.env.authLinks.confirm()
+        testScheduler.advanceUntilIdle()
+        assertEquals("use_hivesigner", params(app.env.authLinks.current.callback!!)["error"])
+    }
+
     @Test
     fun authTransferAsksFirstAndSaysWhenTheAccountIsHere() = runTest {
         val app = signedIn(this)
