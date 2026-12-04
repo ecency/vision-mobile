@@ -47,8 +47,12 @@ class ProfileWalletModel internal constructor(private val env: AppEnvironment, v
     private var started = false
     private var job: kotlinx.coroutines.Job? = null
 
+    /**
+     * The tab is shown: the first time it reads the wallet; shown again (the reader went to another tab and back) it
+     * reads it again with the figures kept on screen, as the tab's own model did before the profile owned it (#3783).
+     */
     fun start() {
-        if (started) return
+        if (started && job?.isActive == true) return
         started = true
         load()
     }

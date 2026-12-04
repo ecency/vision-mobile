@@ -294,7 +294,7 @@ class ProfileModel internal constructor(
         if (current.tab == ProfileTab.WALLET) walletModel?.refresh()
     }
 
-    /** iOS `.refreshable` awaits this: its spinner stays until the profile and the shown tab were read again (#3704). */
+    /** A pull to refresh awaits this (iOS `.refreshable`, #3704; Android's profile, #3783): its spinner stays until the profile and the shown tab were read again. */
     @Throws(com.ecency.core.api.EcencyException::class, kotlinx.coroutines.CancellationException::class)
     suspend fun refreshAndWait() {
         refresh()

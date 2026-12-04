@@ -398,6 +398,35 @@ class ProfileModelTest {
         assertTrue(watching.isClosed, "the wallet is closed with the profile")
     }
 
+    /**
+     * Review (#3783): the Wallet tab shown again (the reader went to another tab and back) reads the wallet again, as a
+     * new tab did before the profile owned it, with the figures on screen kept meanwhile.
+     */
+    @Test
+    fun theWalletTabShownAgainReadsTheWalletAgain() = runTest {
+        var balance = "1.000"
+        var reads = 0
+        val app = app(rpc = { req ->
+            if (req.method == "condenser_api.get_accounts" && req.params.toString().contains("\"alice\"")) {
+                reads++
+                FakeTransport.result(req, "[" + ProfileFixtures.account("alice").replace("\"1.000 HIVE\"", "\"$balance HIVE\"") + "]")
+            } else null
+        })
+        val model = app.env.profileModel("alice", "wallet")
+        val wallet = model.wallet()
+        wallet.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(wallet.current.lines.first().value.startsWith("1"))
+        balance = "2.000"
+        val before = reads
+        wallet.start()
+        assertFalse(wallet.current.loading, "the figures stay on screen while they are read again")
+        testScheduler.advanceUntilIdle()
+        assertEquals(before + 1, reads)
+        assertTrue(wallet.current.lines.first().value.startsWith("2"), wallet.current.lines.first().value)
+        model.close()
+    }
+
     /** The sheet's Apply on a profile: the tabs change at once, the shown tab stays shown, the next profile follows. */
     @Test
     fun customisingTheTabsAppliesToThisProfileAndTheNext() = runTest {
@@ -421,8 +450,13 @@ class ProfileModelTest {
         // the own profile is never customised
         val own = app.env.profileModel(TestApp.USER, "")
         testScheduler.advanceUntilIdle()
+        val chosen = app.env.prefs.getString(ProfileTabs.PREFS_KEY)
         own.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS))
+        testScheduler.advanceUntilIdle()
         assertEquals(ProfileTab.defaults(true), own.current.tabs)
+        // review: nothing is saved from the own profile, so the other profiles keep the reader's choice
+        assertEquals(chosen, app.env.prefs.getString(ProfileTabs.PREFS_KEY))
+        assertEquals(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG), next.current.tabs)
         model.close()
         next.close()
         own.close()
