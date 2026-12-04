@@ -16,7 +16,8 @@ paths:
   system background colours (`ThemedBackgroundLintTests`).
 - Window size, not screen size: no `UIScreen.main`, device orientation or idiom (`ResizabilityTests`); read
   `\.viewportSize` and `\.displayScale`. Panes on iPhone Duo: README "iPhone Duo".
-- Tests: `EcencyAppTests` (XCTest) and `EcencyAppUITests` (XCUITest, launched with `-fakeData YES`). One class:
+- Tests: `EcencyAppTests` (XCTest) and `EcencyAppUITests` (XCUITest, launched with `-fakeData YES`). One class, from
+  `iosApp/`:
 
   ```sh
   xcodebuild test -project EcencySpike.xcodeproj -scheme EcencyApp \

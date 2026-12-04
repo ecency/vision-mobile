@@ -16,7 +16,7 @@ scripts/ios-sim.sh --test                                                       
 
 ## Rules
 
-- PRs target `development`. Never add labels: they trigger workflows.
+- PRs target `development`. Never add labels: they trigger workflows. File base-branch failures you find as issues.
 - RN parity: match the RN app unless README marks a deliberate difference. Read it with `git show rn-3.x-final:<path>`
   and name the RN file in comments where behaviour follows it.
 - Native means native: no runtime JavaScript. JS runs only offline in `tools/` to generate golden fixtures.
