@@ -349,10 +349,15 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                     j++
                 }
                 if (run.size >= 2) {
-                    flush(ctx)
-                    out += Block.ImageGrid(run.mapNotNull { p -> image(p.childNodes.first { it is Element } as Element, null) })
-                    i = end + 1
-                    continue
+                    val images = run.mapNotNull { p -> image(p.childNodes.first { it is Element } as Element, null) }
+                    // the proxy may refuse some (an address too long for it): fewer than two is no set, the
+                    // paragraphs render as they are (#3787)
+                    if (images.size >= 2) {
+                        flush(ctx)
+                        out += Block.ImageGrid(images)
+                        i = end + 1
+                        continue
+                    }
                 }
             }
             node(list[i], ctx)

@@ -295,9 +295,28 @@ struct GatedCardImage: View {
                 revealed = true
             }
             .accessibilityIdentifier("hidden-image-\(card.key.author)/\(card.key.permlink)")
+        } else if card.images.count >= 2 {
+            // #3787: several images swipe sideways in a 16:9 frame; a tap still opens the post (the card's button)
+            ImageCarousel(count: card.images.count, width: width, height: width * 9 / 16,
+                          identifier: "card-carousel-\(card.key.author)/\(card.key.permlink)") { i in
+                CarouselImage(src: card.images[i], width: width)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         } else {
             CardImageView(src: src, width: width)
         }
+    }
+}
+
+/// One page of a card's carousel: the image filling the 16:9 frame (#3787).
+private struct CarouselImage: View {
+    let src: String
+    let width: CGFloat
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        LoadedImageView(src: src, maxWidth: width, contentMode: .scaleAspectFill) { _ in }
+            .background(theme.lightBackground)
     }
 }
 

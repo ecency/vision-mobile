@@ -231,7 +231,9 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     static func feed(tag: String? = nil, author: String? = nil) -> [[String: Any]] {
         (1...max(6, UserDefaults.standard.integer(forKey: "fakeFeedSize"))).map { i in
             let a = author ?? authors[(i - 1) % authors.count]
-            return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3)
+            // the second post lists three images: its card is a carousel (#3787)
+            return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3,
+                         images: i == 2 ? (1...3).map { "https://images.ecency.com/DQmSpikeCarousel\($0)/carousel-\($0).jpg" } : [])
         }
     }
 
@@ -310,7 +312,8 @@ final class FakeHiveTransport: NSObject, RpcTransport {
 
     static func entry(
         author: String, permlink: String, title: String = "", parent: (String, String)? = nil, depth: Int = 0,
-        body: String = FakeHiveTransport.body, children: Int? = nil, votes: Int = 0, replies: [String] = [], gray: Bool = false
+        body: String = FakeHiveTransport.body, children: Int? = nil, votes: Int = 0, replies: [String] = [], gray: Bool = false,
+        images: [String] = []
     ) -> [String: Any] {
         var e: [String: Any] = [
             "author": author, "permlink": permlink, "category": "hive-100001", "title": title, "body": body,
@@ -325,6 +328,11 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             "stats": ["hide": false, "gray": gray, "total_votes": votes, "flag_weight": 0.0],
             "reblogs": 0, "beneficiaries": [], "blacklists": [], "url": "/hive-100001/@\(author)/\(permlink)",
         ]
+        // json_metadata.image: the card's images (#3787 carousel)
+        if !images.isEmpty, var meta = e["json_metadata"] as? [String: Any] {
+            meta["image"] = images
+            e["json_metadata"] = meta
+        }
         if let parent {
             e["parent_author"] = parent.0
             e["parent_permlink"] = parent.1

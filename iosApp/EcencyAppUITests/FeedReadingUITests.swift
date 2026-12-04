@@ -14,6 +14,32 @@ final class FeedReadingUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// #3787: a card whose json_metadata.image lists several images is a carousel: its label counts them, a swipe
+    /// sideways keeps the list where it is, and a tap still opens the post.
+    func testACardWithSeveralImagesIsACarouselThatStillOpensThePost() {
+        let app = launch()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 2'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(card.label.contains("3 images"), card.label)
+        let other = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 1,'")).firstMatch
+        XCTAssertTrue(other.exists && !other.label.contains("images"), "a one-image card is no carousel: \(other.label)")
+        // the card sits under the first one: bring its image (the top of the card) onto the screen
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<6 where card.frame.minY > window.midY { app.swipeUp(velocity: .slow) }
+        XCTAssertLessThan(card.frame.minY, window.midY, "the card is on screen")
+        let top = card.frame.minY
+        // the carousel is the top of the card (its image frame, above title and summary): swipe there, and the page
+        // dots move (the fake images do not load, the dots do)
+        let before = card.screenshot().pngRepresentation
+        let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.2))
+        from.press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)))
+        sleep(1)
+        XCTAssertEqual(card.frame.minY, top, accuracy: 1, "a sideways swipe leaves the list where it is")
+        XCTAssertNotEqual(card.screenshot().pngRepresentation, before, "the carousel moved to its next page")
+        card.tap()
+        XCTAssertTrue(element(app, "post-footer").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))

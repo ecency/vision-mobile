@@ -64,6 +64,28 @@ class SpeakThumbnailModelTest {
         listOf(a, b, c).forEach { it.close() }
     }
 
+    /**
+     * Review (#3787): the block that asked first leaving the screen mid-request does not cost the other block showing
+     * the same video its thumbnail.
+     */
+    @Test
+    fun aRequesterLeavingDoesNotCostTheOtherBlockItsThumbnail() = runTest {
+        val app = TestApp(this) { HttpResult(500, "") }
+        val fake = Fake().apply { gate = CompletableDeferred() }
+        app.env.waves.api = WavesApi(fake)
+        val first = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.runCurrent()
+        val second = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.runCurrent()
+        first.close()
+        testScheduler.runCurrent()
+        fake.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(second.current.thumbnail.orEmpty().startsWith(TestApp.PROXY), "the other block still gets it")
+        assertEquals(1, fake.asked.size)
+        second.close()
+    }
+
     @Test
     fun aFailedOrUnusableAnswerShowsNothingAndIsAskedAgainLater() = runTest {
         val app = TestApp(this) { HttpResult(500, "") }

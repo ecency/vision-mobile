@@ -86,6 +86,12 @@ class FeedModelTest {
         feed.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals(emptyList(), asked, "nor on a refresh")
+        // review: any sort of the "my" feed (saved navigation can bring one back)
+        val trending = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING, "my"))
+        trending.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), asked, "nor for another sort")
+        trending.close()
         assertEquals(emptyList(), reporter.reports.map { it.tags["where"] })
         feed.close()
     }

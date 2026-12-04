@@ -2,7 +2,8 @@ package com.ecency.core.app
 
 import com.ecency.core.render.ThreeSpeakThumbnail
 import com.ecency.core.render.blocks.SafeTarget
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -12,24 +13,23 @@ import kotlinx.coroutines.launch
  */
 class SpeakThumbnails internal constructor(private val env: AppEnvironment) {
     private val found = mutableMapOf<String, String>()
-    private val pending = mutableMapOf<String, CompletableDeferred<String?>>()
+    private val pending = mutableMapOf<String, Deferred<String?>>()
 
+    /**
+     * The request runs in the app's own scope, not the asking model's: a block leaving the screen mid-request
+     * (its model closed) only stops waiting; another block showing the same video still gets the answer.
+     */
     internal suspend fun thumbnail(videoId: String): String? {
         found[videoId]?.let { return it }
-        pending[videoId]?.let { return it.await() }
-        val request = CompletableDeferred<String?>()
-        pending[videoId] = request
-        val answer = try {
-            env.waves.api.threeSpeakThumbnail(videoId)
-        } catch (e: Throwable) {
-            request.complete(null)
-            pending.remove(videoId)
-            throw e
+        val request = pending.getOrPut(videoId) {
+            env.background.async {
+                val answer = env.waves.api.threeSpeakThumbnail(videoId)
+                pending.remove(videoId)
+                if (answer != null) found[videoId] = answer
+                answer
+            }
         }
-        pending.remove(videoId)
-        if (answer != null) found[videoId] = answer
-        request.complete(answer)
-        return answer
+        return request.await()
     }
 }
 

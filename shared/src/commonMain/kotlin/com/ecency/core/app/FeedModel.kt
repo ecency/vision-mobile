@@ -318,7 +318,7 @@ class FeedModel internal constructor(
      * (Sentry ECENCY-MOBILE-3X2). It shows an empty list instead.
      */
     private fun needsObserverMissing(): Boolean =
-        source == FeedSource.myCommunities() && env.session.current.username == null
+        (source as? FeedSource.Ranked)?.tag == FeedSource.myCommunities().tag && env.session.current.username == null
 
     private fun showNothingToAsk() {
         job?.cancel()

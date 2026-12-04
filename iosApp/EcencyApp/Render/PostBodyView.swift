@@ -202,12 +202,19 @@ struct BlockView: View {
             TableView(table: table, maxWidth: maxWidth, actions: actions, images: images)
         case let video as BlockVideo:
             // With "Show images" off the thumbnail is not fetched; the play button stays, as in RN.
-            VideoThumbView(thumbnail: actions.showImages ? video.thumbnail : nil, maxWidth: maxWidth, threeSpeak: video.embedUrl.range(of: "3speak.tv", options: .caseInsensitive) != nil) {
+            let threeSpeak = video.embedUrl.range(of: "3speak.tv", options: .caseInsensitive) != nil
+            let play = {
                 if let id = video.youtubeId {
                     actions.onLink(LinkTargetYoutube(videoId: id, startSeconds: video.startSeconds))
                 } else {
                     actions.onLink(LinkTargetVideo(embedUrl: video.embedUrl))
                 }
+            }
+            if threeSpeak, video.thumbnail == nil, actions.showImages {
+                // no thumbnail in the body or metadata: 3Speak's (#3787)
+                SpeakVideoThumbView(embedUrl: video.embedUrl, maxWidth: maxWidth, onTap: play)
+            } else {
+                VideoThumbView(thumbnail: actions.showImages ? video.thumbnail : nil, maxWidth: maxWidth, threeSpeak: threeSpeak, onTap: play)
             }
         case let preview as BlockPostPreview:
             PostLinkCardView(preview: preview, actions: actions)
@@ -357,6 +364,43 @@ struct TableView: View {
     }
 }
 
+/// A 3Speak video block with no thumbnail in the body or metadata (#3787): asks 3Speak for one
+/// (`SpeakThumbnailModel`) and draws the video's thumbnail once it comes; the play button shows meanwhile.
+struct SpeakVideoThumbView: View {
+    let embedUrl: String
+    let maxWidth: CGFloat
+    let onTap: () -> Void
+    @Environment(\.speakThumbnailModels) private var models
+
+    var body: some View {
+        if let models {
+            SpeakVideoThumbLoader(make: models, embedUrl: embedUrl, maxWidth: maxWidth, onTap: onTap)
+                .id(embedUrl)
+        } else {
+            // a host without the app's environment (tests, previews): the play button alone, as before
+            VideoThumbView(thumbnail: nil, maxWidth: maxWidth, threeSpeak: true, onTap: onTap)
+        }
+    }
+}
+
+private struct SpeakVideoThumbLoader: View {
+    @StateObject private var observed: Observed<SpeakThumbnailState>
+    let maxWidth: CGFloat
+    let onTap: () -> Void
+
+    init(make: @escaping (String) -> SpeakThumbnailModel, embedUrl: String, maxWidth: CGFloat, onTap: @escaping () -> Void) {
+        // the autoclosure runs once per view identity: one model, closed with the view
+        _observed = StateObject(wrappedValue: Observed(make(embedUrl), ownsModel: true))
+        self.maxWidth = maxWidth
+        self.onTap = onTap
+    }
+
+    var body: some View {
+        VideoThumbView(thumbnail: observed.state.thumbnail, maxWidth: maxWidth, threeSpeak: true, onTap: onTap)
+            .onAppear { (observed.model as? SpeakThumbnailModel)?.start() }
+    }
+}
+
 struct VideoThumbView: View {
     let thumbnail: String?
     let maxWidth: CGFloat
@@ -395,26 +439,35 @@ struct ImageGridView: View {
     @Environment(\.postTheme) private var theme
     @Environment(\.displayScale) private var displayScale
 
+    @State private var revealed = false
+
+    /// A wave's image set (RN `wave-image-grid`, #3787): one image at a time in a 16:9 frame, swiped sideways with page
+    /// dots, so a wave with several images stays compact. A tap opens the gallery at that image. "Show Images" off:
+    /// one placeholder that reveals the whole set.
     var body: some View {
-        let tile = (maxWidth - 2) / 2
-        LazyVGrid(columns: [GridItem(.fixed(tile), spacing: 2), GridItem(.fixed(tile), spacing: 2)], spacing: 2) {
-            ForEach(grid.images.indices, id: \.self) { i in
-                let img = grid.images[i]
-                if !actions.showImages && !RevealedImages.shared.isRevealed(img.src) {
-                    HiddenImageView(width: tile, height: tile * 3 / 4) { RevealedImages.shared.reveal(img.src) }
-                } else {
-                    LoadedImageView(src: bodyImageURL(img.src, points: tile, scale: displayScale),
-                                    fallback: bodyImageURL(img.src, points: tile, scale: displayScale, avif: false), maxWidth: tile) { _ in }
-                        .frame(width: tile, height: tile * 3 / 4)
-                        .clipped()
+        let height = maxWidth * 9 / 16
+        let hidden = !actions.showImages && !revealed && !grid.images.allSatisfy { RevealedImages.shared.isRevealed($0.src) }
+        Group {
+            if hidden {
+                HiddenImageView(width: maxWidth, height: height) {
+                    grid.images.forEach { RevealedImages.shared.reveal($0.src) }
+                    revealed = true
+                }
+            } else {
+                ImageCarousel(count: grid.images.count, width: maxWidth, height: height, identifier: "image-set") { i in
+                    let img = grid.images[i]
+                    LoadedImageView(src: bodyImageURL(img.src, points: maxWidth, scale: displayScale),
+                                    fallback: bodyImageURL(img.src, points: maxWidth, scale: displayScale, avif: false), maxWidth: maxWidth,
+                                    contentMode: .scaleAspectFill) { _ in }
+                        .background(theme.placeholder)
                         .contentShape(Rectangle())
                         .onTapGesture { actions.openGallery(img.src, images) }
                         .accessibilityAddTraits([.isImage, .isButton])
                         .accessibilityAction { actions.openGallery(img.src, images) }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(.top, 4)
     }
 }
@@ -653,6 +706,21 @@ extension BlockStyle {
         if align == .end { return rtl ? .leading : .trailing }
         if align == .left { return rtl ? .trailing : .leading }
         return .leading
+    }
+}
+
+// MARK: - 3Speak thumbnails (#3787)
+
+private struct SpeakThumbnailModelsKey: EnvironmentKey {
+    static let defaultValue: ((String) -> SpeakThumbnailModel)? = nil
+}
+
+extension EnvironmentValues {
+    /// Makes the thumbnail model of a 3Speak video block with none (`env.speakThumbnailModel`); nil (previews, tests
+    /// without it) draws the play button alone.
+    var speakThumbnailModels: ((String) -> SpeakThumbnailModel)? {
+        get { self[SpeakThumbnailModelsKey.self] }
+        set { self[SpeakThumbnailModelsKey.self] = newValue }
     }
 }
 

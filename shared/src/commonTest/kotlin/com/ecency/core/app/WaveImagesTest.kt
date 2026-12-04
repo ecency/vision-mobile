@@ -27,8 +27,19 @@ class WaveImagesTest {
         assertEquals(1, grids.size, item.blocks.toString())
         assertEquals(3, grids.single().images.size)
 
-        // the same body as a post keeps its images apart (the post screen draws them full width)
-        val asPost = app.env.renderBody(post.copy(permlink = "p1", parentAuthor = null))
+        // the same post opened on its own screen keeps its images apart: the two renders are cached apart
+        val asPost = app.env.renderBody(post)
         assertTrue(asPost.none { it is Block.ImageGrid }, asPost.toString())
+        assertEquals(1, app.env.renderBody(post, wave = true).filterIsInstance<Block.ImageGrid>().size)
+    }
+
+    /** Review (#3787): a run whose images the proxy partly refuses keeps the rest as images, never a set of one. */
+    @Test
+    fun aRunWithFewerThanTwoUsableImagesIsNoSet() {
+        val tooLong = "https://i.example/" + "x".repeat(2100) + ".jpg"
+        val html = """<p><img src="https://i.example/a.jpg"></p><p><img src="$tooLong"></p>"""
+        val blocks = com.ecency.core.render.blocks.BlockBuilder.build(html, com.ecency.core.render.blocks.BuildOptions(waves = true, proxyBase = TestApp.PROXY))
+        assertTrue(blocks.none { it is Block.ImageGrid }, blocks.toString())
+        assertEquals(1, blocks.filterIsInstance<Block.Image>().size, blocks.toString())
     }
 }

@@ -356,10 +356,12 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             actions.onMenu?.let { add(a11yAction(ReadingUiCopy.POST_OPTIONS) { it(card) }) }
         }
     }
+    // "Show Images" off holds the carousel behind one placeholder: then no image count is said
+    val imagesShown = LocalFeedx.current?.env?.imageReveals?.hides(card, LocalShowImages.current) != true
     Column(
         modifier.fillMaxWidth().background(colors.background)
             .semantics(mergeDescendants = true) {
-                contentDescription = postCardSummary(card, nowMillis, pro)
+                contentDescription = postCardSummary(card, nowMillis, pro, imagesShown)
                 role = Role.Button
                 onClick { actions.onOpen(card); true }
                 customActions = a11yActions

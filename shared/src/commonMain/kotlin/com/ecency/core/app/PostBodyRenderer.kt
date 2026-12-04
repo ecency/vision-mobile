@@ -205,10 +205,12 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
 internal object CardImageList {
     fun of(post: Post, first: String?, proxy: ImageProxy): List<String> {
         if (first == null) return emptyList()
+        // read as the card image is (catchPostImage: entities decoded, proxied at 600x500), so the card image's own
+        // address is the same string here and counts once
         val rest = post.metadata.images.asSequence()
-            .map { it.trim() }
+            .map { com.ecency.core.render.methods.Helper.decodeEntities(it).trim() }
             .filter { SafeTarget.httpUrl(it) != null }
-            .map { proxy.proxify(it, 600, 500, forceProxy = true) }
+            .map { proxy.proxify(it, 600, 500) }
             .filter { it.startsWith("${proxy.base}/") }
         return (sequenceOf(first) + rest).distinct().take(PostCard.MAX_IMAGES).toList()
     }

@@ -109,7 +109,7 @@ struct PostCardView: View {
             .buttonStyle(PressableStyle())
             .padding(.horizontal, 9)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(CardText.accessibilityLabel(card))
+            .accessibilityLabel(CardText.accessibilityLabel(card, imagesShown: !app.env.imageReveals.hides(card: card, showImages: app.notifications.state.showImages)))
             .accessibilityHint(L.Native.Ios.Reading.opensPost)
             .accessibilityAddTraits(.isButton)
             // the card's other controls as actions on the one stop (the vote button stays its own stop: it opens

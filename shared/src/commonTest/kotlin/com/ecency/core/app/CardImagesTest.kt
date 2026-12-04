@@ -50,6 +50,14 @@ class CardImagesTest {
         assertEquals(listOfNotNull(bodyOnly.image), bodyOnly.images)
     }
 
+    /** Review (#3787): the card image is read entity-decoded; the same address written with `&amp;` is no second image. */
+    @Test
+    fun theCardImageWrittenWithEntitiesIsNotCountedTwice() {
+        val c = card("""{"image":["https://i.example/a.jpg?x=1&amp;y=2","https://i.example/b.jpg"]}""")
+        assertEquals(2, c.images.size, c.images.toString())
+        assertEquals(c.image, c.images.first())
+    }
+
     @Test
     fun theCarouselHoldsAtMostFiveImages() {
         val many = (1..9).joinToString(",") { "\"https://i.example/$it.jpg\"" }
