@@ -43,8 +43,12 @@ class LargeTextTest {
     }
 
     @Test
-    fun aWordWiderThanMostOfTheWindowAndLetterWrappingScriptsAreNoFault() {
+    fun aWordWiderThanMostOfTheWindowIsNoFault() {
         assertEquals(emptyList<String>(), breaksIn("averyverylongaddresswithoutanyspacesatallthatnoscreenholds.example.com", 300))
+    }
+
+    @Test
+    fun scriptsThatWrapBetweenLettersAreNoFault() {
         assertEquals(emptyList<String>(), breaksIn("汉语简体字汉语简体字汉语简体字", 40))
     }
 

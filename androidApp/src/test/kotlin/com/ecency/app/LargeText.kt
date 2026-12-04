@@ -32,9 +32,8 @@ private fun Char.wrapsBetweenLetters() = Character.UnicodeScript.of(code) in LET
  */
 fun ComposeTestRule.midWordBreaks(matcher: SemanticsMatcher): List<String> {
     val found = mutableListOf<String>()
-    val window = onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let { node ->
-        generateSequence(node) { it.parent }.last().size.width
-    } ?: return found
+    // the display's width: the composition's root is only as wide as what it holds
+    val window = android.content.res.Resources.getSystem().displayMetrics.widthPixels
     onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().forEach { node ->
         val layout = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return@forEach
         val results = mutableListOf<TextLayoutResult>()
