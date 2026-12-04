@@ -23,7 +23,7 @@ scripts/ios-sim.sh --test                                                       
 - UI copy comes only from `src/config/locales/en-US.json`; never edit the other locale files (Crowdin writes them).
 - Test first: write the issue's **Acceptance tests**, see them fail on the assertion (not a compile error), then code.
   The PR body lists each test, the command, the red assertion and the green run, or the issue's `No test-first: <reason>`.
-- Run only the touched test classes while working, the full suites once at the end. A new guard must bite: commit the
-  fix, weaken the guard, see a test fail, restore (README "Mutation checks").
+- Run only the touched test classes while working, the full suites once at the end. A new guard must bite: weaken it, see
+  a test fail, undo that edit by hand, never `git checkout -- <file>` (drops uncommitted fixes); README "Mutation checks".
 - Public repo: never commit signing keys, keystores, profiles, Firebase configs, `.env` files, tokens, DSNs or real
   account keys (test data uses throwaway keys), and keep PRs free of infrastructure details.
