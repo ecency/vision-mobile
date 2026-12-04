@@ -299,6 +299,7 @@ class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.co
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        // not reported: a third party's thumbnail; an unknown video, an outage or no network leaves the play button
         null
     }
 

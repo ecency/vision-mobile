@@ -207,7 +207,7 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
     private fun feed(author: String?) = JsonArray((1..6).map { i ->
         // the second post lists three images: its card is a carousel (#3787)
         entry(author ?: AUTHORS[(i - 1) % AUTHORS.size], "fake-post-$i", title = "Fixture post number $i", children = 4, votes = i * 3,
-            images = if (i == 2) (1..3).map { "https://images.ecency.com/DQmSpikeCarousel$it/carousel-$it.jpg" } else emptyList())
+            images = if (i == 2) CAROUSEL_IMAGES else emptyList())
     })
 
     /** A profile's Comments tab (the account's comments on others' posts) or Replies tab (others' replies to its posts). */
@@ -321,6 +321,9 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
             "https://ecency.com/hive-100001/@spike-bob/fake-post-2\n\nhttps://ecency.com/hive-100001/@spike-carol/fake-post-3\n\nThanks for reading."
 
         /** Markdown for every demo post: a heading, text, a mention, an external link and emphasis. */
+        /** Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787). */
+        val CAROUSEL_IMAGES = listOf("https://ecency.com/assets/cover-fallback-day.png", "https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg")
+
         const val BODY = "## Spike fixture\n\nThis post is synthetic test content for the native app. Hi @spike-bob, thanks for reading.\n\n" +
             "[Example link](https://example.com/spike)\n\nA second paragraph with **bold** and *italic* text, long enough to wrap over a few lines on a phone screen."
     }

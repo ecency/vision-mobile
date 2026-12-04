@@ -323,6 +323,12 @@ class FeedModel internal constructor(
     private fun showNothingToAsk() {
         job?.cancel()
         pager = null
+        // and nothing kept to show again: a later redisplay (a mute) must not bring the earlier account's cards back
+        base = emptyList()
+        pinnedPost = null
+        pinnedCard = null
+        promotedCards = emptyList()
+        promotedPosts = emptyMap()
         setState { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = null, notFound = null, items = emptyList(), loaded = true, endReached = true) }
     }
 

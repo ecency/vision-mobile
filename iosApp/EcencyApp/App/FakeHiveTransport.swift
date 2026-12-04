@@ -24,6 +24,9 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     """
 
     /// Markdown for every fake post: a heading, text, a mention, an external link on its own line and a video.
+    /// Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787).
+    static let carouselImages = ["https://ecency.com/assets/cover-fallback-day.png", "https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg"]
+
     static let body = """
     ## Spike fixture
 
@@ -233,7 +236,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             let a = author ?? authors[(i - 1) % authors.count]
             // the second post lists three images: its card is a carousel (#3787)
             return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3,
-                         images: i == 2 ? (1...3).map { "https://images.ecency.com/DQmSpikeCarousel\($0)/carousel-\($0).jpg" } : [])
+                         images: i == 2 ? FakeHiveTransport.carouselImages : [])
         }
     }
 
@@ -409,7 +412,8 @@ final class FakeRestHttp: NSObject, AuthHttp {
             return "[" + [
                 wave(author: "spike-carol", permlink: "wave-one", body: "Good morning from the waves feed #hive"),
                 wave(author: "spike-bob", permlink: "wave-two", body: "Second wave with a [link](https://ecency.com/@spike-alice/fake-post-1) inside"),
-                wave(author: "spike-carol", permlink: "wave-three", body: "Third wave, plain text only."),
+                // three pictures in a row: one image set, a carousel (#3787)
+                wave(author: "spike-carol", permlink: "wave-three", body: "Third wave with three pictures" + FakeHiveTransport.carouselImages.map { "\\n\\n![picture](\($0))" }.joined()),
                 // the seeded account's own wave, no votes and no replies yet: its footer offers Edit and Delete
                 wave(author: "spike-alice", permlink: "wave-mine", body: "My own wave with a tpyo", votes: 0, children: 0),
             ].joined(separator: ",") + "]"

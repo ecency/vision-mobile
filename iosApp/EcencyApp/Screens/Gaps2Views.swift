@@ -291,7 +291,7 @@ struct GatedCardImage: View {
     var body: some View {
         if !revealed, app.env.imageReveals.hides(card: card, showImages: notifications.state.showImages) {
             HiddenImagePlaceholder(width: width) {
-                app.env.imageReveals.reveal(url: src)
+                app.env.imageReveals.reveal(card: card)
                 revealed = true
             }
             .accessibilityIdentifier("hidden-image-\(card.key.author)/\(card.key.permlink)")

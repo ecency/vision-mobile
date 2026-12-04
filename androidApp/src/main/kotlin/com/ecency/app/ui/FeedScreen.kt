@@ -402,7 +402,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             if (card.image != null && !imageRevealed && imageReveals?.hides(card, LocalShowImages.current) == true) {
                 // RN HiddenImagePlaceholder: same frame, nothing fetched until tapped (that one image, this session)
                 HiddenImagePlaceholder(Modifier.padding(horizontal = 9.dp).fillMaxWidth().aspectRatio(16f / 9f).testTag("hiddenImage:${card.key}")) {
-                    card.image?.let { imageReveals.reveal(it) }
+                    imageReveals.reveal(card)
                     imageRevealed = true
                 }
             } else if (card.images.size >= 2 && !card.isNsfw) {

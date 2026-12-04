@@ -167,9 +167,19 @@ class ImageReveals {
         revealed += url
     }
 
-    /** Whether [card]'s image is held back for a reader with [showImages]. */
-    fun hides(card: PostCard, showImages: Boolean): Boolean {
-        val image = card.image ?: return false
-        return !showImages && !card.isNsfw && image !in revealed
+    /** Reveals all of [card]'s images: its placeholder's tap (a carousel's too, #3787). */
+    fun reveal(card: PostCard) {
+        revealed += images(card)
     }
+
+    /**
+     * Whether [card]'s image is held back for a reader with [showImages]: a carousel until all its images were
+     * revealed, so one revealed on another card never lets this card's others load without a tap here (#3787).
+     */
+    fun hides(card: PostCard, showImages: Boolean): Boolean {
+        if (card.image == null || showImages || card.isNsfw) return false
+        return images(card).any { it !in revealed }
+    }
+
+    private fun images(card: PostCard): List<String> = card.images.ifEmpty { listOfNotNull(card.image) }
 }

@@ -65,6 +65,22 @@ class CardImagesTest {
         assertEquals(5, PostCard.MAX_IMAGES)
     }
 
+    /**
+     * Review (#3787): with Show Images off a carousel is held back until all its images were revealed: one revealed on
+     * another card (the same first image) does not let this card's others load without a tap here.
+     */
+    @Test
+    fun aCarouselIsHeldBackUntilAllItsImagesAreRevealed() {
+        val c = card("""{"image":["https://i.example/a.jpg","https://i.example/b.jpg"]}""")
+        val reveals = ImageReveals()
+        assertTrue(reveals.hides(c, showImages = false))
+        reveals.reveal(c.image!!)
+        assertTrue(reveals.hides(c, showImages = false), "the first image alone, revealed elsewhere")
+        reveals.reveal(c)
+        assertTrue(!reveals.hides(c, showImages = false), "its placeholder's tap reveals them all")
+        assertTrue(!ImageReveals().hides(c, showImages = true))
+    }
+
     @Test
     fun aCardWithoutAnImageHasNoCarousel() {
         assertEquals(emptyList(), card("""{"image":[]}""").images)

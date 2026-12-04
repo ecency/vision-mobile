@@ -96,6 +96,28 @@ class FeedModelTest {
         feed.close()
     }
 
+    /** Review (#3787): after a logout the communities feed's earlier cards never come back (a mute redisplays the feed). */
+    @Test
+    fun theCommunitiesFeedForgetsItsCardsOnLogout() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method == "bridge.get_ranked_posts") FakeTransport.result(req, page("my", 3)) else HttpResult(500, "no fixture")
+        }
+        app.signIn()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val feed = app.env.feedModel(FeedSource.myCommunities())
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, feed.current.items.size)
+        app.env.session.signOut()
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty())
+        app.env.setAuthorMuted("spammer", true)
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty(), "no earlier card back: ${feed.current.items.map { it.key }}")
+        feed.close()
+    }
+
     /** Review of #3706: a feed refreshed into "not found" drops the cards it showed. */
     @Test
     fun aFeedRefreshedIntoNotFoundShowsNoOldCards() = runTest {
