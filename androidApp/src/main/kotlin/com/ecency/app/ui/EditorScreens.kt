@@ -501,6 +501,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
                             PlainField(
                                 state.title, model::setTitle, EditorUiCopy.TITLE, "editorTitle", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, textDirection = TextDirection.Content), maxLines = TITLE_MAX_LINES,
+                                keyboard = ProseKeyboard,
                             )
                             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 state.tags.forEach { tag ->
@@ -893,8 +894,8 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
             onDismissRequest = { adding = false; editing = null }, title = { Text(if (editing != null) EditorUiCopy.EDIT_SNIPPET else EditorUiCopy.ADD_SNIPPET) },
             text = {
                 Column {
-                    OutlinedTextField(title, { title = it.take(250) }, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
-                    OutlinedTextField(body, { body = it }, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
+                    OutlinedTextField(title, { title = it.take(250) }, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
+                    OutlinedTextField(body, { body = it }, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
                     if (incomplete) Text(EditorUiCopy.SNIPPET_INCOMPLETE, color = colors.redText, fontSize = 12.sp)
                 }
             },
@@ -926,13 +927,13 @@ internal fun PollSheet(current: PollDraft?, onAttach: (PollDraft) -> Unit, onRes
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().testTag("pollSheet")) {
             Text(EditorUiCopy.CREATE_A_POLL, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
             Text(EditorUiCopy.POLL_QUESTION, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
-            OutlinedTextField(poll.title, { poll = poll.copy(title = it) }, placeholder = { Text(EditorUiCopy.ADD_POLL_QUESTION) }, modifier = Modifier.fillMaxWidth().testTag("pollQuestion"))
+            OutlinedTextField(poll.title, { poll = poll.copy(title = it) }, placeholder = { Text(EditorUiCopy.ADD_POLL_QUESTION) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("pollQuestion"))
             Text(EditorUiCopy.CHOICES, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
             poll.choices.forEachIndexed { i, choice ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         choice, { text -> poll = poll.copy(choices = poll.choices.toMutableList().also { it[i] = text }) },
-                        placeholder = { Text(EditorUiCopy.choice(i + 1)) }, modifier = Modifier.weight(1f).padding(top = 4.dp).testTag("pollChoice$i"),
+                        placeholder = { Text(EditorUiCopy.choice(i + 1)) }, keyboardOptions = ProseKeyboard, modifier = Modifier.weight(1f).padding(top = 4.dp).testTag("pollChoice$i"),
                     )
                     if (i > 1) Box(Modifier.clickable(role = Role.Button) { poll = poll.copy(choices = poll.choices.filterIndexed { j, _ -> j != i }) }.padding(8.dp).testTag("pollChoiceRemove$i")) { Glyph(AppIcon.CLOSE, colors.darkGray, 18.dp, description = UiCopy.REMOVE) }
                 }

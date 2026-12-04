@@ -154,7 +154,7 @@ struct PillTabs: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
-        .background(theme.lightBackground)
+        .background(theme.barBackground)
     }
 }
 

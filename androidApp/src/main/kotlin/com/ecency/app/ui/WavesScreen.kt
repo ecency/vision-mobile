@@ -292,7 +292,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
 @Composable
 private fun WavesTabBar(tabs: WavesTabsState, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.grayBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
         // the strip fades where it scrolls on, so a pill cut off at the "+" reads as more to scroll to
         val scroll = rememberScrollState()
         Row(
@@ -762,6 +762,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
                 enabled = !state.isSending,
                 placeholder = { Text(ReadingUiCopy.WHATS_HAPPENING, color = Color(0xFFC1C5C7)) },
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = colors.text, unfocusedTextColor = colors.text, focusedBorderColor = colors.blueText, unfocusedBorderColor = colors.icon),
+                keyboardOptions = ProseKeyboard,
                 modifier = Modifier.layoutId(FILL).fillMaxWidth().padding(top = 8.dp).focusRequester(focus).testTag("waveText"),
             )
             if (state.showsShortHint) {

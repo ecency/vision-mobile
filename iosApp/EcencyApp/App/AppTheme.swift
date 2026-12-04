@@ -37,6 +37,10 @@ struct AppTheme {
     /// The danger box (the dApp phishing and request warnings): RN's pink in light, a dark red surface in dark, under
     /// `text` and a `dangerText` icon; the same values as Android's `EcencyColors`.
     var dangerBackground = Color(hex: 0xFDEDED)
+    /// Full-width strips under the top bar (the feed and Waves filters, community tabs, the notifications filter, a
+    /// tag's sorts): `lightBackground` in light; at night the web's bars (`dark.200`), close to the page, so the
+    /// strip does not stand out as a raised band (owner feedback). Cards and panels keep `lightBackground`.
+    var barBackground = Color(hex: 0xF6F6F6)
 
     static let light = AppTheme(
         background: Color(hex: 0xFFFFFF), lightBackground: Color(hex: 0xF6F6F6), text: Color(hex: 0x3C4449),
@@ -56,7 +60,8 @@ struct AppTheme {
         // an amber dark surface: border 4.8:1, text 9.4:1 on it
         warningBackground: Color(hex: 0x3A3223), warningBorder: Color(hex: 0xC9963A), warningText: Color(hex: 0xFFD98A),
         // text 13.8:1 and dangerText 6.5:1 on it
-        dangerBackground: Color(hex: 0x3D2427)
+        dangerBackground: Color(hex: 0x3D2427),
+        barBackground: Color(hex: 0x131A22)
     )
 
     /// Increase Contrast: text colors reach about 7:1 in light; in dark AA on `lightBackground` too; icons 3:1.

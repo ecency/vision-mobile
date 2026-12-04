@@ -1093,7 +1093,7 @@ private fun HomeFeeds(env: AppEnvironment, entry: StackEntry, now: Long, actions
     val tabs = listOf(RankedSort.TRENDING to UiCopy.TRENDING, RankedSort.HOT to UiCopy.HOT, RankedSort.CREATED to UiCopy.NEW)
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().background(colors.grayBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip"),
+            Modifier.fillMaxWidth().background(colors.barBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { index, (_, label) ->

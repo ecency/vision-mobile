@@ -193,7 +193,7 @@ fun UnderlineTabs(labels: List<String>, ids: List<String>, selected: Int, onSele
 @Composable
 fun PillTabs(labels: List<String>, ids: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.grayBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) {
+    Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -651,7 +651,7 @@ fun CommunitySettingsScreen(model: CommunitySettingsModel, nav: ScreenNav) {
             val f = state.form
             SettingsField(CommunitySettingsState.TITLE_LABEL, f.title, state.canEdit, f.titleError, "title") { model.update(f.copy(title = it)) }
             SettingsField(CommunitySettingsState.ABOUT_LABEL, f.about, state.canEdit, f.aboutError, "about") { model.update(f.copy(about = it)) }
-            SettingsField(CommunitySettingsState.LANG_LABEL, f.lang, state.canEdit, f.langError, "lang") { model.update(f.copy(lang = it)) }
+            SettingsField(CommunitySettingsState.LANG_LABEL, f.lang, state.canEdit, f.langError, "lang", prose = false) { model.update(f.copy(lang = it)) }
             SettingsField(CommunitySettingsState.DESCRIPTION_LABEL, f.description, state.canEdit, f.descriptionError, "description", multiline = true) { model.update(f.copy(description = it)) }
             SettingsField(CommunitySettingsState.RULES_LABEL, f.rules, state.canEdit, f.rulesError, "rules", multiline = true) { model.update(f.copy(rules = it)) }
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -684,13 +684,14 @@ fun CommunitySettingsScreen(model: CommunitySettingsModel, nav: ScreenNav) {
 }
 
 @Composable
-private fun SettingsField(label: String, value: String, editable: Boolean, error: String?, tag: String, multiline: Boolean = false, onChange: (String) -> Unit) {
+private fun SettingsField(label: String, value: String, editable: Boolean, error: String?, tag: String, multiline: Boolean = false, prose: Boolean = true, onChange: (String) -> Unit) {
     val colors = LocalEcencyColors.current
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Text(label, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
         OutlinedTextField(
             value = value, onValueChange = onChange, enabled = editable, isError = error != null, singleLine = !multiline,
             minLines = if (multiline) 4 else 1,
+            keyboardOptions = if (prose) ProseKeyboard else androidx.compose.foundation.text.KeyboardOptions.Default,
             modifier = Modifier.fillMaxWidth().testTag("field:$tag"),
         )
         error?.let { Text(it, color = colors.redText, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp).testTag("error:$tag")) }
@@ -765,6 +766,7 @@ fun ModNotesSheet(
     ModerationSheet(title, subtitle = description, tag = "modNotes", cancelTag = "modNotesCancel", onDismiss = onDismiss) {
         OutlinedTextField(
             value = value, onValueChange = { value = ModNotes.limit(it) }, placeholder = { Text(placeholder) }, singleLine = true,
+            keyboardOptions = ProseKeyboard,
             modifier = Modifier.fillMaxWidth().testTag("modNotesInput"),
         )
         Text("${ModNotes.count(value)} / ${ModNotes.MAX_LENGTH}", fontSize = 12.sp, color = colors.darkGray, textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))

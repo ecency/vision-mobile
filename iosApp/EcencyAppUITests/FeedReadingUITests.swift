@@ -75,6 +75,27 @@ final class FeedReadingUITests: XCTestCase {
         waitForExpectations(timeout: 10)
     }
 
+    /// #3787 review: with "Show Images" off a wave's image set is one placeholder; its tap shows the set, which a
+    /// change of the shared reveal list (not a view's own flag) has to draw.
+    func testAHiddenWaveImageSetShowsOnceRevealed() {
+        let app = launch(["-openScreen", "settings"])
+        let toggle = app.switches["settings-show-images"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20), app.debugDescription)
+        if toggle.value as? String == "1" { toggle.switches.firstMatch.tap() }
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars.buttons.firstMatch.tap()
+        let wavesTab = element(app, "tab-waves")
+        XCTAssertTrue(wavesTab.waitForExistence(timeout: 10), app.debugDescription)
+        wavesTab.tap()
+        // the third wave holds three pictures in a row: one placeholder for the set
+        let hidden = element(app, "image-hidden")
+        for _ in 0..<6 where !hidden.exists || !hidden.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(hidden.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(element(app, "image-set").exists, "the set waits for the tap")
+        hidden.tap()
+        XCTAssertTrue(element(app, "image-set").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     /// #3787: a 3Speak video linked as a bare player address, with no image in the post, shows the thumbnail 3Speak's
     /// watch API gives.
     func testABare3SpeakVideoShowsTheThumbnail3SpeakGives() {

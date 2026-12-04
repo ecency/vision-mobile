@@ -921,7 +921,8 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
                             Text(field.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.darkGray)
                             OutlinedTextField(
                                 value = state.value(field), onValueChange = { model.setValue(field, it) }, enabled = !state.isSaving,
-                                singleLine = field != ProfileField.ABOUT, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("field:${field.name}"),
+                                singleLine = field != ProfileField.ABOUT,
+                                keyboardOptions = if (field == ProfileField.ABOUT) ProseKeyboard else androidx.compose.foundation.text.KeyboardOptions.Default, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("field:${field.name}"),
                             )
                         }
                     }

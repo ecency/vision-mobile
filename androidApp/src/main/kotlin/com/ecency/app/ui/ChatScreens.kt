@@ -1080,6 +1080,7 @@ private fun Composer(env: AppEnvironment, model: ChatThreadModel, s: com.ecency.
                         textStyle = TextStyle(color = colors.text, fontSize = 15.sp, textDirection = TextDirection.Content),
                         cursorBrush = SolidColor(colors.blueText),
                         maxLines = 6,
+                        keyboardOptions = ProseKeyboard,
                         modifier = Modifier.fillMaxWidth().testTag("composer"),
                     )
                 }
