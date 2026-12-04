@@ -845,7 +845,7 @@ data class NavState(
             return state.copy(tab = tab)
         }
 
-        /** One string for platforms that save a single value (iOS SceneStorage). */
+        /** One string for platforms that save a single value (iOS UserDefaults). */
         fun decodeJoined(saved: String): NavState = decode(if (saved.isEmpty()) emptyList() else saved.split('\u001E'))
 
         fun encodeJoined(state: NavState): String = state.encode().joinToString("\u001E")
