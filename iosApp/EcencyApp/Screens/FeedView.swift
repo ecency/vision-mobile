@@ -401,7 +401,7 @@ struct FilterPills: View {
             }
         }
         .padding(.vertical, 0)
-        .background(theme.lightBackground)
+        .background(theme.barBackground)
     }
 }
 

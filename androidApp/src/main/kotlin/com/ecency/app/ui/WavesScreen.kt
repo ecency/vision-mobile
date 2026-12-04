@@ -292,7 +292,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
 @Composable
 private fun WavesTabBar(tabs: WavesTabsState, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.grayBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
         // the strip fades where it scrolls on, so a pill cut off at the "+" reads as more to scroll to
         val scroll = rememberScrollState()
         Row(

@@ -193,6 +193,15 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(Self.hex(PostTheme.dark.tableRow), 0x2C3747)
     }
 
+    /// Owner feedback: the filter strips under the top bar (feed, Waves, community, notifications) stood out as a slate
+    /// band on the near black page; they take the web's bars (`dark.200`), and light mode keeps its gray.
+    func testStripsUnderTheTopBarAreTheWebsBars() {
+        XCTAssertEqual(Self.hex(AppTheme.dark.barBackground), 0x131A22)
+        XCTAssertEqual(Self.hex(AppTheme.light.barBackground), Self.hex(AppTheme.light.lightBackground))
+        XCTAssertGreaterThanOrEqual(Self.contrast(AppTheme.dark.accentText, AppTheme.dark.barBackground), 4.5)
+        XCTAssertGreaterThanOrEqual(Self.contrast(AppTheme.dark.secondary, AppTheme.dark.barBackground), 4.5)
+    }
+
     func testContrastHelperMatchesKnownRatios() {
         XCTAssertEqual(Self.contrast(.white, .black), 21, accuracy: 0.01)
         XCTAssertEqual(Self.contrast(Color(hex: 0x767676), .white), 4.54, accuracy: 0.02)

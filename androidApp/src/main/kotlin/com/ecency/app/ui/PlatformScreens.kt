@@ -477,7 +477,7 @@ private fun DappHome(urlText: String, model: DappBrowserModel) {
 private fun BrowserTabBar(tabs: List<BrowserTab>, active: Int, canClose: Boolean, model: DappBrowserModel) {
     val colors = LocalEcencyColors.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.grayBackground).padding(horizontal = 8.dp).testTag("browserTabs"),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(colors.barBackground).padding(horizontal = 8.dp).testTag("browserTabs"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {

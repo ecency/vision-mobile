@@ -142,7 +142,7 @@ private fun FilterBar(
     val colors = LocalEcencyColors.current
     var open by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().background(colors.grayBackground).padding(horizontal = 16.dp).heightIn(min = 44.dp).testTag("filterStrip"),
+        Modifier.fillMaxWidth().background(colors.barBackground).padding(horizontal = 16.dp).heightIn(min = 44.dp).testTag("filterStrip"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // the menu and its quick chips wrap to a second line on a narrow screen or with large text, never clip

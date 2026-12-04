@@ -63,6 +63,10 @@ data class EcencyColors(
     /** The danger box (the dApp phishing and request warnings): RN's pink in light, a dark red surface in dark. Its
      * text is [text], its icon [redText]. */
     val dangerBackground: Color = Color(0xFFFDEDED),
+    /** Full-width strips under the top bar (the feed and Waves filters, community tabs, the notifications filter, the
+     * browser's tabs): [grayBackground] in light; at night the web's bars (`dark.200`), close to the page, so the
+     * strip does not stand out as a raised band (owner feedback). Cards and panels keep [lightBackground]. */
+    val barBackground: Color = Color(0xFFF5F5F5),
 ) {
     companion object {
         val Light = EcencyColors(
@@ -91,6 +95,7 @@ data class EcencyColors(
             background = Color(0xFF131111),
             lightBackground = Color(0xFF2C3747),
             grayBackground = Color(0xFF2C3747),
+            barBackground = Color(0xFF131A22),
             text = Color(0xFFFCFCFC),
             darkGray = Color(0xFFFCFCFC),
             // fills keep a blue and red that white text reads on; text, links and icons use the lighter variants

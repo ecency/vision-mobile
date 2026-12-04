@@ -71,7 +71,7 @@ private struct FilterBar<Chips: View, Trailing: View>: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
-        .background(theme.lightBackground)
+        .background(theme.barBackground)
     }
 
     private var menu: some View {

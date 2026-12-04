@@ -22,6 +22,13 @@ class NightPaletteTest {
         assertEquals("RN's message gray", Color(0xFF526D91), c.darkGrayBackground)
     }
 
+    /** Owner feedback: the filter strips under the top bar (feed, Waves, community, notifications) stood out as a slate band on the near black page. */
+    @Test
+    fun stripsUnderTheTopBarAreTheWebsBars() {
+        assertEquals("the web's bars (dark.200), close to the page", Color(0xFF131A22), EcencyColors.Dark.barBackground)
+        assertEquals("light mode unchanged", EcencyColors.Light.grayBackground, EcencyColors.Light.barBackground)
+    }
+
     @Test
     fun thePostBodyDrawsOnTheSamePage() {
         assertEquals(EcencyColors.Dark.background, PostTheme.Dark.background)

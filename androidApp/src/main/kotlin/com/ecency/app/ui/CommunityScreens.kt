@@ -193,7 +193,7 @@ fun UnderlineTabs(labels: List<String>, ids: List<String>, selected: Int, onSele
 @Composable
 fun PillTabs(labels: List<String>, ids: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.grayBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) {
+    Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
