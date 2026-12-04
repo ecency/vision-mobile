@@ -36,9 +36,9 @@ struct PostTheme {
 
     static let dark = PostTheme(
         text: Color(hex: 0xFCFCFC), link: Color(hex: ContrastPalette.darkAccentText), danger: Color(hex: ContrastPalette.darkDangerText),
-        muted: Color(hex: 0x526D91), chipBorder: Color(hex: 0x788187), tableRow: Color(hex: 0x2E3D51),
-        tableBorder: Color(hex: 0x1E2835), placeholder: Color(hex: 0x2E3D51),
-        background: Color(hex: 0x1E2835), hiddenBorder: Color(hex: 0x757575), isDark: true
+        muted: Color(hex: 0x526D91), chipBorder: Color(hex: 0x788187), tableRow: Color(hex: 0x2C3747),
+        tableBorder: Color(hex: 0x131111), placeholder: Color(hex: 0x2C3747),
+        background: Color(hex: 0x131111), hiddenBorder: Color(hex: 0x757575), isDark: true
     )
 }
 

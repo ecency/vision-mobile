@@ -58,10 +58,11 @@ data class PostTheme(
             danger = Color(0xFFFF8F8F),
             muted = Color(0xFF526D91),
             chipBorder = Color(0xFF788187),
-            tableRow = Color(0xFF2E3D51),
-            tableBorder = Color(0xFF1E2835),
-            placeholder = Color(0xFF2E3D51),
-            background = Color(0xFF1E2835),
+            // #3784: the app's night page and raised surface
+            tableRow = Color(0xFF2C3747),
+            tableBorder = Color(0xFF131111),
+            placeholder = Color(0xFF2C3747),
+            background = Color(0xFF131111),
             hiddenBorder = Color(0xFF757575),
         )
     }

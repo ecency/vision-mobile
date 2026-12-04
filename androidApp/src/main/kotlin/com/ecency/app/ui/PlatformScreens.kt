@@ -192,7 +192,7 @@ internal object DappWeb {
     }
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
-    fun create(context: Context, tabId: Int, model: DappBrowserModel, onGone: () -> Unit): WebView = WebView(context).apply {
+    fun create(context: Context, tabId: Int, model: DappBrowserModel, onGone: () -> Unit): WebView = WebView(context).fillsItsBox().apply {
         // its own profile, set before anything else touches the view
         val cookies = ownProfileCookies(this) ?: CookieManager.getInstance()
         settings.javaScriptEnabled = true

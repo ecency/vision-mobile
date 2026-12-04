@@ -77,7 +77,7 @@ private struct ToastPill: View {
     let onFrame: (CGRect) -> Void
     @Environment(\.colorScheme) private var scheme
 
-    /// RN's toast grays; light is `ContrastPalette.lightMessageGray` (RN 0x788187 was 3.97:1 with white text), dark 0x526D91
+    /// RN's toast grays; light is `ContrastPalette.lightMessageGray` (RN 0x788187 was 3.97:1 with white text), dark RN's 0x526D91 (kept with the night palette, #3784: it stands out on the page and on raised surfaces)
     /// is 5.31:1 (README "Accessibility").
     private var gray: Color { scheme == .dark ? Color(hex: 0x526D91) : Color(hex: ContrastPalette.lightMessageGray) }
 

@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +39,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -174,6 +179,8 @@ class ProfileActions(
     val onWaves: () -> Unit,
     /** RN NewsletterSenderInfo's "Manage": the email digests screen. */
     val onManageDigests: () -> Unit = {},
+    /** Runs the action signed in, else opens the login (the tab row's customise button, RN `showLoginAlert`). */
+    val requireLogin: (() -> Unit) -> Unit = { it() },
 )
 
 /**
@@ -197,6 +204,20 @@ fun ProfileScreen(
 ) {
     val state by model.state.collectAsState()
     val colors = LocalEcencyColors.current
+    // #3783: the customise sheet of another account's tabs
+    // saved, so the open sheet outlives a rotation, as the home feed's does
+    var customising by rememberSaveable(model.username) { mutableStateOf(false) }
+    // debug, demo runs only (`--ez customiseTabs true`): the sheet opens by itself for the design shots
+    LaunchedEffect(state.canCustomiseTabs, state.loggedIn) {
+        if (DebugLaunch.customiseTabs && state.canCustomiseTabs && state.loggedIn) { DebugLaunch.customiseTabs = false; customising = true }
+    }
+    if (customising) {
+        // the reader's saved choice, never the tab a link put in for this visit
+        CustomiseTabsSheet(
+            saved = remember { com.ecency.core.app.ProfileTabs.saved(env.prefs) }, all = ProfileTab.entries, label = { it.label }, key = { it.key },
+            onApply = model::customiseTabs, onDismiss = { customising = false },
+        )
+    }
     // README "Foreground refresh": the header, the open tab's posts or waves, shown and back in front
     OnShow(model) { model.start() }
     val tab = state.tab
@@ -261,8 +282,20 @@ fun ProfileScreen(
                 }
             }
         }
+        // a pull lasts until the header and the shown tab were read again (the Wallet tab keeps its figures meanwhile)
+        var pulling by remember(model) { mutableStateOf(false) }
         PullToRefreshBox(
-            isRefreshing = feedState?.isRefreshing == true || wavesState?.isRefreshing == true, onRefresh = model::refresh,
+            isRefreshing = pulling || feedState?.isRefreshing == true || wavesState?.isRefreshing == true,
+            onRefresh = {
+                pulling = true
+                scope.launch {
+                    try {
+                        model.refreshAndWait()
+                    } finally {
+                        pulling = false
+                    }
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("profileList")) {
@@ -285,7 +318,17 @@ fun ProfileScreen(
                 // pinned once it reaches the top, then held under the compact bar (drawn over the rows below it)
                 stickyHeader(key = "tabs", contentType = "tabs") {
                     Column(Modifier.graphicsLayer { translationY = tabsShift.value }) {
-                        ProfileTabs(state, rememberTabTap(state.selectedTab, { listState }, selectTab))
+                        val walkthrough by env.walkthrough.state.collectAsState()
+                        val step = com.ecency.core.app.WalkthroughStep.CUSTOM_TABS_BTN
+                        ProfileTabs(
+                            state, rememberTabTap(state.selectedTab, { listState }, selectTab),
+                            customiseMarker = state.loggedIn && step !in walkthrough.shown,
+                            onCustomise = {
+                                // as the home feed's "+": the walkthrough step, and the login when signed out
+                                env.walkthrough.intercept(step, hidden = !state.loggedIn)
+                                actions.requireLogin { customising = true }
+                            },
+                        )
                     }
                 }
                 when (tab) {
@@ -317,7 +360,7 @@ fun ProfileScreen(
                             PlaceholderTab(ProfileUiCopy.WALLET, ProfileUiCopy.YOUR_WALLET_IS_ON, ProfileUiCopy.OPEN_WALLET) { actions.onWallet(true) }
                         } else {
                             // RN profile wallet tab of another account: unclaimed rewards and Wallet Details, read only
-                            ProfileWalletTab(env, state.username)
+                            ProfileWalletTab(model.wallet())
                         }
                     }
                     else -> if (feedState != null) {
@@ -459,7 +502,7 @@ private fun ProfileSummary(
     Column(Modifier.fillMaxWidth().testTag("profileSummary")) {
         // cover edge to edge, the avatar overlapping its bottom by 40dp (RN avatarSection marginTop -40)
         Box(Modifier.fillMaxWidth().height(200.dp)) {
-            Box(Modifier.fillMaxWidth().height(160.dp).background(if (colors.isDark) Color(0xFF2E3D51) else Color(0xFFE6EEF9)).testTag("profileCover")) {
+            Box(Modifier.fillMaxWidth().height(160.dp).background(if (colors.isDark) colors.lightBackground else Color(0xFFE6EEF9)).testTag("profileCover")) {
                 if (header.coverUrl.isNotEmpty()) {
                     AsyncImage(header.coverUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().testTag("cover"))
                 }
@@ -608,17 +651,60 @@ private fun Bar(percent: String, track: Color, fill: Color) {
 }
 
 @Composable
-private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit) {
+private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseMarker: Boolean, onCustomise: () -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs")) {
-        state.tabs.forEachIndexed { i, t ->
-            val selected = i == state.selectedTab
-            Column(Modifier.weight(1f).clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) colors.blueText else colors.darkGray, modifier = Modifier.padding(vertical = 12.dp),
-                )
-                Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+    // the row scrolls (RN TabBar `scrollEnabled`): up to 4 tabs share its width while their labels fit, more take at
+    // least 96 dp each (RN minWidth width / 3 - 14); a label is never cut, it widens its tab and the row scrolls (large
+    // text, long languages), and the selected tab is brought into view (a link's tab at the end, #3783)
+    val many = state.tabs.size > 4
+    Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs"), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+            val share = if (many) 96.dp else maxWidth / state.tabs.size.coerceAtLeast(1)
+            val scroll = rememberScrollState()
+            // each tab's left and right edge in the row; the row alone scrolls to the selected one (a bring-into-view
+            // request would also scroll the profile list the row is pinned in)
+            val spans = remember(state.tabs) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
+            val viewport = constraints.maxWidth
+            val span = spans[state.selectedTab]
+            // the spans are measured from the left; right to left the scroll runs from the right edge
+            val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+            // the row's width too: right to left the target is measured from its right edge
+            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport, rtl, scroll.maxValue) {
+                if (span == null) return@LaunchedEffect
+                val content = scroll.maxValue + viewport
+                val start = if (rtl) content - span.last else span.first
+                val end = if (rtl) content - span.first else span.last
+                if (start < scroll.value) scroll.scrollTo(start)
+                else if (end > scroll.value + viewport) scroll.scrollTo(end - viewport)
+            }
+            Row(Modifier.horizontalScroll(scroll)) {
+                state.tabs.forEachIndexed { i, t ->
+                    val selected = i == state.selectedTab
+                    Column(
+                        Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                            .onGloballyPositioned { c -> val x = c.positionInParent().x.toInt(); spans[i] = x..(x + c.size.width) }
+                            .clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false,
+                            color = if (selected) colors.blueText else colors.darkGray,
+                            // side room only for many tabs: four share a phone's width beside the "+" (#3783)
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = if (many) 12.dp else 2.dp),
+                        )
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+                    }
+                }
+            }
+        }
+        // RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783; the home feed's button)
+        if (state.canCustomiseTabs) {
+            Box(
+                Modifier.padding(horizontal = 2.dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCustomise).testTag("profileCustomise"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(AppIcon.ADD, colors.darkGray, 22.dp, description = ReadingUiCopy.CUSTOMISE_FILTERS)
+                if (customiseMarker) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(8.dp).clip(CircleShape).background(colors.red))
             }
         }
     }

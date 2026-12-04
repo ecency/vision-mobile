@@ -86,6 +86,9 @@ object DebugLaunch {
     /** `--ez demoScrollTop true`: the lists' scroll to top button shows at once (recordings; it otherwise needs 5000 dp). */
     @Volatile var demoScrollTop = false
 
+    /** `--ez customiseTabs true`: another account's profile opens with its tab customise sheet (design shots, #3783). */
+    @Volatile var customiseTabs = false
+
     /** `--es editorSheet dictation|translate|video|aiAssist|aiImage`: the sheet the first editor screen opens with. */
     @Volatile var editorSheet: String? = null
 

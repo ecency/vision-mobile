@@ -272,7 +272,7 @@ fun TurnstileView(onEvent: (TurnstilePage.Event) -> Unit) {
     AndroidView(
         modifier = Modifier.fillMaxWidth().height(76.dp).testTag("captcha"),
         factory = { context ->
-            WebView(context).apply {
+            WebView(context).fillsItsBox().apply {
                 val main = Handler(Looper.getMainLooper())
                 val view = this
                 // its own cookie scope, set before anything else touches the view

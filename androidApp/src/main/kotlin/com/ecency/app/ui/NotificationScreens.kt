@@ -78,7 +78,7 @@ import com.ecency.core.app.UiCopy
 
 /** RN `$primaryLightBlue` and `$notificationBorder`: an unread row. */
 private val UnreadLight = Color(0xFFEAF2FC)
-private val UnreadDark = Color(0xFF2E3D51)
+private val UnreadDark = Color(0xFF2C3747)
 
 /** RN `$primaryGreen`: the quests check on the daily leaderboard. */
 private val QuestGreen = Color(0xFF4FD688)

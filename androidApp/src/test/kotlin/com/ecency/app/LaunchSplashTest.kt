@@ -50,8 +50,8 @@ class LaunchSplashTest {
     @Test
     @Config(qualifiers = "night")
     fun inDarkModeTheBackgroundIsTheDarkPageColour() {
-        assertEquals(0xFF1E2835.toInt(), themeValue(androidx.core.splashscreen.R.attr.windowSplashScreenBackground).data)
-        assertEquals(0xFF1E2835.toInt(), windowBackground())
+        assertEquals(0xFF131111.toInt(), themeValue(androidx.core.splashscreen.R.attr.windowSplashScreenBackground).data)
+        assertEquals(0xFF131111.toInt(), windowBackground())
     }
 
     @Test

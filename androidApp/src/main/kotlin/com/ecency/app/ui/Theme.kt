@@ -85,10 +85,12 @@ data class EcencyColors(
 
         val Dark = EcencyColors(
             isDark = true,
-            background = Color(0xFF1E2835),
-            lightBackground = Color(0xFF2E3D51),
-            // the RN tab bar reads lighter than the page in dark mode
-            grayBackground = Color(0xFF2E3D51),
+            // #3784: ecency.com's night palette (theme-night.scss, tailwind dark.*), near black, not RN's navy: the page
+            // dark.700, raised surfaces dark.600. Bars share the raised surface, as RN's did (#2E3D51 both): the token
+            // also fills panels on the page (notices, the Waves onboarding card), which a dark.200 hardly told apart
+            background = Color(0xFF131111),
+            lightBackground = Color(0xFF2C3747),
+            grayBackground = Color(0xFF2C3747),
             text = Color(0xFFFCFCFC),
             darkGray = Color(0xFFFCFCFC),
             // fills keep a blue and red that white text reads on; text, links and icons use the lighter variants
@@ -97,7 +99,8 @@ data class EcencyColors(
             icon = Color(0xFF8C959B),
             border = Color(0xFFC5C5C5),
             borderTop = Color(0xFF757575),
-            white = Color(0xFF1E2835),
+            white = Color(0xFF131111),
+            // RN's message gray stays: it stands out on the page and on the raised surfaces, white text 5.3:1
             darkGrayBackground = Color(0xFF526D91),
             noConnection = Color(0xFF788187),
             darkText = Color(0xFFFCFCFC),

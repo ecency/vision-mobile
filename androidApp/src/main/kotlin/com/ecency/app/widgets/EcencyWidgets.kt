@@ -111,7 +111,7 @@ class AndroidWidgetStore(context: Context) : WidgetStore {
 }
 
 internal object WidgetLook {
-    val background = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1E2835))
+    val background = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF131111))
     val text = ColorProvider(day = Color(0xFF1B1B1F), night = Color(0xFFF2F4F7))
     val secondary = ColorProvider(day = Color(0xFF788187), night = Color(0xFF9FA8B3))
     val accent = ColorProvider(day = Color(0xFF357CE6), night = Color(0xFF5D9BFF))

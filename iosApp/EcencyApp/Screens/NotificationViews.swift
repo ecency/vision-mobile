@@ -486,7 +486,7 @@ struct PushSettingsSection: View {
 /// The notification row's colors (AccessibilityTests checks the line and times on the unread tint).
 enum NotificationRowColors {
     /// RN's unread tint, light lightened from 0xEAF2FC so the gray text on it reaches AA (4.6:1, was 4.4).
-    static func unread(dark: Bool) -> Color { dark ? Color(hex: 0x2E3D51) : Color(hex: ContrastPalette.lightUnreadRow) }
+    static func unread(dark: Bool) -> Color { dark ? Color(hex: 0x2C3747) : Color(hex: ContrastPalette.lightUnreadRow) }
     /// The action text after the name, and the time.
     static func line(_ theme: AppTheme) -> Color { theme.secondary }
 }

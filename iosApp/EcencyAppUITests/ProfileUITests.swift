@@ -14,6 +14,61 @@ final class ProfileUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// The profile's own tab of that name, not the app's tab bar item that shares the identifier.
+    private func profileTab(_ app: XCUIApplication, _ key: String) -> XCUIElement? {
+        let bar = app.tabBars.firstMatch
+        let top = bar.exists ? bar.frame.minY : .greatestFiniteMagnitude
+        return app.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.first { $0.exists && $0.frame.maxY <= top }
+    }
+
+    /// #3783, RN feedTabBar on a profile: another account's tab row ends in the customise button; Wallet checked and
+    /// applied shows that account's wallet as a tab; the own profile has no button.
+    func testAnotherAccountsTabsAreCustomisedWithTheWalletAmongThem() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
+        let customise = app.buttons["profile-customise"]
+        XCTAssertTrue(customise.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertNil(profileTab(app, "wallet"), "no wallet tab before")
+        customise.tap()
+        let wallet = app.buttons["filter-option-wallet"]
+        XCTAssertTrue(wallet.waitForExistence(timeout: 10), app.debugDescription)
+        wallet.tap()
+        app.buttons["filters-apply"].tap()
+        XCTAssertTrue(wallet.waitForNonExistence(timeout: 10), "the sheet closed")
+        let tab = profileTab(app, "wallet")
+        XCTAssertNotNil(tab, app.debugDescription)
+        tab?.tap()
+        XCTAssertTrue(element(app, "profile-wallet").waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    /// Review (#3783): at large text the tab row scrolls; a link's tab at its end is scrolled into view (before: the row
+    /// started at Blog and the selected Wallet tab was out of sight).
+    func testALinkedTabAtTheEndOfAScrollingRowIsInView() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob/wallet",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.buttons["profile-customise"].waitForExistence(timeout: 20), app.debugDescription)
+        // the profile's Wallet tab, not the app's tab bar item of that identifier (at this size the row can sit below
+        // the tab bar's top, which profileTab(_:_:) leaves out)
+        func rowTab(_ key: String) -> XCUIElement? {
+            let barItems = app.tabBars.firstMatch.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.map(\.frame)
+            return app.buttons.matching(identifier: "tab-\(key)").allElementsBoundByIndex.first { !barItems.contains($0.frame) }
+        }
+        guard let tab = rowTab("wallet"), let blog = rowTab("blog") else { return XCTFail("no profile tabs: \(app.debugDescription)") }
+        let window = app.windows.firstMatch.frame
+        func inView() -> Bool { tab.frame.minX >= window.minX - 1 && tab.frame.maxX <= window.maxX + 1 }
+        // the row scrolls once laid out
+        let deadline = Date().addingTimeInterval(5)
+        while !inView() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        XCTAssertTrue(inView(), "the selected Wallet tab \(tab.frame) is within the window \(window)")
+        // the row is wider than the window at this size: it scrolled, so the first tab went off the leading edge
+        XCTAssertLessThan(blog.frame.minX, window.minX, "the row scrolls at this size (Blog \(blog.frame))")
+    }
+
+    func testTheOwnProfileHasNoCustomiseButton() {
+        let app = launch(["-openLink", "https://ecency.com/@spike-alice"])
+        XCTAssertTrue(app.buttons["tab-replies"].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["profile-customise"].exists)
+    }
+
     func testOtherProfileShowsSummaryActionsAndFollowers() {
         let app = launch(["-openLink", "https://ecency.com/@spike-bob"])
         XCTAssertTrue(element(app, "profile-name").waitForExistence(timeout: 20))

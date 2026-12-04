@@ -82,7 +82,9 @@ fun PullToRefreshBox(
         state = state,
         indicator = {
             androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
-                state = state, isRefreshing = isRefreshing, modifier = Modifier.align(Alignment.TopCenter),
+                state = state, isRefreshing = isRefreshing,
+                // tests read whether a refresh shows (the indicator is composed, out of sight, at rest too)
+                modifier = Modifier.align(Alignment.TopCenter).then(if (isRefreshing) Modifier.testTag("refreshing") else Modifier),
                 containerColor = colors.background, color = colors.blueText,
             )
         },

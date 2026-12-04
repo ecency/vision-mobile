@@ -394,6 +394,15 @@ internal fun WebView.setUpPlayer(embedUrl: String, onGone: () -> Unit = {}) {
     }
 }
 
+/**
+ * A WebView placed in a Compose box fills it. AndroidView would give it wrap-content layout params, and with a
+ * wrap-content height Chromium resolves the page's viewport units (100vh, dvh, svh) to 0: 3Speak's player, sized
+ * with 100vh in iframe mode, collapsed to nothing and its video stayed black (`WebViewSizingTest`).
+ */
+internal fun android.webkit.WebView.fillsItsBox(): android.webkit.WebView = apply {
+    layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+}
+
 @Composable
 internal fun PlayerWebView(embedUrl: String, modifier: Modifier) {
     // the player's renderer ended (RenderGone): the failed state, and Retry builds a new player
@@ -405,7 +414,7 @@ internal fun PlayerWebView(embedUrl: String, modifier: Modifier) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
-            WebView(context).apply {
+            WebView(context).fillsItsBox().apply {
                 setUpPlayer(embedUrl) { gone = true }
                 loadEmbed(embedUrl)
             }

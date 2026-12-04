@@ -55,14 +55,21 @@ struct JoinButton: View {
 
 /// Tabs side by side at equal widths while every label fits on one line; otherwise (long languages, large text)
 /// each tab takes its own width in a row that scrolls sideways. Labels never break inside a word.
+/// When the row scrolls, the segment whose ForEach id is [selected] is scrolled into view (a profile link's tab at the
+/// end of the row, #3783).
 struct FittingSegments<Content: View>: View {
+    var selected: Int?
     @ViewBuilder let content: Content
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             EqualSegmentsLayout { content }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) { content }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) { content }
+                }
+                .onAppear { if let selected { proxy.scrollTo(selected) } }
+                .onChange(of: selected) { _, now in if let now { proxy.scrollTo(now) } }
             }
         }
     }

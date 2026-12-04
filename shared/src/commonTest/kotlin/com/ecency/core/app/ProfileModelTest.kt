@@ -11,6 +11,7 @@ import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
 import com.ecency.core.hive.GoldenVectors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -23,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Shared fixtures of the profile area tests: a chain with accounts, follows and RC; the Ecency API scripted. */
@@ -292,6 +294,219 @@ class ProfileModelTest {
         assertTrue(model.current.isFollowing, "second account followed: ${model.current.alert} ${app.env.session.current.username}")
         assertEquals(2, app.broadcasts().size)
         model.close()
+    }
+
+    /**
+     * #3783, RN customTabsReducer `profileTabs` and customiseFiltersModal (pageType `profile`): another account's tabs
+     * are the reader's choice of RN's six, at least 3, in the order chosen; RN DEFAULT_PROFILE_FILTERS until then.
+     */
+    @Test
+    fun profileTabsKeepTheChoiceOfAtLeastThreeInItsOrder() = runTest {
+        val prefs = app().env.prefs
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), ProfileTabs.saved(prefs))
+        assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET)))
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs), "a refused choice keeps the saved one")
+        assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.BLOG, ProfileTab.WALLET)), "a tab counts once")
+        assertNull(ProfileTabs.save(prefs, listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES), ProfileTabs.saved(prefs))
+        assertEquals("wallet,blog,replies", prefs.getString("customTabs.profileTabs"), "RN's key and values")
+        // what cannot be read falls back to the defaults
+        prefs.putString("customTabs.profileTabs", "wallet,nonsense,blog")
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs))
+    }
+
+    @Test
+    fun anotherAccountsProfileShowsTheChosenTabsAndTheOwnKeepsItsOwn() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        ProfileTabs.save(app.env.prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS))
+        val other = app.env.profileModel("alice", "")
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS), other.current.tabs)
+        assertTrue(other.current.canCustomiseTabs)
+        assertEquals(ProfileTab.defaults(true), own.current.tabs, "the own profile ignores the choice")
+        assertFalse(own.current.canCustomiseTabs, "the own wallet is the app's Wallet tab")
+        other.close()
+        own.close()
+    }
+
+    /**
+     * Review (#3783): while the session is still read (a cold start link) the observer is unknown, so no profile offers
+     * the "+" yet (before: the own profile showed it, and a tap asked a signed in reader to log in).
+     */
+    @Test
+    fun theCustomiseButtonWaitsForTheSession() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        val vault = KeyVault(app.store)
+        vault.save(VaultAccount(TestApp.USER, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "access"))
+        vault.setCurrentUsername(TestApp.USER)
+        val own = app.env.profileModel(TestApp.USER, "")
+        val other = app.env.profileModel("alice", "")
+        assertFalse(own.current.canCustomiseTabs, "the own profile before the session was read")
+        assertFalse(other.current.canCustomiseTabs, "another profile before the session was read")
+        assertNull(other.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)))
+        assertNull(app.env.prefs.getString(ProfileTabs.PREFS_KEY), "nothing saved before the session was read")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(own.current.canCustomiseTabs)
+        assertTrue(other.current.canCustomiseTabs)
+        own.close()
+        other.close()
+    }
+
+    /**
+     * Review (#3783): pull to refresh on the Wallet tab reads the wallet again, and iOS's spinner waits for it (before:
+     * only the header was read; the tab kept its own model).
+     */
+    @Test
+    fun aRefreshOnTheWalletTabReadsTheWalletAgain() = runTest {
+        var balance = "1.000"
+        // once armed, the second read of alice's account (the header's comes first, then the wallet's) waits for the gate
+        var armed = false
+        var reads = 0
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = app(rpc = { req ->
+            if (req.method == "condenser_api.get_accounts" && req.params.toString().contains("\"alice\"")) {
+                if (armed && ++reads == 2) gate.await()
+                FakeTransport.result(req, "[" + ProfileFixtures.account("alice").replace("\"1.000 HIVE\"", "\"$balance HIVE\"") + "]")
+            } else null
+        })
+        val model = app.env.profileModel("alice", "wallet")
+        model.start()
+        val wallet = model.wallet()
+        assertSame(wallet, model.wallet(), "one wallet per profile")
+        val watching = wallet.watch {}
+        wallet.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(ProfileTab.WALLET, model.current.tab)
+        fun hive() = wallet.current.lines.first().value
+        assertTrue(hive().startsWith("1"), hive())
+        balance = "2.000"
+        armed = true
+        val done = async { model.refreshAndWait() }
+        // no time passes: a held read would otherwise time out and go to the next node
+        testScheduler.runCurrent()
+        assertEquals(2, reads, "the wallet is read again")
+        assertFalse(done.isCompleted, "the spinner waits for the wallet")
+        assertFalse(wallet.current.loading, "the wallet on screen stays while it is read again")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(done.isCompleted)
+        assertTrue(hive().startsWith("2"), hive())
+        model.close()
+        assertTrue(watching.isClosed, "the wallet is closed with the profile")
+    }
+
+    /**
+     * Review (#3783): the Wallet tab shown again (the reader went to another tab and back) reads the wallet again, as a
+     * new tab did before the profile owned it, with the figures on screen kept meanwhile.
+     */
+    @Test
+    fun theWalletTabShownAgainReadsTheWalletAgain() = runTest {
+        var balance = "1.000"
+        var reads = 0
+        val app = app(rpc = { req ->
+            if (req.method == "condenser_api.get_accounts" && req.params.toString().contains("\"alice\"")) {
+                reads++
+                FakeTransport.result(req, "[" + ProfileFixtures.account("alice").replace("\"1.000 HIVE\"", "\"$balance HIVE\"") + "]")
+            } else null
+        })
+        val model = app.env.profileModel("alice", "wallet")
+        val wallet = model.wallet()
+        wallet.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(wallet.current.lines.first().value.startsWith("1"))
+        balance = "2.000"
+        val before = reads
+        wallet.start()
+        assertFalse(wallet.current.loading, "the figures stay on screen while they are read again")
+        testScheduler.advanceUntilIdle()
+        assertEquals(before + 1, reads)
+        assertTrue(wallet.current.lines.first().value.startsWith("2"), wallet.current.lines.first().value)
+        model.close()
+    }
+
+    /** The sheet's Apply on a profile: the tabs change at once, the shown tab stays shown, the next profile follows. */
+    @Test
+    fun customisingTheTabsAppliesToThisProfileAndTheNext() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        testScheduler.advanceUntilIdle()
+        model.selectTab(1)
+        assertEquals(ProfileTab.POSTS, model.current.tab)
+        assertNull(model.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS), model.current.tabs)
+        assertEquals(ProfileTab.POSTS, model.current.tab, "the shown tab stays shown")
+        assertEquals(ProfileTabs.TOO_FEW, model.customiseTabs(listOf(ProfileTab.WALLET)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS), model.current.tabs, "refused: nothing changes")
+        // a shown tab taken away: the first one shows
+        assertNull(model.customiseTabs(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG)))
+        assertEquals(ProfileTab.COMMENTS, model.current.tab)
+        val next = app.env.profileModel("bob", "")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG), next.current.tabs)
+        // the own profile is never customised
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        val chosen = app.env.prefs.getString(ProfileTabs.PREFS_KEY)
+        own.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS))
+        testScheduler.advanceUntilIdle()
+        assertEquals(ProfileTab.defaults(true), own.current.tabs)
+        // review: nothing is saved from the own profile, so the other profiles keep the reader's choice
+        assertEquals(chosen, app.env.prefs.getString(ProfileTabs.PREFS_KEY))
+        assertEquals(listOf(ProfileTab.COMMENTS, ProfileTab.WAVES, ProfileTab.BLOG), next.current.tabs)
+        model.close()
+        next.close()
+        own.close()
+    }
+
+    /** Review (#3783): a choice reaches every open profile (one below on the stack, the other pane), not only the next. */
+    @Test
+    fun aChoiceReachesTheOtherOpenProfiles() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val alice = app.env.profileModel("alice", "")
+        val bob = app.env.profileModel("bob", "")
+        val own = app.env.profileModel(TestApp.USER, "")
+        testScheduler.advanceUntilIdle()
+        bob.selectTab(1)
+        assertNull(alice.customiseTabs(listOf(ProfileTab.WALLET, ProfileTab.POSTS, ProfileTab.BLOG)))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.POSTS, ProfileTab.BLOG), bob.current.tabs)
+        assertEquals(ProfileTab.POSTS, bob.current.tab, "its shown tab stays shown")
+        assertEquals(ProfileTab.defaults(true), own.current.tabs)
+        listOf(alice, bob, own).forEach { it.close() }
+    }
+
+    /**
+     * Review (#3783): a link's tab is for that visit only. The saved choice never takes it in, and once the reader chose
+     * on that profile, a session change does not bring it back.
+     */
+    @Test
+    fun aLinksTabIsForTheVisitAndGoesOnceTheReaderChose() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "wallet")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET), model.current.tabs)
+        assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(app.env.prefs), "the link's tab is not the reader's choice")
+        assertNull(model.customiseTabs(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS)))
+        app.env.session.signOut()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS), model.current.tabs, "the link's Wallet stays gone")
+        model.close()
+    }
+
+    /** A link's section on another account's profile reads the chosen tabs: selected when there, else in the last one's place. */
+    @Test
+    fun aLinksSectionSelectsOrReplacesAmongTheChosenTabs() {
+        val chosen = listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.COMMENTS)
+        assertEquals(chosen to 1, ProfileTab.forSection(false, "wallet", chosen))
+        assertEquals(chosen to 1, ProfileTab.forSection(false, "points", chosen))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.WALLET, ProfileTab.REPLIES) to 2, ProfileTab.forSection(false, "replies", chosen))
+        assertEquals(ProfileTab.defaults(true) to 0, ProfileTab.forSection(true, "", chosen), "the own profile ignores the choice")
     }
 
     @Test

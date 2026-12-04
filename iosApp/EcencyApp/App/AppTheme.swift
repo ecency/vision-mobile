@@ -45,8 +45,10 @@ struct AppTheme {
         accentText: Color(hex: ContrastPalette.lightAccent), dangerText: Color(hex: ContrastPalette.lightDanger)
     )
 
+    /// #3784: ecency.com's night palette (theme-night.scss, tailwind dark.*), near black, not RN's navy: the page dark.700,
+    /// raised surfaces dark.600.
     static let dark = AppTheme(
-        background: Color(hex: 0x1E2835), lightBackground: Color(hex: 0x2E3D51), text: Color(hex: 0xFCFCFC),
+        background: Color(hex: 0x131111), lightBackground: Color(hex: 0x2C3747), text: Color(hex: 0xFCFCFC),
         secondary: Color(hex: 0xC1C5C7), icon: Color(hex: 0x788187), accent: Color(hex: ContrastPalette.darkAccentFill),
         danger: Color(hex: ContrastPalette.darkDangerFill), border: Color(hex: 0x526D91),
         accentText: Color(hex: ContrastPalette.darkAccentText), dangerText: Color(hex: ContrastPalette.darkDangerText), isDark: true,

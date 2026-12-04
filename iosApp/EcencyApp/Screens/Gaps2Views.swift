@@ -870,8 +870,9 @@ struct ProfileWalletTab: View {
     @StateObject private var observed: Observed<ProfileWalletState>
     @Environment(\.appTheme) private var theme
 
-    init(username: String, env: AppEnvironment) {
-        _observed = StateObject(wrappedValue: Observed(env.profileWalletModel(username: username), ownsModel: true))
+    /// The profile owns and closes [model], and reads it again on its pull to refresh (#3783).
+    init(model: ProfileWalletModel) {
+        _observed = StateObject(wrappedValue: Observed(model, ownsModel: false))
     }
 
     private var model: ProfileWalletModel { observed.model as! ProfileWalletModel }

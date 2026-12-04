@@ -45,18 +45,28 @@ data class ProfileWalletState(
 class ProfileWalletModel internal constructor(private val env: AppEnvironment, val username: String) :
     StateModel<ProfileWalletState>(ProfileWalletState(), env.dispatchers) {
     private var started = false
+    private var job: kotlinx.coroutines.Job? = null
 
+    /**
+     * The tab is shown: the first time it reads the wallet; shown again (the reader went to another tab and back) it
+     * reads it again with the figures kept on screen, as the tab's own model did before the profile owned it (#3783).
+     */
     fun start() {
-        if (started) return
+        if (started && job?.isActive == true) return
         started = true
         load()
     }
 
+    /** Reads the wallet again; what is on screen stays until the new figures come (the profile's pull to refresh). */
     fun refresh() = load()
 
+    /** The read in progress, if any ([ProfileModel.refreshAndWait]). */
+    internal suspend fun awaitLoad() { job?.join() }
+
     private fun load() {
-        setState { it.copy(loading = true, error = null) }
-        scope.launch {
+        job?.cancel()
+        setState { it.copy(loading = it.lines.isEmpty(), error = null) }
+        job = scope.launch {
             try {
                 val (account, perMVests) = coroutineScope {
                     val a = async { env.walletApi.account(username) }

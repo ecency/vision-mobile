@@ -136,12 +136,16 @@ struct ProfileScreen: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.motion) private var motion
     @State private var confirmReport = false
+    /// #3783: the customise sheet of another account's tabs.
+    @State private var customising = false
+    @StateObject private var walkthrough: Observed<WalkthroughState>
     /// Bumped by a tap on the selected tab (RN TabbedPosts onTabPress): the list goes to the top.
     @State private var scrollTop = 0
     @State private var momentum = ScrollMomentum()
 
     init(author: String, section: String, env: AppEnvironment) {
         _profile = StateObject(wrappedValue: Observed(env.profileModel(username: author, section: section), ownsModel: true))
+        _walkthrough = StateObject(wrappedValue: Observed(env.walkthrough, ownsModel: false))
     }
 
     private var model: ProfileModel { profile.model as! ProfileModel }
@@ -182,11 +186,22 @@ struct ProfileScreen: View {
                 }
             }
         }
-        .onAppear { model.start() }
+        .onAppear {
+            model.start()
+            // debug, fake data only (`-demoCustomiseTabs YES`): the tab customise sheet opens by itself, for the design shots
+            if app.options.fakeData, UserDefaults.standard.bool(forKey: "demoCustomiseTabs"), profile.state.canCustomiseTabs, profile.state.loggedIn { customising = true }
+        }
         .onReturnToForeground { model.start() }
         .animation(motion.reveal, value: summaryGone)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile")
+        .themedSheet(isPresented: $customising) {
+            CustomiseTabsSheet(
+                // the reader's saved choice, never the tab a link put in for this visit
+                initial: { ProfileTabs.shared.saved(prefs: app.env.prefs) }, all: ProfileTab.entries, label: { $0.label }, key: { $0.key },
+                apply: { model.customiseTabs(tabs: $0) }
+            )
+        }
         .alert(ProfileUiCopy.shared.CONFIRM_REPORT, isPresented: $confirmReport) {
             Button(UiCopy.shared.CANCEL, role: .cancel) {}
             Button(UiCopy.shared.CONFIRM) { model.report() }.accessibilityIdentifier("confirm-report")
@@ -228,7 +243,11 @@ struct ProfileScreen: View {
                                 pinAfterSwitch = summaryGone
                                 if summaryGone { filler.reserve(viewport: height) }
                                 model.selectTab(index: Int32(i))
-                            }, onReselect: { scrollTop += 1 })
+                            }, onReselect: { scrollTop += 1 }, onCustomise: state.canCustomiseTabs ? {
+                                // as the home feed's "+": the walkthrough step, and the login when signed out
+                                app.env.walkthrough.intercept(step: .customTabsBtn, hidden: !state.loggedIn)
+                                if state.loggedIn { customising = true } else { app.sheet = .login }
+                            } : nil, customiseMarker: state.loggedIn && !walkthrough.state.shown.contains(.customTabsBtn))
                             .background(theme.background)
                         }
                     }
@@ -279,7 +298,7 @@ struct ProfileScreen: View {
                 PlaceholderTab(title: ProfileUiCopy.shared.WALLET, text: ProfileUiCopy.shared.YOUR_WALLET_IS_ON, action: ProfileUiCopy.shared.OPEN_WALLET) { app.selectTab(.wallet) }
             } else {
                 // RN profile wallet tab of another account: unclaimed rewards and Wallet Details, read only
-                ProfileWalletTab(username: state.username, env: app.env).id("wallet-\(state.username)")
+                ProfileWalletTab(model: model.wallet()).id("wallet-\(state.username)")
             }
         } else if let feed = feeds.feed(tab, model: model) {
             ProfileTabFeed(feed: feed, tab: tab, username: state.username, width: width).id(tab.key)
@@ -435,10 +454,35 @@ private struct ProfileTabsView: View {
     let onSelect: (Int) -> Void
     /// A tap on the selected tab (RN TabbedPosts: its list scrolls to the top).
     let onReselect: () -> Void
+    /// RN feedTabBar on a profile: "+" ends the row and opens the customise sheet (#3783); nil hides it.
+    let onCustomise: (() -> Void)?
+    var customiseMarker = false
     @Environment(\.appTheme) private var theme
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        FittingSegments {
+        HStack(spacing: 0) {
+            segments
+            if let onCustomise {
+                Button(action: onCustomise) {
+                    Image(appIcon: .add).scaledFont(16, weight: .semibold).foregroundStyle(theme.icon)
+                        .overlay(alignment: .topTrailing) {
+                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: layoutDirection == .rightToLeft ? -4 : 4, y: -3) }
+                        }
+                        .tapTarget()
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 2)
+                .accessibilityLabel(ReadingUiCopy.shared.CUSTOMISE_FILTERS)
+                .accessibilityIdentifier("profile-customise")
+            }
+        }
+        .background(theme.background)
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.lightBackground).frame(height: 1) }
+    }
+
+    private var segments: some View {
+        FittingSegments(selected: Int(state.selectedTab)) {
             ForEach(Array(state.tabs.enumerated()), id: \.offset) { i, tab in
                 let selected = i == Int(state.selectedTab)
                 Button { if selected { onReselect() } else { onSelect(i) } } label: {
@@ -456,8 +500,6 @@ private struct ProfileTabsView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .background(theme.background)
-        .overlay(alignment: .bottom) { Rectangle().fill(theme.lightBackground).frame(height: 1) }
     }
 }
 
@@ -477,7 +519,7 @@ private struct ProfileSummaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                Rectangle().fill(scheme == .dark ? Color(hex: 0x2E3D51) : Color(hex: 0xE6EEF9))
+                Rectangle().fill(scheme == .dark ? Color(hex: 0x2C3747) : Color(hex: 0xE6EEF9))
                 if !header.coverUrl.isEmpty {
                     // decoded at least as wide as the window (it spans it, which changes as iPhone Duo folds and
                     // unfolds; 400 pt until measured) and wide enough to fill the height (#3754)
