@@ -545,10 +545,9 @@ fun ThreadTogglePill(toggle: ThreadToggle) {
  * "Wallet Details" (HIVE, staked HIVE with delegated / received / net, HBD, savings, next power down). Read only.
  */
 @Composable
-fun ProfileWalletTab(env: com.ecency.core.app.AppEnvironment, username: String) {
+fun ProfileWalletTab(model: com.ecency.core.app.ProfileWalletModel) {
     val colors = LocalEcencyColors.current
-    val model = remember(username) { env.profileWalletModel(username) }
-    androidx.compose.runtime.DisposableEffect(model) { onDispose { model.close() } }
+    // the profile owns and closes it, and reads it again on its pull to refresh (#3783)
     androidx.compose.runtime.LaunchedEffect(model) { model.start() }
     val s by model.state.collectAsState()
     Column(Modifier.fillMaxWidth().padding(16.dp).testTag("profileWallet")) {

@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
@@ -203,7 +205,8 @@ fun ProfileScreen(
     val state by model.state.collectAsState()
     val colors = LocalEcencyColors.current
     // #3783: the customise sheet of another account's tabs
-    var customising by remember(model) { mutableStateOf(false) }
+    // saved, so the open sheet outlives a rotation, as the home feed's does
+    var customising by rememberSaveable(model.username) { mutableStateOf(false) }
     // debug, demo runs only (`--ez customiseTabs true`): the sheet opens by itself for the design shots
     LaunchedEffect(state.canCustomiseTabs, state.loggedIn) {
         if (DebugLaunch.customiseTabs && state.canCustomiseTabs && state.loggedIn) { DebugLaunch.customiseTabs = false; customising = true }
@@ -345,7 +348,7 @@ fun ProfileScreen(
                             PlaceholderTab(ProfileUiCopy.WALLET, ProfileUiCopy.YOUR_WALLET_IS_ON, ProfileUiCopy.OPEN_WALLET) { actions.onWallet(true) }
                         } else {
                             // RN profile wallet tab of another account: unclaimed rewards and Wallet Details, read only
-                            ProfileWalletTab(env, state.username)
+                            ProfileWalletTab(model.wallet())
                         }
                     }
                     else -> if (feedState != null) {
@@ -638,24 +641,41 @@ private fun Bar(percent: String, track: Color, fill: Color) {
 @Composable
 private fun ProfileTabs(state: ProfileState, onSelect: (Int) -> Unit, customiseMarker: Boolean, onCustomise: () -> Unit) {
     val colors = LocalEcencyColors.current
-    // up to 4 tabs share the row; more scroll, each at least a third of a phone wide less the button (RN TabBar
-    // `scrollEnabled`, minWidth width / 3 - 14), so no label is squeezed onto two lines
-    val scrolls = state.tabs.size > 4
+    // the row scrolls (RN TabBar `scrollEnabled`): up to 4 tabs share its width while their labels fit, more take at
+    // least 96 dp each (RN minWidth width / 3 - 14); a label is never cut, it widens its tab and the row scrolls (large
+    // text, long languages), and the selected tab is brought into view (a link's tab at the end, #3783)
+    val many = state.tabs.size > 4
     Row(Modifier.fillMaxWidth().background(colors.background).testTag("profileTabs"), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)) {
-            state.tabs.forEachIndexed { i, t ->
-                val selected = i == state.selectedTab
-                // scrolling, a tab is as wide as its label (at least 96 dp) and its underline as wide as the tab
-                val width = if (scrolls) Modifier.widthIn(min = 96.dp).width(androidx.compose.foundation.layout.IntrinsicSize.Max) else Modifier.weight(1f)
-                Column(width.clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        color = if (selected) colors.blueText else colors.darkGray,
-                        // side room only when the row scrolls: four tabs share the width as before (#3783)
-                        modifier = Modifier.padding(vertical = 12.dp, horizontal = if (scrolls) 12.dp else 2.dp),
-                    )
-                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+            val share = if (many) 96.dp else maxWidth / state.tabs.size.coerceAtLeast(1)
+            val scroll = rememberScrollState()
+            // each tab's left and right edge in the row; the row alone scrolls to the selected one (a bring-into-view
+            // request would also scroll the profile list the row is pinned in)
+            val spans = remember(state.tabs) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
+            val viewport = constraints.maxWidth
+            val span = spans[state.selectedTab]
+            androidx.compose.runtime.LaunchedEffect(state.selectedTab, span, viewport) {
+                if (span == null) return@LaunchedEffect
+                if (span.first < scroll.value) scroll.scrollTo(span.first)
+                else if (span.last > scroll.value + viewport) scroll.scrollTo(span.last - viewport)
+            }
+            Row(Modifier.horizontalScroll(scroll)) {
+                state.tabs.forEachIndexed { i, t ->
+                    val selected = i == state.selectedTab
+                    Column(
+                        Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                            .onGloballyPositioned { c -> val x = c.positionInParent().x.toInt(); spans[i] = x..(x + c.size.width) }
+                            .clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = selected }.testTag("tab:${t.key}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false,
+                            color = if (selected) colors.blueText else colors.darkGray,
+                            // side room only for many tabs: four share a phone's width beside the "+" (#3783)
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = if (many) 12.dp else 2.dp),
+                        )
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
+                    }
                 }
             }
         }

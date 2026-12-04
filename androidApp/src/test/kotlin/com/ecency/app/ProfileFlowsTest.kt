@@ -793,9 +793,40 @@ class ProfileFlowsTest {
     @Config(qualifiers = "w411dp-h891dp")
     // real text measurement: the default graphics mode lays text out at no width
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    fun theTabLabelsBesideTheCustomiseButtonAreWhole() {
+    fun theTabLabelsBesideTheCustomiseButtonAreWhole() = tabLabelsAreWhole(1f)
+
+    /**
+     * Review (#3783): at large text the four tabs no longer fit beside the "+": the row scrolls, as the feed's does,
+     * and no label is cut (before: each ended in an ellipsis with no way to read it).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theTabLabelsAreWholeAtLargeText() = tabLabelsAreWhole(2f)
+
+    /**
+     * Review (#3783): a link's tab at the end of a scrolling row is scrolled into view (before: the row started at
+     * Blog and the selected Wallet tab was out of sight).
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aLinkedTabAtTheEndOfTheRowIsScrolledIntoView() {
         node.signIn()
-        launch(AppScreen.Profile("alice"))
+        com.ecency.core.app.ProfileTabs.save(env.prefs, com.ecency.core.app.ProfileTab.entries.filter { it.key != "replies" })
+        launch(AppScreen.Profile("alice", "wallet"))
+        waitBelowSummary("tab:wallet")
+        compose.await("the row scrolled to the wallet") {
+            idleMain()
+            val tab = compose.onNodeWithTag("tab:wallet").fetchSemanticsNode()
+            // bounds in the root are clipped by the scrolling row: the whole tab shows only once it is scrolled to
+            tab.boundsInRoot.width >= tab.size.width - 1f
+        }
+    }
+
+    private fun tabLabelsAreWhole(fontScale: Float) {
+        node.signIn()
+        launchAt(fontScale, AppScreen.Profile("alice"))
         waitBelowSummary("profileCustomise")
         for (key in listOf("blog", "posts", "waves", "comments")) {
             val label = compose.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(hasTestTag("tab:$key")), useUnmergedTree = true)
