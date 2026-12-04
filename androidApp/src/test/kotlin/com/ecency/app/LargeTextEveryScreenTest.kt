@@ -74,6 +74,9 @@ class LargeTextEveryScreenTest {
         compose.waitForIdle()
     }
 
+    private fun shownTexts(): List<String> = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+        .fetchSemanticsNodes().flatMap { n -> n.config[SemanticsProperties.Text].map { it.text } }
+
     @Test
     fun everyScreenKeepsWholeWordsAtFontScale2() {
         node.signIn()
@@ -88,12 +91,14 @@ class LargeTextEveryScreenTest {
         val found = mutableListOf<String>()
         for (route in EveryScreen.routes) {
             compose.runOnUiThread { route.tab?.let(navigator::selectTab); route.screen?.let(navigator::push) }
-            // the route is the one showing before its content gets time to load (fake data answers at once)
-            compose.await("${route.name} showing") {
-                idleMain()
-                navigator.state.top == route.screen && (route.tab == null || navigator.state.tab == route.tab)
+            // scanned once what it draws has settled: the same texts after two rounds of letting it run (the navigation
+            // state changes at once, before the screen is drawn)
+            var drawn = emptyList<String>()
+            compose.await("${route.name} drawn and settled") {
+                settle(5)
+                val now = shownTexts()
+                (now.isNotEmpty() && now == drawn).also { drawn = now }
             }
-            settle()
             found += (compose.clippedTexts().map { "cut $it" } + compose.midWordBreaks(texts)).map { "${route.name}: $it" }
             if (route.screen != null) compose.runOnUiThread { navigator.pop() }
             settle(5)
