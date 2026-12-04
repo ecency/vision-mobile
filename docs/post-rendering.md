@@ -20,7 +20,7 @@ mismatches only.
 
 WebView is used only for third-party video players after the user taps a thumbnail.
 
-## Custom rules in the 2.5.59 port
+## Custom rules in the 2.6.0 port
 
 Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port has it
 (`render/methods` unless noted). Goldens: `TransformGoldenTest`; real content: the corpus run.
@@ -59,6 +59,7 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | (2.5.57, #2178, #2179) `simpleMarkdownToHTML` reads a lone surrogate as U+FFFD, as the render does, instead of throwing; the card's markdown image pattern takes labels with brackets balanced two levels deep and backslash escapes (`\[` and `\]` are no brackets), skips an escaped `\![...](url)` (a link) unless its text holds a URL, and leaves to the render an image whose plain destination has a backslash and a stray `%`, a footnote definition or an ordered list marker of any length on a line inside it, or a label opening a deeper `[`; fast mode gives up on a first bare URL holding a lone surrogate unless a video poster comes first | `RenderHelper.simpleMarkdownToHTML`, `CatchPostImage` |
 | (2.5.58, #2180, #2182, #2183, #2185, #2191, #2194) Every card lookup names the image the body shows, or defers to the render: one reading of a candidate (`candidateSource`) and of its proxy URL (`proxifySource`, a src already on the proxy kept as written); the `<img` scan reads the tag grammar in one pass (the first `src` decides, a dashed `src` or a tag across a line that ends its paragraph defers); a URL after a `](` that closes no label the scans read, an image the render drops for its length, anything unread before the first image, and a bare URL or poster in a context the page shows as text defer; the full lookup's regex tier takes only a markdown or HTML image with no poster before it. The body: `img` and `createImageHTML` share `bodyImageSources` (a bare and a markdown proxy URL render alike, a legacy `/p/` gets a sized srcset), an image link the proxy refuses stays a link, the legacy host swap escapes whitespace again, `decodeDomImageSrc` trims first, the summary reads a lone surrogate as U+FFFD. Upstream's `linear-linkify` wrapper has no port: the native linkify was already linear (`manyLinkedTokensInOneParagraphStayLinear`) | `CatchPostImage`, `ImgMethod.bodyImageSources`, `AMethod`, `ImageProxy`, `Helper.decodeDomImageSrc`, `PostBodySummary` |
 | (2.5.59, #2195) An `<img` inside another tag's attribute is text the card leaves to the render; the render tier reads the rendered src once (no second entity decode) | `CatchPostImage.markInsideTags`, `matchHtmlImage`, `fromRender` |
+| (2.6.0, vision-web#2232) A 3Speak video's thumbnail when the body has none: its `<author>/<permlink>` from the player address, the `json_metadata.image` choice (permlink match, then a 3Speak CDN image, then the first), the watch API address in its info form and the https thumbnail of its answer | `render/ThreeSpeakThumbnail` (`ThreeSpeakThumbnailTest`, fixtures from `generate-three-speak-fixtures.mjs`) |
 
 RN app rules outside render-helper (`src/components/postHtmlRenderer`): `<center>` to `text-center`
 and span flattening are in `BlockBuilder`; the waves image grid is `BuildOptions.waves`; the waves
@@ -135,7 +136,7 @@ Images
 - Tap opens the gallery over every body image in document order. An image inside a link follows the link.
 - GIF badge; GIFs animate only while visible in feeds.
 - "Show images" off: placeholder of the same size, tap reveals. Bytes are never fetched while hidden.
-- Waves: two or more consecutive images become a half-width 4:3 grid; a trailing video becomes a thumbnail under the body.
+- Waves: two or more consecutive images become one image set, drawn as a swipeable 16:9 carousel (#3787; RN drew a half-width 4:3 grid); a trailing video becomes a thumbnail under the body.
 
 Tables
 - Header cells bold 14pt on `$darkIconColor`, body cells on `$tableTrColor` with 0.5 `$tableBorderColor` borders, padding 10, centered.
@@ -149,7 +150,7 @@ Comments differ only in width (`window - 68`, minus 44 past depth 2), video thum
 
 ## HTML to blocks (`BlockBuilder`)
 
-`BlockBuilder.build(html)` / `build(html, BuildOptions(waves, metadataImage, proxyBase))` (or
+`BlockBuilder.build(html)` / `build(html, BuildOptions(waves, metadataImages, proxyBase))` (or
 `fromDocument(document[, options])`) turns render-helper's final HTML (`renderPostBody(body, true,
 false)`) into `List<Block>`. It parses with the xmldom port, falls back to render-helper's repair
 path, then to `LenientHtml` (a stack-based tree builder that keeps links and images); it never
@@ -172,8 +173,10 @@ Rules:
   the style, other blocks keep a one-block `Container` only when they need its alignment.
 - `waves = true`: two or more consecutive image-only `<p>` (whitespace between) become one
   `ImageGrid`, at any depth (the RN app's regex runs over the whole body).
-- `metadataImage`: thumbnail fallback (proxied) for video links without `img.video-thumbnail`,
-  for iframes and for `<video>`, as the RN app uses the first metadata image.
+- `metadataImages`: thumbnail fallback (proxied) for video links without `img.video-thumbnail`,
+  for iframes and for `<video>`: the first metadata image, as the RN app uses; a 3Speak player the one
+  render-helper 2.6.0 `pickThreeSpeakThumbnail` picks (`ThreeSpeakThumbnail.pick`), the first when the proxy
+  refuses that one.
 
 ### Safety (`SafeTarget`)
 
@@ -289,7 +292,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | Video thumbnail 16:9 (3Speak 4:3), play button | Done | Done | Inline YouTube player in posts: not yet. |
 | Post preview card | Done | Done | Title, summary and thumbnail of the linked post, read when the card shows (`PostLinkCards`, #3705); the linking post's `links_meta` text until then. See README "Post link cards". |
 | Details / spoiler | Done | Done | iOS summary is plain text (chips not separately tappable). |
-| Waves image grid | Done | Done | Hidden mode supported. |
+| Waves image grid | Done | Done | Switched on for wave bodies in #3787 (it had been ported but never used), drawn as a carousel; hidden mode: one placeholder for the set. |
 | Speak audio player | Done | Done | See "Speak voice posts". The renderer demo ends with a sample player (no stream). |
 | Comment mode (narrower width, paragraph tap toggles menu, low-rated reveal) | Not started | Not started | |
 | RTL paragraphs right aligned | Gap | Gap | Arabic sample renders left aligned on both. |

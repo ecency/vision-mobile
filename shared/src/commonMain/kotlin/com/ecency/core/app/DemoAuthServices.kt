@@ -150,7 +150,8 @@ object DemoAuthServices {
                     else -> listOf(
                         demoWave("spike-carol", "wave-one", "Good morning from the waves feed #hive"),
                         demoWave("spike-bob", "wave-two", "Second wave with a [link](https://ecency.com/@spike-alice/fake-post-1) inside"),
-                        demoWave("spike-carol", "wave-three", "Third wave, plain text only."),
+                        // three pictures in a row: one image set, a carousel (#3787)
+                        demoWave("spike-carol", "wave-three", "Third wave with three pictures" + DemoHiveTransport.CAROUSEL_IMAGES.joinToString("") { "\n\n![picture]($it)" }),
                     ).joinToString(",", "[", "]")
                 },
             )

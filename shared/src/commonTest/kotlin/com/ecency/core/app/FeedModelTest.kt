@@ -58,6 +58,66 @@ class FeedModelTest {
         }
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3X2: the communities feed ("my") needs the observer. Signed out (a logout while it was
+     * open reloads it on SessionChanged) it asks nothing and shows an empty list; the bridge would refuse with
+     * "invalid account (not specified)", which was reported. Signed in again, it loads.
+     */
+    @Test
+    fun theCommunitiesFeedAsksNothingSignedOut() = runTest {
+        val reporter = RecordingReporter()
+        val asked = mutableListOf<String>()
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") return@TestApp HttpResult(500, "no fixture")
+            asked += req.params.toString()
+            if ("\"observer\":\"\"" in req.params.toString() || "observer" !in req.params.toString()) {
+                FakeTransport.error(req, -32602, "Assert Exception:invalid account (not specified)")
+            } else FakeTransport.result(req, "[]")
+        }
+        app.env.crashReporter = reporter
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val feed = app.env.feedModel(FeedSource.myCommunities())
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), asked, "nothing asked without an observer")
+        assertNull(feed.current.error)
+        assertTrue(feed.current.loaded && feed.current.items.isEmpty())
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), asked, "nor on a refresh")
+        // review: any sort of the "my" feed (saved navigation can bring one back)
+        val trending = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING, "my"))
+        trending.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), asked, "nor for another sort")
+        trending.close()
+        assertEquals(emptyList(), reporter.reports.map { it.tags["where"] })
+        feed.close()
+    }
+
+    /** Review (#3787): after a logout the communities feed's earlier cards never come back (a mute redisplays the feed). */
+    @Test
+    fun theCommunitiesFeedForgetsItsCardsOnLogout() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method == "bridge.get_ranked_posts") FakeTransport.result(req, page("my", 3)) else HttpResult(500, "no fixture")
+        }
+        app.signIn()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val feed = app.env.feedModel(FeedSource.myCommunities())
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, feed.current.items.size)
+        app.env.session.signOut()
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty())
+        app.env.setAuthorMuted("spammer", true)
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty(), "no earlier card back: ${feed.current.items.map { it.key }}")
+        feed.close()
+    }
+
     /** Review of #3706: a feed refreshed into "not found" drops the cards it showed. */
     @Test
     fun aFeedRefreshedIntoNotFoundShowsNoOldCards() = runTest {

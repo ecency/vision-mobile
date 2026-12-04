@@ -24,6 +24,9 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     """
 
     /// Markdown for every fake post: a heading, text, a mention, an external link on its own line and a video.
+    /// Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787).
+    static let carouselImages = ["https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg", "https://ecency.com/assets/cover-fallback-day.png"]
+
     static let body = """
     ## Spike fixture
 
@@ -76,13 +79,15 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         case "bridge.get_post":
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
-            result = demoThread(author: author, permlink: permlink)?.first
+            result = Self.speakVideoPost(author: author, permlink: permlink)
+                ?? demoThread(author: author, permlink: permlink)?.first
                 ?? discussion(rootAuthor: author, rootPermlink: permlink)["\(author)/\(permlink)"]
                 ?? entry(author: author, permlink: permlink)
         case "bridge.get_discussion":
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
-            result = demoThread(author: author, permlink: permlink).map { thread in
+            result = Self.speakVideoPost(author: author, permlink: permlink).map { ["\(author)/\(permlink)": $0] as [String: Any] }
+                ?? demoThread(author: author, permlink: permlink).map { thread in
                 Dictionary(uniqueKeysWithValues: thread.map { (key(of: $0), $0) })
             } ?? discussion(rootAuthor: author, rootPermlink: permlink)
         case "condenser_api.get_accounts":
@@ -231,7 +236,9 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     static func feed(tag: String? = nil, author: String? = nil) -> [[String: Any]] {
         (1...max(6, UserDefaults.standard.integer(forKey: "fakeFeedSize"))).map { i in
             let a = author ?? authors[(i - 1) % authors.count]
-            return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3)
+            // the second post lists three images: its card is a carousel (#3787)
+            return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3,
+                         images: i == 2 ? FakeHiveTransport.carouselImages : [])
         }
     }
 
@@ -308,9 +315,18 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         return map
     }
 
+    /// `-openPost spike-bob/speak-video` (#3787): a 3Speak video linked as a bare player address, with no image in
+    /// the body or metadata, so its thumbnail comes from 3Speak's watch API (`FakeRestHttp`).
+    static func speakVideoPost(author: String, permlink: String) -> [String: Any]? {
+        guard author == "spike-bob", permlink == "speak-video" else { return nil }
+        return entry(author: author, permlink: permlink, title: "A 3Speak video",
+                     body: "A video:\n\nhttps://play.3speak.tv/watch?v=spike-bob/speakvid1")
+    }
+
     static func entry(
         author: String, permlink: String, title: String = "", parent: (String, String)? = nil, depth: Int = 0,
-        body: String = FakeHiveTransport.body, children: Int? = nil, votes: Int = 0, replies: [String] = [], gray: Bool = false
+        body: String = FakeHiveTransport.body, children: Int? = nil, votes: Int = 0, replies: [String] = [], gray: Bool = false,
+        images: [String] = []
     ) -> [String: Any] {
         var e: [String: Any] = [
             "author": author, "permlink": permlink, "category": "hive-100001", "title": title, "body": body,
@@ -325,6 +341,11 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             "stats": ["hide": false, "gray": gray, "total_votes": votes, "flag_weight": 0.0],
             "reblogs": 0, "beneficiaries": [], "blacklists": [], "url": "/hive-100001/@\(author)/\(permlink)",
         ]
+        // json_metadata.image: the card's images (#3787 carousel)
+        if !images.isEmpty, var meta = e["json_metadata"] as? [String: Any] {
+            meta["image"] = images
+            e["json_metadata"] = meta
+        }
         if let parent {
             e["parent_author"] = parent.0
             e["parent_permlink"] = parent.1
@@ -379,6 +400,10 @@ final class FakeRestHttp: NSObject, AuthHttp {
             return #"{"meta":{"count":2},"list":[{"v":1,"title":"Fixture post","body":"First version of the fixture body.","tags":["spike"],"timestamp":"2026-10-01T10:00:00"},{"v":2,"title":"Fixture post, edited","body":"Second version of the fixture body, now longer.","tags":["spike","native"],"timestamp":"2026-10-02T10:00:00"}]}"#
         }
         if url.hasSuffix("/private-api/public/bots") { return #"["spike-bot"]"# }
+        // 3Speak's watch API in its info form (#3787), for the fake post with a bare 3Speak link
+        if url.hasPrefix("https://play.3speak.tv/api/watch?v=spike-bob%2Fspeakvid1") {
+            return #"{"thumbnail":"https://ecency.com/assets/ecency-wallet1.jpg"}"#
+        }
         if url.hasSuffix("/private-api/promoted-entries") { return "[]" }
         // waves and shorts (synthetic rows, shaped like the combined feed's)
         if url.contains("/private-api/promoted-entries?short_content") { return "[]" }
@@ -401,7 +426,8 @@ final class FakeRestHttp: NSObject, AuthHttp {
             return "[" + [
                 wave(author: "spike-carol", permlink: "wave-one", body: "Good morning from the waves feed #hive"),
                 wave(author: "spike-bob", permlink: "wave-two", body: "Second wave with a [link](https://ecency.com/@spike-alice/fake-post-1) inside"),
-                wave(author: "spike-carol", permlink: "wave-three", body: "Third wave, plain text only."),
+                // three pictures in a row: one image set, a carousel (#3787)
+                wave(author: "spike-carol", permlink: "wave-three", body: "Third wave with three pictures" + FakeHiveTransport.carouselImages.map { "\\n\\n![picture](\($0))" }.joined()),
                 // the seeded account's own wave, no votes and no replies yet: its footer offers Edit and Delete
                 wave(author: "spike-alice", permlink: "wave-mine", body: "My own wave with a tpyo", votes: 0, children: 0),
             ].joined(separator: ",") + "]"

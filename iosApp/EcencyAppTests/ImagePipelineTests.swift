@@ -299,7 +299,8 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(counter.all, ["https://example.com/thumb.jpg"])
     }
 
-    func testHiddenGridTilesAreNotFetchedUntilRevealed() throws {
+    /// #3787: a wave's image set is one placeholder; revealed, it loads the page on screen only.
+    func testAHiddenImageSetLoadsOnlyThePageOnScreenOnceRevealed() throws {
         let grid = BlockImageGrid(images: [
             BlockImage(src: "https://example.com/g1.png", alt: nil, link: nil),
             BlockImage(src: "https://example.com/g2.png", alt: nil, link: nil),
@@ -307,10 +308,14 @@ final class ImagePipelineTests: XCTestCase {
         _ = host(PostBodyView(blocks: [grid], contentWidth: 320, actions: PostActions(showImages: false)))
         spin(0.5)
         XCTAssertEqual(counter.all, [])
+        // one image revealed elsewhere does not show the set
         RevealedImages.shared.reveal("https://example.com/g2.png")
+        spin(0.5)
+        XCTAssertEqual(counter.all, [])
+        RevealedImages.shared.reveal("https://example.com/g1.png")
         for _ in 0..<20 where counter.all.isEmpty { spin(0.1) }
         spin(0.2)
-        XCTAssertEqual(counter.all, ["https://example.com/g2.png"])
+        XCTAssertEqual(counter.all, ["https://example.com/g1.png"], "the next page waits for a swipe")
     }
 
     func testGalleryLeavesOutHiddenAndLinkedImages() {
@@ -342,11 +347,12 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(counter.all, [expected])
     }
 
-    func testGridTilesRequestTheirOwnSize() throws {
+    /// #3787: a wave's image set is as wide as the body, so its images ask for the body's size.
+    func testImageSetPagesRequestTheBodyWidth() throws {
         let grid = BlockImageGrid(images: [BlockImage(src: src, alt: nil, link: nil), BlockImage(src: src, alt: nil, link: nil)])
         _ = host(PostBodyView(blocks: [grid], contentWidth: 320, actions: PostActions()))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
-        XCTAssertEqual(Set(counter.all), [sized(src, "avif", pick(159 * UIScreen.main.scale))])
+        XCTAssertEqual(Set(counter.all), [sized(src, "avif", pick(320 * UIScreen.main.scale))])
     }
 
     func testAnimatedSourceKeepsWebsMatchSize() throws {

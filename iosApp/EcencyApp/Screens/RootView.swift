@@ -40,6 +40,7 @@ struct RootView: View {
         .environmentObject(app.votes)
         .environmentObject(app.lock)
         .environment(\.postLinkCards, app.linkCards)
+            .environment(\.speakThumbnailModels, { [env = app.env] url in env.speakThumbnailModel(embedUrl: url) })
         .themedSheet(item: $app.sheet, onDismiss: {
             // a sheet asked for another one (accounts, then sign-in): show it once this one is gone
             if let next = app.nextSheet {
@@ -81,6 +82,7 @@ struct RootView: View {
             .environmentObject(app.session)
             .environmentObject(app.votes)
             .environment(\.postLinkCards, app.linkCards)
+            .environment(\.speakThumbnailModels, { [env = app.env] url in env.speakThumbnailModel(embedUrl: url) })
         }
         // ---- feed, posts and reading: menu confirmations and failures ----
         .alert(app.confirm?.title ?? "", isPresented: Binding(get: { app.confirm != nil }, set: { if !$0 { app.confirm = nil } }),

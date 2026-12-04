@@ -11,6 +11,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,6 +26,8 @@ import coil3.request.ImageResult
 import com.ecency.app.ui.AppHost
 import com.ecency.app.ui.EcencyApp
 import com.ecency.app.ui.EcencyTheme
+import com.ecency.app.ui.FeedxUi
+import com.ecency.app.ui.LocalFeedx
 import com.ecency.app.ui.ScrollTopPopup
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -164,6 +169,96 @@ class Gaps2FlowsTest {
         waitFor("hiddenImage:alice/trending-one")
         click("hiddenImage:alice/trending-one")
         compose.await("the image replaced its placeholder") { !exists("hiddenImage:alice/trending-one") }
+    }
+
+    private val threeImages = ""","image":["https://images.ecency.com/DQm/a.png","https://images.ecency.com/DQm/b.png","https://images.ecency.com/DQm/c.png"]"""
+
+    /** Inside the card's merged node (one TalkBack stop): its parts are found in the unmerged tree. */
+    private fun inCard(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** #3787: a card whose json_metadata.image lists several images swipes them sideways; a tap still opens the post. */
+    @Test
+    fun aCardWithSeveralImagesSwipesThemSidewaysAndATapOpensThePost() {
+        node.metadataExtra = threeImages
+        launch()
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
+        val carousel = compose.onNodeWithTag("carousel:alice/trending-one", useUnmergedTree = true)
+        assertTrue("the first image shows", inCard("carouselPage:0"))
+        carousel.performTouchInput { swipeLeft() }
+        compose.await("the second image after a swipe") { inCard("carouselPage:1") }
+        carousel.performClick()
+        waitFor("postActions")
+    }
+
+    /** #3787: one image stays the card image it was, no carousel. */
+    @Test
+    fun aCardWithOneImageHasNoCarousel() {
+        node.metadataImage = "https://images.ecency.com/DQm/{permlink}.png"
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.waitForIdle()
+        assertTrue(!inCard("carousel:alice/trending-one"))
+    }
+
+    /** #3787: with Show Images off a carousel is one placeholder; its tap reveals the whole carousel. */
+    @Test
+    fun withShowImagesOffACarouselIsOnePlaceholder() {
+        node.metadataExtra = threeImages
+        env.notifications.setShowImages(false)
+        launch()
+        waitFor("hiddenImage:alice/trending-one")
+        assertTrue(!inCard("carousel:alice/trending-one"))
+        click("hiddenImage:alice/trending-one")
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
+    }
+
+    /**
+     * Review (#3787): whether a carousel is held back is asked of every current image, so a refresh that adds one
+     * brings the placeholder back; and the card's TalkBack summary counts the images once they show.
+     */
+    @Test
+    fun aRevealedCarouselAsksAgainWhenItsImagesChangeAndItsSummaryFollowsTheReveal() {
+        node.metadataExtra = threeImages
+        env.notifications.setShowImages(false)
+        launch()
+        waitFor("hiddenImage:alice/trending-one")
+        val count = com.ecency.core.l10n.L.native.feed.carouselImages(count = 3)
+        assertTrue(summary("card:alice/trending-one"), !summary("card:alice/trending-one").contains(count))
+        click("hiddenImage:alice/trending-one")
+        compose.await("the carousel") { inCard("carousel:alice/trending-one") }
+        compose.await("the summary counts the images") { summary("card:alice/trending-one").contains(count) }
+        // the author adds an image, the first one unchanged
+        node.metadataExtra = threeImages.replace("c.png\"]", "c.png\",\"https://images.ecency.com/DQm/d.png\"]")
+        compose.onNodeWithTag("feed").performTouchInput { swipeDown() }
+        waitFor("hiddenImage:alice/trending-one")
+    }
+
+    private fun summary(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().config
+        .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { null }?.joinToString().orEmpty()
+
+    /** #3787: a 3Speak video linked as a bare player address, with no thumbnail in the post, shows 3Speak's. */
+    @Test
+    fun aBare3SpeakVideoShowsTheThumbnail3SpeakGives() {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        env.waves.api = com.ecency.core.api.waves.WavesApi(com.ecency.core.auth.AuthHttp { request ->
+            asked += request.url
+            if (request.url.startsWith("https://play.3speak.tv/api/watch")) {
+                com.ecency.core.api.rpc.HttpResult(200, """{"thumbnail":"https://cdn.example/alice-abcd1234.jpg"}""")
+            } else {
+                com.ecency.core.api.rpc.HttpResult(404, "")
+            }
+        })
+        val ui = FeedxUi(env, host, push = {}, reply = { _, _ -> }, login = {})
+        val video = com.ecency.core.render.blocks.Block.Video("https://play.3speak.tv/watch?v=alice/abcd1234", null)
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides ui) {
+                    com.ecency.app.render.PostBody(listOf(video), 360.dp, com.ecency.app.render.PostActions())
+                }
+            }
+        }
+        compose.await("3Speak's thumbnail") { compose.onAllNodes(hasTestTag("videoThumbnail"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("https://play.3speak.tv/api/watch?v=alice%2Fabcd1234&info=true"), asked.toList())
     }
 
     @Test

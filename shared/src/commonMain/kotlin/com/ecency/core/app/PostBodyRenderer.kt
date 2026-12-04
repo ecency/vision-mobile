@@ -25,11 +25,21 @@ interface PostBodyRenderer {
     /** The body as native blocks. */
     fun blocks(post: Post): List<Block>
 
+    /** A wave's body: as [blocks], but a run of image-only paragraphs is one [Block.ImageGrid] (RN `wave-image-grid`). */
+    fun waveBlocks(post: Post): List<Block> = blocks(post)
+
     /** Plain-text card summary, at most [SUMMARY_LENGTH] characters. */
     fun summary(post: Post): String
 
     /** The card image, already proxied, or null. */
     fun cardImage(post: Post): String?
+
+    /**
+     * The card's images for its carousel: [first] (the card image), then the rest of `json_metadata.image`, proxied
+     * the same way, distinct, at most [PostCard.MAX_IMAGES]; empty without a card image. Renderers without a proxy give
+     * [first] alone.
+     */
+    fun cardImages(post: Post, first: String?): List<String> = listOfNotNull(first)
 
     /** The same renderer over another image proxy (settings "Image Server"); renderers without a proxy return themselves. */
     fun withProxyBase(base: String): PostBodyRenderer = this
@@ -64,12 +74,16 @@ class RenderHelperPostBodyRenderer(
         jsonMetadata = post.metadata.rawJson,
     )
 
-    override fun blocks(post: Post): List<Block> = safely(emptyList()) {
+    override fun blocks(post: Post): List<Block> = build(post, waves = false)
+
+    override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
+
+    private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
         val speak = post.metadata.speak
         val rendered = helper.renderPostBodySafe(post.body, forApp = true)
         // A Speak voice post: the native player replaces the body's own audio markup (RN postHtmlRenderer).
         val html = if (speak != null) SpeakAudio.stripBodyAudio(rendered) else rendered
-        val blocks = BlockBuilder.build(html, BuildOptions(metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
+        val blocks = BlockBuilder.build(html, BuildOptions(waves = waves, metadataImages = post.metadata.images, proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
         if (speak == null) blocks else blocks + Block.SpeakAudio(SpeakAudio.streamUrl(post.author, post.permlink), speak.durationMs, speak.waveformPeaks)
     }
 
@@ -79,6 +93,15 @@ class RenderHelperPostBodyRenderer(
 
     override fun cardImage(post: Post): String? = safely(null) {
         helper.catchPostImage(entry(post), 600, 500)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * The card image, then the rest of `json_metadata.image` (already read defensively: a list or a whitespace
+     * separated string of http addresses, anything else empty), each through the proxy at the card's 600x500,
+     * distinct, at most [PostCard.MAX_IMAGES] (#3787).
+     */
+    override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
+        CardImageList.of(post, first, helper.proxy)
     }
 
     private inline fun <T> safely(fallback: T, block: () -> T): T = try {
@@ -103,8 +126,12 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
 
     override fun withProxyBase(base: String): PostBodyRenderer = InterimPostBodyRenderer(base)
 
-    override fun blocks(post: Post): List<Block> = safely(emptyList()) {
-        BlockBuilder.build(html(post.body), BuildOptions(metadataImage = post.metadata.images.firstOrNull(), proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
+    override fun blocks(post: Post): List<Block> = build(post, waves = false)
+
+    override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
+
+    private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
+        BlockBuilder.build(html(post.body), BuildOptions(waves = waves, metadataImages = post.metadata.images, proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
             .map(::proxied)
     }
 
@@ -117,6 +144,10 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
         val first = post.metadata.images.firstNotNullOfOrNull { SafeTarget.httpUrl(it) } ?: return@safely null
         // catchPostImage(post, 600, 500, 'match') in the RN app
         proxy.proxify(first, 600, 500).takeIf { it.startsWith("$proxyBase/") }
+    }
+
+    override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
+        CardImageList.of(post, first, proxy)
     }
 
     private fun html(markdown: String): String {
@@ -163,5 +194,24 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
     } catch (e: Exception) {
         ErrorReports.quiet(e, "render.safely")
         fallback
+    }
+}
+
+/**
+ * The card's carousel images (#3787), one rule for every renderer: [first] (the card image), then the rest of
+ * `json_metadata.image` (already read defensively: a list or a whitespace separated string of http addresses), each
+ * through [proxy] at the card's 600x500, distinct, at most [PostCard.MAX_IMAGES]; empty without [first].
+ */
+internal object CardImageList {
+    fun of(post: Post, first: String?, proxy: ImageProxy): List<String> {
+        if (first == null) return emptyList()
+        // read as the card image is (catchPostImage: entities decoded, proxied at 600x500), so the card image's own
+        // address is the same string here and counts once
+        val rest = post.metadata.images.asSequence()
+            .map { com.ecency.core.render.methods.Helper.decodeEntities(it).trim() }
+            .filter { SafeTarget.httpUrl(it) != null }
+            .map { proxy.proxify(it, 600, 500) }
+            .filter { it.startsWith("${proxy.base}/") }
+        return (sequenceOf(first) + rest).distinct().take(PostCard.MAX_IMAGES).toList()
     }
 }

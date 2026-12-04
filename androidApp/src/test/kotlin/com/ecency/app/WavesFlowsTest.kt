@@ -252,6 +252,18 @@ class WavesFlowsTest {
         assertEquals("a wave without a poll has none", 0, pollsIn("wave:bob/w2"))
     }
 
+    /** #3787: a wave with several images in a row shows them as one swipeable set (RN wave-image-grid), not stacked. */
+    @Test
+    fun aWaveWithSeveralImagesShowsThemAsOneSwipeableSet() {
+        val images = "![a](https://images.ecency.com/DQmA/a.png)\\n\\n![b](https://images.ecency.com/DQmB/b.png)\\n\\n![c](https://images.ecency.com/DQmC/c.png)"
+        feedOverride = "[" + row("alice", "w1", body = "Three pictures\\n\\n$images") + "," + row("bob", "w2") + "]"
+        launch()
+        openWaves()
+        waitFor("wave:alice/w1")
+        compose.await("the image set") { compose.onAllNodes(hasTestTag("imageSet") and hasAnyAncestor(hasTestTag("wave:alice/w1")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("one set, not three stacked images", compose.onAllNodes(hasTestTag("imageSet"), useUnmergedTree = true).fetchSemanticsNodes().size == 1)
+    }
+
     @Test
     fun aWaveFlaggedExplicitIsCoveredUnderWarnWithReadableTextAndAPerWaveReveal() {
         // RN #3586: "always warn" (the default) keeps the flagged wave, text readable, media covered

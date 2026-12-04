@@ -14,6 +14,74 @@ final class FeedReadingUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// #3787: a card whose json_metadata.image lists several images is a carousel: its label counts them, a swipe
+    /// sideways keeps the list where it is, and a tap still opens the post.
+    func testACardWithSeveralImagesIsACarouselThatStillOpensThePost() {
+        let app = launch()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 2'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(card.label.contains("3 images"), card.label)
+        let other = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 1,'")).firstMatch
+        XCTAssertTrue(other.exists && !other.label.contains("images"), "a one-image card is no carousel: \(other.label)")
+        // the card sits under the first one: bring its image (the top of the card) onto the screen
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<6 where card.frame.minY > window.midY { app.swipeUp(velocity: .slow) }
+        XCTAssertLessThan(card.frame.minY, window.midY, "the card is on screen")
+        // images above load and size their cards: measure once the list has settled
+        var settled = card.frame.minY
+        for _ in 0..<10 {
+            sleep(1)
+            if abs(card.frame.minY - settled) < 1 { break }
+            settled = card.frame.minY
+        }
+        let top = card.frame.minY
+        // the first page's image loads without moving the card (the frame is fixed): wait until the card stops
+        // changing, so the only change left after the swipe is the carousel's next page
+        var before = card.screenshot().pngRepresentation
+        for _ in 0..<10 {
+            sleep(1)
+            let now = card.screenshot().pngRepresentation
+            if now == before { break }
+            before = now
+        }
+        // the carousel is the top of the card (its image frame, above title and summary): swipe there
+        let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.2))
+        from.press(forDuration: 0.05, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2)))
+        sleep(1)
+        XCTAssertEqual(card.frame.minY, top, accuracy: 1, "a sideways swipe leaves the list where it is")
+        XCTAssertNotEqual(card.screenshot().pngRepresentation, before, "the carousel moved to its next page")
+        card.tap()
+        XCTAssertTrue(element(app, "post-footer").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Review (#3787): with "Show Images" off a carousel is one placeholder, and VoiceOver hears the image count only
+    /// once the reader revealed it.
+    func testAHiddenCarouselsCountIsSaidOnceRevealed() {
+        let app = launch(["-openScreen", "settings"])
+        let toggle = app.switches["settings-show-images"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20), app.debugDescription)
+        if toggle.value as? String == "1" { toggle.switches.firstMatch.tap() }
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars.buttons.firstMatch.tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 2'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(card.label.contains("3 images"), card.label)
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<6 where card.frame.minY > window.midY { app.swipeUp(velocity: .slow) }
+        // the placeholder is the top of the card, where the image would be
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        let counted = NSPredicate(format: "label CONTAINS '3 images'")
+        expectation(for: counted, evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+    }
+
+    /// #3787: a 3Speak video linked as a bare player address, with no image in the post, shows the thumbnail 3Speak's
+    /// watch API gives.
+    func testABare3SpeakVideoShowsTheThumbnail3SpeakGives() {
+        let app = launch(["-openPost", "spike-bob/speak-video"])
+        XCTAssertTrue(element(app, "video-speak-thumbnail").waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))

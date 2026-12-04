@@ -139,9 +139,12 @@ enum CardText {
         TimeAgo.shared.short(epochMillis: card.createdEpochMillis, nowMillis: Int64(now.timeIntervalSince1970 * 1000))
     }
 
-    /// VoiceOver label for a whole feed card.
-    static func accessibilityLabel(_ card: PostCard) -> String {
+    /// VoiceOver label for a whole feed card; `imagesShown`: the card's images show (not held back by "Show Images"
+    /// off), only then the image count is said.
+    static func accessibilityLabel(_ card: PostCard, imagesShown: Bool = true) -> String {
         var parts = [card.title, L.Native.Ios.Card.byAuthor(username: card.author), category(card), age(card)]
+        // a carousel's pages are not their own stops: the count says there is more than one image (#3787)
+        if imagesShown && card.images.count >= 2 && !card.isNsfw { parts.append(L.Native.Feed.carouselImages(count: card.images.count)) }
         parts.append(L.Post.a11yVotes(count: Int(card.votes)))
         parts.append(L.Post.a11yComments(count: Int(card.comments)))
         parts.append(card.isPayoutDeclined ? L.Native.Ios.Card.payoutDeclined(payout: card.payoutText) : L.Native.Ios.Card.payout(payout: card.payoutText))

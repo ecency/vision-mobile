@@ -33,7 +33,8 @@ fun a11yAction(label: String, run: () -> Unit) = CustomAccessibilityAction(label
  * What TalkBack reads for a post card: who reblogged it, the title, the author, the community, the age, the source
  * and AI badges, the summary, the votes, the comments and the payout, each part localized on its own.
  */
-fun postCardSummary(card: PostCard, nowMillis: Long, pro: Boolean = false): String = buildList {
+/** [imagesShown]: the card's images show (not held back by "Show Images" off): only then the count is said. */
+fun postCardSummary(card: PostCard, nowMillis: Long, pro: Boolean = false, imagesShown: Boolean = true): String = buildList {
     card.rebloggedBy.firstOrNull()?.let { add(ReadingUiCopy.rebloggedBy(it)) }
     if (card.title.isNotEmpty()) add(card.title)
     add(card.author)
@@ -44,6 +45,8 @@ fun postCardSummary(card: PostCard, nowMillis: Long, pro: Boolean = false): Stri
     if (card.isFromEcency) add(com.ecency.core.app.PostBadges.SOURCE_ECENCY)
     if (card.aiDisclosed) add(com.ecency.core.app.PostBadges.AI_DISCLOSED)
     if (card.summary.isNotEmpty()) add(card.summary)
+    // a carousel's pages are not their own stops: the count says there is more than one image (#3787)
+    if (imagesShown && card.images.size >= 2 && !card.isNsfw) add(L.native.feed.carouselImages(count = card.images.size))
     add(L.post.a11yVotes(count = card.votes))
     add(L.post.a11yComments(count = card.comments))
     add(card.payoutText)
