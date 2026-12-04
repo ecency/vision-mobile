@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -405,6 +406,26 @@ class NotificationFlowsTest {
             assertTrue("$tag ($box) on screen", box.left >= -1f && box.right <= width + 1f && box.width > 0f)
         }
         compose.assertNothingClipped("notifications")
+    }
+
+    /**
+     * Review (large text): the tabs scroll when their labels do not fit; the one chosen comes into view whole, and
+     * choosing the first scrolls back (only the tab row scrolls, never the list under it).
+     */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChosenTabScrollsIntoViewWhenTheTabsDoNotFit() {
+        node.signIn()
+        launch(fontScale = 2f)
+        waitFor("notification:n-1")
+        val width = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        fun box(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        assertTrue("the tabs do not fit: the second runs past the edge", box("notificationsPage:Leaderboard").right > width + 1f)
+        compose.onNodeWithTag("notificationsPage:Leaderboard").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); box("notificationsPage:Leaderboard").let { it.left >= -1f && it.right <= width + 1f } }
+        compose.onNodeWithTag("notificationsPage:Notifications").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("Notifications whole on screen") { compose.mainClock.advanceTimeBy(100); box("notificationsPage:Notifications").left >= -1f }
     }
 
     @Test

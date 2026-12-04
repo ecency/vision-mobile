@@ -1,6 +1,7 @@
 package com.ecency.app.ui
 
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import kotlinx.coroutines.launch
@@ -187,12 +188,25 @@ fun PillButton(label: String, filled: Boolean, onClick: () -> Unit, modifier: Mo
 fun EqualOrScrollingTabs(count: Int, selected: Int, modifier: Modifier = Modifier, tab: @Composable (index: Int, sizing: Modifier) -> Unit) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
         val share = maxWidth / count
-        val inView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-        LaunchedEffect(selected) { inView.bringIntoView() }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        val scroll = rememberScrollState()
+        // where each tab sits in the row, to scroll only the row to the selected one (bringIntoView would also scroll
+        // the lists around the row: a community's pinned tabs pulled its feed back to the details card)
+        val spans = remember(count) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
+        LaunchedEffect(selected, spans[selected], scroll.viewportSize) {
+            val span = spans[selected] ?: return@LaunchedEffect
+            val viewport = scroll.viewportSize
+            when {
+                span.first < scroll.value -> scroll.animateScrollTo(span.first)
+                viewport > 0 && span.last > scroll.value + viewport -> scroll.animateScrollTo(span.last - viewport)
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
             for (i in 0 until count) {
-                val sizing = Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
-                tab(i, if (i == selected) sizing.bringIntoViewRequester(inView) else sizing)
+                tab(
+                    i,
+                    Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                        .onPlaced { spans[i] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } },
+                )
             }
         }
     }

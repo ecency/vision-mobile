@@ -259,7 +259,7 @@ private fun DropdownRow(
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val longestWord = remember(value, density) {
-        value.split(' ').maxOfOrNull { measurer.measure(it, androidx.compose.ui.text.TextStyle(fontSize = 14.sp)).size.width } ?: 0
+        value.split(' ').maxOfOrNull { measurer.measure(it, androidx.compose.ui.text.TextStyle(fontSize = 14.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content)).size.width } ?: 0
     }
     val rowWidth = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
     // the box's own padding, the chevron and the row's side padding
