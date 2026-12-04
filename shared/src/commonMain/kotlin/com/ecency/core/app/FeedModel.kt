@@ -312,7 +312,22 @@ class FeedModel internal constructor(
         }
     }
 
+    /**
+     * The communities feed ("my") is the observer's subscriptions: with no one signed in (a logout while it was open
+     * reloads it on SessionChanged) there is nothing to ask, and the bridge refuses "invalid account (not specified)"
+     * (Sentry ECENCY-MOBILE-3X2). It shows an empty list instead.
+     */
+    private fun needsObserverMissing(): Boolean =
+        source == FeedSource.myCommunities() && env.session.current.username == null
+
+    private fun showNothingToAsk() {
+        job?.cancel()
+        pager = null
+        setState { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = null, notFound = null, items = emptyList(), loaded = true, endReached = true) }
+    }
+
     private fun load(reset: Boolean, refreshing: Boolean) {
+        if (needsObserverMissing()) return showNothingToAsk()
         job?.cancel()
         if (reset) loadPin()
         if (reset) pager = env.api.feeds.pager(source, env.session.current.username)
@@ -383,6 +398,7 @@ class FeedModel internal constructor(
      * stays. A failure keeps the cards and says nothing; the next show tries again.
      */
     private fun refreshQuietly() {
+        if (needsObserverMissing()) return showNothingToAsk()
         loadPin()
         val stamp = env.freshness.stamp()
         val loaded = current.pages.coerceAtLeast(1)
