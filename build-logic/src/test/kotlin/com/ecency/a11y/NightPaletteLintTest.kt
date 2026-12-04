@@ -11,9 +11,10 @@ import kotlin.test.assertEquals
  */
 class NightPaletteLintTest {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { it.resolve("src/config/locales/en-US.json").isFile }
-    private val navy = Regex("""(?i)(?:0x|#|0xFF)(1E2835|2E3D51)\b""")
+    // any alpha in front (0xFF..., 0xCC..., #AA...)
+    private val navy = Regex("""(?i)(?:0x|#)(?:[0-9A-F]{2})?(1E2835|2E3D51)\b""")
 
-    private val sources = listOf("androidApp/src/main", "iosApp/EcencyApp", "iosApp/NotificationService", "shared/src/commonMain", "shared/src/androidMain", "shared/src/iosMain").flatMap { dir ->
+    private val sources = listOf("androidApp/src/main", "iosApp/EcencyApp", "iosApp/NotificationService", "iosApp/Widgets", "iosApp/ShareExtension", "shared/src/commonMain", "shared/src/androidMain", "shared/src/iosMain").flatMap { dir ->
         root.resolve(dir).walkTopDown().filter { it.isFile && it.extension in setOf("kt", "swift", "xml", "json") }.toList()
     }.sortedBy { it.path }
 
@@ -49,6 +50,9 @@ class NightPaletteLintTest {
         assertEquals(1, scan("A.kt", "val bg = Color(0xFF1E2835)\n").size)
         assertEquals(1, scan("A.swift", "Color(hex: 0x2E3D51)\n").size)
         assertEquals(1, scan("a.xml", "<color name=\"x\">#1E2835</color>\n").size)
+        // review: any alpha in front
+        assertEquals(1, scan("A.kt", "val scrim = Color(0xCC1E2835)\n").size)
+        assertEquals(1, scan("a.xml", "<color name=\"x\">#801E2835</color>\n").size)
         assertEquals(0, scan("A.kt", "// was 0xFF1E2835 in RN\nval bg = Color(0xFF131111)\n").size)
         assertEquals(0, scan("a.xml", "<!-- RN #2E3D51 -->\n").size)
         // review: a URL's // is not a comment
