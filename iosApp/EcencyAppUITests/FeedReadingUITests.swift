@@ -54,6 +54,27 @@ final class FeedReadingUITests: XCTestCase {
         XCTAssertTrue(element(app, "post-footer").waitForExistence(timeout: 10), app.debugDescription)
     }
 
+    /// Review (#3787): with "Show Images" off a carousel is one placeholder, and VoiceOver hears the image count only
+    /// once the reader revealed it.
+    func testAHiddenCarouselsCountIsSaidOnceRevealed() {
+        let app = launch(["-openScreen", "settings"])
+        let toggle = app.switches["settings-show-images"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20), app.debugDescription)
+        if toggle.value as? String == "1" { toggle.switches.firstMatch.tap() }
+        XCTAssertEqual(toggle.value as? String, "0")
+        app.navigationBars.buttons.firstMatch.tap()
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'post-card' AND label CONTAINS 'Fixture post number 2'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(card.label.contains("3 images"), card.label)
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<6 where card.frame.minY > window.midY { app.swipeUp(velocity: .slow) }
+        // the placeholder is the top of the card, where the image would be
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        let counted = NSPredicate(format: "label CONTAINS '3 images'")
+        expectation(for: counted, evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))
