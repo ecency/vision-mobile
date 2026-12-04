@@ -131,8 +131,13 @@ class BlockSafetyTest {
         val first = SafeTarget.proxify("https://example.com/cover.jpg", opts.proxyBase)!!
         val speak = BlockBuilder.build("<a class=\"markdown-video-link\" data-embed-src=\"https://play.3speak.tv/watch?v=alice/abcd1234\"></a>", opts)
         assertEquals(listOf(Block.Video("https://play.3speak.tv/watch?v=alice/abcd1234", own)), speak)
+        // a bare 3Speak iframe too
+        assertEquals(own, (BlockBuilder.build("<iframe src=\"https://play.3speak.tv/embed?v=alice/abcd1234\"></iframe>", opts).single() as Block.Video).thumbnail)
         // other players keep the RN rule: the first image
         assertEquals(first, (BlockBuilder.build("<iframe src=\"https://player.vimeo.com/video/1\"></iframe>", opts).single() as Block.Video).thumbnail)
+        // a picked image the proxy refuses (too long for it) leaves the first one
+        val refused = BuildOptions(metadataImages = listOf("https://example.com/cover.jpg", "https://example.com/abcd1234/" + "a".repeat(3000) + ".png"))
+        assertEquals(first, (BlockBuilder.build("<a class=\"markdown-video-link\" data-embed-src=\"https://play.3speak.tv/watch?v=alice/abcd1234\"></a>", refused).single() as Block.Video).thumbnail)
     }
 
     @Test

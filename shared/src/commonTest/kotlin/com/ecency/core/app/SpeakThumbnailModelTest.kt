@@ -103,6 +103,22 @@ class SpeakThumbnailModelTest {
     }
 
     @Test
+    fun aKeptThumbnailFollowsAChangedImageServer() = runTest {
+        val app = TestApp(this) { HttpResult(500, "") }
+        val fake = Fake()
+        app.env.waves.api = WavesApi(fake)
+        val first = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        app.env.setImageServer("https://img.example")
+        val second = app.env.speakThumbnailModel(src).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, fake.asked.size, "kept, not asked again")
+        val thumb = second.current.thumbnail.orEmpty()
+        assertTrue(thumb.startsWith("https://img.example/"), thumb)
+        listOf(first, second).forEach { it.close() }
+    }
+
+    @Test
     fun anHttpsAnswerTheProxyRefusesIsNotKept() = runTest {
         val app = TestApp(this) { HttpResult(500, "") }
         // https with a host, so 3Speak's answer reads, but longer than the image proxy takes

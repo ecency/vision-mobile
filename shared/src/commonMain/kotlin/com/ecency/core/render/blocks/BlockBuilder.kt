@@ -520,14 +520,16 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     private fun preview(author: String, permlink: String, el: Element) =
         Block.PostPreview(author, permlink, SafeTarget.httpUrl(el.getAttribute("data-href")), options.linkCards[LinksMeta.key(author, permlink)])
 
-    /** A video's own proxied thumbnail, else one from `json_metadata.image` ([BuildOptions.metadataImages]). */
+    /**
+     * A video's own proxied thumbnail, else one from `json_metadata.image` ([BuildOptions.metadataImages]): a 3Speak
+     * player's picked one when the proxy takes it, else the first.
+     */
     private fun thumbnail(src: String?, embedUrl: String): String? =
         SafeTarget.proxiedImage(src, options.proxyBase)
-            ?: if (ThreeSpeakThumbnail.videoId(embedUrl) != null) {
+            ?: ThreeSpeakThumbnail.videoId(embedUrl)?.let {
                 SafeTarget.proxify(ThreeSpeakThumbnail.pick(options.metadataImages, embedUrl), options.proxyBase)
-            } else {
-                fallbackThumb
             }
+            ?: fallbackThumb
 
     /**
      * An allowlisted player becomes a video. Any other http(s) iframe source becomes a link to it (the link
@@ -537,7 +539,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         val raw = el.getAttribute("src")
         val src = SafeTarget.embed(raw) ?: return embedLink(raw)
         val yt = BlockBuilder.YOUTUBE_EMBED.find(src)?.groupValues?.get(1)?.let { SafeTarget.youtubeId(it) }
-        return Block.Video(src, fallbackThumb, yt)
+        return Block.Video(src, thumbnail(null, src), yt)
     }
 
     private fun embedLink(src: String?): Block.Paragraph? {

@@ -356,12 +356,12 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             actions.onMenu?.let { add(a11yAction(ReadingUiCopy.POST_OPTIONS) { it(card) }) }
         }
     }
-    // "Show Images" off holds the carousel behind one placeholder: then no image count is said. ImageReveals is
-    // not observed, so a reveal bumps this counter: the card recomposes and asks again, for every current image
+    // "Show Images" off holds the carousel behind one placeholder: then no image count is said. Asked on every
+    // composition, for every current image (a few set lookups); ImageReveals is not observed, so a reveal bumps this
+    // counter, which the check reads, and the card recomposes
     val imageReveals = LocalFeedx.current?.env?.imageReveals
-    val showImages = LocalShowImages.current
     var imageRevealTick by androidx.compose.runtime.remember(card.key) { androidx.compose.runtime.mutableIntStateOf(0) }
-    val imageHidden = androidx.compose.runtime.remember(card, showImages, imageRevealTick) { imageReveals?.hides(card, showImages) == true }
+    val imageHidden = imageRevealTick >= 0 && imageReveals?.hides(card, LocalShowImages.current) == true
     val imagesShown = !imageHidden
     Column(
         modifier.fillMaxWidth().background(colors.background)

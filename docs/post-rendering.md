@@ -150,7 +150,7 @@ Comments differ only in width (`window - 68`, minus 44 past depth 2), video thum
 
 ## HTML to blocks (`BlockBuilder`)
 
-`BlockBuilder.build(html)` / `build(html, BuildOptions(waves, metadataImage, proxyBase))` (or
+`BlockBuilder.build(html)` / `build(html, BuildOptions(waves, metadataImages, proxyBase))` (or
 `fromDocument(document[, options])`) turns render-helper's final HTML (`renderPostBody(body, true,
 false)`) into `List<Block>`. It parses with the xmldom port, falls back to render-helper's repair
 path, then to `LenientHtml` (a stack-based tree builder that keeps links and images); it never
@@ -173,8 +173,10 @@ Rules:
   the style, other blocks keep a one-block `Container` only when they need its alignment.
 - `waves = true`: two or more consecutive image-only `<p>` (whitespace between) become one
   `ImageGrid`, at any depth (the RN app's regex runs over the whole body).
-- `metadataImage`: thumbnail fallback (proxied) for video links without `img.video-thumbnail`,
-  for iframes and for `<video>`, as the RN app uses the first metadata image.
+- `metadataImages`: thumbnail fallback (proxied) for video links without `img.video-thumbnail`,
+  for iframes and for `<video>`: the first metadata image, as the RN app uses; a 3Speak player the one
+  render-helper 2.6.0 `pickThreeSpeakThumbnail` picks (`ThreeSpeakThumbnail.pick`), the first when the proxy
+  refuses that one.
 
 ### Safety (`SafeTarget`)
 
