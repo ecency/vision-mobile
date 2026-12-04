@@ -27,6 +27,13 @@ final class FeedReadingUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         for _ in 0..<6 where card.frame.minY > window.midY { app.swipeUp(velocity: .slow) }
         XCTAssertLessThan(card.frame.minY, window.midY, "the card is on screen")
+        // images above load and size their cards: measure once the list has settled
+        var settled = card.frame.minY
+        for _ in 0..<10 {
+            sleep(1)
+            if abs(card.frame.minY - settled) < 1 { break }
+            settled = card.frame.minY
+        }
         let top = card.frame.minY
         // the carousel is the top of the card (its image frame, above title and summary): swipe there, and the page
         // dots move (the fake images do not load, the dots do)
