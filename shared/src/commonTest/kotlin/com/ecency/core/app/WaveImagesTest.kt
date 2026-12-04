@@ -33,6 +33,15 @@ class WaveImagesTest {
         assertEquals(1, app.env.renderBody(post, wave = true).filterIsInstance<Block.ImageGrid>().size)
     }
 
+    /** Review (#3787): a paragraph's anchor in a wave's image set still has its destination, before the set. */
+    @Test
+    fun anImageSetKeepsItsParagraphsAnchors() {
+        val html = """<p id="photo"><img src="https://i.example/a.jpg"></p><p><img src="https://i.example/b.jpg"></p>"""
+        val blocks = com.ecency.core.render.blocks.BlockBuilder.build(html, com.ecency.core.render.blocks.BuildOptions(waves = true, proxyBase = TestApp.PROXY))
+        assertEquals(listOf(Block.Anchor::class, Block.ImageGrid::class), blocks.map { it::class }, blocks.toString())
+        assertTrue("photo" in (blocks.first() as Block.Anchor).ids, blocks.toString())
+    }
+
     /** Review (#3787): a run whose images the proxy partly refuses keeps the rest as images, never a set of one. */
     @Test
     fun aRunWithFewerThanTwoUsableImagesIsNoSet() {

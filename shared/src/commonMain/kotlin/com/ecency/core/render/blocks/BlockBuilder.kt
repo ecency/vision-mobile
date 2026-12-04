@@ -355,6 +355,8 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                     // the proxy may refuse some (an address too long for it): fewer than two is no set, the
                     // paragraphs render as they are (#3787)
                     if (images.size >= 2) {
+                        // the paragraphs' ids still have a destination: just before the set
+                        for (p in run) anchorIds(p, "p", ctx)
                         flush(ctx)
                         out += Block.ImageGrid(images)
                         i = end + 1
