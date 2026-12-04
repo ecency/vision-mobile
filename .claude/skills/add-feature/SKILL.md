@@ -6,7 +6,7 @@ argument-hint: [feature-name]
 
 # Add Feature
 
-Ordered procedure for a new screen. CLAUDE.md covers the architecture, commands and rules; README.md has the area
+Ordered procedure for a new screen. CLAUDE.md and `.claude/rules/` cover the commands, architecture and rules; README.md has the area
 you are working in. A complete worked example to copy from is Refer & Earn: grep `Refer` through each file below.
 
 ## Step 0: RN behaviour and failing tests first
