@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -420,7 +421,10 @@ class NotificationFlowsTest {
         launch(fontScale = 2f)
         waitFor("notification:n-1")
         val width = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
-        fun box(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        // where the tab is, not clipped to what shows (boundsInRoot would stop at the screen's edge)
+        fun box(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().let {
+            androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+        }
         assertTrue("the tabs do not fit: the second runs past the edge", box("notificationsPage:Leaderboard").right > width + 1f)
         compose.onNodeWithTag("notificationsPage:Leaderboard").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); box("notificationsPage:Leaderboard").let { it.left >= -1f && it.right <= width + 1f } }
