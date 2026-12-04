@@ -449,7 +449,8 @@ class NotificationFlowsTest {
         fun whole(tag: String) = box(tag).let { it.left >= -1f && it.right <= width + 1f }
         // the row really runs right to left: the first tab sits right of the second
         assertEquals("direction", rtl, box("notificationsPage:Notifications").left > box("notificationsPage:Leaderboard").left)
-        assertFalse("the tabs do not fit: the second runs past the edge", whole("notificationsPage:Leaderboard"))
+        assertTrue("the tabs do not fit side by side", box("notificationsPage:Notifications").width + box("notificationsPage:Leaderboard").width > width + 1f)
+        compose.await("the selected tab whole on opening") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Notifications") }
         compose.onNodeWithTag("notificationsPage:Leaderboard").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Leaderboard") }
         compose.onNodeWithTag("notificationsPage:Notifications").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
