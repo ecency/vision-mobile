@@ -1006,13 +1006,12 @@ fun BookmarksScreen(
     var remove by remember { mutableStateOf<Any?>(null) }
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("bookmarks")) {
         TopBar(ProfileUiCopy.BOOKMARKS, onBack = onBack)
-        Row(Modifier.fillMaxWidth()) {
-            BookmarksTab.entries.forEachIndexed { i, t ->
-                val selected = i == state.selected
-                Column(Modifier.weight(1f).clickable(role = Role.Tab) { model.select(i) }.semantics { this.selected = selected }.testTag("btab:${t.name}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) colors.blueText else colors.darkGray, modifier = Modifier.padding(vertical = 12.dp))
-                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
-                }
+        EqualOrScrollingTabs(BookmarksTab.entries.size, state.selected) { i, sizing ->
+            val t = BookmarksTab.entries[i]
+            val selected = i == state.selected
+            Column(sizing.clickable(role = Role.Tab) { model.select(i) }.semantics { this.selected = selected }.testTag("btab:${t.name}"), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(t.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) colors.blueText else colors.darkGray, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
+                Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) colors.blue else Color.Transparent))
             }
         }
         val tab = state.tab

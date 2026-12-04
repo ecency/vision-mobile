@@ -89,7 +89,8 @@ fun ReferScreen(
                     ReferralRowView(env, row, onUser = { onUser(row.username) }, onHint = { env.ui.toast(row.rewardHint) }, onDelegate = { onDelegate(row.username) })
                 }
                 item(key = "footer") {
-                    Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                    // at least the spinner's room; the retry message at large text takes more lines
+                    Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
                         when {
                             state.isLoading || state.isLoadingMore -> Spinner(Modifier.testTag("referLoading"))
                             state.error != null -> TextButton(onClick = { if (state.loaded) model.loadMore() else model.retry() }, modifier = Modifier.testTag("referRetry")) {

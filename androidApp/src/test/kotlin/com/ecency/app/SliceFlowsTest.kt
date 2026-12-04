@@ -106,6 +106,18 @@ class SliceFlowsTest {
 
     private fun scrollToInPost(target: SemanticsMatcher) = compose.scrollListTo("postList", target)
 
+    /**
+     * Scrolls the post to the reply field until it is shown with its text. One scroll was not enough: under the full
+     * suite a late layout (the body's images) could move the field off screen between the scroll and the check (CI
+     * runs 43163346821 and 47412036573), so the scroll and the check repeat together.
+     */
+    private fun replyFieldOnScreen() = compose.await("the reply field on screen with its text") {
+        runCatching {
+            compose.onNodeWithTag("postList").performScrollToNode(hasTestTag("writeReply"))
+            compose.onNodeWithTag("writeReply").assertIsDisplayed().assertTextEquals(com.ecency.core.app.ReadingUiCopy.ADD_A_COMMENT)
+        }.isSuccess
+    }
+
     /** [text] is inside the post list's visible area: composed is not enough, a lazy list may compose a block before it is on screen. */
     private fun onScreen(text: String): Boolean {
         val list = compose.onNodeWithTag("postList").fetchSemanticsNode().boundsInRoot
@@ -210,8 +222,7 @@ class SliceFlowsTest {
         launch()
         openPost()
         // tester feedback: the reply sits under the post, before the comments (RN WritePostButton)
-        scrollToInPost(hasTestTag("writeReply"))
-        compose.onNodeWithTag("writeReply").assertTextEquals(com.ecency.core.app.ReadingUiCopy.ADD_A_COMMENT)
+        replyFieldOnScreen()
         compose.onNodeWithTag("writeReply").performClick()
         waitFor("replySheet")
     }
@@ -220,7 +231,7 @@ class SliceFlowsTest {
     fun theReplyFieldAsksASignedOutReaderToLogIn() {
         launch()
         openPost()
-        scrollToInPost(hasTestTag("writeReply"))
+        replyFieldOnScreen()
         compose.onNodeWithTag("writeReply").performClick()
         waitFor("login")
         assertFalse(exists("replySheet"))

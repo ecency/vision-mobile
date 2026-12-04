@@ -1,5 +1,9 @@
 package com.ecency.app.ui
 
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -174,17 +178,55 @@ fun PillButton(label: String, filled: Boolean, onClick: () -> Unit, modifier: Mo
     )
 }
 
+/**
+ * A row of [count] tabs in equal shares, as RN TabBar, while every label fits its share. A label wider than its share
+ * (large text, a long language) widens its tab and the row scrolls, keeping the [selected] tab in view: in an equal
+ * share it broke mid-word, down to a letter a line (reader report, 4.0.0). [tab] draws tab `i` with the modifier that
+ * sizes it; its label must stay on one line (`maxLines = 1`) so it widens the tab instead of wrapping.
+ */
+@Composable
+fun EqualOrScrollingTabs(count: Int, selected: Int, modifier: Modifier = Modifier, tab: @Composable (index: Int, sizing: Modifier) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val share = maxWidth / count
+        val scroll = rememberScrollState()
+        // where each tab sits in the row, to scroll only the row to the selected one (bringIntoView would also scroll
+        // the lists around the row: a community's pinned tabs pulled its feed back to the details card)
+        val spans = remember(count) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
+        // the spans are measured from the left; right to left the scroll runs from the row's right edge (as ProfileTabs)
+        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        LaunchedEffect(selected, spans[selected], scroll.viewportSize, scroll.maxValue, rtl) {
+            val span = spans[selected] ?: return@LaunchedEffect
+            val viewport = scroll.viewportSize
+            if (viewport <= 0) return@LaunchedEffect
+            val content = scroll.maxValue + viewport
+            val start = if (rtl) content - span.last else span.first
+            val end = if (rtl) content - span.first else span.last
+            when {
+                start < scroll.value -> scroll.animateScrollTo(start)
+                end > scroll.value + viewport -> scroll.animateScrollTo(end - viewport)
+            }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+            for (i in 0 until count) {
+                tab(
+                    i,
+                    Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                        .onPlaced { spans[i] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } },
+                )
+            }
+        }
+    }
+}
+
 /** RN TabBar: equal tabs with an underline under the selected one; [ids] name the tabs' test tags (not the copy). */
 @Composable
 fun UnderlineTabs(labels: List<String>, ids: List<String>, selected: Int, onSelect: (Int) -> Unit, tagPrefix: String = "tab") {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.background)) {
-        labels.forEachIndexed { i, label ->
-            val on = i == selected
-            Column(Modifier.weight(1f).clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = on }.testTag("$tagPrefix:${ids[i]}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label, color = if (on) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(vertical = 12.dp))
-                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 2.dp, max = 2.dp).background(if (on) colors.blue else Color.Transparent))
-            }
+    EqualOrScrollingTabs(labels.size, selected, Modifier.background(colors.background)) { i, sizing ->
+        val on = i == selected
+        Column(sizing.clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = on }.testTag("$tagPrefix:${ids[i]}"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(labels[i], color = if (on) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 2.dp, max = 2.dp).background(if (on) colors.blue else Color.Transparent))
         }
     }
 }
@@ -193,16 +235,14 @@ fun UnderlineTabs(labels: List<String>, ids: List<String>, selected: Int, onSele
 @Composable
 fun PillTabs(labels: List<String>, ids: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) {
-        labels.forEachIndexed { index, label ->
-            val on = index == selected
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    label.uppercase(), color = if (on) Color.White else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) colors.blue else Color.Transparent)
-                        .clickable(role = Role.Tab) { onSelect(index) }.semantics { this.selected = on }.padding(horizontal = 20.dp, vertical = 4.dp).testTag("tab:${ids[index]}"),
-                )
-            }
+    EqualOrScrollingTabs(labels.size, selected, Modifier.background(colors.barBackground).padding(horizontal = 12.dp, vertical = 8.dp).testTag("filterStrip")) { index, sizing ->
+        val on = index == selected
+        Box(sizing, contentAlignment = Alignment.Center) {
+            Text(
+                labels[index].uppercase(), color = if (on) Color.White else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) colors.blue else Color.Transparent)
+                    .clickable(role = Role.Tab) { onSelect(index) }.semantics { this.selected = on }.padding(horizontal = 20.dp, vertical = 4.dp).testTag("tab:${ids[index]}"),
+            )
         }
     }
 }

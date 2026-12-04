@@ -150,11 +150,12 @@ fun LoginScreen(env: AppEnvironment, host: AppHost, onBack: () -> Unit, onSigned
             OutlinedButton(onClick = { hiveAuth = true }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp).testTag("loginHiveAuth")) {
                 Text(LoginCopy.HIVEAUTH, color = colors.text)
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) {
+            // the link goes under the question when both do not fit (large text): on one row it broke a letter a line
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) {
                 Text(LoginCopy.NO_ACCOUNT, color = colors.darkGray, fontSize = 14.sp)
                 Text(
-                    " ${LoginCopy.SIGN_UP}", color = colors.blueText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(onClick = onSignUp, role = Role.Button).testTag("loginSignUp"),
+                    LoginCopy.SIGN_UP, color = colors.blueText, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 4.dp).clickable(onClick = onSignUp, role = Role.Button).testTag("loginSignUp"),
                 )
             }
         }

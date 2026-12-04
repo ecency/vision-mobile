@@ -186,6 +186,22 @@ class FeedxFlowsTest {
         assertTrue(node.broadcasts().isEmpty())
     }
 
+    /**
+     * Reader report (4.0.0, large text): the voters' sort pills shared one row, so "Percent" broke mid-word and
+     * "Time", left with no width, stood one letter a line, an empty gap above the voters.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theVotersSortsAreWholeWordsAtLargeText() {
+        launch(fontScale = 2f)
+        waitFor("card:alice/trending-one")
+        compose.onAllNodes(hasTestTag("voters") and hasAnyAncestor(hasTestTag("card:alice/trending-one")))[0].performClick()
+        waitFor("votersScreen")
+        compose.await("the voters") { exists("voter:x") }
+        assertEquals(emptyList<String>(), compose.midWordBreaks(textsIn("votersScreen")))
+    }
+
     @Test
     fun votesOpenTheVotersScreenWithValues() {
         launch()

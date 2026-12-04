@@ -102,22 +102,21 @@ fun NotificationsTab(
     val listState = entry.get("notifications:list") { LazyListState() }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().background(colors.background).testTag("notificationsTab")) {
-        Row(Modifier.fillMaxWidth()) {
-            listOf(ReadingUiCopy.NOTIFICATIONS, ReadingUiCopy.LEADERBOARD).forEachIndexed { index, title ->
-                val active = page.intValue == index
-                Column(
-                    Modifier.weight(1f).clickable(role = Role.Tab) {
-                        // RN: tapping the selected tab scrolls its list to the top
-                        if (active && index == 0) scope.launch { listState.animateScrollToItem(0) } else page.intValue = index
-                    }.semantics { selected = active }.testTag("notificationsPage:" + listOf("Notifications", "Leaderboard")[index]),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        title, color = if (active) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    Box(Modifier.fillMaxWidth().height(2.dp).background(if (active) colors.blue else Color.Transparent))
-                }
+        val titles = listOf(ReadingUiCopy.NOTIFICATIONS, ReadingUiCopy.LEADERBOARD)
+        EqualOrScrollingTabs(titles.size, page.intValue) { index, sizing ->
+            val active = page.intValue == index
+            Column(
+                sizing.clickable(role = Role.Tab) {
+                    // RN: tapping the selected tab scrolls its list to the top
+                    if (active && index == 0) scope.launch { listState.animateScrollToItem(0) } else page.intValue = index
+                }.semantics { selected = active }.testTag("notificationsPage:" + listOf("Notifications", "Leaderboard")[index]),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    titles[index], color = if (active) colors.blueText else colors.darkGray, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                )
+                Box(Modifier.fillMaxWidth().height(2.dp).background(if (active) colors.blue else Color.Transparent))
             }
         }
         if (page.intValue == 0) {

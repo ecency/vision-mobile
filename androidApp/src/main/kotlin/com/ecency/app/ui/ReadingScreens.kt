@@ -255,7 +255,8 @@ fun VotersScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, onBack: (
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("votersScreen")) {
         TopBar(s.title, onBack = onBack)
         OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("votersSearch"))
-        Row(Modifier.fillMaxWidth().padding(8.dp)) {
+        // the sorts wrap: on one row a large text size left the last one no width, a letter a line (reader report, 4.0.0)
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             VoterSort.entries.forEach { sort -> Pill(sort.label, s.sorted && s.sort == sort, tag = sort.name) { model.selectSort(sort) } }
         }
         LazyColumn(Modifier.fillMaxSize()) {

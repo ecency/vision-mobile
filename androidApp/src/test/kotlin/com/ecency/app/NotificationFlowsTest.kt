@@ -10,6 +10,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -405,6 +407,54 @@ class NotificationFlowsTest {
             assertTrue("$tag ($box) on screen", box.left >= -1f && box.right <= width + 1f && box.width > 0f)
         }
         compose.assertNothingClipped("notifications")
+    }
+
+    /**
+     * Review (large text): the tabs scroll when their labels do not fit; the one chosen comes into view whole, and
+     * choosing the first scrolls back (only the tab row scrolls, never the list under it).
+     */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChosenTabScrollsIntoViewWhenTheTabsDoNotFit() = chosenTabScrollsIntoView(rtl = false)
+
+    /**
+     * Review: right to left the row scrolls from its right edge; the chosen tab still comes into view whole. The app
+     * takes its direction from its language (AppLanguageRoot), so the test switches to the pseudo right to left one.
+     */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChosenTabScrollsIntoViewRightToLeft() = chosenTabScrollsIntoView(rtl = true)
+
+    private fun chosenTabScrollsIntoView(rtl: Boolean) {
+        if (rtl) com.ecency.core.l10n.L10n.usePseudo("ar-XB")
+        try {
+            chosenTabScrollsIntoViewIn(rtl)
+        } finally {
+            com.ecency.core.l10n.L10n.usePseudo(null)
+            com.ecency.core.l10n.L10n.setLanguage(com.ecency.core.l10n.L10n.SOURCE)
+        }
+    }
+
+    private fun chosenTabScrollsIntoViewIn(rtl: Boolean) {
+        node.signIn()
+        launch(fontScale = 2f)
+        waitFor("notification:n-1")
+        val width = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        // where the tab is, not clipped to what shows (boundsInRoot would stop at the screen's edge)
+        fun box(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().let {
+            androidx.compose.ui.geometry.Rect(it.positionInRoot, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+        }
+        fun whole(tag: String) = box(tag).let { it.left >= -1f && it.right <= width + 1f }
+        // the row really runs right to left: the first tab sits right of the second
+        assertEquals("direction", rtl, box("notificationsPage:Notifications").left > box("notificationsPage:Leaderboard").left)
+        assertTrue("the tabs do not fit side by side", box("notificationsPage:Notifications").width + box("notificationsPage:Leaderboard").width > width + 1f)
+        compose.await("the selected tab whole on opening") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Notifications") }
+        compose.onNodeWithTag("notificationsPage:Leaderboard").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("Leaderboard whole on screen") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Leaderboard") }
+        compose.onNodeWithTag("notificationsPage:Notifications").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("Notifications whole on screen") { compose.mainClock.advanceTimeBy(100); whole("notificationsPage:Notifications") }
     }
 
     @Test

@@ -78,6 +78,10 @@ fun ComposeTestRule.assertNothingClipped(what: String) {
     waitForIdle()
     val clipped = clippedTexts()
     assertTrue("$what at font scale 2: cut text:\n" + clipped.joinToString("\n"), clipped.isEmpty())
+    // a text squeezed narrower than one of its words is not cut but broken inside it, down to a letter a line
+    // (reader report, 4.0.0: the voters' sorts, settings choices, the listen bar)
+    val broken = midWordBreaks(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.Text))
+    assertTrue("$what at font scale 2: words broken mid-word:\n" + broken.joinToString("\n"), broken.isEmpty())
 }
 
 /**
