@@ -670,6 +670,63 @@ class AuthLinkModelTest {
     fun aFailedAuthorityReadAnswersNetworkError() = runTest {
         failedRead { req -> com.ecency.core.api.rpc.HttpResult(500, "") }
         failedRead { req -> com.ecency.core.api.FakeTransport.result(req, "[]") }
+        // a row with a name and no authorities is no answer either: never the permission question
+        failedRead { req -> com.ecency.core.api.FakeTransport.result(req, """[{"name":"$alice"}]""") }
+    }
+
+    /**
+     * #3641: ecency.app listed with less weight than the posting threshold cannot post for the account: no code
+     * (Waves would sign in and never post), and the grant cannot fix a weight, so the user is told.
+     */
+    @Test
+    fun anAppListedBelowThePostingThresholdGetsNoCode() = runTest {
+        val row = AppTestKeys.accountJson(alice, listOf("ecency.app")).let { json ->
+            val at = json.indexOf("\"posting\":")
+            json.substring(0, at) + json.substring(at).replaceFirst("\"weight_threshold\":1", "\"weight_threshold\":2")
+                .replaceFirst("\",1]]}", "\",2]]}")
+        }
+        val app = appWithAccounts(this, before = { req ->
+            if (req.method == "condenser_api.get_accounts") com.ecency.core.api.FakeTransport.result(req, "[$row]") else null
+        })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+        }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.Refused>(links.current.prompt)
+        val answers = links.answers().map { params(it) }
+        assertTrue(answers.none { "code" in it }, answers.toString())
+        assertEquals("authority_too_low", answers.single()["error"])
+        assertTrue(app.broadcasts().isEmpty())
+    }
+
+    /** #3641: the authority grant's broadcast is lost on the way: the app hears network_error, not a definite no. */
+    @Test
+    fun aLostAuthorityBroadcastAnswersNetworkError() = runTest {
+        val app = appWithAccounts(this, before = { req ->
+            if (req.method == "condenser_api.broadcast_transaction") com.ecency.core.api.rpc.HttpResult(503, "") else null
+        })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+        }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertEquals("network_error", links.answers().map { params(it) }.single()["error"])
     }
 
     private suspend fun kotlinx.coroutines.test.TestScope.failedRead(answer: (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult) {

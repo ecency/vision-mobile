@@ -29,6 +29,22 @@ class FirstPartyCallbackTest {
 
     private fun sha256(s: Signature) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
+    /** Waves's activity for its callback link, as its manifest would declare it. */
+    private fun handleCallback() {
+        val activity = android.content.ComponentName("com.ecency.waves", "com.ecency.waves.MainActivity")
+        shadowOf(pm).addActivityIfNotPresent(activity)
+        shadowOf(pm).addIntentFilterForActivity(
+            activity,
+            android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
+                addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                addDataScheme("https")
+                addDataAuthority("ecency.com", null)
+                addDataPath("/waves-signin", android.os.PatternMatcher.PATTERN_LITERAL)
+            },
+        )
+    }
+
     private fun install(signature: Signature) {
         shadowOf(pm).installPackage(
             PackageInfo().apply {
@@ -55,6 +71,8 @@ class FirstPartyCallbackTest {
         install(Signature(ByteArray(64) { 9 }))
         assertNull("another signer under the package name", FirstPartyCallback.intent(pm, answer, listOf(waves)))
         install(wavesCert)
+        assertNull("the right signer but no activity for the callback link (an older Waves)", FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        handleCallback()
         val intent = checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(waves)))
         assertEquals("com.ecency.waves", intent.`package`)
         assertNull("no certificate listed: no answer", FirstPartyCallback.intent(pm, answer, listOf(waves.copy(androidCertSha256 = emptyList()))))
@@ -72,6 +90,7 @@ class FirstPartyCallbackTest {
                 signingInfo = android.content.pm.SigningInfo().also { shadowOf(it).setSignatures(arrayOf(wavesCert, other)) }
             },
         )
+        handleCallback()
         assertNull(FirstPartyCallback.intent(pm, answer, listOf(waves)))
         val both = waves.copy(androidCertSha256 = listOf(sha256(wavesCert), sha256(other)))
         assertEquals("com.ecency.waves", checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(both))).`package`)

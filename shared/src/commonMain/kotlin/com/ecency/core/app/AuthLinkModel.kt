@@ -575,8 +575,18 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
             if (e is CancellationException) throw e
             refuseWith("network_error")
             throw e
-        // null: the node gave no readable row for an account signed in here, so the read failed, not the account
-        } ?: return refuseWith("network_error")
+        // null, or a row without a posting authority: the node gave no readable row for an account signed in here,
+        // so the read failed, not the account
+        }?.takeIf { it.hasPostingAuthority } ?: return refuseWith("network_error")
+        // the account may have left while the read was out
+        if (env.session.current.accounts.none { it.username == action.username }) return refuseWith("not_logged_in")
+        if (known.grantsPostingTo(link.app.clientId) && !known.postingAppCanSignAlone(link.app.clientId)) {
+            // listed with less weight than the threshold: HiveSigner could never post, and the grant does not change
+            // an existing entry's weight, so the user is told instead of the app getting a code it cannot use
+            refuseWith("authority_too_low")
+            setState { it.copy(prompt = LinkPrompt.Refused(GRANT_REFUSED_TITLE, grantAuthorityTooLow(link.app.name, action.username))) }
+            return
+        }
         if (!known.grantsPostingTo(link.app.clientId)) {
             pending = Pending.GrantAuthority(link, action.username, known)
             setState { it.copy(prompt = LinkPrompt.GrantAuthority(link.app.name, action.username)) }
@@ -593,7 +603,12 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // a closed key sheet is the user's no, as Cancel is
-            val code = if (AppError.from(e, "authLink.grantAuthority").kind == ErrorKind.CANCELLED) "user_cancelled" else "authority_not_granted"
+            // a lost broadcast may still have landed: not a definite no
+            val code = when (AppError.from(e, "authLink.grantAuthority").kind) {
+                ErrorKind.CANCELLED -> "user_cancelled"
+                ErrorKind.NETWORK -> "network_error"
+                else -> "authority_not_granted"
+            }
             answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to code), quiet = false)
             throw e
         }
@@ -699,6 +714,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val GRANT_REFUSED_TITLE: String get() = L.native.authLink.grantRefusedTitle
         val GRANT_FROM_CONTENT: String get() = L.native.authLink.grantFromContent
         fun grantUnverified(app: String) = L.native.authLink.grantUnverified(app = app)
+        fun grantAuthorityTooLow(app: String, username: String) = L.native.authLink.grantAuthorityTooLow(app = app, username = username)
         fun grantCannotAnswer(app: String) = L.native.authLink.grantCannotAnswer(app = app)
         fun grantAuthorityTitle(app: String) = L.native.authLink.grantAuthorityTitle(app = app)
         fun grantAuthorityMessage(app: String, username: String) = L.native.authLink.grantAuthorityMessage(app = app, username = username)

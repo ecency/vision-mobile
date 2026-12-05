@@ -20,7 +20,11 @@ internal object FirstPartyCallback {
         val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
         val app = apps.firstOrNull { it.isAnswer(url) } ?: return view
         if (!signedBy(pm, app.androidPackage, app.androidCertSha256)) return null
-        return view.setPackage(app.androidPackage)
+        view.setPackage(app.androidPackage)
+        // the app must also open its callback link (an older build without the handler would lose the answer)
+        @Suppress("DEPRECATION")
+        if (pm.queryIntentActivities(view, 0).isEmpty()) return null
+        return view
     }
 
     private fun signedBy(pm: PackageManager, pkg: String, digests: List<String>): Boolean {

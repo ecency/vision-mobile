@@ -519,7 +519,9 @@ class MainActivity : FragmentActivity() {
         }
         EcencyGraph.playReview.attach(this)
         // #3641: a sign-in for one of our own apps is asked about only when its answer can reach that app
-        env.authLinks.canAnswer = { app -> FirstPartyCallback.intent(packageManager, app.callback, listOf(app)) != null }
+        // (the application's package manager: the process-wide link model never holds this activity)
+        val appPackages = applicationContext.packageManager
+        env.authLinks.canAnswer = { app -> FirstPartyCallback.intent(appPackages, app.callback, listOf(app)) != null }
         // `--ez seedAccounts true` (debug only, with demoAuth): two throwaway accounts signed in, for screenshots.
         // Never into a vault that talks to the real token endpoint.
         if (BuildConfig.DEBUG && EcencyGraph.demoAuth && intent.getBooleanExtra("seedAccounts", false)) seedAccounts(env)

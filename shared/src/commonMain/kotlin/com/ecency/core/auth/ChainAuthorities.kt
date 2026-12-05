@@ -24,7 +24,19 @@ data class ChainAuthorities(
     val thresholds: Map<KeyRole, Int> = emptyMap(),
     /** Each key's weight per role; a key that is not listed counts as 1. */
     val weights: Map<KeyRole, Map<String, Int>> = emptyMap(),
+    /** Each posting account auth's weight (unreadable: 0). */
+    val postingAccountWeights: Map<String, Int> = emptyMap(),
 ) {
+    /** Whether the posting authority was readable at all: a row with a name and no posting authority is no answer. */
+    val hasPostingAuthority: Boolean get() = (thresholds[KeyRole.POSTING] ?: Int.MAX_VALUE) != Int.MAX_VALUE
+
+    /** Whether [app] is listed with enough weight to post for the account by itself (what HiveSigner broadcasts need). */
+    fun postingAppCanSignAlone(app: String): Boolean {
+        val threshold = thresholds[KeyRole.POSTING] ?: return false
+        val weight = postingAccountWeights[app] ?: return false
+        return threshold > 0 && weight > 0 && weight >= threshold
+    }
+
     /**
      * Whether [publicKey] alone satisfies [role]'s authority: it is one of the role's keys and its weight
      * reaches the role's `weight_threshold`. A key of a multi-signature authority (weight below the threshold)
@@ -73,6 +85,10 @@ data class ChainAuthorities(
                     role to (((o[field] as? JsonObject)?.get("weight_threshold") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: Int.MAX_VALUE)
                 },
                 weights = roles.associate { (role, field) -> role to weightsOf(field) },
+                postingAccountWeights = ((o["posting"] as? JsonObject)?.get("account_auths") as? JsonArray).orEmpty().mapNotNull { pair ->
+                    val name = ((pair as? JsonArray)?.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    name to (((pair as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0)
+                }.toMap(),
             )
         }
 
