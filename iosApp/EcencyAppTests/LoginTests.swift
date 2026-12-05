@@ -224,11 +224,14 @@ final class LoginTests: XCTestCase {
 /// The opening app of each delivered link, as the scene delegate records it (#3641).
 @MainActor
 final class LinkSourcesTests: XCTestCase {
-    func testASecondDeliveryOfTheSameLinkFromAnUnreportedAppIsNotCreditedToTheFirstSender() {
+    /// Two deliveries of the same text before either is handled: each handling takes its own delivery's sender, so
+    /// one from an app iOS did not name is never credited with a later delivery's sender, nor the other way round.
+    func testEachDeliveryOfTheSameLinkKeepsItsOwnSender() {
         let url = URL(string: "ecency://auth-request?client_id=ecency.app&test=\(UUID().uuidString)")!
-        LinkSources.record(url: url, source: "com.ecency.waves")
         LinkSources.record(url: url, source: nil)
+        LinkSources.record(url: url, source: "com.ecency.waves")
+        XCTAssertNil(LinkSources.take(url), "the first delivery came from an app iOS did not name")
         XCTAssertEqual(LinkSources.take(url), "com.ecency.waves")
-        XCTAssertNil(LinkSources.take(url), "the second delivery came from an app iOS did not name")
+        XCTAssertNil(LinkSources.take(url))
     }
 }
