@@ -665,12 +665,17 @@ class AuthLinkModelTest {
         assertEquals(listOf(alice), assertIs<LinkPrompt.Grant>(app.env.authLinks.current.prompt).accounts)
     }
 
-    /** #3641: the account read after the PIN fails: the app hears network_error, never silence. */
+    /** #3641: the account read after the PIN fails or comes back empty: the app hears network_error, never silence. */
     @Test
     fun aFailedAuthorityReadAnswersNetworkError() = runTest {
+        failedRead { req -> com.ecency.core.api.rpc.HttpResult(500, "") }
+        failedRead { req -> com.ecency.core.api.FakeTransport.result(req, "[]") }
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.failedRead(answer: (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult) {
         var failReads = false
         val app = appWithAccounts(this, before = { req ->
-            if (failReads && req.method == "condenser_api.get_accounts") com.ecency.core.api.rpc.HttpResult(500, "") else null
+            if (failReads && req.method == "condenser_api.get_accounts") answer(req) else null
         })
         KeyVault(app.store).run {
             save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "access-$alice"))

@@ -575,7 +575,8 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
             if (e is CancellationException) throw e
             refuseWith("network_error")
             throw e
-        } ?: return refuseWith("not_logged_in")
+        // null: the node gave no readable row for an account signed in here, so the read failed, not the account
+        } ?: return refuseWith("network_error")
         if (!known.grantsPostingTo(link.app.clientId)) {
             pending = Pending.GrantAuthority(link, action.username, known)
             setState { it.copy(prompt = LinkPrompt.GrantAuthority(link.app.name, action.username)) }
