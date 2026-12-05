@@ -77,6 +77,14 @@ class FirstPartyCallbackTest {
         assertEquals("com.ecency.waves", checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(both))).`package`)
     }
 
+    /** The shipped Waves entry lists its Play app signing certificate, so a real Waves install can be answered. */
+    @Test
+    fun wavesListsItsSigningCertificate() {
+        val certs = FirstPartyApps.WAVES.androidCertSha256
+        assertEquals(1, certs.size)
+        certs.forEach { assertEquals(it, true, Regex("^[0-9a-f]{64}$").matches(it.replace(":", "").lowercase())) }
+    }
+
     @Test
     fun otherCallbacksOpenAsBefore() {
         val intent = checkNotNull(FirstPartyCallback.intent(pm, "otherapp://done?status=success", listOf(waves)))

@@ -118,7 +118,9 @@ object FirstPartyApps {
     /** Ecency Waves: shares Ecency's HiveSigner app account, so revoking `ecency.app` signs out both. */
     val WAVES = FirstPartyApp(
         "Waves", HiveSignerMessages.APP, "https://ecency.com/waves-signin",
-        iosBundleId = "com.ecency.waves", androidPackage = "com.ecency.waves", androidCertSha256 = emptyList(),
+        iosBundleId = "com.ecency.waves", androidPackage = "com.ecency.waves",
+        // Play app signing key (public; the same value goes in ecency.com's assetlinks.json)
+        androidCertSha256 = listOf("97ecfb9da3166c3dd9076f98b7d7f34a5a9bcfefeaca8af8acf04d65416c156a"),
     )
 
     val ALL = listOf(WAVES)
