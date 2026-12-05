@@ -107,6 +107,38 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
 
     private var pending: Pending? = null
 
+    init {
+        // #3641: a grant question names an account here; when it leaves (logged out, wiped), the question follows
+        scope.launch {
+            env.session.state.collect { s -> grantAccountsLeft(s.accounts.map { it.username }.toSet()) }
+        }
+    }
+
+    /**
+     * When the account a grant question names leaves, the question goes and the app hears `not_logged_in` (what Approve
+     * would answer); it never moves to another account, which an Approve tapped meanwhile would then sign in. Another
+     * account that leaves only drops out of the picker.
+     */
+    private fun grantAccountsLeft(here: Set<String>) {
+        when (val action = pending) {
+            is Pending.Grant -> {
+                if (action.username !in here) return grantAccountGone(action.link)
+                if (action.accounts.all { it in here }) return
+                val left = action.accounts.filter { it in here }
+                pending = Pending.Grant(action.link, action.username, left)
+                setState { st -> st.copy(prompt = LinkPrompt.Grant(action.link.app.name, action.username, left)) }
+            }
+            is Pending.GrantAuthority -> if (action.username !in here) grantAccountGone(action.link)
+            else -> Unit
+        }
+    }
+
+    private fun grantAccountGone(link: AuthLink.Grant) {
+        pending = null
+        setState { it.copy(prompt = null) }
+        answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "not_logged_in"), quiet = false)
+    }
+
     private sealed interface Pending {
         /** [quiet]: from content or a page: its requester never hears a decline. */
         class Sign(val username: String, val ops: JsonArray, val authority: KeyRole, val callback: String?, val requestId: String?, val quiet: Boolean) : Pending {

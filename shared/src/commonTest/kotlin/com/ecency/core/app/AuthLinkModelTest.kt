@@ -613,6 +613,56 @@ class AuthLinkModelTest {
     }
 
     /**
+     * #3641: the consent follows the accounts here: another account that leaves drops out of the picker; when the
+     * account it names leaves, the prompt goes and the app hears not_logged_in, as Approve would answer (it never
+     * moves to another account).
+     */
+    @Test
+    fun aGrantPromptDropsAccountsThatLeftAndAnswersNotLoggedInWhenItsOwnLeaves() = runTest {
+        val app = signedIn(this, postingApps = granted)
+        val bob = "spike-bob"
+        KeyVault(app.store).save(VaultAccount(bob, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(bob, KeyRole.POSTING), accessToken = "access-$bob"))
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.chooseGrantAccount(bob)
+        app.env.session.logout(alice)
+        testScheduler.advanceUntilIdle()
+        val prompt = assertIs<LinkPrompt.Grant>(links.current.prompt)
+        assertEquals(bob, prompt.username)
+        assertEquals(listOf(bob), prompt.accounts)
+        assertTrue(links.answers().isEmpty())
+        app.env.session.logout(bob)
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        assertEquals("not_logged_in", links.answers().map { params(it) }.single()["error"])
+    }
+
+    /**
+     * #3641: "Allow Waves to post" for an account that left goes away and answers not_logged_in: no key sheet asks
+     * for the active key of an account that is no longer here, and nothing is broadcast.
+     */
+    @Test
+    fun theAuthorityQuestionForAnAccountThatLeftAnswersNotLoggedIn() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
+        app.env.session.logout(alice)
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty())
+        assertEquals("not_logged_in", links.answers().map { params(it) }.single()["error"])
+    }
+
+    /**
      * #3641: a grant is answered only after the user was asked: one that arrives while another link runs, or one
      * still waiting behind the lock when another link replaces it, sends nothing to the app's callback (its sender
      * was never checked, and the callback is the real app's).
