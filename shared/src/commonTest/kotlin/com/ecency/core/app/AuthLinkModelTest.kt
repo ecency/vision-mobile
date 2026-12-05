@@ -672,6 +672,10 @@ class AuthLinkModelTest {
         failedRead { req -> com.ecency.core.api.FakeTransport.result(req, "[]") }
         // a row with a name and no authorities is no answer either: never the permission question
         failedRead { req -> com.ecency.core.api.FakeTransport.result(req, """[{"name":"$alice"}]""") }
+        // a posting authority missing its account list or its key list is not a whole answer either
+        val full = AppTestKeys.accountJson(alice, listOf("ecency.app"))
+        failedRead { req -> com.ecency.core.api.FakeTransport.result(req, "[" + full.replace(Regex("(\"posting\":\\{\"weight_threshold\":1),\"account_auths\":\\[\\[\"ecency.app\",1]]"), "$1") + "]") }
+        failedRead { req -> com.ecency.core.api.FakeTransport.result(req, "[" + full.replace(Regex("(\"posting\":\\{[^}]*?\\]\\]),\"key_auths\":\\[\\[[^\\]]*]]"), "$1") + "]") }
     }
 
     /**

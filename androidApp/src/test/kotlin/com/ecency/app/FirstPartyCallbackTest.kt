@@ -30,13 +30,13 @@ class FirstPartyCallbackTest {
     private fun sha256(s: Signature) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** Waves's activity for its callback link, as its manifest would declare it. */
-    private fun handleCallback() {
-        val activity = android.content.ComponentName("com.ecency.waves", "com.ecency.waves.MainActivity")
+    private fun handleCallback(withDefault: Boolean = true) {
+        val activity = android.content.ComponentName("com.ecency.waves", if (withDefault) "com.ecency.waves.MainActivity" else "com.ecency.waves.OtherActivity")
         shadowOf(pm).addActivityIfNotPresent(activity)
         shadowOf(pm).addIntentFilterForActivity(
             activity,
             android.content.IntentFilter(android.content.Intent.ACTION_VIEW).apply {
-                addCategory(android.content.Intent.CATEGORY_DEFAULT)
+                if (withDefault) addCategory(android.content.Intent.CATEGORY_DEFAULT)
                 addCategory(android.content.Intent.CATEGORY_BROWSABLE)
                 addDataScheme("https")
                 addDataAuthority("ecency.com", null)
@@ -72,6 +72,8 @@ class FirstPartyCallbackTest {
         assertNull("another signer under the package name", FirstPartyCallback.intent(pm, answer, listOf(waves)))
         install(wavesCert)
         assertNull("the right signer but no activity for the callback link (an older Waves)", FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        handleCallback(withDefault = false)
+        assertNull("a filter without DEFAULT, which startActivity never matches", FirstPartyCallback.intent(pm, answer, listOf(waves)))
         handleCallback()
         val intent = checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(waves)))
         assertEquals("com.ecency.waves", intent.`package`)

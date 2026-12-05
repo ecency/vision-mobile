@@ -21,9 +21,10 @@ internal object FirstPartyCallback {
         val app = apps.firstOrNull { it.isAnswer(url) } ?: return view
         if (!signedBy(pm, app.androidPackage, app.androidCertSha256)) return null
         view.setPackage(app.androidPackage)
-        // the app must also open its callback link (an older build without the handler would lose the answer)
+        // the app must also open its callback link (an older build without the handler would lose the answer), with a
+        // filter startActivity matches (DEFAULT, as every implicit start needs)
         @Suppress("DEPRECATION")
-        if (pm.queryIntentActivities(view, 0).isEmpty()) return null
+        if (pm.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY).isEmpty()) return null
         return view
     }
 

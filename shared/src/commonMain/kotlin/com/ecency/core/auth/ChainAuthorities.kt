@@ -26,9 +26,14 @@ data class ChainAuthorities(
     val weights: Map<KeyRole, Map<String, Int>> = emptyMap(),
     /** Each posting account auth's weight (unreadable: 0). */
     val postingAccountWeights: Map<String, Int> = emptyMap(),
+    /** The posting authority came whole: its threshold, its key list and its account list. */
+    private val postingWhole: Boolean = false,
 ) {
-    /** Whether the posting authority was readable at all: a row with a name and no posting authority is no answer. */
-    val hasPostingAuthority: Boolean get() = (thresholds[KeyRole.POSTING] ?: Int.MAX_VALUE) != Int.MAX_VALUE
+    /**
+     * Whether the posting authority was read whole: a row with a name and no posting authority, or one missing its
+     * threshold, keys or account list, is no answer (a missing list would read as "nothing listed").
+     */
+    val hasPostingAuthority: Boolean get() = postingWhole && (thresholds[KeyRole.POSTING] ?: Int.MAX_VALUE) != Int.MAX_VALUE
 
     /** Whether [app] is listed with enough weight to post for the account by itself (what HiveSigner broadcasts need). */
     fun postingAppCanSignAlone(app: String): Boolean {
@@ -85,6 +90,7 @@ data class ChainAuthorities(
                     role to (((o[field] as? JsonObject)?.get("weight_threshold") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: Int.MAX_VALUE)
                 },
                 weights = roles.associate { (role, field) -> role to weightsOf(field) },
+                postingWhole = (o["posting"] as? JsonObject)?.let { it["key_auths"] is JsonArray && it["account_auths"] is JsonArray } == true,
                 postingAccountWeights = ((o["posting"] as? JsonObject)?.get("account_auths") as? JsonArray).orEmpty().mapNotNull { pair ->
                     val name = ((pair as? JsonArray)?.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                     name to (((pair as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0)
