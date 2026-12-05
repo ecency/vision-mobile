@@ -438,6 +438,8 @@
     <!-- The HiveAuth wallets the app may open, and the Custom Tabs browsers openInCustomTab pins a tab to
          (package visibility, Android 11+). -->
     <queries>
+        <!-- #3641: a sign-in code for Waves goes only to its own signed package (FirstPartyCallback) -->
+        <package android:name="com.ecency.waves" />
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>

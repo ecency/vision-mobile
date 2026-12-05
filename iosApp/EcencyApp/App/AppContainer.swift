@@ -823,7 +823,14 @@ final class AppContainer: ObservableObject {
     private func linkEffects(_ state: AuthLinkState) {
         if let callback = state.callback {
             env.authLinks.consumeCallback()
-            if let url = URL(string: callback) { UIApplication.shared.open(url) }
+            if let url = URL(string: callback) {
+                // #3641: an answer to one of our own apps opens that app through its universal link only, never Safari
+                // (the code would land in the browser and the site's logs while the app is missing or not associated)
+                let ownApp = FirstPartyApps.shared.answered(url: callback) != nil
+                UIApplication.shared.open(url, options: ownApp ? [.universalLinksOnly: true] : [:]) { [env] opened in
+                    if ownApp && !opened { _ = env.ui.toast(text: ShellUiCopy.shared.NO_APP_FOR_LINK) }
+                }
+            }
         }
         if let text = state.notice {
             env.authLinks.consumeNotice()

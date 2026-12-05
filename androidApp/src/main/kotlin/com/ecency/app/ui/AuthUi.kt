@@ -364,19 +364,23 @@ private fun LinkPrompts(env: AppEnvironment, host: AppHost, onOpenLogin: () -> U
         )
         is LinkPrompt.CodeLogin -> ConfirmAlert(AuthUiCopy.VERIFY_DIRECT_LOGIN, "codeLogin", links, title = AuthUiCopy.easyLogin(prompt.username))
         is LinkPrompt.Grant -> GrantAlert(prompt, links)
+        is LinkPrompt.GrantAuthority -> ConfirmAlert(
+            AuthLinkModel.grantAuthorityMessage(prompt.appName, prompt.username), "grantAuthority", links,
+            title = AuthLinkModel.grantAuthorityTitle(prompt.appName), confirmText = com.ecency.core.app.PostingAuthorityPrompt.GRANT,
+        )
         null -> Unit
     }
 }
 
 /** RN's confirm alerts: not cancelable by tapping outside, Cancel / Approve. */
 @Composable
-private fun ConfirmAlert(message: String, tag: String, links: AuthLinkModel, title: String = AccountCopy.CONFIRM) {
+private fun ConfirmAlert(message: String, tag: String, links: AuthLinkModel, title: String = AccountCopy.CONFIRM, confirmText: String = AccountCopy.APPROVE) {
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
         title = { Text(title) },
         text = { Text(message, modifier = Modifier.testTag(tag)) },
-        confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(AccountCopy.APPROVE) } },
+        confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(confirmText) } },
         dismissButton = { TextButton(onClick = links::decline, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) } },
     )
 }

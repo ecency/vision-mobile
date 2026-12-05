@@ -101,14 +101,30 @@ data class FirstPartyApp(
     val callback: String,
     /** The app's bundle on iOS, where the system says which app opened a link (`sourceApplication`, same team only). */
     val iosBundleId: String,
-)
+    /** The app's package on Android: the answer is sent to it alone, never to whichever app claims the callback. */
+    val androidPackage: String,
+    /**
+     * SHA-256 of the app's Android signing certificate (Play app signing), lowercase hex: the package must be signed
+     * with one of these, so an app that took the package name (Waves not installed) gets nothing. Empty: no answer.
+     */
+    val androidCertSha256: List<String>,
+) {
+    /** Whether [url] is an answer to this app's callback. */
+    fun isAnswer(url: String): Boolean = url == callback || url.startsWith("$callback?")
+}
 
 /** The fixed list of apps that get a code. Nothing in a link can add to it. */
 object FirstPartyApps {
     /** Ecency Waves: shares Ecency's HiveSigner app account, so revoking `ecency.app` signs out both. */
-    val WAVES = FirstPartyApp("Waves", HiveSignerMessages.APP, "https://ecency.com/waves-signin", "com.ecency.waves")
+    val WAVES = FirstPartyApp(
+        "Waves", HiveSignerMessages.APP, "https://ecency.com/waves-signin",
+        iosBundleId = "com.ecency.waves", androidPackage = "com.ecency.waves", androidCertSha256 = emptyList(),
+    )
 
     val ALL = listOf(WAVES)
+
+    /** The listed app [url] answers, if it is one of their callbacks. */
+    fun answered(url: String): FirstPartyApp? = ALL.firstOrNull { it.isAnswer(url) }
 }
 
 object AuthLinks {

@@ -1,0 +1,68 @@
+package com.ecency.app
+
+import android.content.pm.PackageInfo
+import android.content.pm.Signature
+import androidx.test.core.app.ApplicationProvider
+import com.ecency.core.auth.FirstPartyApps
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.security.MessageDigest
+
+/**
+ * #3641: Android cannot tell which app asked for a sign-in code, so the code is sent only to the listed app's own
+ * package signed with its certificate: never to whichever app claims the callback link (a chooser on Android 11 and
+ * lower, or an unverified link).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FirstPartyCallbackTest {
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val pm = context.packageManager
+    private val wavesCert = Signature(ByteArray(64) { 7 })
+    private val waves = FirstPartyApps.WAVES.copy(androidCertSha256 = listOf(sha256(wavesCert)))
+    private val answer = "https://ecency.com/waves-signin?status=success&username=alice&code=c"
+
+    private fun sha256(s: Signature) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun install(signature: Signature) {
+        shadowOf(pm).installPackage(
+            PackageInfo().apply {
+                packageName = "com.ecency.waves"
+                @Suppress("DEPRECATION")
+                signatures = arrayOf(signature)
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    signingInfo = android.content.pm.SigningInfo().also { shadowOf(it).setSignatures(arrayOf(signature)) }
+                }
+            },
+        )
+    }
+
+    @Test
+    fun anAnswerGoesOnlyToTheListedPackageSignedWithItsCertificate() = checkSigner()
+
+    /** Android 8 (API 27): the certificate is read from the package's signatures. */
+    @Test
+    @Config(sdk = [27])
+    fun theSignerIsCheckedBeforeAndroid9Too() = checkSigner()
+
+    private fun checkSigner() {
+        assertNull("not installed: no one gets the code", FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        install(Signature(ByteArray(64) { 9 }))
+        assertNull("another signer under the package name", FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        install(wavesCert)
+        val intent = checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        assertEquals("com.ecency.waves", intent.`package`)
+        assertNull("no certificate listed: no answer", FirstPartyCallback.intent(pm, answer, listOf(waves.copy(androidCertSha256 = emptyList()))))
+    }
+
+    @Test
+    fun otherCallbacksOpenAsBefore() {
+        val intent = checkNotNull(FirstPartyCallback.intent(pm, "otherapp://done?status=success", listOf(waves)))
+        assertNull(intent.`package`)
+    }
+}

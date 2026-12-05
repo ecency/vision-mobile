@@ -105,9 +105,11 @@ final class LoginUITests: XCTestCase {
         + "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&request_id=w1"
 
     /// #3641: the consent names Waves (from the app's list) and the account, the reader can pick the other account,
-    /// and only Approve answers: the answer opens Waves's https callback, so the app leaves the front then, not before.
+    /// and only Approve answers. The demo accounts have not given ecency.app posting authority, so Approve asks for it
+    /// first; Grant sends the code to Waves's universal link only: with no Waves here nothing opens (never Safari), the
+    /// app stays in front and says so.
     func testAWavesSignInNamesWavesAndAnswersOnlyAfterApprove() {
-        let app = launch(["-seedAccounts", "YES", "-openLink", wavesGrant, "-openLinkFrom", "com.ecency.waves"])
+        let app = launch(["-seedAccounts", "YES", "-seedActive", "YES", "-openLink", wavesGrant, "-openLinkFrom", "com.ecency.waves"])
         let message = app.staticTexts["grant-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(message.label.contains("Waves") && message.label.contains("@spike-alice"), message.label)
@@ -119,7 +121,14 @@ final class LoginUITests: XCTestCase {
         sleep(1)
         XCTAssertEqual(app.state, .runningForeground, "nothing answers before Approve")
         app.buttons["link-approve"].tap()
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "the answer opened Waves's callback")
+        let authority = app.staticTexts["grant-authority"]
+        XCTAssertTrue(authority.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(authority.label.contains("Waves") && authority.label.contains("@spike-bob"), authority.label)
+        app.buttons["link-approve"].tap()
+        let toast = app.staticTexts["toast"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(toast.label, "No app can open this link.")
+        XCTAssertEqual(app.state, .runningForeground, "the code never went to the browser")
     }
 
     /// #3641: the same request from another app, or with no app named, is refused before any question.

@@ -220,3 +220,15 @@ final class LoginTests: XCTestCase {
         env.session.cancelHiveAuth()
     }
 }
+
+/// The opening app of each delivered link, as the scene delegate records it (#3641).
+@MainActor
+final class LinkSourcesTests: XCTestCase {
+    func testASecondDeliveryOfTheSameLinkFromAnUnreportedAppIsNotCreditedToTheFirstSender() {
+        let url = URL(string: "ecency://auth-request?client_id=ecency.app&test=\(UUID().uuidString)")!
+        LinkSources.record(url: url, source: "com.ecency.waves")
+        LinkSources.record(url: url, source: nil)
+        XCTAssertEqual(LinkSources.take(url), "com.ecency.waves")
+        XCTAssertNil(LinkSources.take(url), "the second delivery came from an app iOS did not name")
+    }
+}

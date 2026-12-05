@@ -794,9 +794,11 @@ class MainActivity : FragmentActivity() {
     internal fun openEntry(entry: com.ecency.core.app.NavEntry) = navigation.openWhenAccountsRead(EcencyGraph.env(this), entry)
 
     /** Hands [url] to another app (a link's callback, the HiveAuth wallet); false when none takes it. */
+    /** An answer to one of our own apps goes to that app's signed package alone (#3641, [FirstPartyCallback]). */
     private fun openOtherApp(url: String): Boolean = try {
-        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE))
-        true
+        val intent = FirstPartyCallback.intent(packageManager, url)
+        if (intent != null) startActivity(intent)
+        intent != null
     } catch (_: android.content.ActivityNotFoundException) {
         false
     }

@@ -682,6 +682,8 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val GRANT_REFUSED_TITLE: String get() = L.native.authLink.grantRefusedTitle
         val GRANT_FROM_CONTENT: String get() = L.native.authLink.grantFromContent
         fun grantUnverified(app: String) = L.native.authLink.grantUnverified(app = app)
+        fun grantAuthorityTitle(app: String) = L.native.authLink.grantAuthorityTitle(app = app)
+        fun grantAuthorityMessage(app: String, username: String) = L.native.authLink.grantAuthorityMessage(app = app, username = username)
         fun grantTitle(app: String) = L.native.authLink.grantTitle(app = app)
         fun grantMessage(app: String, username: String) = L.native.authLink.grantMessage(app = app, username = username)
         val GRANT_ACCOUNT: String get() = L.native.authLink.grantAccount

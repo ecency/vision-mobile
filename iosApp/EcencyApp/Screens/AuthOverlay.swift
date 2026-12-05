@@ -282,6 +282,10 @@ private struct LinkPromptView: View {
                 }
             }
             buttons(cancel: UiCopy.shared.CANCEL, approve: AccountCopy.shared.APPROVE)
+        case let p as LinkPromptGrantAuthority:
+            // #3641: the account must let the app's HiveSigner account post before the app can post for it
+            confirm(AuthLinkModel.companion.grantAuthorityMessage(app: p.appName, username: p.username), id: "grant-authority",
+                    title: AuthLinkModel.companion.grantAuthorityTitle(app: p.appName), approve: PostingAuthorityPrompt.shared.GRANT)
         case let p as LinkPromptAuthTransfer:
             confirm(AccountCopy.shared.authTransfer(username: p.username)
                 + AccountCopy.shared.authTransferStored(username: p.username, method: p.accountStored ? p.storedMethod : nil), id: "auth-transfer")
@@ -293,10 +297,10 @@ private struct LinkPromptView: View {
     }
 
     @ViewBuilder
-    private func confirm(_ message: String, id: String, title: String = UiCopy.shared.CONFIRM) -> some View {
+    private func confirm(_ message: String, id: String, title: String = UiCopy.shared.CONFIRM, approve: String = AccountCopy.shared.APPROVE) -> some View {
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
         Text(message).accessibilityIdentifier(id)
-        buttons(cancel: UiCopy.shared.CANCEL, approve: AccountCopy.shared.APPROVE)
+        buttons(cancel: UiCopy.shared.CANCEL, approve: approve)
     }
 
     private func buttons(cancel: String, approve: String) -> some View {
