@@ -30,6 +30,12 @@ sealed interface AuthLink {
     data class AuthRequest(val callback: String, val requestId: String?, val username: String?) : AuthLink
 
     /**
+     * `ecency://auth-request` with a PKCE challenge (#3641): one of our own apps ([FirstPartyApps]) asks for a HiveSigner
+     * code for its account, answered only at that app's own verified https callback ([FirstPartyApp.callback]).
+     */
+    data class Grant(val app: FirstPartyApp, val requestId: String?, val username: String?, val challenge: String) : AuthLink
+
+    /**
      * `ecency://login`: another app asks for a posting key. Ecency no longer hands keys to other apps (RN did): the
      * request is answered `not_supported` once the user saw why.
      */
@@ -83,6 +89,46 @@ sealed interface AuthLink {
     data class Invalid(val reason: String, val callback: String? = null, val requestId: String? = null) : AuthLink
 }
 
+/**
+ * One of our own apps that may ask for a sign-in code (#3641). [name] is what the consent shows: never text from the
+ * link. [callback] is the app's https App Link / Universal Link, which the system opens only in that app (ecency.com's
+ * `assetlinks.json` and `apple-app-site-association` list it for the app, and this app claims no such path).
+ */
+data class FirstPartyApp(
+    val name: String,
+    /** The HiveSigner app account the code is signed for, and the request's `client_id`. */
+    val clientId: String,
+    val callback: String,
+    /** The app's bundle on iOS, where the system says which app opened a link (`sourceApplication`, same team only). */
+    val iosBundleId: String,
+    /** The app's package on Android: the answer is sent to it alone, never to whichever app claims the callback. */
+    val androidPackage: String,
+    /**
+     * SHA-256 of the app's Android signing certificate (Play app signing), lowercase hex: the package must be signed
+     * with one of these, so an app that took the package name (Waves not installed) gets nothing. Empty: no answer.
+     */
+    val androidCertSha256: List<String>,
+) {
+    /** Whether [url] is an answer to this app's callback. */
+    fun isAnswer(url: String): Boolean = url == callback || url.startsWith("$callback?")
+}
+
+/** The fixed list of apps that get a code. Nothing in a link can add to it. */
+object FirstPartyApps {
+    /** Ecency Waves: shares Ecency's HiveSigner app account, so revoking `ecency.app` signs out both. */
+    val WAVES = FirstPartyApp(
+        "Waves", HiveSignerMessages.APP, "https://ecency.com/waves-signin",
+        iosBundleId = "com.ecency.waves", androidPackage = "com.ecency.waves",
+        // Play app signing key (public; the same value goes in ecency.com's assetlinks.json)
+        androidCertSha256 = listOf("97ecfb9da3166c3dd9076f98b7d7f34a5a9bcfefeaca8af8acf04d65416c156a"),
+    )
+
+    val ALL = listOf(WAVES)
+
+    /** The listed app [url] answers, if it is one of their callbacks. */
+    fun answered(url: String): FirstPartyApp? = ALL.firstOrNull { it.isAnswer(url) }
+}
+
 object AuthLinks {
     /**
      * Classifies [url] in RN's order: auth-transfer, auth-request, login, transfer, hive://, then the /auth and
@@ -93,7 +139,7 @@ object AuthLinks {
         if (parsed != null && parsed.protocol.lowercase() == "ecency:") {
             when (parsed.hostname.lowercase()) {
                 "auth-transfer" -> return authTransfer(parsed)
-                "auth-request" -> return parseAuthRequest(url) ?: AuthLink.Invalid("invalid_request")
+                "auth-request" -> return grantRequest(parsed) ?: parseAuthRequest(url) ?: AuthLink.Invalid("invalid_request")
                 "login" -> return loginRequest(parsed)
                 "transfer" -> return transfer(parsed)
             }
@@ -160,6 +206,33 @@ object AuthLinks {
     /** RN callbackAudience: scheme and host of the callback, lowercased. */
     fun callbackAudience(callback: String): String =
         WebUrl.parse(callback)?.let { "${it.protocol}//${it.host}".lowercase() } ?: callback
+
+    /** A PKCE S256 challenge: base64url of a SHA-256, 43 characters, no padding (RFC 7636). */
+    private val S256_CHALLENGE = Regex("^[A-Za-z0-9_-]{43}$")
+
+    /**
+     * #3641: an auth request that names a client or carries a challenge asks for a code, never for a proof. It is a
+     * [AuthLink.Grant] only with a listed app's client id, that app's callback exactly (no other path, query or port),
+     * an S256 challenge and, if named, a Hive account; anything else is [AuthLink.Invalid] with no callback, so a
+     * request that fails a check is answered nowhere. Null for a sign-in proof request.
+     */
+    private fun grantRequest(u: WebUrl): AuthLink? {
+        val clientId = u.param("client_id")
+        val challenge = u.param("code_challenge")
+        val method = u.param("code_challenge_method")
+        val callback = u.param("redirect_uri").orEmptyNull() ?: u.param("callback").orEmptyNull() ?: u.param("return_url").orEmptyNull()
+        // a PKCE request, or anything naming a listed app's callback in any callback parameter (the proof parser reads
+        // them in another order); a sign-in proof request that only adds a client_id (RN parseAuthRequestDeeplink
+        // ignores it) stays a proof request
+        val named = listOf("redirect_uri", "callback", "return_url").mapNotNull { u.param(it) }
+        if (challenge == null && method == null && FirstPartyApps.ALL.none { it.callback in named }) return null
+        val refused = AuthLink.Invalid("invalid_request")
+        val app = FirstPartyApps.ALL.firstOrNull { it.callback == callback && it.clientId == clientId } ?: return refused
+        if (challenge == null || !S256_CHALLENGE.matches(challenge) || method != "S256") return refused
+        val username = (u.param("username") ?: "").replace(Regex("^@"), "").trim().lowercase()
+        if (username.isNotEmpty() && !isHiveAccountName(username)) return refused
+        return AuthLink.Grant(app, u.param("request_id"), username.ifEmpty { null }, challenge)
+    }
 
     /** RN parseAuthRequestDeeplink. */
     fun parseAuthRequest(url: String): AuthLink.AuthRequest? {

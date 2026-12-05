@@ -229,6 +229,13 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         return true
     }
 
+    /// The scene's delegate records which app opened a link ([LinkSceneDelegate], #3641); SwiftUI keeps its own.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .windowApplication { configuration.delegateClass = LinkSceneDelegate.self }
+        return configuration
+    }
+
     /// Portrait on phone-sized displays, any orientation on large ones (OrientationPolicy, README "iPhone Duo").
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         OrientationPolicy.mask(screen: window?.windowScene?.screen.bounds.size)

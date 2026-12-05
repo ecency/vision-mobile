@@ -132,7 +132,9 @@ struct ThemeChoice<Content: View>: View {
             .onAppear { app.applyThemeToLockWindow() }
             // Outside LockGate: links the system delivers while the lock state loads or the PIN pad shows are kept
             // (the link model waits for the unlock; content links open behind the lock).
-            .onOpenURL { app.handle(url: $0) }
+            // the next turn of the main queue: the scene delegate records the opening app ([LinkSources]) in the same
+            // delivery, in either order
+            .onOpenURL { url in DispatchQueue.main.async { app.handle(url: url, sourceApplication: LinkSources.take(url)) } }
             // ecency.com universal links (associated domains): the same handling as any other link
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 if let url = UniversalLinks.url(of: activity) { app.handle(url: url) }

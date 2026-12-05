@@ -30,6 +30,13 @@ class AppLinksTest {
         assertTrue(opensHere("https://ecency.com/trending/photography"))
     }
 
+    /** #3641: ecency.com/waves-signin carries Waves's sign-in code: it is Waves's link (the site lists it for Waves), never this app's. */
+    @Test
+    fun wavesSignInIsNotThisAppsLink() {
+        assertEquals(false, opensHere("https://ecency.com/waves-signin?status=success&username=alice&code=c"))
+        assertTrue("the waves feed next to it still opens here", opensHere("https://ecency.com/waves"))
+    }
+
     /** #3753: a conversation's link (ecency.com/chats/<channel id>) and the Chats tab open the app. */
     @Test
     fun chatLinksOpenTheApp() {

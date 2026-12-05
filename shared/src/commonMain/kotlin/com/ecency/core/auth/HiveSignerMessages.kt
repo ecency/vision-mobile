@@ -55,6 +55,23 @@ object HiveSignerMessages {
     fun hiveAuthCode(challenge: String, signatureHex: String): String =
         Base64.Default.encode(withSignature(challenge, signatureHex).encodeToByteArray())
 
+    /**
+     * A HiveSigner PKCE code (#3641): type `code` for [app] with the S256 [challenge] inside the signed message, so
+     * HiveSigner exchanges it only with the matching `code_verifier`. The bytes are HiveSigner's own (hivesigner-ui
+     * #165, docs "PKCE for mobile and desktop apps", "The code format"). b64u encoded.
+     */
+    fun pkceCode(account: String, key: PrivateKey, app: String, challenge: String, nowMillis: Long): String =
+        B64u.encode(signed(pkceMessage(account, app, challenge, nowMillis), key))
+
+    /** [pkceCode]'s unsigned JSON: the timestamp in whole seconds (HiveSigner reads a fraction as a future time). */
+    internal fun pkceMessage(account: String, app: String, challenge: String, nowMillis: Long): String = buildString {
+        append("{\"signed_message\":{\"type\":\"code\",\"app\":").append(JsonPrimitive(app))
+        append(",\"code_challenge\":").append(JsonPrimitive(challenge))
+        append(",\"code_challenge_method\":\"S256\"}")
+        append(",\"authors\":[").append(JsonPrimitive(account)).append("]")
+        append(",\"timestamp\":").append(nowMillis / 1000).append("}")
+    }
+
     /** The unsigned message JSON. */
     internal fun message(type: String, audience: String?, account: String, nowMillis: Long): String = buildString {
         append("{\"signed_message\":{\"type\":").append(JsonPrimitive(type))

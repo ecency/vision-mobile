@@ -41,6 +41,35 @@ class HiveSignerMessagesTest {
         assertFailsWith<AuthException.InvalidLink> { HiveSignerMessages.decode(B64u.encode("[1]")) }
     }
 
+    /**
+     * #3641: Ecency signs a HiveSigner PKCE code for our own apps. Its bytes are HiveSigner's (hivesigner-ui #165, docs
+     * "PKCE for mobile and desktop apps", "The code format"): the challenge and its method inside the signed message,
+     * in that order, and whole seconds (a fraction reads as a time in the future there).
+     */
+    @Test
+    fun aPkceCodeIsHiveSignersCodeByteForByte() {
+        val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        val message = HiveSignerMessages.pkceMessage("alice", "myapp", challenge, 1_800_000_000_999L)
+        assertEquals(
+            "{\"signed_message\":{\"type\":\"code\",\"app\":\"myapp\",\"code_challenge\":\"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\"," +
+                "\"code_challenge_method\":\"S256\"},\"authors\":[\"alice\"],\"timestamp\":1800000000}",
+            message,
+        )
+        assertEquals(
+            "8de0c7bf487c57a3f4b3a616d139c4c6a4a1a61411c7cd222cd796d924c22836",
+            org.kotlincrypto.hash.sha2.SHA256().digest(message.encodeToByteArray()).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') },
+        )
+        val d = HiveSignerMessages.decode(HiveSignerMessages.pkceCode(user, key, "ecency.app", challenge, 1_800_000_000_999L))
+        assertEquals("code", d.type)
+        assertEquals("ecency.app", d.app)
+        assertEquals(1_800_000_000.0, d.timestamp)
+        assertEquals(HiveSignerMessages.pkceMessage(user, "ecency.app", challenge, 1_800_000_000_000L), d.unsignedJson)
+        assertEquals(AuthGoldenVectors.POSTING_PUBLIC, HiveSignerMessages.recoverSigner(d.unsignedJson, d.signatures.single()).toString())
+        // the challenge is signed: another challenge in the same code no longer verifies as the user's key
+        val swapped = d.unsignedJson.replace(challenge, "A".repeat(43))
+        kotlin.test.assertNotEquals(AuthGoldenVectors.POSTING_PUBLIC, HiveSignerMessages.recoverSigner(swapped, d.signatures.single()).toString())
+    }
+
     @Test
     fun hiveAuthChallengeAndCodeMatchRn() {
         val challenge = HiveSignerMessages.hiveAuthChallenge(user, AuthGoldenVectors.HIVE_AUTH_MILLIS)

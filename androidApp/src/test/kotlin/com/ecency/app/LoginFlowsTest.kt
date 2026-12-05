@@ -425,6 +425,40 @@ class LoginFlowsTest {
         assertFalse("posting_key" in callbacks.single())
     }
 
+    /**
+     * #3641: Waves's sign-in request names Waves (from the app's own list) and the account; nothing reaches Waves's
+     * callback before Approve. The account has not given ecency.app posting authority, so Approve asks for it (Grant
+     * Permission); Cancel there tells Waves the reader said no. The code itself: AuthLinkModelTest.
+     */
+    @Test
+    fun aWavesSignInAsksNamingWavesAndAnswersOnlyAfterApprove() {
+        store(tester())
+        launch()
+        waitFor("account")
+        val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        compose.runOnIdle {
+            env.authLinks.handle(
+                "ecency://auth-request?client_id=ecency.app&redirect_uri=https%3A%2F%2Fecency.com%2Fwaves-signin" +
+                    "&code_challenge=$challenge&code_challenge_method=S256&request_id=w1",
+            )
+        }
+        waitFor("grantMessage")
+        assertTrue(compose.onAllNodes(hasText(AuthLinkModel.grantTitle("Waves")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText(AuthLinkModel.grantMessage("Waves", "tester")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue("nothing before Approve", callbacks.isEmpty())
+        compose.onNodeWithTag("linkApprove").performClick()
+        waitFor("grantAuthority")
+        assertTrue(compose.onAllNodes(hasText(AuthLinkModel.grantAuthorityMessage("Waves", "tester")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText(com.ecency.core.app.PostingAuthorityPrompt.GRANT), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("still nothing before the authority", callbacks.isEmpty())
+        compose.onNodeWithTag("linkCancel").performClick()
+        until { callbacks.isNotEmpty() }
+        val answer = android.net.Uri.parse(callbacks.single())
+        assertTrue(callbacks.single().startsWith("https://ecency.com/waves-signin?"))
+        assertEquals("user_cancelled", answer.getQueryParameter("error"))
+    }
+
     @Test
     fun welcomeNeedsTheTermsFirst() {
         terms = false
