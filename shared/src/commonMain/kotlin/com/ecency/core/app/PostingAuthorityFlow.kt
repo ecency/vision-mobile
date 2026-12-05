@@ -13,7 +13,7 @@ internal object PostingAuthorityFlow {
      * account row read right now ([com.ecency.core.api.broadcast.PostingGrant], which refuses anything that does
      * not look complete). Signed with the active authority through [SigningModel] (auth upgrade when needed).
      */
-    suspend fun grant(env: AppEnvironment, owner: String, known: com.ecency.core.auth.ChainAuthorities) {
+    suspend fun grant(env: AppEnvironment, owner: String, known: com.ecency.core.auth.ChainAuthorities, granted: String = com.ecency.core.api.broadcast.PostingGrant.GRANTED_ACCOUNT) {
         suspend fun row(): kotlinx.serialization.json.JsonElement? = try {
             (env.api.client.call("condenser_api.get_accounts", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(owner)) }) }) as? JsonArray)?.firstOrNull()
         } catch (e: CancellationException) {
@@ -27,7 +27,7 @@ internal object PostingAuthorityFlow {
             env.accounts.vaultAccount(owner)?.postingKey?.takeIf { it.isNotEmpty() }?.let { wif -> runCatching { com.ecency.core.hive.PrivateKey.fromWif(wif).publicKey().toString() }.getOrNull() }
         }
         fun build(r: kotlinx.serialization.json.JsonElement?) =
-            com.ecency.core.api.broadcast.PostingGrant.build(owner, r, ownPostingKey = ownKey, expectedKeys = known.posting, expectedAccounts = known.postingAccountAuths)
+            com.ecency.core.api.broadcast.PostingGrant.build(owner, r, granted = granted, ownPostingKey = ownKey, expectedKeys = known.posting, expectedAccounts = known.postingAccountAuths)
         // Two reads made now must agree on everything the operation writes back (every key and account with its
         // weight, the threshold, the memo key), not only on the names; the operation is built from the newer one.
         suspend fun twice(): com.ecency.core.hive.AccountUpdatePosting? {

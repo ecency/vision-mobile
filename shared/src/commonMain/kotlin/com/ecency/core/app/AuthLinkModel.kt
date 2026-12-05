@@ -130,6 +130,12 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
      */
     var sourceAppsReported: Boolean = false
 
+    /**
+     * Whether the platform can deliver an answer to [FirstPartyApp]'s callback (Android: the app is installed and signed
+     * with its certificate). A grant it cannot deliver is refused before any question. Set at start; default: yes.
+     */
+    var canAnswer: (com.ecency.core.auth.FirstPartyApp) -> Boolean = { true }
+
     /** As [handle], for a link another app opened, with the app the system reported ([sourceApplication], null: none). */
     fun handleFromApp(url: String, sourceApplication: String?): Boolean = open(url, pageHost = null, quiet = false, sourceApplication = sourceApplication)
 
@@ -344,6 +350,8 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
     private fun grant(link: AuthLink.Grant, fromContent: Boolean, silent: Boolean, sourceApplication: String?) {
         if (fromContent) return refuse(GRANT_REFUSED_TITLE, GRANT_FROM_CONTENT, silent)
         if (sourceAppsReported && sourceApplication != link.app.iosBundleId) return refuse(GRANT_REFUSED_TITLE, grantUnverified(link.app.name), silent)
+        // an answer that could never reach the app (Android: not installed or not its signer): nothing to ask about
+        if (!canAnswer(link.app)) return refuse(GRANT_REFUSED_TITLE, grantCannotAnswer(link.app.name), silent)
         val session = env.session.current
         if (session.accounts.isEmpty()) {
             answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "not_logged_in"), quiet = false)
@@ -561,7 +569,13 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         if (runCatching { PrivateKey.fromWif(wif) }.isFailure) return refuseWith("internal_error")
         // HiveSigner broadcasts for the account only when its posting authority lists the app's account: without
         // it the app could sign in and never post, so the user is asked to grant it first
-        val known = env.chain.authorities(action.username) ?: return refuseWith("network_error")
+        val known = try {
+            env.chain.authorities(action.username)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            refuseWith("network_error")
+            throw e
+        } ?: return refuseWith("not_logged_in")
         if (!known.grantsPostingTo(link.app.clientId)) {
             pending = Pending.GrantAuthority(link, action.username, known)
             setState { it.copy(prompt = LinkPrompt.GrantAuthority(link.app.name, action.username)) }
@@ -574,10 +588,12 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
     private suspend fun grantAuthorityThenCode(action: Pending.GrantAuthority) {
         val link = action.link
         try {
-            PostingAuthorityFlow.grant(env, action.username, action.known)
+            PostingAuthorityFlow.grant(env, action.username, action.known, granted = link.app.clientId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "authority_not_granted"), quiet = false)
+            // a closed key sheet is the user's no, as Cancel is
+            val code = if (AppError.from(e, "authLink.grantAuthority").kind == ErrorKind.CANCELLED) "user_cancelled" else "authority_not_granted"
+            answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to code), quiet = false)
             throw e
         }
         sendGrantCode(link, action.username)
@@ -682,6 +698,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val GRANT_REFUSED_TITLE: String get() = L.native.authLink.grantRefusedTitle
         val GRANT_FROM_CONTENT: String get() = L.native.authLink.grantFromContent
         fun grantUnverified(app: String) = L.native.authLink.grantUnverified(app = app)
+        fun grantCannotAnswer(app: String) = L.native.authLink.grantCannotAnswer(app = app)
         fun grantAuthorityTitle(app: String) = L.native.authLink.grantAuthorityTitle(app = app)
         fun grantAuthorityMessage(app: String, username: String) = L.native.authLink.grantAuthorityMessage(app = app, username = username)
         fun grantTitle(app: String) = L.native.authLink.grantTitle(app = app)

@@ -2753,6 +2753,7 @@
       "grant_refused_title": "Sign-in not allowed",
       "grant_from_content": "A link in a post, a chat or a web page asked to sign an app in. Start the sign-in from the app itself.",
       "grant_unverified": "This sign-in request did not come from {app}. Start the sign-in from {app} itself.",
+      "grant_cannot_answer": "{app} is not installed on this phone, or this copy of it could not be verified. Install {app} from the store and start the sign-in there.",
       "grant_authority_title": "Allow {app} to post",
       "grant_authority_message": "{app} posts, comments and votes through HiveSigner, which needs the Ecency account @ecency.app to have posting permission on @{username}. Granting it changes your account's posting authority and needs your active key. It cannot transfer funds or change keys, and you can revoke it anytime."
     },

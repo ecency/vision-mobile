@@ -219,9 +219,11 @@ object AuthLinks {
         val challenge = u.param("code_challenge")
         val method = u.param("code_challenge_method")
         val callback = u.param("redirect_uri").orEmptyNull() ?: u.param("callback").orEmptyNull() ?: u.param("return_url").orEmptyNull()
-        // a PKCE request, or anything sent to a listed app's callback; a sign-in proof request that only adds a
-        // client_id (RN parseAuthRequestDeeplink ignores it) stays a proof request
-        if (challenge == null && method == null && FirstPartyApps.ALL.none { it.callback == callback }) return null
+        // a PKCE request, or anything naming a listed app's callback in any callback parameter (the proof parser reads
+        // them in another order); a sign-in proof request that only adds a client_id (RN parseAuthRequestDeeplink
+        // ignores it) stays a proof request
+        val named = listOf("redirect_uri", "callback", "return_url").mapNotNull { u.param(it) }
+        if (challenge == null && method == null && FirstPartyApps.ALL.none { it.callback in named }) return null
         val refused = AuthLink.Invalid("invalid_request")
         val app = FirstPartyApps.ALL.firstOrNull { it.callback == callback && it.clientId == clientId } ?: return refused
         if (challenge == null || !S256_CHALLENGE.matches(challenge) || method != "S256") return refused

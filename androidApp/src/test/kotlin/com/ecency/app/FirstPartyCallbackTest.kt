@@ -60,6 +60,23 @@ class FirstPartyCallbackTest {
         assertNull("no certificate listed: no answer", FirstPartyCallback.intent(pm, answer, listOf(waves.copy(androidCertSha256 = emptyList()))))
     }
 
+    /** A package signed by two keys is the listed app only when both are its own. */
+    @Test
+    fun everySignerMustBeListed() {
+        val other = Signature(ByteArray(64) { 9 })
+        shadowOf(pm).installPackage(
+            PackageInfo().apply {
+                packageName = "com.ecency.waves"
+                @Suppress("DEPRECATION")
+                signatures = arrayOf(wavesCert, other)
+                signingInfo = android.content.pm.SigningInfo().also { shadowOf(it).setSignatures(arrayOf(wavesCert, other)) }
+            },
+        )
+        assertNull(FirstPartyCallback.intent(pm, answer, listOf(waves)))
+        val both = waves.copy(androidCertSha256 = listOf(sha256(wavesCert), sha256(other)))
+        assertEquals("com.ecency.waves", checkNotNull(FirstPartyCallback.intent(pm, answer, listOf(both))).`package`)
+    }
+
     @Test
     fun otherCallbacksOpenAsBefore() {
         val intent = checkNotNull(FirstPartyCallback.intent(pm, "otherapp://done?status=success", listOf(waves)))

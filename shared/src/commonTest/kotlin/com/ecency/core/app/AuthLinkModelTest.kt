@@ -665,6 +665,83 @@ class AuthLinkModelTest {
         assertEquals(listOf(alice), assertIs<LinkPrompt.Grant>(app.env.authLinks.current.prompt).accounts)
     }
 
+    /** #3641: the account read after the PIN fails: the app hears network_error, never silence. */
+    @Test
+    fun aFailedAuthorityReadAnswersNetworkError() = runTest {
+        var failReads = false
+        val app = appWithAccounts(this, before = { req ->
+            if (failReads && req.method == "condenser_api.get_accounts") com.ecency.core.api.rpc.HttpResult(500, "") else null
+        })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+        }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        failReads = true
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        val answer = links.answers().map { params(it) }.single { it["status"] != null }
+        assertEquals("network_error", answer["error"])
+    }
+
+    /**
+     * #3641: a request naming a listed app's callback in any of the three callback parameters is a grant request,
+     * so a sign-in proof is never sent to the app's callback (the proof parser reads them in another order).
+     */
+    @Test
+    fun anyListedCallbackMakesItAGrantRequest() = runTest {
+        val app = signedIn(this, postingApps = granted)
+        val links = app.env.authLinks
+        for (url in listOf(
+            "ecency://auth-request?callback=https%3A%2F%2Fecency.com%2Fwaves-signin&redirect_uri=https%3A%2F%2Fx.example&request_id=1",
+            "ecency://auth-request?return_url=https%3A%2F%2Fecency.com%2Fwaves-signin&callback=otherapp%3A%2F%2Fdone&request_id=1",
+        )) {
+            links.handle(url)
+            testScheduler.advanceUntilIdle()
+            assertFalse(links.current.prompt is LinkPrompt.AuthRequest, url)
+            assertNull(links.current.callback, url)
+            links.dismiss()
+        }
+    }
+
+    /**
+     * #3641: where the platform cannot deliver the answer to the app (Android: not installed, or not signed with its
+     * certificate), the request is refused before any question, so no one grants an authority for nothing.
+     */
+    @Test
+    fun aGrantTheAppCannotReceiveIsRefusedBeforeAnyQuestion() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.canAnswer = { false }
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.Refused>(links.current.prompt)
+        assertNull(links.current.callback)
+    }
+
+    /** #3641: closing the active key sheet during the authority grant is a cancel: the app hears user_cancelled. */
+    @Test
+    fun closingTheKeySheetDuringTheAuthorityGrantAnswersUserCancelled() = runTest {
+        val app = signedIn(this, VaultAccount(alice, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "access-$alice"))
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
+        links.confirm()
+        testScheduler.advanceUntilIdle()
+        assertIs<SigningPrompt.AuthUpgrade>(app.env.signing.current.prompt, "the active key is asked for")
+        app.env.signing.cancel()
+        testScheduler.advanceUntilIdle()
+        assertEquals("user_cancelled", params(links.answers().single())["error"])
+        assertTrue(app.broadcasts().isEmpty())
+    }
+
     @Test
     fun aGrantForAnAccountWithoutItsPostingKeyAnswersUseHiveSigner() = runTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.ACTIVE_KEY, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"), postingApps = granted)
