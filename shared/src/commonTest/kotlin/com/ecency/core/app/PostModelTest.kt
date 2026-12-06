@@ -39,6 +39,44 @@ class PostModelTest {
         }
     }
 
+    /**
+     * Review of the delete filter: a reply deleted (from another screen) while this screen still builds its comments is
+     * not shown when they are in: the comments are read again, without it.
+     */
+    @Test
+    fun aReplyDeletedWhileTheCommentsAreBuiltIsNotShown() = runTest {
+        var app: TestApp? = null
+        var deleted = false
+        val reply = PostKey("carol", "c-pinned")
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun blocks(post: com.ecency.core.api.model.Post): List<Block> {
+                if (post.key == reply && !deleted) {
+                    deleted = true
+                    app!!.env.emit(AppEvent.PostDeleted(reply))
+                }
+                return InterimPostBodyRenderer(TestApp.PROXY).blocks(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            when (req.method) {
+                "bridge.get_post" -> FakeTransport.result(req, root())
+                // read after the delete: the node (or this device's delete record) no longer has the reply
+                "bridge.get_discussion" -> FakeTransport.result(
+                    req,
+                    if (!deleted) discussion() else discussion().replace("\"carol/c-pinned\": ${entry("carol", "c-pinned", parent = "alice" to "root")},", ""),
+                )
+                else -> TestApp.chain(req) ?: HttpResult(500, "")
+            }
+        }
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(deleted, "the reply was rendered")
+        assertFalse(model.current.comments.any { it.key == reply }, "${model.current.comments.map { it.key }}")
+        assertTrue(model.current.comments.any { it.key.permlink == "c-top" })
+        model.close()
+    }
+
     @Test
     fun postBodyAndThreadedComments() = runTest {
         val app = TestApp(this, handler = handler())

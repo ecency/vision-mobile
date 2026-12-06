@@ -308,11 +308,13 @@ class EditorFlowsTest {
     private fun idleMain() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 
     private fun waitFor(tag: String) {
-        compose.waitUntil(FAILURE_BOUND_MILLIS) { idleMain(); exists(tag) }
+        // compose.await runs the main looper's due messages every round; waitUntil only slept between checks, so a
+        // continuation posted from a background thread could wait out the bound under a loaded full suite
+        compose.await("a node tagged $tag") { exists(tag) }
         compose.waitForIdle()
     }
 
-    private fun waitUntil(what: () -> Boolean) = compose.waitUntil(FAILURE_BOUND_MILLIS) { idleMain(); what() }
+    private fun waitUntil(what: () -> Boolean) = compose.await("the condition") { what() }
 
     private fun settle() {
         compose.mainClock.advanceTimeBy(2_000)

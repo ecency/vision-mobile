@@ -91,7 +91,9 @@ class PostModel internal constructor(
                     // the menu changed this post (pin, mute, reblog) or one of its comments
                     event is AppEvent.PostChanged && event.key == key && current.post != null -> refresh()
                     (event is AppEvent.PostChanged && current.comments.any { it.key == event.key }) ||
-                        (event is AppEvent.PostDeleted && current.comments.any { it.key == event.key }) -> loadComments(refresh = true)
+                        // also while the comments are still being read or built: that answer may hold the deleted one
+                        (event is AppEvent.PostDeleted && (current.comments.any { it.key == event.key } || commentsJob?.isActive == true)) ->
+                        loadComments(refresh = true)
                     // another observer: votes on the post and its comments differ, so fetch both again in place
                     event is AppEvent.SessionChanged && (current.post != null || postJob?.isActive == true) -> refresh()
                 }
