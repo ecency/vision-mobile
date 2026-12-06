@@ -312,6 +312,8 @@ final class ThemedBackgroundUITests: XCTestCase {
     private static let lightCard = (0xF6, 0xF6, 0xF6)
     /// The filter strips under a top bar (AppTheme.barBackground): at night the web's bars, `lightCard` in light.
     private static let darkBar = (0x13, 0x1A, 0x22)
+    /// The tallest run of the bar colour taken as a strip (a tab's status bar, header and filters together).
+    private static let stripHeight: CGFloat = 170
 
     /// The header's avatar pill (a brand gradient) on every tab.
     private static let tabSkip = ["account-menu"]
@@ -344,7 +346,7 @@ final class ThemedBackgroundUITests: XCTestCase {
         // a sheet floats inset from the window's edges and bottom (iOS 26): its columns are inside it
         let inset: CGFloat = page.sheet ? 12 : 2, bottom = w.maxY - (page.sheet ? 44 : 1)
         for x in page.leadingOnly ? [w.minX + inset] : [w.minX + inset, w.maxX - inset] {
-            var start: CGFloat?
+            var start: CGFloat?, barStart: CGFloat?
             var first = (0, 0, 0)
             var y = w.minY + top + 2
             func close(_ end: CGFloat) {
@@ -356,7 +358,11 @@ final class ThemedBackgroundUITests: XCTestCase {
                 let p = CGPoint(x: x, y: y)
                 if skips.contains(where: { $0.contains(p) }) { close(y); y += 4; continue }
                 let got = pixel(s, app, p)
-                let ok = [want, card, bar].contains { abs(got.0 - $0.0) <= 6 && abs(got.1 - $0.1) <= 6 && abs(got.2 - $0.2) <= 6 }
+                func near(_ c: (Int, Int, Int)) -> Bool { abs(got.0 - c.0) <= 6 && abs(got.1 - c.1) <= 6 && abs(got.2 - c.2) <= 6 }
+                // the bar colour only as a strip: the header and its filters reach 160 pt on a tab; a page in it fails
+                if near(bar) && !near(want) && !near(card) { barStart = barStart ?? y } else { barStart = nil }
+                let strip = barStart.map { y - $0 <= Self.stripHeight } ?? false
+                let ok = near(want) || near(card) || strip
                 if ok { close(y) } else if start == nil { start = y; first = got }
                 y += 4
             }
