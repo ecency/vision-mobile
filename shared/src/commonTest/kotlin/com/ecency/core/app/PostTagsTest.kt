@@ -29,8 +29,21 @@ class PostTagsTest {
         assertEquals(listOf("hive-100001", "photography", "travel"), PostTags.names(post("""["photography","travel","photography"]""")))
         // already in the list: it keeps its place (RN only puts it first when it is missing)
         assertEquals(listOf("photography", "hive-100001"), PostTags.names(post("""["photography","hive-100001"]""")))
-        // case as RN: an exact match only
-        assertEquals(listOf("Travel", "travel"), PostTags.names(post("""["travel"]""", category = "Travel", community = null)))
+        // a capital is the same tag: the node knows tags in lower case only
+        assertEquals(listOf("travel"), PostTags.names(post("""["travel"]""", category = "Travel", community = null)))
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3YF: another app wrote `3speak,` into a post's tags; its pill opened a feed the node refuses
+     * ("invalid tag"), as it refuses capitals and letters outside a to z. A capital is lowered (the tag the node keeps);
+     * a tag the node can never open has no pill.
+     */
+    @Test
+    fun aTagTheNodeRefusesHasNoPill() {
+        assertEquals(
+            listOf("hive-100001", "photography", "my_tag", "travel"),
+            PostTags.names(post("""["3speak,","Photography","café","my_tag"," Travel ","a b"]""")),
+        )
     }
 
     @Test
