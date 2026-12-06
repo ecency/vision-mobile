@@ -96,6 +96,8 @@ class PostModel internal constructor(
             env.events.collect { event ->
                 // a comments load already running may answer with it: it is left out when that answer is shown
                 if (event is AppEvent.PostDeleted) deletedHere += event.key
+                // a wave published again with the same text has the deleted one's key: it is that wave, back
+                if (event is AppEvent.WavePosted) deletedHere -= event.key
                 when {
                     event is AppEvent.CommentPosted && event.root == key -> loadComments(refresh = false)
                     // the menu changed this post (pin, mute, reblog) or one of its comments
@@ -325,7 +327,7 @@ class PostModel internal constructor(
                     return CommentItem(post, level, hidden, post.key in localKeys, card(post, withSummary = false), env.renderBody(post), isSending = post.key in d.sending)
                 }
                 val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
-                setState { it.copy(botComments = bots) }
+                setState { it.copy(botComments = notDeleted(bots)) }
                 // A long discussion shows its first screens at once and the rest when rendered. Only on a
                 // first load: a reload keeps the list the reader may be scrolled into until the new one is complete.
                 if (current.comments.isEmpty() && nodes.size > FIRST_COMMENTS) {

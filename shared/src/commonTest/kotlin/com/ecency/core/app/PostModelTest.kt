@@ -78,6 +78,52 @@ class PostModelTest {
         model.close()
     }
 
+    /** Review of the delete filter: the same for a bot's reply, which the screen lists apart. */
+    @Test
+    fun aBotReplyDeletedWhileTheCommentsAreBuiltIsNotShown() = runTest {
+        var app: TestApp? = null
+        var deleted = false
+        val reply = PostKey("carol", "c-pinned")
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun blocks(post: com.ecency.core.api.model.Post): List<Block> {
+                if (post.key == reply && !deleted) {
+                    deleted = true
+                    app!!.env.emit(AppEvent.PostDeleted(reply))
+                }
+                return InterimPostBodyRenderer(TestApp.PROXY).blocks(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer, handler = handler())
+        app.authBackend.rest = { r -> if (r.url.endsWith("/private-api/public/bots")) HttpResult(200, """["carol"]""") else null }
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(deleted, "the bot's reply was rendered")
+        assertFalse(model.current.botComments.any { it.key == reply }, "${model.current.botComments.map { it.key }}")
+        model.close()
+    }
+
+    /**
+     * Review of the delete filter: a wave's permlink is a hash of its text, so a wave deleted and published again under
+     * an open container comes back under the same key: it shows again.
+     */
+    @Test
+    fun aWavePublishedAgainUnderTheOpenScreenShowsAgain() = runTest {
+        val app = TestApp(this, handler = handler())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        val wave = PostKey("carol", "c-pinned")
+        app.env.emit(AppEvent.PostDeleted(wave))
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.current.comments.any { it.key == wave }, "hidden while the node still lists it")
+        app.env.emit(AppEvent.WavePosted(wave))
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.comments.any { it.key == wave }, "${model.current.comments.map { it.key }}")
+        model.close()
+    }
+
     @Test
     fun postBodyAndThreadedComments() = runTest {
         val app = TestApp(this, handler = handler())
