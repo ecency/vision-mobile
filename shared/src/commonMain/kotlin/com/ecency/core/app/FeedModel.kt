@@ -221,6 +221,8 @@ class FeedModel internal constructor(
                 }
                 // deleted from this device: the card goes at once (RN removes it from the list cache)
                 if (event is AppEvent.PostDeleted) deleted += event.key
+                // a wave published again with the same text has the deleted one's key: it is that wave, back
+                if (event is AppEvent.WavePosted) deleted -= event.key
                 // the pinned post, also while its fetch is still running (that answer is dropped with the key)
                 if (event is AppEvent.PostDeleted && (pinnedPost?.key == event.key ||
                         (source as? FeedSource.Account)?.let { PostKey(it.account, pinnedPermlink ?: "") } == event.key)) {

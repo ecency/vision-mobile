@@ -278,6 +278,26 @@ class FeedModelTest {
         feed.close()
     }
 
+    /** Review of the delete filter: a wave deleted and published again (same text, same key) shows again in an open list. */
+    @Test
+    fun aWavePublishedAgainShowsAgainInAnOpenList() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val wave = PostKey("author1", "p-1")
+        app.env.emit(AppEvent.PostDeleted(wave))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        app.env.emit(AppEvent.WavePosted(wave))
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-1", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
     /** Review of the delete filter: a promoted post deleted here does not come back with the promoted entries. */
     @Test
     fun aPromotedPostDeletedHereStaysOut() = runTest {
