@@ -360,8 +360,10 @@ internal object PendingCheck {
      */
     suspend fun verdict(env: AppEnvironment, owner: String, pending: PendingPublish?, hashNow: String, chainHash: (com.ecency.core.api.ChainContent) -> String): PendingVerdict {
         if (pending == null || !pending.isFresh(env.nowMillis())) return PendingVerdict.FRESH
-        // the chain state the node holds, not hivemind; a node a moment behind its head is covered by canStillLand below
+        // the chain state the node holds, not hivemind; a node a moment behind its head is covered by canStillLand below.
+        // One deleted here lately is not on chain, whatever a node behind the delete still holds: never "published"
         val existing = env.api.hive.content(owner, pending.permlink)
+            ?.takeUnless { com.ecency.core.api.model.PostKey(owner, pending.permlink) in env.api.posts.deletedRecently() }
         if (existing != null) {
             val onChain = chainHash(existing)
             return when {
