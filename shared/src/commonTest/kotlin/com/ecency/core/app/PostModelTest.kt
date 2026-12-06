@@ -41,7 +41,8 @@ class PostModelTest {
 
     /**
      * Review of the delete filter: a reply deleted (from another screen) while this screen still builds its comments is
-     * not shown when they are in: the comments are read again, without it.
+     * not shown when they are in. The load is not read again (a delete elsewhere must not cancel it): its answer is
+     * shown without the deleted reply.
      */
     @Test
     fun aReplyDeletedWhileTheCommentsAreBuiltIsNotShown() = runTest {
@@ -60,7 +61,7 @@ class PostModelTest {
         app = TestApp(this, bodyRenderer = renderer) { req ->
             when (req.method) {
                 "bridge.get_post" -> FakeTransport.result(req, root())
-                // read after the delete: the node (or this device's delete record) no longer has the reply
+                // a read after the delete would no longer have the reply; the test checks no such read is needed
                 "bridge.get_discussion" -> FakeTransport.result(
                     req,
                     if (!deleted) discussion() else discussion().replace("\"carol/c-pinned\": ${entry("carol", "c-pinned", parent = "alice" to "root")},", ""),
