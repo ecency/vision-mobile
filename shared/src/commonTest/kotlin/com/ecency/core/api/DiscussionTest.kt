@@ -250,29 +250,6 @@ class DiscussionTest {
         assertNull(read.await())
     }
 
-    /**
-     * Review of the delete filter: the same permlink published again within the time (a post's comes back once the
-     * chain forgot the deleted one) shows its new copy from this device, never the deleted one the node still lags
-     * with, until the node has the new one.
-     */
-    @Test
-    fun aKeyPublishedAgainAfterItsDeleteShowsItsNewCopy() = runTest {
-        val transport = FakeTransport { req ->
-            if (req.method.startsWith("bridge.get_post")) FakeTransport.result(req, entry("alice", "post", metadata = """{"tags":["test"]}"""))
-            else FakeTransport.result(req, discussionJson())
-        }
-        val repo = PostRepository(HiveApi(clientWith(transport)))
-        val key = PostKey("alice", "post")
-        repo.forgetLocal(key)
-        assertNull(repo.getPost("alice", "post"))
-        repo.addLocalPost(Post("alice", "post", category = "test", title = "Again", body = "New body"))
-        assertEquals("Again", repo.getPost("alice", "post", refresh = true)?.title, "the new copy, not the node's deleted one")
-        val c3 = PostKey("carol", "c3")
-        repo.forgetLocal(c3)
-        repo.addLocalComment(key, Post("carol", "c3", parentAuthor = "alice", parentPermlink = "post", body = "again"))
-        assertEquals("again", repo.getDiscussion("alice", "post", refresh = true).entries[c3]?.body, "the new reply, not the deleted one")
-    }
-
     @Test
     fun aLocalPostStaysForEveryListUntilItsTimeOrADelete() = runTest {
         var now = 1_000_000L

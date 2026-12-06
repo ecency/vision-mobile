@@ -551,6 +551,22 @@ class EditorModelTest {
         assertEquals("my-first-post-rnd1", field(w.ops().single(), 0, "permlink"))
     }
 
+    /**
+     * Review of the delete filter: a post deleted here a moment ago is gone from the chain, but hivemind and this
+     * device still hold it for a while, so its permlink counts as taken: the same title published again gets RN's
+     * suffix instead of coming back under the deleted post's address.
+     */
+    @Test
+    fun aPermlinkDeletedHereLatelyIsTakenToo() = runTest {
+        val w = World(this)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().single(), 0, "permlink"))
+    }
+
     @Test
     fun aFailedPublishKeepsEverythingAndTheRetrySendsTheSameTransaction() = runTest {
         val w = World(this)

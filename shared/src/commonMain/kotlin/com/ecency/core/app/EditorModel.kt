@@ -1498,8 +1498,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private suspend fun newPermlink(owner: String, title: String, avoid: String?): String {
         var permlink = Slug.generatePermlink(title, false, env.randomString)
         var tries = 0
-        // a permlink that is taken is never returned: publishing under it would edit the post that has it
-        while (permlink == avoid || env.api.hive.content(owner, permlink) != null) {
+        // a permlink that is taken is never returned: publishing under it would edit the post that has it. One deleted
+        // here a moment ago counts as taken too: hivemind and this device still show the deleted post under it
+        val deleted = env.api.posts.deletedRecently()
+        while (permlink == avoid || PostKey(owner, permlink) in deleted || env.api.hive.content(owner, permlink) != null) {
             if (tries++ >= 5) throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.couldNotMakeA, false))
             permlink = Slug.generatePermlink(title, true, env.randomString)
         }

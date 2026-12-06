@@ -181,9 +181,8 @@ class PostRepository(
 
     private suspend fun read(author: String, permlink: String, observer: String?, refresh: Boolean, verify: Boolean): Post? = guarded {
         val key = PostKey(author, permlink)
-        // deleted here a moment ago: hivemind may still answer with it, and its screen would offer the delete again.
-        // A copy published here since (the same permlink again) stands in, as for any new post
-        if (key in deletedRecently()) return@guarded localPost(key)
+        // deleted here a moment ago: hivemind may still answer with it, and its screen would offer the delete again
+        if (key in deletedRecently()) return@guarded null
         val cacheKey = CacheKey(key, observer.orEmpty())
         if (!refresh) posts.get(cacheKey)?.let { return@guarded it }
         // hivemind lags a post published here a moment ago: its local copy stands in meanwhile
@@ -196,7 +195,7 @@ class PostRepository(
         }
         if (post == null) return@guarded localPost(key)
         // deleted while this read was out: its answer is from before the delete
-        if (key in deletedRecently()) return@guarded localPost(key)
+        if (key in deletedRecently()) return@guarded null
         posts.put(cacheKey, post)
         post
     }
@@ -291,8 +290,8 @@ class PostRepository(
 
     /**
      * [key] was published here again with the very copy that was deleted (a wave's permlink is a hash of its text):
-     * the node's copy is that one, so it shows again. A post or reply published again with other content is not
-     * cleared: its local copy stands in ([read], [mergeLocal]) while the node still lags with the deleted one.
+     * the node's copy is that one, so it shows again. Posts never come back under a deleted permlink (the editor counts
+     * it as taken), and a reply's permlink carries its time.
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun published(key: PostKey): Unit = guarded {
@@ -332,9 +331,9 @@ class PostRepository(
 
     /**
      * [all] without what was deleted here lately (hivemind and the discussion cache still hold it; its key may stay in a
-     * parent's replies, a thread skips a reply it has no entry for), plus still-pending local comments, which are never
-     * filtered (one published again under a deleted permlink replaces the node's deleted copy); one lock, so a delete
-     * never lands between the two. Also the keys of the pending ones and of those not on chain yet.
+     * parent's replies, a thread skips a reply it has no entry for), plus still-pending local comments (a delete drops
+     * those); one lock, so a delete never lands between the two. Also the keys of the pending ones and of those not
+     * on chain yet.
      */
     private suspend fun mergeLocal(root: PostKey, all: List<Post>): Triple<List<Post>, Set<PostKey>, Set<PostKey>> {
         val (fetched, kept) = localMutex.withLock {
