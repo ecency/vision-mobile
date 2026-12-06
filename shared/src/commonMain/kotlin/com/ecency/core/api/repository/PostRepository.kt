@@ -152,6 +152,9 @@ class PostRepository(
     /** Just-published posts by author, newest first. */
     private val localPosts = mutableMapOf<String, List<LocalComment>>()
 
+    /** Posts and comments deleted from this device ([forgetLocal]), with when: hivemind lists them a while longer. */
+    private val deletedHere = mutableMapOf<PostKey, Long>()
+
     /** `bridge.get_post`, served from cache unless [refresh]. Null when the post does not exist. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun getPost(author: String, permlink: String, observer: String? = null, refresh: Boolean = false): Post? =
@@ -197,7 +200,7 @@ class PostRepository(
         val cacheKey = CacheKey(rootKey, resolvedObserver)
         val fetched = (if (refresh) null else discussions.get(cacheKey))
             ?: (api.discussion(author, permlink, resolvedObserver) ?: emptyList()).also { discussions.put(cacheKey, it) }
-        val (entries, pendingKeys, sendingKeys) = mergeLocal(rootKey, fetched)
+        val (entries, pendingKeys, sendingKeys) = mergeLocal(rootKey, withoutDeleted(fetched))
         Discussion.build(rootKey, entries, sort, botAuthors, onTop = pendingKeys).let { d -> d.copy(sending = sendingKeys.filterTo(HashSet()) { it in d.pending }) }
     }
 
@@ -256,13 +259,30 @@ class PostRepository(
         }
     }
 
-    /** [key] was deleted from this device: its local copies (a post or a comment) are dropped. */
+    /**
+     * [key] was deleted from this device: its local copies (a post or a comment) are dropped, and discussions leave it
+     * out for the local copies' time ([localCommentTtlMillis]), while a cached discussion or hivemind still holds it.
+     */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun forgetLocal(key: PostKey): Unit = guarded {
         localMutex.withLock {
             localPosts[key.author]?.let { list -> localPosts[key.author] = list.filter { it.post.key != key } }
             local.keys.toList().forEach { root -> local[root] = local[root].orEmpty().filter { it.post.key != key } }
+            deletedHere[key] = nowMillis()
         }
+    }
+
+    /**
+     * [fetched] without the comments deleted here lately. Their keys may stay in a parent's replies: a thread is built
+     * from the entries, and skips a reply it has no entry for.
+     */
+    private suspend fun withoutDeleted(fetched: List<Post>): List<Post> {
+        val gone = localMutex.withLock {
+            val now = nowMillis()
+            deletedHere.entries.removeAll { now - it.value > localCommentTtlMillis }
+            deletedHere.keys.toSet()
+        }
+        return if (gone.isEmpty()) fetched else fetched.filter { it.key !in gone }
     }
 
     /** This device's copy of a just-published post ([addLocalPost]), while it stands in for hivemind. */

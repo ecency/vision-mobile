@@ -187,6 +187,36 @@ class DiscussionTest {
         assertEquals(2, transport.sent.size)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3YS: a reply deleted here came back on the post screen opened next (from the cached
+     * discussion, and hivemind lists a deleted comment a while longer), and deleting it again failed "not found".
+     * A delete from this device hides it from every discussion read for the local copies' time.
+     */
+    @Test
+    fun aCommentDeletedHereStaysOutOfTheDiscussionWhileTheNodeStillListsIt() = runTest {
+        var now = 1_000_000L
+        val transport = FakeTransport { FakeTransport.result(it, discussionJson()) }
+        val repo = PostRepository(HiveApi(clientWith(transport)), localCommentTtlMillis = 60_000, nowMillis = { now })
+        fun Discussion.c1Replies() = threads.single { it.comment.permlink == "c1" }.replies.map { it.comment.permlink }
+        val first = repo.getDiscussion("alice", "post")
+        assertEquals(listOf("c1", "c3", "bot", "c2"), first.order())
+        assertEquals(listOf("r1", "r2", "r1b"), first.c1Replies())
+        repo.forgetLocal(PostKey("carol", "c3"))
+        repo.forgetLocal(PostKey("erin", "r1b"))
+        // the cached discussion and a fresh read that still lists both
+        for (refresh in listOf(false, true)) {
+            val d = repo.getDiscussion("alice", "post", refresh = refresh)
+            assertEquals(listOf("c1", "bot", "c2"), d.order(), "refresh=$refresh")
+            assertEquals(listOf("r1", "r2"), d.c1Replies(), "refresh=$refresh")
+            assertNull(d.entries[PostKey("carol", "c3")])
+        }
+        // a node listing it after that time is believed (the delete did not land)
+        now += 61_000
+        val later = repo.getDiscussion("alice", "post", refresh = true)
+        assertEquals(listOf("c1", "c3", "bot", "c2"), later.order())
+        assertEquals(first.c1Replies(), later.c1Replies())
+    }
+
     @Test
     fun aLocalPostStaysForEveryListUntilItsTimeOrADelete() = runTest {
         var now = 1_000_000L
