@@ -225,7 +225,9 @@ class FeedModel internal constructor(
                     pinnedCard = null
                     if (current.loaded) redisplay()
                 }
-                if (event is AppEvent.PostDeleted && current.items.any { it.key == event.key }) {
+                // what this feed holds, not what it shows: display() hides a deleted key at once, so the pin's
+                // redisplay above has already taken the card off the screen
+                if (event is AppEvent.PostDeleted && (event.key in posts || base.any { it.key == event.key } || promotedCards.any { it.key == event.key })) {
                     base = base.filter { it.key != event.key }
                     posts = posts - event.key
                     promotedCards = promotedCards.filter { it.key != event.key }
