@@ -79,7 +79,10 @@ final class PlatformUITests: XCTestCase {
         XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
         let json = app.staticTexts["bridge-row-json"]
         XCTAssertTrue(json.waitForExistence(timeout: 5))
-        XCTAssertTrue(json.label.hasSuffix("\"to\":\"spike-mallory\",\"quantity\":\"1000\"}"), json.label)
+        // the row can exist a moment before its text does (a full run read an empty label once): wait for the text
+        let whole = NSPredicate(format: "label ENDSWITH %@", "\"to\":\"spike-mallory\",\"quantity\":\"1000\"}")
+        let shown = XCTNSPredicateExpectation(predicate: whole, object: json)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 5), .completed, json.label)
         let line = app.staticTexts["bridge-authority"].frame.height
         XCTAssertGreaterThan(json.frame.height, line * 8, "the value is not clipped to four lines")
     }
