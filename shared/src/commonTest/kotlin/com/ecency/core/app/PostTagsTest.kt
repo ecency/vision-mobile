@@ -41,8 +41,9 @@ class PostTagsTest {
     @Test
     fun aTagTheNodeRefusesHasNoPill() {
         assertEquals(
-            listOf("hive-100001", "photography", "my_tag", "travel"),
-            PostTags.names(post("""["3speak,","Photography","café","my_tag"," Travel ","a b"]""")),
+            listOf("hive-100001", "photography", "my_tag", "travel", "art"),
+            // a leading "#" is not part of the tag (the SDK's normalizeTag)
+            PostTags.names(post("""["3speak,","Photography","café","my_tag"," Travel ","a b","#art"]""")),
         )
     }
 

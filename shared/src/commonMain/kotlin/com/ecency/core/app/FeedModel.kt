@@ -462,13 +462,21 @@ class FeedModel internal constructor(
         val ranked = source as? FeedSource.Ranked ?: return null
         if (ranked.tag.isEmpty() || ranked.tag == FeedSource.myCommunities().tag) return null
         val rpc = generateSequence(e) { it.cause }.take(8).filterIsInstance<RpcErrorException>().firstOrNull() ?: return null
-        if (!MISSING_TAG.containsMatchIn(rpc.rpcMessage)) return null
+        if (!MISSING_TAG.containsMatchIn(rpc.rpcMessage) && !INVALID_TAG.containsMatchIn(rpc.rpcMessage)) return null
         return if (CommunityNames.isCommunity(ranked.tag)) FeedNotFound.COMMUNITY else FeedNotFound.TAG
     }
 
-    /** RN filterNsfwPost ("Always hide") and the account's mutes. */
-    private fun shown(posts: List<Post>, nsfw: NsfwMode) =
-        posts.filter { (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors && it.key !in deleted }
+    /**
+     * RN filterNsfwPost ("Always hide") and the account's mutes; without what was deleted here, also before this list
+     * opened while hivemind still lists it (Sentry ECENCY-MOBILE-3YS).
+     */
+    private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
+        val deletedHere = env.api.posts.deletedRecently()
+        return posts.filter {
+            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
+                it.key !in deleted && it.key !in deletedHere
+        }
+    }
 
     private suspend fun cards(posts: List<Post>, nsfw: NsfwMode): List<PostCard> {
         val user = env.session.current.username
@@ -480,6 +488,9 @@ class FeedModel internal constructor(
 
     companion object {
         private val MISSING_TAG = Regex("""\b(tag|community)\b[^\n]*\bdoes not exist""", RegexOption.IGNORE_CASE)
+
+        /** The node's answer for a tag it can never hold (a comma, a capital, a letter outside a to z): no posts either. */
+        private val INVALID_TAG = Regex("""\binvalid tag\b""", RegexOption.IGNORE_CASE)
 
         /** Pages read by themselves after one that filtered down to nothing (as [AssetDetailsModel.MAX_AUTO_ADVANCE]). */
         const val MAX_AUTO_ADVANCE = 5

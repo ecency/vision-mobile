@@ -139,6 +139,53 @@ class FeedModelTest {
         feed.close()
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3YF: a tag feed opened with a tag the node refuses ("invalid tag": a link, a typed tag, a
+     * pill) was an error report. A capital is asked in lower case (the tag the node keeps), and a tag it still refuses
+     * is "this tag has no posts", as one it does not know.
+     */
+    @Test
+    fun aTagIsAskedInLowerCaseAndOneTheNodeRefusesHasNoPosts() = runTest {
+        val asked = mutableListOf<String>()
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") return@TestApp HttpResult(500, "no fixture")
+            val tag = req.params.jsonObject["tag"]!!.jsonPrimitive.content
+            asked += tag
+            if (tag == "travel") FakeTransport.result(req, page("p", 3))
+            else FakeTransport.error(req, -32602, "Invalid parameters: invalid tag `$tag`")
+        }
+        val travel = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, " Travel"))
+        travel.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("travel"), asked)
+        assertEquals(3, travel.current.items.size)
+        travel.close()
+
+        val bad = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "3speak,"))
+        bad.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(FeedNotFound.TAG, bad.current.notFound)
+        assertNull(bad.current.error)
+        bad.close()
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3YS: a post deleted here showed again in a list opened after the delete (hivemind still
+     * listed it), and deleting it again failed "not found". The list leaves it out, as the open lists already did.
+     */
+    @Test
+    fun aListOpenedAfterADeleteHereLeavesThePostOut() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey("author1", "p-1"))
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
     /** Review of #3701: a later page whose start post was deleted is an error with retry, not "this tag has no posts". */
     @Test
     fun aLaterPageWhosePostIsGoneIsAnErrorNotTheEnd() = runTest {

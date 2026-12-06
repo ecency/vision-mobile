@@ -10,6 +10,7 @@ import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.rpc.RpcErrorException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -152,8 +153,18 @@ class PostRepository(
     /** Just-published posts by author, newest first. */
     private val localPosts = mutableMapOf<String, List<LocalComment>>()
 
-    /** Posts and comments deleted from this device ([forgetLocal]), with when: hivemind lists them a while longer. */
-    private val deletedHere = mutableMapOf<PostKey, Long>()
+    /**
+     * Posts and comments deleted from this device ([forgetLocal]), with when: hivemind lists them a while longer.
+     * Replaced whole under [localMutex], so lists read it from any thread ([deletedRecently]).
+     */
+    @Volatile
+    private var deletedHere: Map<PostKey, Long> = emptyMap()
+
+    /** What was deleted from this device in the local copies' time ([localCommentTtlMillis]): lists leave it out. */
+    fun deletedRecently(): Set<PostKey> {
+        val now = nowMillis()
+        return deletedHere.filterValues { now - it <= localCommentTtlMillis }.keys
+    }
 
     /** `bridge.get_post`, served from cache unless [refresh]. Null when the post does not exist. */
     @Throws(EcencyException::class, CancellationException::class)
@@ -209,6 +220,8 @@ class PostRepository(
     suspend fun addLocalComment(root: PostKey, comment: Post): Unit = guarded {
         localMutex.withLock {
             local[root] = local[root].orEmpty().filter { it.post.key != comment.key } + LocalComment(comment, nowMillis())
+            // the same permlink published again (a wave's is its text's hash): it is no longer the deleted one
+            deletedHere = deletedHere - comment.key
         }
     }
 
@@ -233,6 +246,8 @@ class PostRepository(
     suspend fun addLocalPost(post: Post): Unit = guarded {
         localMutex.withLock {
             localPosts[post.author] = listOf(LocalComment(post, nowMillis())) + localPosts[post.author].orEmpty().filter { it.post.key != post.key }
+            // a post published again under its deleted permlink (the chain forgot the deleted one)
+            deletedHere = deletedHere - post.key
         }
     }
 
@@ -268,8 +283,9 @@ class PostRepository(
         localMutex.withLock {
             localPosts[key.author]?.let { list -> localPosts[key.author] = list.filter { it.post.key != key } }
             local.keys.toList().forEach { root -> local[root] = local[root].orEmpty().filter { it.post.key != key } }
-            deletedHere[key] = nowMillis()
+            deletedHere = deletedHere + (key to nowMillis())
         }
+        posts.removeIf { k, _ -> k.key == key }
     }
 
     /**
@@ -278,9 +294,10 @@ class PostRepository(
      */
     private suspend fun withoutDeleted(fetched: List<Post>): List<Post> {
         val gone = localMutex.withLock {
-            val now = nowMillis()
-            deletedHere.entries.removeAll { now - it.value > localCommentTtlMillis }
-            deletedHere.keys.toSet()
+            // expired keys go here; reads elsewhere only filter
+            val fresh = deletedRecently()
+            if (fresh.size != deletedHere.size) deletedHere = deletedHere.filterKeys { it in fresh }
+            fresh
         }
         return if (gone.isEmpty()) fetched else fetched.filter { it.key !in gone }
     }

@@ -217,6 +217,42 @@ class DiscussionTest {
         assertEquals(first.c1Replies(), later.c1Replies())
     }
 
+    /** Review of the delete filter: a post deleted here is not served from the post cache either. */
+    @Test
+    fun aPostDeletedHereLeavesThePostCache() = runTest {
+        var reads = 0
+        val transport = FakeTransport { req ->
+            if (req.method.startsWith("bridge.get_post")) reads++
+            FakeTransport.result(req, entry("carol", "c3", parent = root))
+        }
+        val repo = PostRepository(HiveApi(clientWith(transport)))
+        repo.getPost("carol", "c3")
+        repo.getPost("carol", "c3")
+        assertEquals(1, reads)
+        repo.forgetLocal(PostKey("carol", "c3"))
+        repo.getPost("carol", "c3")
+        assertEquals(2, reads, "read again, not the cached copy")
+    }
+
+    /**
+     * Review of the delete filter: the same permlink published again within the time (a wave's permlink is its text's
+     * hash; a post's comes back once the chain forgot the deleted one) shows again.
+     */
+    @Test
+    fun aKeyPublishedAgainAfterItsDeleteShowsAgain() = runTest {
+        val transport = FakeTransport { FakeTransport.result(it, discussionJson()) }
+        val repo = PostRepository(HiveApi(clientWith(transport)))
+        val key = PostKey("alice", "post")
+        repo.forgetLocal(key)
+        assertNull(repo.getDiscussion("alice", "post").root)
+        repo.addLocalPost(Post("alice", "post", category = "test", title = "Again", body = "Body"))
+        assertEquals(key, repo.getDiscussion("alice", "post", refresh = true).root?.key)
+        repo.forgetLocal(PostKey("carol", "c3"))
+        repo.addLocalComment(key, Post("carol", "c3", parentAuthor = "alice", parentPermlink = "post", body = "again"))
+        assertTrue(PostKey("carol", "c3") in repo.getDiscussion("alice", "post", refresh = true).entries)
+        assertFalse(PostKey("carol", "c3") in repo.deletedRecently())
+    }
+
     @Test
     fun aLocalPostStaysForEveryListUntilItsTimeOrADelete() = runTest {
         var now = 1_000_000L

@@ -41,7 +41,8 @@ object PostTags {
         return if (category != null && category !in tags) listOf(category) + tags else tags
     }
 
-    private fun openable(raw: String): String? = raw.trim().lowercase().takeIf { OPENABLE.matches(it) }
+    /** The SDK's normalizeTag: trimmed, one leading "#" dropped, lowered. */
+    private fun openable(raw: String): String? = raw.trim().removePrefix("#").lowercase().takeIf { OPENABLE.matches(it) }
 
     /** The community tags whose title is fetched (RN getCommunity per pill): all but the post's own, when it has its title. */
     fun lookups(post: Post): List<String> = names(post).filter { isCommunity(it) && ownTitle(post, it) == null }
