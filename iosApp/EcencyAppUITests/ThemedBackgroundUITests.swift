@@ -310,17 +310,24 @@ final class ThemedBackgroundUITests: XCTestCase {
     /// The theme's card colour (AppTheme.lightBackground): RN's filter strips, zebra rows and card separators.
     private static let darkCard = (0x2C, 0x37, 0x47) // the night palette (#3784; RN 0x2E3D51 before)
     private static let lightCard = (0xF6, 0xF6, 0xF6)
+    /// The filter strips under a top bar (AppTheme.barBackground, named "filter-strip"): at night the web's bars,
+    /// `lightCard` in light.
+    private static let darkBar = (0x13, 0x1A, 0x22)
+    /// A filter strip this close to the window's top sits under the header, which takes the bar colour with it (a
+    /// tab's status bar, header and filters reach 162 pt).
+    private static let headerHeight: CGFloat = 130
 
     /// The header's avatar pill (a brand gradient) on every tab.
     private static let tabSkip = ["account-menu"]
 
     /// The scan: the leading and trailing 2 pt of the window from the top (status bar) to the bottom (home indicator),
-    /// every 4 pt, minus [skip] frames and the tab bar's shadow; returns the runs that were neither of the theme's two
-    /// surfaces (the page background, and the card colour of RN's strips, zebra rows and separators): the system
+    /// every 4 pt, minus [skip] frames and the tab bar's shadow; returns the runs that were none of the theme's surfaces
+    /// (the page background, the card colour of zebra rows and separators, the bar colour of the filter strips): the system
     /// black, greys and whites show up here.
     private func pageScan(_ s: XCUIScreenshot, _ app: XCUIApplication, dark: Bool, _ page: Page) -> [String] {
         let w = app.windows.firstMatch.frame
         let want = dark ? Self.darkBackground : Self.lightBackground, card = dark ? Self.darkCard : Self.lightCard
+        let bar = dark ? Self.darkBar : Self.lightCard
         var skips = (page.skip + Self.contentIds).map { element(app, $0) }.filter { $0.exists }.map { $0.frame.insetBy(dx: -2, dy: -2) }
         // the notifications page chips (the selected one is an accent fill at the edge), unread notification rows
         // (RN's tint) and the editor's toolbar (its labels run under the edge): their rows are left out
@@ -335,6 +342,8 @@ final class ThemedBackgroundUITests: XCTestCase {
             // the bar is on the theme too; its soft shadow darkens the 10 pt above it
             skips.append(CGRect(x: w.minX, y: tabBar.frame.minY - 12, width: w.width, height: 13))
         }
+        let strips = app.descendants(matching: .any).matching(identifier: "filter-strip").allElementsBoundByIndex
+            .filter { $0.exists }.map { $0.frame.insetBy(dx: -2, dy: -2) }
         var runs: [String] = []
         var top = page.sheet ? sheetTop(s, app) : page.top
         if let id = page.sheetId, element(app, id).exists { top = max(top, element(app, id).frame.minY + 24) }
@@ -353,7 +362,10 @@ final class ThemedBackgroundUITests: XCTestCase {
                 let p = CGPoint(x: x, y: y)
                 if skips.contains(where: { $0.contains(p) }) { close(y); y += 4; continue }
                 let got = pixel(s, app, p)
-                let ok = [want, card].contains { abs(got.0 - $0.0) <= 6 && abs(got.1 - $0.1) <= 6 && abs(got.2 - $0.2) <= 6 }
+                func near(_ c: (Int, Int, Int)) -> Bool { abs(got.0 - c.0) <= 6 && abs(got.1 - c.1) <= 6 && abs(got.2 - c.2) <= 6 }
+                // the bar colour only where a filter strip is: inside its frame, or above one right under the header
+                let strip = near(bar) && strips.contains { $0.contains(p) || ($0.minY - w.minY <= Self.headerHeight && p.y <= $0.maxY) }
+                let ok = near(want) || near(card) || strip
                 if ok { close(y) } else if start == nil { start = y; first = got }
                 y += 4
             }
@@ -398,7 +410,7 @@ final class ThemedBackgroundUITests: XCTestCase {
                 let s = XCUIScreen.main.screenshot()
                 save(s, "page-\(page.name)-\(dark ? "dark" : "light")")
                 let runs = pageScan(s, app, dark: dark, page)
-                XCTAssertTrue(runs.isEmpty, "\(page.name) (\(dark ? "dark" : "light")): not the theme background \(hex(dark ? Self.darkBackground : Self.lightBackground)) (or its card colour) at \(runs.joined(separator: ", "))",
+                XCTAssertTrue(runs.isEmpty, "\(page.name) (\(dark ? "dark" : "light")): not the theme background \(hex(dark ? Self.darkBackground : Self.lightBackground)) (or its card or bar colour) at \(runs.joined(separator: ", "))",
                               file: file, line: line)
                 app.terminate()
             }

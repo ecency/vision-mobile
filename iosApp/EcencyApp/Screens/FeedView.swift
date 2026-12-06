@@ -21,7 +21,7 @@ struct FeedListView: View {
     /// quiet refresh puts new cards above it, so nothing moves under a reader who scrolled down.
     @State private var frames = CardFrames()
     @State private var headerHeight: CGFloat = 0
-    @State private var filler = PinFiller()
+    @StateObject private var filler = PinFillerBox()
     /// `startPinned` was applied: once per list (a tab switch makes a new one), never again on a return to the screen,
     /// which keeps the reader's place.
     @State private var placed = false
@@ -402,6 +402,9 @@ struct FilterPills: View {
         }
         .padding(.vertical, 0)
         .background(theme.barBackground)
+        // the UI tests' background scan takes the bar colour only inside this frame (children keep their own names)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("filter-strip")
     }
 }
 
@@ -567,6 +570,25 @@ final class TagFeeds: ObservableObject {
 /// The blank row at the end of a list with a header and a pinned row (#3734): tall enough that the list can scroll the
 /// header away even while the content below is short or loading, so a pinned row stays pinned, as X. Computed from
 /// the stack's height without itself, so it settles.
+/// A [PinFiller] for a screen (Sentry ECENCY-MOBILE-3WH, 3XX, 3XR). Its inputs change with every measured content height:
+/// a lazy stack's height is an estimate that moves on each layout pass, most of all in a navigation transition. Held
+/// in `@State` they rebuilt the whole screen on every pass, also when the filler stayed 0 pt (a 1 to 2 s hang on the
+/// back button from a profile). Here only [height] is published, and only when it changes.
+@MainActor final class PinFillerBox: ObservableObject {
+    private var filler = PinFiller()
+    @Published private(set) var height: CGFloat = 0
+
+    func update(content: CGFloat, header: CGFloat, viewport: CGFloat) { change { $0.update(content: content, header: header, viewport: viewport) } }
+    func resize(viewport: CGFloat) { change { $0.resize(viewport: viewport) } }
+    func reserve(viewport: CGFloat) { change { $0.reserve(viewport: viewport) } }
+    func release() { change { $0.release() } }
+
+    private func change(_ step: (inout PinFiller) -> Void) {
+        step(&filler)
+        if filler.height != height { height = filler.height }
+    }
+}
+
 struct PinFiller: Equatable {
     private(set) var height: CGFloat = 0
     /// Reserved for a switch: only grows until `release`, so a late height of the old content cannot trim it.

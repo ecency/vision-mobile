@@ -26,15 +26,23 @@ object PostTags {
 
     fun isCommunity(name: String): Boolean = COMMUNITY.containsMatchIn(name)
 
+    /** What `bridge.get_ranked_posts` takes as a tag; anything else it refuses as "invalid tag" (Sentry ECENCY-MOBILE-3YF). */
+    private val OPENABLE = Regex("^[a-z0-9_-]+$")
+
     /**
      * `json_metadata.tags` (read leniently by [com.ecency.core.api.model.PostMetadata]: an array or a string, junk and
-     * blank entries dropped, each once), with the category first when it is not already among them (exact case, as RN).
+     * blank entries dropped, each once), with the category first when it is not already among them. Unlike RN, each
+     * is trimmed and lowered (the node keeps tags in lower case), and a tag the node would refuse (`3speak,`, `café`,
+     * written by other apps) has no pill: it would open a feed that can only fail.
      */
     fun names(post: Post): List<String> {
-        val tags = post.metadata.tags
-        val category = post.category
-        return if (category.isNotBlank() && category !in tags) listOf(category) + tags else tags
+        val tags = post.metadata.tags.mapNotNull(::openable).distinct()
+        val category = openable(post.category)
+        return if (category != null && category !in tags) listOf(category) + tags else tags
     }
+
+    /** The SDK's normalizeTag: trimmed, one leading "#" dropped, lowered. */
+    private fun openable(raw: String): String? = raw.trim().removePrefix("#").lowercase().takeIf { OPENABLE.matches(it) }
 
     /** The community tags whose title is fetched (RN getCommunity per pill): all but the post's own, when it has its title. */
     fun lookups(post: Post): List<String> = names(post).filter { isCommunity(it) && ownTitle(post, it) == null }

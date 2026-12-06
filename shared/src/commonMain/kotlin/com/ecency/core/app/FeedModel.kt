@@ -10,6 +10,7 @@ import com.ecency.core.api.rpc.RpcErrorException
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -94,6 +95,13 @@ class FeedModel internal constructor(
     private val localAuthor: String? = (source as? FeedSource.Account)
         ?.takeIf { it.sort == AccountPostsSort.BLOG || it.sort == AccountPostsSort.POSTS }?.account
 
+    /**
+     * Pages read by themselves in the current chain of loads that nobody asked for: the reads past empty pages and the
+     * reads after a page a delete emptied while it rendered, one budget of [MAX_AUTO_ADVANCE]. A load the user or the
+     * screen asked for starts a new chain.
+     */
+    private var autoReads = 0
+
     /** The local posts [base] leads with now. */
     private var localKeys: Set<PostKey> = emptySet()
 
@@ -129,7 +137,10 @@ class FeedModel internal constructor(
         // a pin the viewer muted since it loaded is hidden like the author's other cards
         val pin = pinnedCard?.takeIf { it.author !in env.mutedAuthors }
         val own = if (pin == null) base else listOf(pin) + base.filter { it.key != pin.key }
-        return Promoted.inject(own, promotedCards, { it.key }) { it.author in env.mutedAuthors }
+        // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
+        // entry, and a page whose cards were made before the delete landed
+        val gone = deleted + env.api.posts.deletedRecently()
+        return Promoted.inject(own.filter { it.key !in gone }, promotedCards, { it.key }) { it.author in env.mutedAuthors || it.key in gone }
     }
 
     /**
@@ -214,6 +225,8 @@ class FeedModel internal constructor(
                 }
                 // deleted from this device: the card goes at once (RN removes it from the list cache)
                 if (event is AppEvent.PostDeleted) deleted += event.key
+                // a wave published again with the same text has the deleted one's key: it is that wave, back
+                if (event is AppEvent.WavePosted) deleted -= event.key
                 // the pinned post, also while its fetch is still running (that answer is dropped with the key)
                 if (event is AppEvent.PostDeleted && (pinnedPost?.key == event.key ||
                         (source as? FeedSource.Account)?.let { PostKey(it.account, pinnedPermlink ?: "") } == event.key)) {
@@ -222,10 +235,13 @@ class FeedModel internal constructor(
                     pinnedCard = null
                     if (current.loaded) redisplay()
                 }
-                if (event is AppEvent.PostDeleted && current.items.any { it.key == event.key }) {
+                // what this feed holds, not what it shows: display() hides a deleted key at once, so the pin's
+                // redisplay above has already taken the card off the screen
+                if (event is AppEvent.PostDeleted && (event.key in posts || base.any { it.key == event.key } || promotedCards.any { it.key == event.key })) {
                     base = base.filter { it.key != event.key }
                     posts = posts - event.key
                     promotedCards = promotedCards.filter { it.key != event.key }
+                    promotedPosts = promotedPosts - event.key
                     redisplay()
                 }
                 // RN drops a muted author's posts from the list at once
@@ -332,8 +348,10 @@ class FeedModel internal constructor(
         setState { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = null, notFound = null, items = emptyList(), loaded = true, endReached = true) }
     }
 
-    private fun load(reset: Boolean, refreshing: Boolean) {
+    private fun load(reset: Boolean, refreshing: Boolean, chained: Boolean = false) {
         if (needsObserverMissing()) return showNothingToAsk()
+        // what this chain of loads nobody asked for has read by itself so far ([autoReads])
+        val autoBefore = if (chained) autoReads else 0
         job?.cancel()
         if (reset) loadPin()
         if (reset) pager = env.api.feeds.pager(source, env.session.current.username)
@@ -356,7 +374,7 @@ class FeedModel internal constructor(
                 var read = 1
                 // nothing to show yet is not the end: the lists only ask for more from a card on screen. Capped, so a
                 // feed filtered almost whole (an nsfw tag under "Always hide") shows its empty state with load more
-                while (fresh.isEmpty() && (reset || base.isEmpty()) && !activePager.isEndReached && read <= MAX_AUTO_ADVANCE) {
+                while (fresh.isEmpty() && (reset || base.isEmpty()) && !activePager.isEndReached && autoBefore + read <= MAX_AUTO_ADVANCE) {
                     fresh = shown(activePager.loadMore(), nsfw)
                     read++
                 }
@@ -381,6 +399,19 @@ class FeedModel internal constructor(
                 }
                 env.localVotes.retireConfirmed(fresh, env.session.current.username)
                 PerfMarks.markOnce(PerfEvent.FEED_FIRST_PAGE)
+                // the page had cards to show until a delete landed while they were made: nothing is left on screen to
+                // ask for more, so the next page is read by itself (once this load has ended)
+                // within the one budget of the reads of empty pages above
+                autoReads = autoBefore + (read - 1)
+                if (fresh.isNotEmpty() && current.items.isEmpty() && !activePager.isEndReached && autoReads < MAX_AUTO_ADVANCE) {
+                    autoReads++
+                    val ending = currentCoroutineContext()[Job]
+                    scope.launch {
+                        ending?.join()
+                        val s = current
+                        if (job?.isActive != true && !s.endReached && s.error == null && s.loaded) load(reset = false, refreshing = false, chained = true)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -462,13 +493,21 @@ class FeedModel internal constructor(
         val ranked = source as? FeedSource.Ranked ?: return null
         if (ranked.tag.isEmpty() || ranked.tag == FeedSource.myCommunities().tag) return null
         val rpc = generateSequence(e) { it.cause }.take(8).filterIsInstance<RpcErrorException>().firstOrNull() ?: return null
-        if (!MISSING_TAG.containsMatchIn(rpc.rpcMessage)) return null
+        if (!MISSING_TAG.containsMatchIn(rpc.rpcMessage) && !INVALID_TAG.containsMatchIn(rpc.rpcMessage)) return null
         return if (CommunityNames.isCommunity(ranked.tag)) FeedNotFound.COMMUNITY else FeedNotFound.TAG
     }
 
-    /** RN filterNsfwPost ("Always hide") and the account's mutes. */
-    private fun shown(posts: List<Post>, nsfw: NsfwMode) =
-        posts.filter { (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors && it.key !in deleted }
+    /**
+     * RN filterNsfwPost ("Always hide") and the account's mutes, and what was deleted here: a page of only those is
+     * empty, so the next one is read by itself ([display] filters again for a delete that lands after this).
+     */
+    private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
+        val deletedHere = env.api.posts.deletedRecently()
+        return posts.filter {
+            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
+                it.key !in deleted && it.key !in deletedHere
+        }
+    }
 
     private suspend fun cards(posts: List<Post>, nsfw: NsfwMode): List<PostCard> {
         val user = env.session.current.username
@@ -480,6 +519,9 @@ class FeedModel internal constructor(
 
     companion object {
         private val MISSING_TAG = Regex("""\b(tag|community)\b[^\n]*\bdoes not exist""", RegexOption.IGNORE_CASE)
+
+        /** The node's answer for a tag it can never hold (a comma, a capital, a letter outside a to z): no posts either. */
+        private val INVALID_TAG = Regex("""\binvalid tag\b""", RegexOption.IGNORE_CASE)
 
         /** Pages read by themselves after one that filtered down to nothing (as [AssetDetailsModel.MAX_AUTO_ADVANCE]). */
         const val MAX_AUTO_ADVANCE = 5

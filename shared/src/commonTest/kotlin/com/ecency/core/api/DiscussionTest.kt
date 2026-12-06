@@ -7,12 +7,14 @@ import com.ecency.core.api.repository.CommentSort
 import com.ecency.core.api.repository.Discussion
 import com.ecency.core.api.repository.PostRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -185,6 +187,67 @@ class DiscussionTest {
         repo.invalidate(PostKey("nobody", "else"))
         repo.getDiscussion("alice", "post")
         assertEquals(2, transport.sent.size)
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3YS: a reply deleted here came back on the post screen opened next (from the cached
+     * discussion, and hivemind lists a deleted comment a while longer), and deleting it again failed "not found".
+     * A delete from this device hides it from every discussion read for the local copies' time.
+     */
+    @Test
+    fun aCommentDeletedHereStaysOutOfTheDiscussionWhileTheNodeStillListsIt() = runTest {
+        var now = 1_000_000L
+        val transport = FakeTransport { FakeTransport.result(it, discussionJson()) }
+        val repo = PostRepository(HiveApi(clientWith(transport)), localCommentTtlMillis = 60_000, nowMillis = { now })
+        fun Discussion.c1Replies() = threads.single { it.comment.permlink == "c1" }.replies.map { it.comment.permlink }
+        val first = repo.getDiscussion("alice", "post")
+        assertEquals(listOf("c1", "c3", "bot", "c2"), first.order())
+        assertEquals(listOf("r1", "r2", "r1b"), first.c1Replies())
+        repo.forgetLocal(PostKey("carol", "c3"))
+        repo.forgetLocal(PostKey("erin", "r1b"))
+        // the cached discussion and a fresh read that still lists both
+        for (refresh in listOf(false, true)) {
+            val d = repo.getDiscussion("alice", "post", refresh = refresh)
+            assertEquals(listOf("c1", "bot", "c2"), d.order(), "refresh=$refresh")
+            assertEquals(listOf("r1", "r2"), d.c1Replies(), "refresh=$refresh")
+            assertNull(d.entries[PostKey("carol", "c3")])
+        }
+        // a node listing it after that time is believed (the delete did not land)
+        now += 61_000
+        val later = repo.getDiscussion("alice", "post", refresh = true)
+        assertEquals(listOf("c1", "c3", "bot", "c2"), later.order())
+        assertEquals(first.c1Replies(), later.c1Replies())
+    }
+
+    /**
+     * Review of the delete filter: a post deleted here is not served while the cache or the node still has it (the
+     * post screen opened from a notification would offer the delete again), and is believed again after the time.
+     */
+    @Test
+    fun aPostDeletedHereIsNotServedWhileTheNodeStillHasIt() = runTest {
+        var now = 1_000_000L
+        val transport = FakeTransport { req -> FakeTransport.result(req, entry("carol", "c3", parent = root)) }
+        val repo = PostRepository(HiveApi(clientWith(transport)), localCommentTtlMillis = 60_000, nowMillis = { now })
+        assertNotNull(repo.getPost("carol", "c3"))
+        repo.forgetLocal(PostKey("carol", "c3"))
+        assertNull(repo.getPost("carol", "c3"), "the cached copy")
+        assertNull(repo.getPost("carol", "c3", refresh = true), "the node's lagging answer")
+        assertNull(repo.getPostVerified("carol", "c3", refresh = true), "the post screen's read")
+        now += 61_000
+        assertNotNull(repo.getPost("carol", "c3", refresh = true))
+    }
+
+    /** Review of the delete filter: a read already asked when the delete lands neither returns nor caches the post. */
+    @Test
+    fun aReadInFlightWhenTheDeleteLandsGivesNothing() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport { req -> gate.await(); FakeTransport.result(req, entry("carol", "c3", parent = root)) }
+        val repo = PostRepository(HiveApi(clientWith(transport)))
+        val read = async { repo.getPost("carol", "c3") }
+        testScheduler.runCurrent()
+        repo.forgetLocal(PostKey("carol", "c3"))
+        gate.complete(Unit)
+        assertNull(read.await())
     }
 
     @Test

@@ -1495,11 +1495,16 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * permlink). Taken is decided by the chain itself, never by hivemind, which lags behind a post that just
      * landed; and it is never [avoid], the permlink of a pending publish the user chose not to touch.
      */
+    /** [permlink] of [owner] was deleted from this device lately: hivemind and this device still show the deleted post. */
+    private fun deletedHere(owner: String, permlink: String) = PostKey(owner, permlink) in env.api.posts.deletedRecently()
+
     private suspend fun newPermlink(owner: String, title: String, avoid: String?): String {
         var permlink = Slug.generatePermlink(title, false, env.randomString)
         var tries = 0
-        // a permlink that is taken is never returned: publishing under it would edit the post that has it
-        while (permlink == avoid || env.api.hive.content(owner, permlink) != null) {
+        // a permlink that is taken is never returned: publishing under it would edit the post that has it. One deleted
+        // here a moment ago counts as taken too: hivemind and this device still show the deleted post under it. Read
+        // after the lookup, so a delete recorded while the lookup was out counts
+        while (permlink == avoid || env.api.hive.content(owner, permlink) != null || deletedHere(owner, permlink)) {
             if (tries++ >= 5) throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.couldNotMakeA, false))
             permlink = Slug.generatePermlink(title, true, env.randomString)
         }
@@ -1576,7 +1581,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     pending = null // a new permlink below
                 }
             }
-            PendingVerdict.RESEND -> permlink = was!!.permlink
+            // the chain does not hold it: the first send never landed (the same permlink, so a late landing stays one
+            // post), or it landed and was deleted here since; then this is a new post, under another permlink
+            PendingVerdict.RESEND -> if (deletedHere(owner, was!!.permlink)) pending = null else permlink = was.permlink
             PendingVerdict.FRESH -> pending = null
         }
         // a resend with other content than was sent before, while the first transaction can still land
@@ -1720,7 +1727,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 true -> permlink = was!!.permlink
                 false -> pending = null
             }
-            PendingVerdict.RESEND -> permlink = was!!.permlink
+            PendingVerdict.RESEND -> if (deletedHere(owner, was!!.permlink)) pending = null else permlink = was.permlink
             PendingVerdict.FRESH -> pending = null
         }
         // a new reply never reuses the permlink of the one that is out (same millisecond on a coarse clock)

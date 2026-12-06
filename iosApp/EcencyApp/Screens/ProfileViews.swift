@@ -129,7 +129,7 @@ struct ProfileScreen: View {
     /// The summary has scrolled away under the bar (the tabs pinned): the bar shows the user.
     @State private var summaryGone = false
     @State private var summaryHeight: CGFloat = 0
-    @State private var filler = PinFiller()
+    @StateObject private var filler = PinFillerBox()
     /// A tab picked with the summary gone: the tab's rows, once swapped, start with the tabs pinned.
     @State private var pinAfterSwitch = false
     @EnvironmentObject private var app: AppContainer

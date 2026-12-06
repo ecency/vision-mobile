@@ -1,3 +1,4 @@
+import Combine
 import EcencyCore
 import XCTest
 @testable import EcencyApp
@@ -91,5 +92,30 @@ final class PinFillerTests: XCTestCase {
         XCTAssertEqual(filler.height, 450, "the rows and the filler fill the taller window")
         filler.resize(viewport: 600)
         XCTAssertEqual(filler.height, 150, "and shrink back with it")
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3WH, 3XX, 3XR: the back button hung the app for 1 to 2 s after a profile. A lazy stack's
+     * content height is an estimate that moves on every layout pass, most of all in a navigation transition; each new
+     * estimate changed the filler's stored inputs, so the screen was rebuilt pass after pass while its filler stayed
+     * 0 pt (Instruments, Release build: 1.4 s, 0.28 s without it). The screen now sees the height only, when it changes.
+     */
+    @MainActor
+    func testMovingEstimatesOfALongListRebuildNothing() {
+        let box = PinFillerBox()
+        var changes = 0
+        let watch = box.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        // a long list: the content is far taller than the header and the window, so no filler
+        box.update(content: 5_000, header: 300, viewport: 600)
+        XCTAssertEqual(box.height, 0)
+        for estimate in stride(from: 5_000.0, through: 9_000.0, by: 137.0) {
+            box.update(content: estimate, header: 300, viewport: 600)
+        }
+        XCTAssertEqual(changes, 0, "the height never changed")
+        // a short list does change it, once
+        box.update(content: 700, header: 300, viewport: 600)
+        XCTAssertEqual(box.height, 200)
+        XCTAssertEqual(changes, 1)
     }
 }

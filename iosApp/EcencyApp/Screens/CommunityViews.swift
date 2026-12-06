@@ -155,6 +155,9 @@ struct PillTabs: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(theme.barBackground)
+        // the UI tests' background scan takes the bar colour only inside this frame (children keep their own names)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("filter-strip")
     }
 }
 

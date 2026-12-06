@@ -697,6 +697,8 @@ class WaveComposeModel internal constructor(
                 }
                 val item = localItem(wave, container, body)
                 env.waves.addLocal(author, item)
+                // a wave's permlink is a hash of its text: published again after a delete, it is the deleted copy itself
+                env.api.posts.published(item.key)
                 // RN linkVideoToHive, fire and forget: the wave is published whatever becomes of this call
                 env.waves.linkVideo(author, wave.permlink, body, WavePublish.tags(WavePublish.containerTags(container.metadata.rawJson), body))
                 videoModel?.close()

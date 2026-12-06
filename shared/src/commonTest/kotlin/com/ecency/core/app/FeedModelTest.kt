@@ -4,6 +4,7 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.Fixtures.array
 import com.ecency.core.api.Fixtures.entry
 import com.ecency.core.api.RankedSort
+import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.rpc.HttpResult
@@ -136,6 +137,219 @@ class FeedModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(FeedNotFound.TAG, feed.current.notFound)
         assertTrue(feed.current.items.isEmpty(), "the old cards go")
+        feed.close()
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3YF: a tag feed opened with a tag the node refuses ("invalid tag": a link, a typed tag, a
+     * pill) was an error report. A capital is asked in lower case (the tag the node keeps), and a tag it still refuses
+     * is "this tag has no posts", as one it does not know.
+     */
+    @Test
+    fun aTagIsAskedInLowerCaseAndOneTheNodeRefusesHasNoPosts() = runTest {
+        val asked = mutableListOf<String>()
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") return@TestApp HttpResult(500, "no fixture")
+            val tag = req.params.jsonObject["tag"]!!.jsonPrimitive.content
+            asked += tag
+            if (tag == "travel") FakeTransport.result(req, page("p", 3))
+            else FakeTransport.error(req, -32602, "Invalid parameters: invalid tag `$tag`")
+        }
+        val travel = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, " Travel"))
+        travel.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("travel"), asked)
+        assertEquals(3, travel.current.items.size)
+        travel.close()
+
+        val bad = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "3speak,"))
+        bad.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(FeedNotFound.TAG, bad.current.notFound)
+        assertNull(bad.current.error)
+        bad.close()
+    }
+
+    /**
+     * Sentry ECENCY-MOBILE-3YS: a post deleted here showed again in a list opened after the delete (hivemind still
+     * listed it), and deleting it again failed "not found". The list leaves it out, as the open lists already did.
+     */
+    @Test
+    fun aListOpenedAfterADeleteHereLeavesThePostOut() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        app.env.api.posts.forgetLocal(PostKey("author1", "p-1"))
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /** Review of the delete filter: a delete that lands while a page's cards are made does not come back with them. */
+    @Test
+    fun aDeleteLandingWhileThePageRendersStaysOut() = runTest {
+        var app: TestApp? = null
+        val gone = PostKey("author1", "p-1")
+        // the delete lands while this page's cards are made, after the page was read and filtered
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                if (post.key == gone) app!!.env.emit(AppEvent.PostDeleted(gone))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /**
+     * Review of the delete filter: a first page holding only posts deleted here is no page to show, so the next one is
+     * read by itself (a list with no card on screen never asks for more).
+     */
+    @Test
+    fun aPageOfPostsDeletedHereReadsTheNextOne() = runTest {
+        var reads = 0
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads++ == 0) page("gone", 10) else page("live", 3))
+        }
+        (0 until 10).forEach { app.env.api.posts.forgetLocal(PostKey("author$it", "gone-$it")) }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("live-0", "live-1", "live-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /**
+     * Review of the delete filter (greptile): a page whose only card was deleted while it was made leaves nothing on
+     * screen to ask for more, so the next page is read by itself.
+     */
+    @Test
+    fun aPageEmptiedByADeleteWhileItRendersReadsTheNextOne() = runTest {
+        var app: TestApp? = null
+        var reads = 0
+        val gone = PostKey("author0", "first-0")
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                if (post.key == gone) app!!.env.emit(AppEvent.PostDeleted(gone))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads++ == 0) page("first", 1) else page("next", 2))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("next-0", "next-1"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /** Review of the delete filter: pages emptied one after another while they render stop at the auto-read cap. */
+    @Test
+    fun pagesEmptiedWhileTheyRenderStopAtTheCap() = runTest {
+        var app: TestApp? = null
+        var reads = 0
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                app!!.env.emit(AppEvent.PostDeleted(post.key))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            // the node ends after 20 pages: without a cap the feed would read them all
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads >= 20) "[]" else page("p${reads++}", 1))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty())
+        assertEquals(1 + FeedModel.MAX_AUTO_ADVANCE, reads, "the first page and the capped reads after it")
+        feed.close()
+    }
+
+    /** Review of the delete filter: a wave deleted and published again (same text, same key) shows again in an open list. */
+    @Test
+    fun aWavePublishedAgainShowsAgainInAnOpenList() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val wave = PostKey("author1", "p-1")
+        app.env.emit(AppEvent.PostDeleted(wave))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        app.env.emit(AppEvent.WavePosted(wave))
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-1", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /**
+     * Review of the delete filter (coderabbit): pages of posts deleted here and a page emptied while it renders share
+     * one auto-read budget: the first page and at most [FeedModel.MAX_AUTO_ADVANCE] more, never one past it.
+     */
+    @Test
+    fun deletedPagesAndAnEmptiedPageShareOneReadBudget() = runTest {
+        var app: TestApp? = null
+        var reads = 0
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                app!!.env.emit(AppEvent.PostDeleted(post.key))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads >= 20) "[]" else page("p${reads++}", 1))
+        }
+        // the first five pages hold posts deleted here (the first read and four auto reads); the sixth, read by the last
+        // auto read, is emptied while it renders
+        (0 until 5).forEach { app.env.api.posts.forgetLocal(PostKey("author0", "p$it-0")) }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty())
+        assertEquals(1 + FeedModel.MAX_AUTO_ADVANCE, reads, "the budget was spent by the deleted pages")
+        feed.close()
+    }
+
+    /** Review of the delete filter: a promoted post deleted here does not come back with the promoted entries. */
+    @Test
+    fun aPromotedPostDeletedHereStaysOut() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 6))
+        }
+        app.authBackend.rest = { r ->
+            if (r.url.endsWith("/private-api/promoted-entries")) HttpResult(200, "[${entry("promo", "gone")},${entry("promo", "ad")}]") else null
+        }
+        app.env.api.posts.forgetLocal(PostKey("promo", "gone"))
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING), withPromoted = true)
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val shown = feed.current.items.map { it.key.permlink }
+        assertTrue("ad" in shown, "the promoted entries are in: $shown")
+        assertFalse("gone" in shown, "$shown")
+        // deleted while shown: the card goes, and its menu can no longer find the post
+        val ad = PostKey("promo", "ad")
+        assertNotNull(feed.post(ad))
+        app.env.emit(AppEvent.PostDeleted(ad))
+        testScheduler.advanceUntilIdle()
+        assertFalse("ad" in feed.current.items.map { it.key.permlink })
+        assertNull(feed.post(ad))
         feed.close()
     }
 

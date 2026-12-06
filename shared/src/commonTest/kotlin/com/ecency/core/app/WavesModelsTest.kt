@@ -896,6 +896,31 @@ class WavesModelsTest {
         feed.close()
     }
 
+    /**
+     * Review of the delete filter: a wave's permlink is a hash of its text, so publishing the same text again after a
+     * delete gives the deleted key back. The new wave is the same text, so it shows again, also on its own screen.
+     */
+    @Test
+    fun aWavePublishedAgainAfterItsDeleteIsNotHidden() = runTest {
+        val backend = Backend()
+        backend.feed = { "[${row("a", "w1")}]" }
+        val app = app(backend)
+        signIn(app)
+        val first = app.env.waves.composer()
+        first.setText("The same words twice")
+        first.send()
+        testScheduler.advanceUntilIdle()
+        val key = first.current.sent!!
+        app.env.api.posts.forgetLocal(key)
+        assertTrue(key in app.env.api.posts.deletedRecently())
+        val again = app.env.waves.composer()
+        again.setText("The same words twice")
+        again.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(key, again.current.sent)
+        assertFalse(key in app.env.api.posts.deletedRecently())
+    }
+
     /** Tester report: a wave fixed in the editor shows its new text in the list at once, without a refresh. */
     @Test
     fun anEditedWaveIsReadAgainAndReplacedInTheList() = runTest {

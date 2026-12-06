@@ -734,6 +734,57 @@ class ProfileModelTest {
         model.close()
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3YT: the favourite check failed (the sheet then shows "not a favourite"), or the account
+     * was made a favourite elsewhere after the sheet loaded, and the add answered 409 because it is one already.
+     * That is the state the user asked for: the SDK the RN app used read the answer without looking at its status.
+     */
+    @Test
+    fun aFavouriteAlreadyThereIsAFavouriteNotAFailure() = runTest {
+        val app = app(ecency = ProfileFixtures.ecency { r ->
+            when {
+                r.url.endsWith("/private-api/favorites-check") -> HttpResult(500, "down")
+                r.url.endsWith("/private-api/favorites-add") -> HttpResult(409, """{"message":"exists"}""")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val sheet = app.env.quickProfileModel("alice")
+        sheet.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(sheet.current.isFavorite)
+        sheet.toggleFavorite()
+        testScheduler.advanceUntilIdle()
+        assertTrue(sheet.current.isFavorite)
+        assertEquals(PostActionsModel.SUCCESS, app.env.ui.current.toast?.text)
+        sheet.close()
+
+        val profile = app.env.profileModel("alice", "")
+        profile.start()
+        testScheduler.advanceUntilIdle()
+        profile.toggleFavorite()
+        testScheduler.advanceUntilIdle()
+        assertTrue(profile.current.isFavorite)
+        assertNull(profile.current.alert)
+        profile.close()
+    }
+
+    @Test
+    fun aRefusedFavouriteStillFails() = runTest {
+        val app = app(ecency = ProfileFixtures.ecency { r ->
+            if (r.url.endsWith("/private-api/favorites-add")) HttpResult(500, "{}") else null
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val sheet = app.env.quickProfileModel("alice")
+        sheet.start()
+        testScheduler.advanceUntilIdle()
+        sheet.toggleFavorite()
+        testScheduler.advanceUntilIdle()
+        assertFalse(sheet.current.isFavorite)
+        assertEquals(PostActionsModel.FAIL, app.env.ui.current.toast?.text)
+        sheet.close()
+    }
+
     @Test
     fun reportThenMutes() = runTest {
         val app = app()

@@ -41,6 +41,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -58,7 +59,7 @@ class EditorModelTest {
         var broadcastAnswer: suspend (Sent) -> HttpResult = { FakeTransport.result(it, "{}") }
 
         /** Overrides every `database_api.find_comments` answer (null: the post from [posts], else no post). */
-        var contentAnswer: ((Sent) -> HttpResult)? = null
+        var contentAnswer: (suspend (Sent) -> HttpResult)? = null
         var supportPercent = 0
         var apiDown = false
 
@@ -551,6 +552,22 @@ class EditorModelTest {
         assertEquals("my-first-post-rnd1", field(w.ops().single(), 0, "permlink"))
     }
 
+    /**
+     * Review of the delete filter: a post deleted here a moment ago is gone from the chain, but hivemind and this
+     * device still hold it for a while, so its permlink counts as taken: the same title published again gets RN's
+     * suffix instead of coming back under the deleted post's address.
+     */
+    @Test
+    fun aPermlinkDeletedHereLatelyIsTakenToo() = runTest {
+        val w = World(this)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().single(), 0, "permlink"))
+    }
+
     @Test
     fun aFailedPublishKeepsEverythingAndTheRetrySendsTheSameTransaction() = runTest {
         val w = World(this)
@@ -574,6 +591,49 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(sentBefore.single(), w.app.broadcasts().last().params.toString(), "same transaction, so the chain can never hold it twice")
         assertEquals(EditorDone.Published(user, "my-first-post", null), m.current.done)
+    }
+
+    /**
+     * Review of the delete filter (greptile): a publish whose answer was lost keeps its permlink for the retry. Deleted
+     * here since (it had landed), that permlink is hidden for a while, so the retry is a new post under another one.
+     */
+    @Test
+    fun aRetryOfAPublishDeletedHereSinceTakesANewPermlink() = runTest {
+        val w = World(this)
+        w.broadcastAnswer = { throw IllegalStateException("connection reset") }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post", field(w.ops().last(), 0, "permlink"))
+        // it had landed; the user deleted it here (the chain no longer has it)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().last(), 0, "permlink"))
+    }
+
+    @Test
+    fun aPermlinkDeletedHereWhileItsLookupIsOutIsNotTaken() = runTest {
+        val w = World(this)
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var asked = false
+        w.contentAnswer = { req ->
+            // the first chain lookup of the new slug stays out while the post under it is deleted here
+            if (!asked && TestApp.commentAsked(req) == (user to "my-first-post")) { asked = true; held.await() }
+            TestApp.comments(req, null)
+        }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        // no time passes while the lookup is out (advancing it would time the request out to the next node)
+        testScheduler.runCurrent()
+        assertTrue(asked)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        held.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().last(), 0, "permlink"))
     }
 
     @Test
@@ -1157,6 +1217,25 @@ class EditorModelTest {
         assertEquals(listOf(110), w.activities().map { it.first }, "a new reply reports a comment, once (the failed send reported nothing)")
         assertEquals(40, w.activities().single().second?.length)
         assertTrue(w.storage.values.isEmpty())
+    }
+
+    /** The same for a reply deleted here after a send whose answer was lost. */
+    @Test
+    fun aRetryOfAReplyDeletedHereSinceTakesANewPermlink() = runTest {
+        val w = World(this)
+        w.posts["alice/root"] = entry("alice", "root", "Root", "root body")
+        val m = w.newPost(this, EditorArgs(EditorKind.REPLY, "alice", "root"))
+        m.setBody("Nice post", TextSelection(0))
+        w.broadcastAnswer = { throw IllegalStateException("offline") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val first = field(w.ops().last(), 0, "permlink")
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, first))
+        w.app.now += 1_000
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotEquals(first, field(w.ops().last(), 0, "permlink"))
     }
 
     @Test
@@ -2398,7 +2477,7 @@ class EditorModelTest {
             { FakeTransport.result(it, "{}") },
             { FakeTransport.result(it, "null") },
         )) {
-            w.contentAnswer = answer
+            w.contentAnswer = { answer(it) }
             val m = w.newPost(this)
             w.fill(m, this)
             m.submit()

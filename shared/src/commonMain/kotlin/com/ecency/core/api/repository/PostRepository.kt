@@ -10,6 +10,7 @@ import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.rpc.RpcErrorException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -152,6 +153,19 @@ class PostRepository(
     /** Just-published posts by author, newest first. */
     private val localPosts = mutableMapOf<String, List<LocalComment>>()
 
+    /**
+     * Posts and comments deleted from this device ([forgetLocal]), with when: hivemind lists them a while longer.
+     * Replaced whole under [localMutex], so lists read it from any thread ([deletedRecently]).
+     */
+    @Volatile
+    private var deletedHere: Map<PostKey, Long> = emptyMap()
+
+    /** What was deleted from this device in the local copies' time ([localCommentTtlMillis]): lists leave it out. */
+    fun deletedRecently(): Set<PostKey> {
+        val now = nowMillis()
+        return deletedHere.filterValues { now - it <= localCommentTtlMillis }.keys
+    }
+
     /** `bridge.get_post`, served from cache unless [refresh]. Null when the post does not exist. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun getPost(author: String, permlink: String, observer: String? = null, refresh: Boolean = false): Post? =
@@ -167,8 +181,11 @@ class PostRepository(
 
     private suspend fun read(author: String, permlink: String, observer: String?, refresh: Boolean, verify: Boolean): Post? = guarded {
         val key = PostKey(author, permlink)
+        // deleted here a moment ago: hivemind may still answer with it, and its screen would offer the delete again
+        if (key in deletedRecently()) return@guarded null
         val cacheKey = CacheKey(key, observer.orEmpty())
-        if (!refresh) posts.get(cacheKey)?.let { return@guarded it }
+        // a delete may land while the cache is read
+        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else it }
         // hivemind lags a post published here a moment ago: its local copy stands in meanwhile
         val post = if (!verify) api.post(author, permlink, observer) else try {
             api.postVerified(author, permlink, observer)
@@ -178,6 +195,8 @@ class PostRepository(
             return@guarded localPost(key) ?: throw e
         }
         if (post == null) return@guarded localPost(key)
+        // deleted while this read was out: its answer is from before the delete
+        if (key in deletedRecently()) return@guarded null
         posts.put(cacheKey, post)
         post
     }
@@ -256,13 +275,28 @@ class PostRepository(
         }
     }
 
-    /** [key] was deleted from this device: its local copies (a post or a comment) are dropped. */
+    /**
+     * [key] was deleted from this device: its local copies (a post or a comment) are dropped, and discussions leave it
+     * out for the local copies' time ([localCommentTtlMillis]), while a cached discussion or hivemind still holds it.
+     */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun forgetLocal(key: PostKey): Unit = guarded {
         localMutex.withLock {
             localPosts[key.author]?.let { list -> localPosts[key.author] = list.filter { it.post.key != key } }
             local.keys.toList().forEach { root -> local[root] = local[root].orEmpty().filter { it.post.key != key } }
+            deletedHere = deletedHere + (key to nowMillis())
         }
+        posts.removeIf { k, _ -> k.key == key }
+    }
+
+    /**
+     * [key] was published here again with the very copy that was deleted (a wave's permlink is a hash of its text):
+     * the node's copy is that one, so it shows again. Posts never come back under a deleted permlink (the editor counts
+     * it as taken), and a reply's permlink carries its time.
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun published(key: PostKey): Unit = guarded {
+        localMutex.withLock { deletedHere = deletedHere - key }
     }
 
     /** This device's copy of a just-published post ([addLocalPost]), while it stands in for hivemind. */
@@ -296,14 +330,23 @@ class PostRepository(
         fetched.forEach { posts.put(CacheKey(it.key, observer.orEmpty()), it) }
     }
 
-    /** Fetched entries plus still-pending local comments, the keys of those pending ones and of those not on chain yet. */
-    private suspend fun mergeLocal(root: PostKey, fetched: List<Post>): Triple<List<Post>, Set<PostKey>, Set<PostKey>> {
-        val fetchedKeys = fetched.mapTo(HashSet()) { it.key }
-        val kept = localMutex.withLock {
+    /**
+     * [all] without what was deleted here lately (hivemind and the discussion cache still hold it; its key may stay in a
+     * parent's replies, a thread skips a reply it has no entry for), plus still-pending local comments (a delete drops
+     * those); one lock, so a delete never lands between the two. Also the keys of the pending ones and of those not
+     * on chain yet.
+     */
+    private suspend fun mergeLocal(root: PostKey, all: List<Post>): Triple<List<Post>, Set<PostKey>, Set<PostKey>> {
+        val (fetched, kept) = localMutex.withLock {
+            val gone = deletedRecently()
+            // expired keys go here; reads elsewhere only filter
+            if (gone.size != deletedHere.size) deletedHere = deletedHere.filterKeys { it in gone }
+            val fetched = if (gone.isEmpty()) all else all.filter { it.key !in gone }
+            val fetchedKeys = fetched.mapTo(HashSet()) { it.key }
             val now = nowMillis()
             val kept = local[root].orEmpty().filter { it.post.key !in fetchedKeys && now - it.addedAt <= localCommentTtlMillis }
             if (kept.isEmpty()) local.remove(root) else local[root] = kept
-            kept
+            fetched to kept
         }
         val stillPending = kept.map { it.post }
         val sending = kept.filter { !it.onChain }.mapTo(HashSet()) { it.post.key }

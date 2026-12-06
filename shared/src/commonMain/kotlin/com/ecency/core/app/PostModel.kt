@@ -75,6 +75,14 @@ class PostModel internal constructor(
     private var discussion: Discussion? = null
     private var localKeys: Set<PostKey> = emptySet()
 
+    /**
+     * Comments deleted from this device while this screen is open: a comments load that was already reading or
+     * building when the delete landed leaves them out (its answer is from before the delete).
+     */
+    private val deletedHere = mutableSetOf<PostKey>()
+
+    private fun notDeleted(items: List<CommentItem>) = if (deletedHere.isEmpty()) items else items.filter { it.key !in deletedHere }
+
     init {
         scope.launch {
             var previous = env.localVotes.state.value
@@ -86,12 +94,17 @@ class PostModel internal constructor(
         }
         scope.launch {
             env.events.collect { event ->
+                // a comments load already running may answer with it: it is left out when that answer is shown
+                if (event is AppEvent.PostDeleted) deletedHere += event.key
+                // a wave published again with the same text has the deleted one's key: it is that wave, back
+                if (event is AppEvent.WavePosted) deletedHere -= event.key
                 when {
                     event is AppEvent.CommentPosted && event.root == key -> loadComments(refresh = false)
                     // the menu changed this post (pin, mute, reblog) or one of its comments
                     event is AppEvent.PostChanged && event.key == key && current.post != null -> refresh()
                     (event is AppEvent.PostChanged && current.comments.any { it.key == event.key }) ||
-                        (event is AppEvent.PostDeleted && current.comments.any { it.key == event.key }) -> loadComments(refresh = true)
+                        (event is AppEvent.PostDeleted && (current.comments.any { it.key == event.key } || current.botComments.any { it.key == event.key })) ->
+                        loadComments(refresh = true)
                     // another observer: votes on the post and its comments differ, so fetch both again in place
                     event is AppEvent.SessionChanged && (current.post != null || postJob?.isActive == true) -> refresh()
                 }
@@ -315,17 +328,17 @@ class PostModel internal constructor(
                     return CommentItem(post, level, hidden, post.key in localKeys, card(post, withSummary = false), env.renderBody(post), isSending = post.key in d.sending)
                 }
                 val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
-                setState { it.copy(botComments = bots) }
+                setState { it.copy(botComments = notDeleted(bots)) }
                 // A long discussion shows its first screens at once and the rest when rendered. Only on a
                 // first load: a reload keeps the list the reader may be scrolled into until the new one is complete.
                 if (current.comments.isEmpty() && nodes.size > FIRST_COMMENTS) {
                     val first = nodes.subList(0, FIRST_COMMENTS).map { item(it) }
-                    setState { it.copy(comments = first) }
+                    setState { it.copy(comments = notDeleted(first)) }
                     val rest = nodes.subList(FIRST_COMMENTS, nodes.size).map { item(it) }
-                    setState { it.copy(comments = withVotesSince(first + rest, votesAtBuild), commentsLoading = false) }
+                    setState { it.copy(comments = notDeleted(withVotesSince(first + rest, votesAtBuild)), commentsLoading = false) }
                 } else {
                     val items = nodes.map { item(it) }
-                    setState { it.copy(comments = withVotesSince(items, votesAtBuild), commentsLoading = false) }
+                    setState { it.copy(comments = notDeleted(withVotesSince(items, votesAtBuild)), commentsLoading = false) }
                 }
                 env.localVotes.retireConfirmed(nodes.map { it.first }, env.session.current.username)
                 if (d.sending.isNotEmpty()) watchSending(d.sending)

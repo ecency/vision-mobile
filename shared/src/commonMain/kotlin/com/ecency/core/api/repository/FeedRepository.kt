@@ -52,7 +52,8 @@ class FeedRepository(
     suspend fun page(source: FeedSource, cursor: PageCursor? = null, observer: String? = null, limit: Int = pageSize): FeedPage = guarded {
         if (limit !in 1..100) throw InvalidInputException("limit must be 1..100, got $limit")
         val raw = when (source) {
-            is FeedSource.Ranked -> api.rankedPosts(source.sort, source.tag, cursor, limit, observer)
+            // the node keeps tags in lower case and refuses a capital as "invalid tag"; a link or a typed tag may carry one
+            is FeedSource.Ranked -> api.rankedPosts(source.sort, source.tag.trim().lowercase(), cursor, limit, observer)
             is FeedSource.Account -> api.accountPosts(source.account, source.sort, cursor, limit, observer)
         }
         val last = raw.lastOrNull()
