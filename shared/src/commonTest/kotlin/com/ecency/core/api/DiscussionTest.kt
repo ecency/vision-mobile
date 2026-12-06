@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -217,21 +218,22 @@ class DiscussionTest {
         assertEquals(first.c1Replies(), later.c1Replies())
     }
 
-    /** Review of the delete filter: a post deleted here is not served from the post cache either. */
+    /**
+     * Review of the delete filter: a post deleted here is not served while the cache or the node still has it (the
+     * post screen opened from a notification would offer the delete again), and is believed again after the time.
+     */
     @Test
-    fun aPostDeletedHereLeavesThePostCache() = runTest {
-        var reads = 0
-        val transport = FakeTransport { req ->
-            if (req.method.startsWith("bridge.get_post")) reads++
-            FakeTransport.result(req, entry("carol", "c3", parent = root))
-        }
-        val repo = PostRepository(HiveApi(clientWith(transport)))
-        repo.getPost("carol", "c3")
-        repo.getPost("carol", "c3")
-        assertEquals(1, reads)
+    fun aPostDeletedHereIsNotServedWhileTheNodeStillHasIt() = runTest {
+        var now = 1_000_000L
+        val transport = FakeTransport { req -> FakeTransport.result(req, entry("carol", "c3", parent = root)) }
+        val repo = PostRepository(HiveApi(clientWith(transport)), localCommentTtlMillis = 60_000, nowMillis = { now })
+        assertNotNull(repo.getPost("carol", "c3"))
         repo.forgetLocal(PostKey("carol", "c3"))
-        repo.getPost("carol", "c3")
-        assertEquals(2, reads, "read again, not the cached copy")
+        assertNull(repo.getPost("carol", "c3"), "the cached copy")
+        assertNull(repo.getPost("carol", "c3", refresh = true), "the node's lagging answer")
+        assertNull(repo.getPostVerified("carol", "c3", refresh = true), "the post screen's read")
+        now += 61_000
+        assertNotNull(repo.getPost("carol", "c3", refresh = true))
     }
 
     /**

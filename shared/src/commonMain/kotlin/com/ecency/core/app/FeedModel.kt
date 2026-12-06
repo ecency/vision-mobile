@@ -129,7 +129,10 @@ class FeedModel internal constructor(
         // a pin the viewer muted since it loaded is hidden like the author's other cards
         val pin = pinnedCard?.takeIf { it.author !in env.mutedAuthors }
         val own = if (pin == null) base else listOf(pin) + base.filter { it.key != pin.key }
-        return Promoted.inject(own, promotedCards, { it.key }) { it.author in env.mutedAuthors }
+        // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
+        // entry, and a page whose cards were made before the delete landed
+        val gone = deleted + env.api.posts.deletedRecently()
+        return Promoted.inject(own.filter { it.key !in gone }, promotedCards, { it.key }) { it.author in env.mutedAuthors || it.key in gone }
     }
 
     /**
@@ -466,17 +469,9 @@ class FeedModel internal constructor(
         return if (CommunityNames.isCommunity(ranked.tag)) FeedNotFound.COMMUNITY else FeedNotFound.TAG
     }
 
-    /**
-     * RN filterNsfwPost ("Always hide") and the account's mutes; without what was deleted here, also before this list
-     * opened while hivemind still lists it (Sentry ECENCY-MOBILE-3YS).
-     */
-    private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
-        val deletedHere = env.api.posts.deletedRecently()
-        return posts.filter {
-            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
-                it.key !in deleted && it.key !in deletedHere
-        }
-    }
+    /** RN filterNsfwPost ("Always hide") and the account's mutes. */
+    private fun shown(posts: List<Post>, nsfw: NsfwMode) =
+        posts.filter { (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors && it.key !in deleted }
 
     private suspend fun cards(posts: List<Post>, nsfw: NsfwMode): List<PostCard> {
         val user = env.session.current.username

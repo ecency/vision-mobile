@@ -178,11 +178,30 @@ class FeedModelTest {
         val app = TestApp(this) { req ->
             if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
         }
-        app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey("author1", "p-1"))
+        app.env.api.posts.forgetLocal(PostKey("author1", "p-1"))
         val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
         feed.start()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /** Review of the delete filter: a promoted post deleted here does not come back with the promoted entries. */
+    @Test
+    fun aPromotedPostDeletedHereStaysOut() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 6))
+        }
+        app.authBackend.rest = { r ->
+            if (r.url.endsWith("/private-api/promoted-entries")) HttpResult(200, "[${entry("promo", "gone")},${entry("promo", "ad")}]") else null
+        }
+        app.env.api.posts.forgetLocal(PostKey("promo", "gone"))
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING), withPromoted = true)
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val shown = feed.current.items.map { it.key.permlink }
+        assertTrue("ad" in shown, "the promoted entries are in: $shown")
+        assertFalse("gone" in shown, "$shown")
         feed.close()
     }
 
