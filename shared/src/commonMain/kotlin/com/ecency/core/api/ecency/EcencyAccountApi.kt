@@ -91,9 +91,17 @@ class EcencyAccountApi(
         }
     }
 
+    /**
+     * `favorites-add`. A 409 means [account] is a favourite already (marked on another device, or the check that
+     * would have shown it failed): done, as the SDK the RN app used, which reads the answer without its status.
+     */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun addFavorite(username: String, account: String) {
-        call(username, "favorites-add", buildJsonObject { put("account", account) })
+        try {
+            call(username, "favorites-add", buildJsonObject { put("account", account) })
+        } catch (e: EcencyHttpException) {
+            if (e.status != 409) throw e
+        }
     }
 
     @Throws(EcencyException::class, CancellationException::class)
