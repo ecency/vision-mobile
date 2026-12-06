@@ -251,22 +251,26 @@ class DiscussionTest {
     }
 
     /**
-     * Review of the delete filter: the same permlink published again within the time (a wave's permlink is its text's
-     * hash; a post's comes back once the chain forgot the deleted one) shows again.
+     * Review of the delete filter: the same permlink published again within the time (a post's comes back once the
+     * chain forgot the deleted one) shows its new copy from this device, never the deleted one the node still lags
+     * with, until the node has the new one.
      */
     @Test
-    fun aKeyPublishedAgainAfterItsDeleteShowsAgain() = runTest {
-        val transport = FakeTransport { FakeTransport.result(it, discussionJson()) }
+    fun aKeyPublishedAgainAfterItsDeleteShowsItsNewCopy() = runTest {
+        val transport = FakeTransport { req ->
+            if (req.method.startsWith("bridge.get_post")) FakeTransport.result(req, entry("alice", "post", metadata = """{"tags":["test"]}"""))
+            else FakeTransport.result(req, discussionJson())
+        }
         val repo = PostRepository(HiveApi(clientWith(transport)))
         val key = PostKey("alice", "post")
         repo.forgetLocal(key)
-        assertNull(repo.getDiscussion("alice", "post").root)
-        repo.addLocalPost(Post("alice", "post", category = "test", title = "Again", body = "Body"))
-        assertEquals(key, repo.getDiscussion("alice", "post", refresh = true).root?.key)
-        repo.forgetLocal(PostKey("carol", "c3"))
+        assertNull(repo.getPost("alice", "post"))
+        repo.addLocalPost(Post("alice", "post", category = "test", title = "Again", body = "New body"))
+        assertEquals("Again", repo.getPost("alice", "post", refresh = true)?.title, "the new copy, not the node's deleted one")
+        val c3 = PostKey("carol", "c3")
+        repo.forgetLocal(c3)
         repo.addLocalComment(key, Post("carol", "c3", parentAuthor = "alice", parentPermlink = "post", body = "again"))
-        assertTrue(PostKey("carol", "c3") in repo.getDiscussion("alice", "post", refresh = true).entries)
-        assertFalse(PostKey("carol", "c3") in repo.deletedRecently())
+        assertEquals("again", repo.getDiscussion("alice", "post", refresh = true).entries[c3]?.body, "the new reply, not the deleted one")
     }
 
     @Test

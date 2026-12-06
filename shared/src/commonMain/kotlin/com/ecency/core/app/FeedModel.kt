@@ -10,6 +10,7 @@ import com.ecency.core.api.rpc.RpcErrorException
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -103,8 +104,10 @@ class FeedModel internal constructor(
      */
     private suspend fun withLocal(read: List<Post>, nsfw: NsfwMode, top: Boolean): List<Post> {
         val author = localAuthor ?: return read
-        val locals = shown(env.api.posts.localPosts(author, read.map { it.key }), nsfw)
+        val locals = shown(env.api.posts.localPosts(author, read.map { it.key }), nsfw, local = true)
         localKeys = if (top) locals.mapTo(HashSet()) { it.key } else localKeys - read.map { it.key }.toSet()
+        // published here again under a permlink deleted earlier: the new copy is no longer the deleted one
+        deleted -= locals.mapTo(HashSet()) { it.key }
         return if (top) locals + read else read
     }
 
@@ -114,7 +117,8 @@ class FeedModel internal constructor(
         scope.launch {
             val nsfw = NsfwMode.of(env.prefs)
             val listed = posts.keys - localKeys
-            val locals = shown(env.api.posts.localPosts(author, listed), nsfw).filter { it.key !in listed }
+            val locals = shown(env.api.posts.localPosts(author, listed), nsfw, local = true).filter { it.key !in listed }
+            deleted -= locals.mapTo(HashSet()) { it.key }
             if (locals.isEmpty() && localKeys.isEmpty()) return@launch
             val cards = cards(locals, nsfw)
             val gone = localKeys + locals.map { it.key }
@@ -131,7 +135,8 @@ class FeedModel internal constructor(
         val own = if (pin == null) base else listOf(pin) + base.filter { it.key != pin.key }
         // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
         // entry, and a page whose cards were made before the delete landed
-        val gone = deleted + env.api.posts.deletedRecently()
+        // this device's own copies are never the deleted ones (a permlink published again)
+        val gone = deleted + env.api.posts.deletedRecently() - localKeys
         return Promoted.inject(own.filter { it.key !in gone }, promotedCards, { it.key }) { it.author in env.mutedAuthors || it.key in gone }
     }
 
@@ -387,6 +392,12 @@ class FeedModel internal constructor(
                 }
                 env.localVotes.retireConfirmed(fresh, env.session.current.username)
                 PerfMarks.markOnce(PerfEvent.FEED_FIRST_PAGE)
+                // the page had cards to show until a delete landed while they were made: nothing is left on screen to
+                // ask for more, so the next page is read by itself (once this load has ended)
+                if (fresh.isNotEmpty() && current.items.isEmpty() && !activePager.isEndReached) {
+                    val ending = currentCoroutineContext()[Job]
+                    scope.launch { ending?.join(); loadMore() }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -476,11 +487,12 @@ class FeedModel internal constructor(
      * RN filterNsfwPost ("Always hide") and the account's mutes, and what was deleted here: a page of only those is
      * empty, so the next one is read by itself ([display] filters again for a delete that lands after this).
      */
-    private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
-        val deletedHere = env.api.posts.deletedRecently()
+    private fun shown(posts: List<Post>, nsfw: NsfwMode, local: Boolean = false): List<Post> {
+        // this device's own copies ([local]) are never the deleted ones (a permlink published again)
+        val deletedHere = if (local) emptySet() else env.api.posts.deletedRecently()
         return posts.filter {
             (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
-                it.key !in deleted && it.key !in deletedHere
+                (local || it.key !in deleted) && it.key !in deletedHere
         }
     }
 

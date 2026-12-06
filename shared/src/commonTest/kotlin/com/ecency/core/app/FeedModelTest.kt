@@ -228,6 +228,69 @@ class FeedModelTest {
         feed.close()
     }
 
+    /**
+     * Review of the delete filter: an open account list where a post was deleted shows it again when the author
+     * publishes the same permlink, from this device's copy while the node still lags with the deleted one.
+     */
+    @Test
+    fun anOpenListShowsAPostPublishedAgainUnderItsDeletedPermlink() = runTest {
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_account_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, array(entry("alice", "again"), entry("alice", "other")))
+        }
+        val feed = app.env.feedModel(FeedSource.Account("alice"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val key = PostKey("alice", "again")
+        app.env.api.posts.forgetLocal(key)
+        app.env.emit(AppEvent.PostDeleted(key))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("other"), feed.current.items.map { it.key.permlink })
+        app.env.api.posts.addLocalPost(Post("alice", "again", category = "test", title = "New title", body = "New body"))
+        app.env.emit(AppEvent.PostChanged(key))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("again", "other"), feed.current.items.map { it.key.permlink })
+        assertEquals("New title", feed.post(key)?.title)
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("again", "other"), feed.current.items.map { it.key.permlink }, "a refresh keeps the new copy")
+        assertEquals("New title", feed.post(key)?.title)
+        // minutes later the node lists the new copy, and the delete record and the local copy are gone (here: dropped
+        // at once, the local copy with a delete record that is then cleared)
+        app.env.api.posts.forgetLocal(key)
+        app.env.api.posts.published(key)
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("again", "other"), feed.current.items.map { it.key.permlink }, "the node's new copy is not this feed's deleted one")
+        feed.close()
+    }
+
+    /**
+     * Review of the delete filter (greptile): a page whose only card was deleted while it was made leaves nothing on
+     * screen to ask for more, so the next page is read by itself.
+     */
+    @Test
+    fun aPageEmptiedByADeleteWhileItRendersReadsTheNextOne() = runTest {
+        var app: TestApp? = null
+        var reads = 0
+        val gone = PostKey("author0", "first-0")
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                if (post.key == gone) app!!.env.emit(AppEvent.PostDeleted(gone))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads++ == 0) page("first", 1) else page("next", 2))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("next-0", "next-1"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
     /** Review of the delete filter: a promoted post deleted here does not come back with the promoted entries. */
     @Test
     fun aPromotedPostDeletedHereStaysOut() = runTest {
