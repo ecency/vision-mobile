@@ -261,6 +261,29 @@ class VideoUploadModelTest {
         assertFalse(m.current.canResume)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3WZ: one phone's uploads kept failing as "no upload token", the same report for a daily
+     * limit, a refused sign-in or 3Speak down. The report names the proxy's status, so the cause can be told apart.
+     */
+    @Test
+    fun aRefusedUploadTokenReportsItsStatus() = runTest {
+        val w = World(this)
+        val reporter = RecordingReporter()
+        // after the test app, which installs its own reporter
+        ErrorReports.install({ reporter }, { 0L })
+        try {
+            w.tokenAnswer = { HttpResult(502, "") }
+            val m = w.sheet(w.editor())
+            m.start()
+            w.idle()
+            assertEquals(VideoUploadModel.GENERIC, m.current.error)
+            val report = reporter.reports.single { "upload token" in it.message }
+            assertEquals("no upload token: status 502", report.message)
+        } finally {
+            ErrorReports.install({ CrashReporter.None }, { 0L })
+        }
+    }
+
     @Test
     fun thumbnailsAreOptionalAndFramesFollowRnsTimes() = runTest {
         val w = World(this)

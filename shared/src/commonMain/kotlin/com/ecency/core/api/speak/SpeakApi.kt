@@ -33,7 +33,9 @@ class SpeakApi(private val http: AuthHttp, private val code: suspend (username: 
     /** RN requestUploadToken: `{owner, isShort, code}` gives `{token, upload_url, permlink, embed_url}`. */
     suspend fun uploadToken(owner: String, isShort: Boolean): SpeakUploadToken {
         val response = post("upload-token", owner, mapOf("owner" to JsonPrimitive(owner), "isShort" to JsonPrimitive(isShort)))
-        if (response.status !in 200..299) throw TusException(response.status, "no upload token")
+        // the status in the message: the crash report shows only the message, and a daily limit (429), a refused
+        // sign-in (401, 403) and 3Speak down (5xx) must be told apart there (Sentry ECENCY-MOBILE-3WZ)
+        if (response.status !in 200..299) throw TusException(response.status, "no upload token: status ${response.status}")
         val o = runCatching { Json.parseToJsonElement(response.body) }.getOrNull().obj() ?: throw TusException(0, "no upload token")
         val token = o.str("token")?.takeIf { it.isNotEmpty() && it.length <= 4096 && it.none { c -> c <= ' ' } } ?: throw TusException(0, "no upload token")
         // RN: the address the proxy names, else 3Speak's default. Either way it must be 3Speak's.
