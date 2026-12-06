@@ -298,6 +298,35 @@ class FeedModelTest {
         feed.close()
     }
 
+    /**
+     * Review of the delete filter (coderabbit): pages of posts deleted here and a page emptied while it renders share
+     * one auto-read budget: the first page and at most [FeedModel.MAX_AUTO_ADVANCE] more, never one past it.
+     */
+    @Test
+    fun deletedPagesAndAnEmptiedPageShareOneReadBudget() = runTest {
+        var app: TestApp? = null
+        var reads = 0
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                app!!.env.emit(AppEvent.PostDeleted(post.key))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads >= 20) "[]" else page("p${reads++}", 1))
+        }
+        // the first five pages hold posts deleted here (the first read and four auto reads); the sixth, read by the last
+        // auto read, is emptied while it renders
+        (0 until 5).forEach { app.env.api.posts.forgetLocal(PostKey("author0", "p$it-0")) }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(feed.current.items.isEmpty())
+        assertEquals(1 + FeedModel.MAX_AUTO_ADVANCE, reads, "the budget was spent by the deleted pages")
+        feed.close()
+    }
+
     /** Review of the delete filter: a promoted post deleted here does not come back with the promoted entries. */
     @Test
     fun aPromotedPostDeletedHereStaysOut() = runTest {

@@ -184,7 +184,8 @@ class PostRepository(
         // deleted here a moment ago: hivemind may still answer with it, and its screen would offer the delete again
         if (key in deletedRecently()) return@guarded null
         val cacheKey = CacheKey(key, observer.orEmpty())
-        if (!refresh) posts.get(cacheKey)?.let { return@guarded it }
+        // a delete may land while the cache is read
+        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else it }
         // hivemind lags a post published here a moment ago: its local copy stands in meanwhile
         val post = if (!verify) api.post(author, permlink, observer) else try {
             api.postVerified(author, permlink, observer)

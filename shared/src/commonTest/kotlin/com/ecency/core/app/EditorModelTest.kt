@@ -41,6 +41,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -590,6 +591,27 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(sentBefore.single(), w.app.broadcasts().last().params.toString(), "same transaction, so the chain can never hold it twice")
         assertEquals(EditorDone.Published(user, "my-first-post", null), m.current.done)
+    }
+
+    /**
+     * Review of the delete filter (greptile): a publish whose answer was lost keeps its permlink for the retry. Deleted
+     * here since (it had landed), that permlink is hidden for a while, so the retry is a new post under another one.
+     */
+    @Test
+    fun aRetryOfAPublishDeletedHereSinceTakesANewPermlink() = runTest {
+        val w = World(this)
+        w.broadcastAnswer = { throw IllegalStateException("connection reset") }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post", field(w.ops().last(), 0, "permlink"))
+        // it had landed; the user deleted it here (the chain no longer has it)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().last(), 0, "permlink"))
     }
 
     @Test
@@ -1173,6 +1195,25 @@ class EditorModelTest {
         assertEquals(listOf(110), w.activities().map { it.first }, "a new reply reports a comment, once (the failed send reported nothing)")
         assertEquals(40, w.activities().single().second?.length)
         assertTrue(w.storage.values.isEmpty())
+    }
+
+    /** The same for a reply deleted here after a send whose answer was lost. */
+    @Test
+    fun aRetryOfAReplyDeletedHereSinceTakesANewPermlink() = runTest {
+        val w = World(this)
+        w.posts["alice/root"] = entry("alice", "root", "Root", "root body")
+        val m = w.newPost(this, EditorArgs(EditorKind.REPLY, "alice", "root"))
+        m.setBody("Nice post", TextSelection(0))
+        w.broadcastAnswer = { throw IllegalStateException("offline") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val first = field(w.ops().last(), 0, "permlink")
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, first))
+        w.app.now += 1_000
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotEquals(first, field(w.ops().last(), 0, "permlink"))
     }
 
     @Test

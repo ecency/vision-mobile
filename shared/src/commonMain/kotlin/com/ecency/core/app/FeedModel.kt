@@ -95,8 +95,12 @@ class FeedModel internal constructor(
     private val localAuthor: String? = (source as? FeedSource.Account)
         ?.takeIf { it.sort == AccountPostsSort.BLOG || it.sort == AccountPostsSort.POSTS }?.account
 
-    /** Pages read by themselves since the last load from the top because a delete emptied the one before. */
-    private var emptiedReads = 0
+    /**
+     * Pages read by themselves in the current chain of loads that nobody asked for: the reads past empty pages and the
+     * reads after a page a delete emptied while it rendered, one budget of [MAX_AUTO_ADVANCE]. A load the user or the
+     * screen asked for starts a new chain.
+     */
+    private var autoReads = 0
 
     /** The local posts [base] leads with now. */
     private var localKeys: Set<PostKey> = emptySet()
@@ -344,8 +348,10 @@ class FeedModel internal constructor(
         setState { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false, error = null, notFound = null, items = emptyList(), loaded = true, endReached = true) }
     }
 
-    private fun load(reset: Boolean, refreshing: Boolean) {
+    private fun load(reset: Boolean, refreshing: Boolean, chained: Boolean = false) {
         if (needsObserverMissing()) return showNothingToAsk()
+        // what this chain of loads nobody asked for has read by itself so far ([autoReads])
+        val autoBefore = if (chained) autoReads else 0
         job?.cancel()
         if (reset) loadPin()
         if (reset) pager = env.api.feeds.pager(source, env.session.current.username)
@@ -368,7 +374,7 @@ class FeedModel internal constructor(
                 var read = 1
                 // nothing to show yet is not the end: the lists only ask for more from a card on screen. Capped, so a
                 // feed filtered almost whole (an nsfw tag under "Always hide") shows its empty state with load more
-                while (fresh.isEmpty() && (reset || base.isEmpty()) && !activePager.isEndReached && read <= MAX_AUTO_ADVANCE) {
+                while (fresh.isEmpty() && (reset || base.isEmpty()) && !activePager.isEndReached && autoBefore + read <= MAX_AUTO_ADVANCE) {
                     fresh = shown(activePager.loadMore(), nsfw)
                     read++
                 }
@@ -395,12 +401,16 @@ class FeedModel internal constructor(
                 PerfMarks.markOnce(PerfEvent.FEED_FIRST_PAGE)
                 // the page had cards to show until a delete landed while they were made: nothing is left on screen to
                 // ask for more, so the next page is read by itself (once this load has ended)
-                // capped as the reads of empty pages above, also when page after page empties this way
-                if (reset) emptiedReads = 0
-                if (fresh.isNotEmpty() && current.items.isEmpty() && !activePager.isEndReached && emptiedReads < MAX_AUTO_ADVANCE) {
-                    emptiedReads++
+                // within the one budget of the reads of empty pages above
+                autoReads = autoBefore + (read - 1)
+                if (fresh.isNotEmpty() && current.items.isEmpty() && !activePager.isEndReached && autoReads < MAX_AUTO_ADVANCE) {
+                    autoReads++
                     val ending = currentCoroutineContext()[Job]
-                    scope.launch { ending?.join(); loadMore() }
+                    scope.launch {
+                        ending?.join()
+                        val s = current
+                        if (job?.isActive != true && !s.endReached && s.error == null && s.loaded) load(reset = false, refreshing = false, chained = true)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
