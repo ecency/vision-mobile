@@ -103,6 +103,22 @@ class PostModelTest {
         model.close()
     }
 
+    /** Review of the delete filter: a bot's reply deleted once the list is shown goes, as a reply does. */
+    @Test
+    fun aShownBotReplyDeletedHereGoes() = runTest {
+        val app = TestApp(this, handler = handler())
+        app.authBackend.rest = { r -> if (r.url.endsWith("/private-api/public/bots")) HttpResult(200, """["carol"]""") else null }
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        val reply = PostKey("carol", "c-pinned")
+        assertTrue(model.current.botComments.any { it.key == reply })
+        app.env.emit(AppEvent.PostDeleted(reply))
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.current.botComments.any { it.key == reply }, "${model.current.botComments.map { it.key }}")
+        model.close()
+    }
+
     /**
      * Review of the delete filter: a wave's permlink is a hash of its text, so a wave deleted and published again under
      * an open container comes back under the same key: it shows again.
