@@ -194,6 +194,8 @@ class PostRepository(
             return@guarded localPost(key) ?: throw e
         }
         if (post == null) return@guarded localPost(key)
+        // deleted while this read was out: its answer is from before the delete
+        if (key in deletedRecently()) return@guarded null
         posts.put(cacheKey, post)
         post
     }

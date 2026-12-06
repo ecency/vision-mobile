@@ -7,6 +7,7 @@ import com.ecency.core.api.repository.CommentSort
 import com.ecency.core.api.repository.Discussion
 import com.ecency.core.api.repository.PostRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -234,6 +235,19 @@ class DiscussionTest {
         assertNull(repo.getPostVerified("carol", "c3", refresh = true), "the post screen's read")
         now += 61_000
         assertNotNull(repo.getPost("carol", "c3", refresh = true))
+    }
+
+    /** Review of the delete filter: a read already asked when the delete lands neither returns nor caches the post. */
+    @Test
+    fun aReadInFlightWhenTheDeleteLandsGivesNothing() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport { req -> gate.await(); FakeTransport.result(req, entry("carol", "c3", parent = root)) }
+        val repo = PostRepository(HiveApi(clientWith(transport)))
+        val read = async { repo.getPost("carol", "c3") }
+        testScheduler.runCurrent()
+        repo.forgetLocal(PostKey("carol", "c3"))
+        gate.complete(Unit)
+        assertNull(read.await())
     }
 
     /**

@@ -469,9 +469,17 @@ class FeedModel internal constructor(
         return if (CommunityNames.isCommunity(ranked.tag)) FeedNotFound.COMMUNITY else FeedNotFound.TAG
     }
 
-    /** RN filterNsfwPost ("Always hide") and the account's mutes. */
-    private fun shown(posts: List<Post>, nsfw: NsfwMode) =
-        posts.filter { (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors && it.key !in deleted }
+    /**
+     * RN filterNsfwPost ("Always hide") and the account's mutes, and what was deleted here: a page of only those is
+     * empty, so the next one is read by itself ([display] filters again for a delete that lands after this).
+     */
+    private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
+        val deletedHere = env.api.posts.deletedRecently()
+        return posts.filter {
+            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
+                it.key !in deleted && it.key !in deletedHere
+        }
+    }
 
     private suspend fun cards(posts: List<Post>, nsfw: NsfwMode): List<PostCard> {
         val user = env.session.current.username

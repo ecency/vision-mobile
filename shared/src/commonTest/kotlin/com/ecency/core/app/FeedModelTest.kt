@@ -4,6 +4,7 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.Fixtures.array
 import com.ecency.core.api.Fixtures.entry
 import com.ecency.core.api.RankedSort
+import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.rpc.HttpResult
@@ -183,6 +184,47 @@ class FeedModelTest {
         feed.start()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /** Review of the delete filter: a delete that lands while a page's cards are made does not come back with them. */
+    @Test
+    fun aDeleteLandingWhileThePageRendersStaysOut() = runTest {
+        var app: TestApp? = null
+        val gone = PostKey("author1", "p-1")
+        // the delete lands while this page's cards are made, after the page was read and filtered
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                if (post.key == gone) app!!.env.emit(AppEvent.PostDeleted(gone))
+                return InterimPostBodyRenderer(TestApp.PROXY).summary(post)
+            }
+        }
+        app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        feed.close()
+    }
+
+    /**
+     * Review of the delete filter: a first page holding only posts deleted here is no page to show, so the next one is
+     * read by itself (a list with no card on screen never asks for more).
+     */
+    @Test
+    fun aPageOfPostsDeletedHereReadsTheNextOne() = runTest {
+        var reads = 0
+        val app = TestApp(this) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture")
+            else FakeTransport.result(req, if (reads++ == 0) page("gone", 10) else page("live", 3))
+        }
+        (0 until 10).forEach { app.env.api.posts.forgetLocal(PostKey("author$it", "gone-$it")) }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("live-0", "live-1", "live-2"), feed.current.items.map { it.key.permlink })
         feed.close()
     }
 
