@@ -231,6 +231,7 @@ class FeedModel internal constructor(
                     base = base.filter { it.key != event.key }
                     posts = posts - event.key
                     promotedCards = promotedCards.filter { it.key != event.key }
+                    promotedPosts = promotedPosts - event.key
                     redisplay()
                 }
                 // RN drops a muted author's posts from the list at once
