@@ -392,7 +392,10 @@ class ComposeReplyModel internal constructor(
                         }
                         false -> pending = null
                     }
-                    PendingVerdict.RESEND -> permlink = was!!.permlink
+                    // not on chain: the first send never landed (same permlink, so a late landing stays one reply), or it
+                    // landed and was deleted here since; then this is a new reply under another permlink (as the editor)
+                    PendingVerdict.RESEND ->
+                        if (PostKey(author, was!!.permlink) in env.api.posts.deletedRecently()) pending = null else permlink = was.permlink
                     PendingVerdict.FRESH -> pending = null
                 }
                 val now = env.nowMillis()

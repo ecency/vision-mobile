@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -57,6 +58,35 @@ class QuickReplyToolsTest {
 
     private fun TestApp.sentBody(): String =
         broadcasts().last().params.jsonArray.single().jsonObject.getValue("operations").jsonArray[0].jsonArray[1].jsonObject.getValue("body").jsonPrimitive.content
+
+    private fun TestApp.sentPermlink(): String =
+        broadcasts().last().params.jsonArray.single().jsonObject.getValue("operations").jsonArray[0].jsonArray[1].jsonObject.getValue("permlink").jsonPrimitive.content
+
+    @Test
+    fun aRetryOfAReplyDeletedHereSinceTakesANewPermlink() = runTest {
+        var offline = true
+        val app = TestApp(this) { req ->
+            if (req.method == "condenser_api.broadcast_transaction" && offline) throw IllegalStateException("offline")
+            handler()(req)
+        }
+        app.signIn()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val reply = app.env.replyModel(key, parent)
+        reply.setText("Nice post")
+        reply.send()
+        testScheduler.advanceUntilIdle()
+        val first = app.sentPermlink()
+        // the lost reply landed after all and was deleted from this device: a retry is a new reply, as in the editor
+        app.env.api.posts.forgetLocal(PostKey(TestApp.USER, first))
+        app.now += 1_000
+        offline = false
+        reply.clearError()
+        reply.send()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().size >= 2, reply.current.error?.message)
+        assertNotEquals(first, app.sentPermlink())
+    }
 
     @Test
     fun anImageGoesThroughTheAppsUploadAndOutWithTheReplyAsRnWritesIt() = runTest {

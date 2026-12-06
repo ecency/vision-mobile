@@ -59,7 +59,7 @@ class EditorModelTest {
         var broadcastAnswer: suspend (Sent) -> HttpResult = { FakeTransport.result(it, "{}") }
 
         /** Overrides every `database_api.find_comments` answer (null: the post from [posts], else no post). */
-        var contentAnswer: ((Sent) -> HttpResult)? = null
+        var contentAnswer: (suspend (Sent) -> HttpResult)? = null
         var supportPercent = 0
         var apiDown = false
 
@@ -610,6 +610,28 @@ class EditorModelTest {
         w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
         w.broadcastAnswer = { FakeTransport.result(it, "{}") }
         m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my-first-post-rnd1", field(w.ops().last(), 0, "permlink"))
+    }
+
+    @Test
+    fun aPermlinkDeletedHereWhileItsLookupIsOutIsNotTaken() = runTest {
+        val w = World(this)
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var asked = false
+        w.contentAnswer = { req ->
+            // the first chain lookup of the new slug stays out while the post under it is deleted here
+            if (!asked && TestApp.commentAsked(req) == (user to "my-first-post")) { asked = true; held.await() }
+            TestApp.comments(req, null)
+        }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        // no time passes while the lookup is out (advancing it would time the request out to the next node)
+        testScheduler.runCurrent()
+        assertTrue(asked)
+        w.app.env.api.posts.forgetLocal(com.ecency.core.api.model.PostKey(user, "my-first-post"))
+        held.complete(Unit)
         testScheduler.advanceUntilIdle()
         assertEquals("my-first-post-rnd1", field(w.ops().last(), 0, "permlink"))
     }
@@ -2455,7 +2477,7 @@ class EditorModelTest {
             { FakeTransport.result(it, "{}") },
             { FakeTransport.result(it, "null") },
         )) {
-            w.contentAnswer = answer
+            w.contentAnswer = { answer(it) }
             val m = w.newPost(this)
             w.fill(m, this)
             m.submit()

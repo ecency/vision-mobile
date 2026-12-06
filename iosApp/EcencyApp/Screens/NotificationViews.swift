@@ -72,6 +72,9 @@ private struct FilterBar<Chips: View, Trailing: View>: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
         .background(theme.barBackground)
+        // the UI tests' background scan takes the bar colour only inside this frame (children keep their own names)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("filter-strip")
     }
 
     private var menu: some View {

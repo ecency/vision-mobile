@@ -402,6 +402,9 @@ struct FilterPills: View {
         }
         .padding(.vertical, 0)
         .background(theme.barBackground)
+        // the UI tests' background scan takes the bar colour only inside this frame (children keep their own names)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("filter-strip")
     }
 }
 

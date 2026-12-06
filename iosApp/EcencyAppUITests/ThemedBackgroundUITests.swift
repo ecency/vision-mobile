@@ -310,10 +310,12 @@ final class ThemedBackgroundUITests: XCTestCase {
     /// The theme's card colour (AppTheme.lightBackground): RN's filter strips, zebra rows and card separators.
     private static let darkCard = (0x2C, 0x37, 0x47) // the night palette (#3784; RN 0x2E3D51 before)
     private static let lightCard = (0xF6, 0xF6, 0xF6)
-    /// The filter strips under a top bar (AppTheme.barBackground): at night the web's bars, `lightCard` in light.
+    /// The filter strips under a top bar (AppTheme.barBackground, named "filter-strip"): at night the web's bars,
+    /// `lightCard` in light.
     private static let darkBar = (0x13, 0x1A, 0x22)
-    /// The tallest run of the bar colour taken as a strip (a tab's status bar, header and filters together).
-    private static let stripHeight: CGFloat = 170
+    /// A filter strip this close to the window's top sits under the header, which takes the bar colour with it (a
+    /// tab's status bar, header and filters reach 162 pt).
+    private static let headerHeight: CGFloat = 130
 
     /// The header's avatar pill (a brand gradient) on every tab.
     private static let tabSkip = ["account-menu"]
@@ -340,13 +342,15 @@ final class ThemedBackgroundUITests: XCTestCase {
             // the bar is on the theme too; its soft shadow darkens the 10 pt above it
             skips.append(CGRect(x: w.minX, y: tabBar.frame.minY - 12, width: w.width, height: 13))
         }
+        let strips = app.descendants(matching: .any).matching(identifier: "filter-strip").allElementsBoundByIndex
+            .filter { $0.exists }.map { $0.frame.insetBy(dx: -2, dy: -2) }
         var runs: [String] = []
         var top = page.sheet ? sheetTop(s, app) : page.top
         if let id = page.sheetId, element(app, id).exists { top = max(top, element(app, id).frame.minY + 24) }
         // a sheet floats inset from the window's edges and bottom (iOS 26): its columns are inside it
         let inset: CGFloat = page.sheet ? 12 : 2, bottom = w.maxY - (page.sheet ? 44 : 1)
         for x in page.leadingOnly ? [w.minX + inset] : [w.minX + inset, w.maxX - inset] {
-            var start: CGFloat?, barStart: CGFloat?
+            var start: CGFloat?
             var first = (0, 0, 0)
             var y = w.minY + top + 2
             func close(_ end: CGFloat) {
@@ -359,9 +363,8 @@ final class ThemedBackgroundUITests: XCTestCase {
                 if skips.contains(where: { $0.contains(p) }) { close(y); y += 4; continue }
                 let got = pixel(s, app, p)
                 func near(_ c: (Int, Int, Int)) -> Bool { abs(got.0 - c.0) <= 6 && abs(got.1 - c.1) <= 6 && abs(got.2 - c.2) <= 6 }
-                // the bar colour only as a strip: the header and its filters reach 160 pt on a tab; a page in it fails
-                if near(bar) && !near(want) && !near(card) { barStart = barStart ?? y } else { barStart = nil }
-                let strip = barStart.map { y - $0 <= Self.stripHeight } ?? false
+                // the bar colour only where a filter strip is: inside its frame, or above one right under the header
+                let strip = near(bar) && strips.contains { $0.contains(p) || ($0.minY - w.minY <= Self.headerHeight && p.y <= $0.maxY) }
                 let ok = near(want) || near(card) || strip
                 if ok { close(y) } else if start == nil { start = y; first = got }
                 y += 4
