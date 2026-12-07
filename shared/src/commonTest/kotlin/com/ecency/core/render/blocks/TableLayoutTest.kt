@@ -277,6 +277,37 @@ class TableLayoutTest {
     }
 
     @Test
+    fun aNoBreakSpaceJoinsChineseCharactersToo() {
+        val t = Block.Table(listOf(row(cell(false, plain("中\u00A0文 甲\u202F乙丙")))))
+        assertEquals(listOf("中\u00A0文", "甲\u202F乙", "丙"), words(t).single().map { it.text })
+    }
+
+    @Test
+    fun nestedSpansDoNotMakeAFittingTableScroll() {
+        // three empty columns, a one-cell row of 308 and a two-cell row whose 258 spans the last two: 360 fits them all
+        val t = Block.Table(
+            listOf(
+                row(cell(false), cell(false), cell(false)),
+                row(cell(false, plain("all"))),
+                row(cell(false), cell(false, plain("two"))),
+            ),
+        )
+        val r = layout(t, "all" to 308.0, "two" to 258.0, slack = 2.0)
+        assertFalse(r.scroll, "${r.widths}")
+        assertTrue(r.widths[1] + r.widths[2] >= 280.0, "${r.widths}")
+    }
+
+    @Test
+    fun aSqueezedLinkColumnFitsDespiteRoundingInTheSum() {
+        // 0.3 + 33.3 and what they leave the link add up to 360.30000000000007: the table still fits
+        val t = grid(3)
+        val r = TableLayout.layout(t, maxWidth = 360.3, minColumn = 108.0, padding = 0.0, slack = 0.0) {
+            mapOf("c0" to 0.3, "c1" to 33.3, "c2" to 900.0).getValue(it.text)
+        }
+        assertFalse(r.scroll, "${r.widths}")
+    }
+
+    @Test
     fun twoLongColumnsInANarrowTableScroll() {
         assertTrue(layout(grid(2), *columns(300.0, 300.0)).scroll)
     }

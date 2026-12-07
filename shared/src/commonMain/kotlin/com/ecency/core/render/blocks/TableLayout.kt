@@ -109,8 +109,9 @@ object TableLayout {
             oversized[start] = raw.any { it > maxWidth }
             fitting[start] = maxOf(floor, raw.filter { it <= maxWidth }.maxOrNull()?.plus(slack) ?: 0.0)
         }
-        // a spanning cell needs the columns it covers together; what they lack is shared among them
-        for ((start, span, cellNeed) in spans) {
+        // a spanning cell needs the columns it covers together; what they lack is shared among them. Spans all end at
+        // the last column, so the narrower ones go first: a wider one then adds only what they still leave it short
+        for ((start, span, cellNeed) in spans.sortedBy { it.second }) {
             val range = start until start + span
             val lack = cellNeed - range.sumOf { need[it] }
             if (lack > 0) range.forEach { need[it] += lack / span }
@@ -124,10 +125,11 @@ object TableLayout {
                 if (oversized[widest] && left >= maxOf(minColumn, fitting[widest])) {
                     val before = need[widest]
                     need[widest] = left
-                    if (spans.any { (start, span, cellNeed) -> (start until start + span).sumOf { need[it] } < cellNeed }) need[widest] = before
+                    if (spans.any { (start, span, cellNeed) -> (start until start + span).sumOf { need[it] } < cellNeed - EPSILON }) need[widest] = before
                 }
             }
-            if (need.sum() <= maxWidth) return Result(share(need.toList(), maxWidth), false)
+            // a squeezed column is maxWidth less the others: their sum can land a rounding error above maxWidth
+            if (need.sum() <= maxWidth + EPSILON) return Result(share(need.toList(), maxWidth), false)
         }
         return Result(need.map { maxOf(it, minColumn) }, true)
     }
@@ -152,6 +154,8 @@ object TableLayout {
     private const val CLOSING = "、。，．・：；？！）〕］｝〉》」』】〙〗ー々ゝゞヽヾ"
     private const val OPENING = "（〔［｛〈《「『【〘〖"
 
+    private const val EPSILON = 1e-6
+
     private const val NONE = 0
     private const val AFTER = 1
     private const val OPEN = 2
@@ -174,7 +178,10 @@ object TableLayout {
         private var heading = 0
         private var inset = 0.0
 
-        /** What the word so far ends in: [AFTER] a line may break after it (a CJK character), [OPEN] it may not. */
+        /**
+         * What the word so far ends in: [AFTER] a line may break after it (a CJK character), [OPEN] it may not (opening
+         * punctuation, a no-break space).
+         */
         private var last = NONE
 
         fun blocks(list: List<Block>) {
@@ -215,8 +222,9 @@ object TableLayout {
         private fun text(s: String, strong: Boolean, code: Boolean) {
             for (ch in s) {
                 when {
-                    // a no-break space joins its words, as the drawn text keeps them on one line
-                    ch.isWhitespace() && ch != '\u00A0' && ch != '\u202F' && ch != '\u2007' -> end()
+                    // a no-break space joins its words, as the drawn text keeps them on one line, CJK ones too
+                    ch == '\u00A0' || ch == '\u202F' || ch == '\u2007' -> { add(ch, strong, code); last = OPEN }
+                    ch.isWhitespace() -> end()
                     // closing punctuation never starts a line, opening never ends one: each stays with its neighbour
                     ch in CLOSING -> { add(ch, strong, code); last = AFTER }
                     ch in OPENING -> { if (last != OPEN) end(); add(ch, strong, code); last = OPEN }
