@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Drives the preview app: the host's stand-in toast shows what the renderer handed to PostActions.
@@ -82,6 +83,10 @@ final class RendererDemoUITests: XCTestCase {
         // each column fits its longest word, as on the web: "Infrastructure," widens the first column
         let long = table.staticTexts["Infrastructure, APIs and data"]
         let short = table.staticTexts["Posts"]
-        XCTAssertGreaterThan(long.frame.width, short.frame.width + 5, "long word column \(long.frame), short \(short.frame)")
+        // the cell's text is at least as wide as its longest word: a word broken in the middle leaves it narrower (on any
+        // window width, also where every column sits at the minimum)
+        let word = ceil(("Infrastructure," as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 16)]).width)
+        XCTAssertGreaterThanOrEqual(long.frame.width + 1, word, "long word cell \(long.frame), word \(word)")
+        XCTAssertTrue(short.exists)
     }
 }

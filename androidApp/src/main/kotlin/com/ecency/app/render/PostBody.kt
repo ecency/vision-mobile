@@ -590,13 +590,12 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
     val minCol = maxWidth / 3 - 12.dp
     // Each column fits its longest word (TableLayout), measured as it is drawn: header cells bold 14 (RN th), headings at
     // their size, code monospaced, chips as the padded pill `rememberInlineText` makes.
+    // Slack 2 (the default): the word is measured in whole pixels and the cell's width and padding round on their own,
+    // which at some densities left the text 1 px short of its word.
     val layout = remember(block, maxWidth, theme, density) {
-        val widest = TableLayout.columnCandidates(block).map { words ->
-            words.maxOfOrNull { w -> with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() } } ?: 0.0
+        TableLayout.layout(block, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0) { w ->
+            with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() }
         }
-        // +2: the word is measured in whole pixels and the cell's width and padding round on their own, which at some
-        // densities left the text 1 px short of its word
-        TableLayout.widths(block, widest.map { it + 2 }, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0)
     }
     val tableWidth = layout.total.dp
     Box(Modifier.padding(vertical = 6.dp).then(if (layout.scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
@@ -652,10 +651,10 @@ private fun measureWord(
         fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight,
         textDirection = TextDirection.Content,
     )
-    val plain = measurer.measure(w.text, style, softWrap = false).size.width.toFloat()
-    if (w.kind != TableLayout.Kind.Code) return plain
-    // a word only partly code draws partly proportional: the wider of both fonts
-    return maxOf(plain, measurer.measure(w.text, style.copy(fontFamily = FontFamily.Monospace), softWrap = false).size.width.toFloat())
+    fun width(text: String, s: TextStyle) = if (text.isEmpty()) 0f else measurer.measure(text, s, softWrap = false).size.width.toFloat()
+    if (w.kind != TableLayout.Kind.Code) return width(w.text, style)
+    // a word partly in code: each part in the font it is drawn in
+    return width(w.prose, style) + width(w.mono, style.copy(fontFamily = FontFamily.Monospace))
 }
 
 /**

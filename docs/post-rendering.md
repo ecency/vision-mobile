@@ -144,11 +144,19 @@ Tables
 - Beyond RN, as the web: every column is at least as wide as its longest word plus the padding (a browser's min-content),
   so a word never breaks in the middle ("Infrastructur e"); capped at the content width, so a long link still wraps. A
   narrower table gives that column its width and shares the rest; one whose words need more than the content width
-  scrolls too, except for one word that cannot fit even a full-width column (a link beside short labels): its column takes what the others
-  leave and the link wraps, as before. A no-break space joins its words. A short row's last cell spans the columns it
-  lacks. Shared `TableLayout` picks the widths from the words each platform measures as drawn (header 14 bold,
-  headings at their size, code in the wider of monospace and the body font, `@user` / `#tag` as their pill), every
-  distinct word of a column up to 40 and the 16 longest of each style beyond (`columnCandidates`), plus 2 so pixel rounding never leaves a word 1 px short; iOS keeps the result per table. Tests: shared `TableLayoutTest`, Android
+  scrolls too, except for one word that cannot fit even a full-width column (a link beside short labels): its column
+  takes what the others leave, if that still fits the column's other words and any cell spanning it, and the link wraps,
+  as before.
+- Words break where the drawn text can: at spaces (a no-break space joins its words) and around each Chinese, Japanese
+  or Korean character (closing punctuation stays with the character before it, opening with the one after). A long
+  link in a spanning cell wraps there and needs only the room of the cell's other words. A word in a quote or list also needs the 45 or 30 per level they take from the cell, a details
+  summary its chevron (24) and bold. A cell with
+  an image, code, a video or a nested table needs at least content width / 3 - 12. A short row's last cell spans the
+  columns it lacks, and its words need those columns together, not the first one alone.
+- Shared `TableLayout.layout` picks the widths from the words each platform measures as drawn (header 14 bold, headings
+  at their size, a word partly in code with each part in its font, `@user` / `#tag` as their pill): every distinct word
+  of a column up to 40 and the 16 longest of each style beyond (`candidates`), plus 2 so pixel rounding never leaves a
+  word 1 px short; iOS keeps the result per table. Tests: shared `TableLayoutTest`, Android
   `PostBodyTest.aTableColumnIsAtLeastAsWideAsItsLongestWord`, iOS
   `RendererDemoUITests.testAWideTableShowsItsRowsWholeAndFitsItsLongestWord` (which also checks the sideways table
   is as tall as its rows: iOS clipped the header and last rows when a cell wrapped).

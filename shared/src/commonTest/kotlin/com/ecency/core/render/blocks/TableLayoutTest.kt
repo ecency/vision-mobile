@@ -1,6 +1,7 @@
 package com.ecency.core.render.blocks
 
 import com.ecency.core.render.blocks.Inline.Mark
+import com.ecency.core.render.blocks.TableLayout.Kind
 import com.ecency.core.render.blocks.TableLayout.Word
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,57 +13,102 @@ class TableLayoutTest {
     private fun cell(header: Boolean, vararg runs: Inline) = Block.Table.Cell(header, listOf(text(*runs)))
     private fun plain(s: String) = Inline.Text(s)
     private fun bold(s: String) = Inline.Text(s, setOf(Mark.Bold))
+    private fun code(s: String) = Inline.Text(s, setOf(Mark.Code))
     private fun row(vararg cells: Block.Table.Cell) = Block.Table.Row(cells.toList())
-    private fun table(columns: Int, header: Boolean = false) = Block.Table(
-        listOf(Block.Table.Row(List(columns) { cell(header, plain("x")) }), Block.Table.Row(List(columns) { cell(false, plain("y")) })),
+    private fun words(t: Block.Table) = TableLayout.cells(t).map { it.words }
+
+    /** One row of words `c0`, `c1`, ..., under a header row of `h` cells when [header]. */
+    private fun grid(columns: Int, header: Boolean = false, vararg more: Block.Table.Row) = Block.Table(
+        (if (header) listOf(Block.Table.Row(List(columns) { cell(true, plain("h")) })) else emptyList()) +
+            Block.Table.Row(List(columns) { cell(false, plain("c$it")) }) + more,
     )
 
+    /** Lays [t] out on a 360 wide body (columns of at least 108, padding 20, no rounding slack) with these widths. */
+    private fun layout(t: Block.Table, vararg widths: Pair<String, Double>, slack: Double = 0.0): TableLayout.Result {
+        val w = mapOf("h" to 0.0) + widths
+        return TableLayout.layout(t, maxWidth = 360.0, minColumn = 108.0, padding = 20.0, slack = slack) { w.getValue(it.text) }
+    }
+
+    private fun columns(vararg widths: Double) = widths.mapIndexed { i, v -> "c$i" to v }.toTypedArray()
+
     @Test
-    fun wordsAreCollectedPerColumnWithTheirWeight() {
+    fun wordsAreCollectedPerCellWithTheirWeight() {
         val t = Block.Table(
             listOf(
                 row(cell(true, plain("Category")), cell(true, plain("2020"))),
                 row(cell(false, plain("Infrastructure, APIs & data")), cell(false, bold("4,197"), plain(".3 HBD"))),
-                row(cell(false, Inline.Mention("ecency"), Inline.Link(LinkTarget.External("https://example.com"), listOf(plain("a link"))))),
             ),
         )
         assertEquals(
             listOf(
-                listOf(Word("Category", true, header = true), Word("Infrastructure,", false), Word("APIs", false), Word("&", false), Word("data", false),
-                    Word("@ecency", false, kind = TableLayout.Kind.Mention), Word("a", false), Word("link", false)),
+                listOf(Word("Category", true, header = true)),
+                listOf(Word("2020", true, header = true)),
+                listOf(Word("Infrastructure,", false), Word("APIs", false), Word("&", false), Word("data", false)),
                 // a word split over a bold and a plain run is one word, drawn partly bold
-                listOf(Word("2020", true, header = true), Word("4,197.3", true), Word("HBD", false)),
+                listOf(Word("4,197.3", true), Word("HBD", false)),
             ),
-            TableLayout.columnWords(t),
+            words(t),
         )
     }
 
     @Test
-    fun wordsInsideNestedBlocksAndLineBreaksCount() {
+    fun wordsInsideNestedBlocksAndLineBreaksCountWithTheRoomTheirQuotesAndListsTake() {
         val nested = Block.Table.Cell(
             false,
-            listOf(Block.Container(listOf(text(plain("one"), Inline.LineBreak, plain("two"))), BlockStyle.Default), Block.ListBlock(false, 1, listOf(listOf(text(plain("three")))))),
+            listOf(
+                Block.Container(listOf(text(plain("one"), Inline.LineBreak, plain("two"))), BlockStyle.Default),
+                Block.ListBlock(false, 1, listOf(listOf(text(plain("three")), Block.ListBlock(false, 1, listOf(listOf(text(plain("four")))))))),
+                Block.Quote(listOf(text(plain("five")))),
+            ),
         )
-        assertEquals(listOf(listOf(Word("one", false), Word("two", false), Word("three", false))), TableLayout.columnWords(Block.Table(listOf(row(nested)))))
+        assertEquals(
+            listOf(listOf(Word("one", false), Word("two", false), Word("three", false, inset = 30.0), Word("four", false, inset = 60.0), Word("five", false, inset = 45.0))),
+            words(Block.Table(listOf(row(nested)))),
+        )
+    }
+
+    @Test
+    fun aQuotedWordGetsItsColumnWideEnoughForTheQuote() {
+        // 100 + 45 quote + 20 padding needs 165: beside a 240 label the table scrolls, where a 120 column would have
+        // left the quoted word 45 short
+        val quoted = Block.Table.Cell(false, listOf(Block.Quote(listOf(text(plain("quoted"))))))
+        val t = Block.Table(listOf(row(cell(false, plain("label")), quoted)))
+        val r = layout(t, "label" to 220.0, "quoted" to 100.0)
+        assertTrue(r.scroll)
+        assertEquals(listOf(240.0, 165.0), r.widths)
+    }
+
+    @Test
+    fun aDetailsSummaryIsNotJoinedToItsBody() {
+        val details = Block.Table.Cell(false, listOf(Block.Details(listOf(plain("Short")), listOf(text(plain("description"))))))
+        // the summary draws bold after its chevron
+        assertEquals(listOf(listOf(Word("Short", true, inset = 24.0), Word("description", false))), words(Block.Table(listOf(row(details)))))
+    }
+
+    @Test
+    fun chineseAndJapaneseTextBreaksBetweenItsCharacters() {
+        // closing punctuation stays with the character before it, opening with the one after
+        val t = Block.Table(listOf(row(cell(false, plain("区块链ABC。テスト「引用」")))))
+        assertEquals(listOf("区", "块", "链", "ABC。", "テ", "ス", "ト", "「引", "用」"), words(t).single().map { it.text })
     }
 
     @Test
     fun aScrollingTableWidensOnlyTheColumnWhoseWordIsLonger() {
-        val r = TableLayout.widths(table(4, header = true), listOf(130.0, 30.0, 30.0, 30.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(4, header = true), *columns(130.0, 30.0, 30.0, 30.0))
         assertTrue(r.scroll)
         assertEquals(listOf(150.0, 108.0, 108.0, 108.0), r.widths)
     }
 
     @Test
     fun aNarrowTableFillsTheWidthInEqualColumnsWhenItsWordsFit() {
-        val r = TableLayout.widths(table(2), listOf(60.0, 40.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(2), *columns(60.0, 40.0))
         assertFalse(r.scroll)
         assertEquals(listOf(180.0, 180.0), r.widths)
     }
 
     @Test
     fun aNarrowTableGivesALongWordItsWidthAndSharesTheRest() {
-        val r = TableLayout.widths(table(3), listOf(180.0, 20.0, 20.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(3), *columns(180.0, 20.0, 20.0))
         assertFalse(r.scroll)
         assertEquals(listOf(200.0, 80.0, 80.0), r.widths)
         assertEquals(360.0, r.total)
@@ -70,21 +116,21 @@ class TableLayoutTest {
 
     @Test
     fun aNarrowTableWhoseWordsDoNotFitScrolls() {
-        val r = TableLayout.widths(table(3), listOf(200.0, 150.0, 20.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(3), *columns(200.0, 150.0, 20.0))
         assertTrue(r.scroll)
         assertEquals(listOf(220.0, 170.0, 108.0), r.widths)
     }
 
     @Test
     fun aWordWiderThanTheScreenKeepsItsColumnWithinIt() {
-        val r = TableLayout.widths(table(4, header = true), listOf(900.0, 30.0, 30.0, 30.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(4, header = true), *columns(900.0, 30.0, 30.0, 30.0))
         assertEquals(360.0, r.widths[0])
     }
 
     @Test
     fun aTableWithoutHeaderCellsKeepsTheRnRuleOfNotScrollingWhenItFits() {
         // RN scrolls on header columns only: five plain columns of short words still share the width
-        val r = TableLayout.widths(table(5), List(5) { 20.0 }, maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(5), *columns(20.0, 20.0, 20.0, 20.0, 20.0))
         assertFalse(r.scroll)
         assertEquals(List(5) { 72.0 }, r.widths)
     }
@@ -95,6 +141,21 @@ class TableLayoutTest {
         assertEquals(listOf(100.0, 60.0, 40.0), (0 until 3).map { r.cellWidth(it, 3) })
         assertEquals(listOf(100.0, 100.0), (0 until 2).map { r.cellWidth(it, 2) })
         assertEquals(200.0, r.cellWidth(0, 1))
+        val t = grid(3, false, row(cell(false, plain("a")), cell(false, plain("b"))))
+        assertEquals(listOf(1, 1, 1, 1, 2), TableLayout.cells(t).map { it.span })
+    }
+
+    @Test
+    fun aSpanningCellNeedsOnlyTheColumnsItCoversTogether() {
+        // a one-cell footer with a 280 word over three short columns fits 360: it does not push one column to 300
+        val t = grid(3, false, row(cell(false, plain("footer"))))
+        val r = layout(t, *columns(20.0, 20.0, 20.0), "footer" to 280.0)
+        assertFalse(r.scroll)
+        assertEquals(listOf(120.0, 120.0, 120.0), r.widths)
+        // one wider than its columns together makes them share what they lack: 350 over 220 + 40 adds 45 to each
+        val wide = layout(grid(2, false, row(cell(false, plain("y")))), *columns(200.0, 20.0), "y" to 330.0)
+        assertFalse(wide.scroll)
+        assertEquals(listOf(265.0, 95.0), wide.widths)
     }
 
     @Test
@@ -105,7 +166,7 @@ class TableLayoutTest {
                     Block.Table.Cell(
                         false,
                         listOf(
-                            text(Inline.Tag("hive-engine"), plain(" run "), Inline.Text("npm", setOf(Mark.Code)), plain("-ci")),
+                            text(Inline.Tag("hive-engine"), plain(" run "), code("npm"), plain("-ci")),
                             Block.Heading(2, listOf(plain("Totals"))),
                         ),
                     ),
@@ -115,35 +176,56 @@ class TableLayoutTest {
         assertEquals(
             listOf(
                 listOf(
-                    Word("#hive-engine", false, kind = TableLayout.Kind.Tag),
+                    Word("#hive-engine", false, kind = Kind.Tag),
                     Word("run", false),
-                    Word("npm-ci", false, kind = TableLayout.Kind.Code),
+                    // drawn partly monospaced: the platform measures each part in its font
+                    Word("npm-ci", false, kind = Kind.Code, prose = "-ci", mono = "npm"),
                     Word("Totals", true, heading = 2),
                 ),
             ),
-            TableLayout.columnWords(t),
+            words(t),
         )
+    }
+
+    @Test
+    fun aCellWithCodeOrAnImageGetsAtLeastAMinimumColumn() {
+        // a code block or image has no words, but its column must not shrink to its padding beside a long label
+        for (block in listOf(Block.Code("val x = 1"), Block.Image("https://example.com/a.png", null))) {
+            val t = Block.Table(listOf(row(cell(false, plain("label")), Block.Table.Cell(false, listOf(block)))))
+            assertTrue(TableLayout.cells(t)[1].block)
+            val r = layout(t, "label" to 280.0)
+            assertTrue(r.scroll)
+            assertEquals(listOf(300.0, 108.0), r.widths)
+        }
     }
 
     @Test
     fun aSmallColumnMeasuresEveryDistinctWord() {
         // "WWWW" is shorter than "iiiiii" but may draw wider: in a small column every word is measured
-        val rows = List(5) { row(cell(false, plain("iiiiii"))) } + row(cell(false, plain("WWWW")))
-        assertEquals(listOf(Word("iiiiii", false), Word("WWWW", false)), TableLayout.columnCandidates(Block.Table(rows), perStyle = 1).single())
+        val words = List(5) { Word("iiiiii", false) } + Word("WWWW", false)
+        assertEquals(listOf(Word("iiiiii", false), Word("WWWW", false)), TableLayout.candidates(words, perStyle = 1))
     }
 
     @Test
     fun aLargeColumnMeasuresTheLongestFewOfEachStyle() {
-        val words = (1..50).map { "w".repeat(it % 10 + 1) + "x".repeat(it / 10) } + listOf("short")
-        val rows = words.map { row(cell(false, plain(it))) } + row(cell(false, bold("b"))) + row(cell(false, bold("bbbbbbbbbbbbbb")))
-        val candidates = TableLayout.columnCandidates(Block.Table(rows), all = 10, perStyle = 2).single()
+        val words = (1..50).map { Word("w".repeat(it % 10 + 1) + "x".repeat(it / 10), false) } +
+            listOf(Word("short", false), Word("b", true), Word("bbbbbbbbbbbbbb", true))
+        val candidates = TableLayout.candidates(words, all = 10, perStyle = 2)
         assertEquals(listOf(Word("wwwwwwwwwwxxxx", false), Word("wwwwwwwwwwxxx", false), Word("bbbbbbbbbbbbbb", true), Word("b", true)), candidates)
     }
 
     @Test
     fun aWordThatFitsAFullWidthColumnIsNotSqueezed() {
         // 340 + 20 padding fits a 360 column exactly: the table scrolls rather than break it
-        val r = TableLayout.widths(table(2), listOf(50.0, 340.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(2), *columns(50.0, 340.0))
+        assertTrue(r.scroll)
+        assertEquals(listOf(108.0, 360.0), r.widths)
+    }
+
+    @Test
+    fun roundingSlackDoesNotMakeAFittingWordLookTooWide() {
+        // 340 fits a full-width column; the 2 of slack must not turn it into a word that wraps anyway
+        val r = layout(grid(2), *columns(50.0, 340.0), slack = 2.0)
         assertTrue(r.scroll)
         assertEquals(listOf(108.0, 360.0), r.widths)
     }
@@ -151,20 +233,57 @@ class TableLayoutTest {
     @Test
     fun aLongLinkBesideShortLabelsKeepsANarrowTableOnScreen() {
         // `| Source | https://peakd.com/... |`: the link column takes what the label leaves and wraps, no sideways scroll
-        val r = TableLayout.widths(table(2), listOf(50.0, 900.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        val r = layout(grid(2), *columns(50.0, 900.0))
         assertFalse(r.scroll)
         assertEquals(listOf(70.0, 290.0), r.widths)
     }
 
     @Test
-    fun twoLongColumnsInANarrowTableScroll() {
-        val r = TableLayout.widths(table(2), listOf(300.0, 300.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+    fun aLongLinkDoesNotSqueezeAWordOfItsColumnThatFitsTheScreen() {
+        // the link column also holds a 250 word: squeezing it to 290 - 20 would break that word, so the table scrolls
+        val t = grid(2, false, row(cell(false, plain("x")), cell(false, plain("word"))))
+        val r = layout(t, *columns(50.0, 900.0), "x" to 0.0, "word" to 280.0)
         assertTrue(r.scroll)
+        assertEquals(listOf(108.0, 360.0), r.widths)
+    }
+
+    @Test
+    fun aLongLinkIsNotSqueezedUnderASpanningCellThatNeedsItsRoom() {
+        // `| a | LINK | b |` over `| x | y spanning two |`: squeezing the link column to 220 leaves y 290 of its 300
+        val t = Block.Table(
+            listOf(
+                row(cell(false, plain("a")), cell(false, plain("link")), cell(false, plain("b"))),
+                row(cell(false, plain("x")), cell(false, plain("y"))),
+            ),
+        )
+        val r = layout(t, "a" to 50.0, "link" to 900.0, "b" to 50.0, "x" to 0.0, "y" to 280.0)
+        assertTrue(r.scroll)
+        assertEquals(listOf(108.0, 360.0, 108.0), r.widths)
+    }
+
+    @Test
+    fun aLinkInASpanningCellWrapsInsteadOfMakingTheTableScroll() {
+        // a footer link over columns 2 and 3 wraps there: it does not push them to the whole width
+        val t = Block.Table(
+            listOf(
+                row(cell(false, plain("a")), cell(false, plain("b")), cell(false, plain("c"))),
+                row(cell(false, plain("x")), cell(false, plain("link"), plain(" "), plain("note"))),
+            ),
+        )
+        val r = layout(t, "a" to 50.0, "b" to 50.0, "c" to 50.0, "x" to 0.0, "link" to 900.0, "note" to 200.0)
+        assertFalse(r.scroll)
+        // the note still fits: columns 2 and 3 keep 220 between them
+        assertTrue(r.widths[1] + r.widths[2] >= 220.0, "${r.widths}")
+    }
+
+    @Test
+    fun twoLongColumnsInANarrowTableScroll() {
+        assertTrue(layout(grid(2), *columns(300.0, 300.0)).scroll)
     }
 
     @Test
     fun aNoBreakSpaceJoinsItsWords() {
         val t = Block.Table(listOf(row(cell(false, plain("1,204\u00A0HBD paid")))))
-        assertEquals(listOf(listOf(Word("1,204\u00A0HBD", false), Word("paid", false))), TableLayout.columnWords(t))
+        assertEquals(listOf(listOf(Word("1,204\u00A0HBD", false), Word("paid", false))), words(t))
     }
 }

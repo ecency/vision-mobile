@@ -368,13 +368,11 @@ struct TableView: View {
                                        bodySize: theme.bodySize, bodyBold: theme.bodyBold)
         if let hit = TableLayoutCache.shared.get(key, table: table) { return hit }
         let contentSize = UIContentSizeCategory(typeSize)
-        let widest = TableLayout.shared.columnCandidates(table: table, all: 40, perStyle: 16).map { words -> KotlinDouble in
-            let w = words.map { measure($0, contentSize) }.max() ?? 0
-            // +2 as on Android: no word sits on its column's exact edge
-            return KotlinDouble(value: Double(w) + 2)
+        // slack 2 as on Android: no word sits on its column's exact edge
+        let result = TableLayout.shared.layout(table: table, maxWidth: Double(maxWidth), minColumn: Double(maxWidth / 3 - 12),
+                                               padding: 20, slack: 2) { word in
+            KotlinDouble(value: Double(measure(word, contentSize)))
         }
-        let result = TableLayout.shared.widths(table: table, columnWidest: widest, maxWidth: Double(maxWidth),
-                                               minColumn: Double(maxWidth / 3 - 12), padding: 20)
         TableLayoutCache.shared.set(result, for: key, table: table)
         return result
     }
@@ -388,11 +386,11 @@ struct TableView: View {
             let size = level > 0 ? theme.headingSizes[level - 1] : (word.header ? 14 : theme.bodySize)
             let scaled = InlineTextBuilder.scaled(size, contentSize)
             let weight: UIFont.Weight = word.bold || theme.bodyBold ? .bold : .regular
-            func width(_ font: UIFont) -> CGFloat { ceil((word.text as NSString).size(withAttributes: [.font: font]).width) }
-            let plain = width(UIFont.systemFont(ofSize: scaled, weight: weight))
-            guard word.kind == TableLayout.Kind.code else { return plain }
-            // a word only partly code draws partly proportional: the wider of both fonts
-            return max(plain, width(UIFont.monospacedSystemFont(ofSize: scaled, weight: weight)))
+            func width(_ text: String, _ font: UIFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+            let body = UIFont.systemFont(ofSize: scaled, weight: weight)
+            guard word.kind == TableLayout.Kind.code else { return width(word.text, body) }
+            // a word partly in code: each part in the font it is drawn in
+            return width(word.prose, body) + width(word.mono, UIFont.monospacedSystemFont(ofSize: scaled, weight: weight))
         }
     }
 
