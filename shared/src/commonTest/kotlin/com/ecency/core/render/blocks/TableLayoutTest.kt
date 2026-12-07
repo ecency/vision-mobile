@@ -29,7 +29,7 @@ class TableLayoutTest {
         assertEquals(
             listOf(
                 listOf(Word("Category", true, header = true), Word("Infrastructure,", false), Word("APIs", false), Word("&", false), Word("data", false),
-                    Word("@ecency", false), Word("a", false), Word("link", false)),
+                    Word("@ecency", false, kind = TableLayout.Kind.Mention), Word("a", false), Word("link", false)),
                 // a word split over a bold and a plain run is one word, drawn partly bold
                 listOf(Word("2020", true, header = true), Word("4,197.3", true), Word("HBD", false)),
             ),
@@ -95,5 +95,61 @@ class TableLayoutTest {
         assertEquals(listOf(100.0, 60.0, 40.0), (0 until 3).map { r.cellWidth(it, 3) })
         assertEquals(listOf(100.0, 100.0), (0 until 2).map { r.cellWidth(it, 2) })
         assertEquals(200.0, r.cellWidth(0, 1))
+    }
+
+    @Test
+    fun chipsCodeAndHeadingsKeepHowTheyAreDrawn() {
+        val t = Block.Table(
+            listOf(
+                row(
+                    Block.Table.Cell(
+                        false,
+                        listOf(
+                            text(Inline.Tag("hive-engine"), plain(" run "), Inline.Text("npm", setOf(Mark.Code)), plain("-ci")),
+                            Block.Heading(2, listOf(plain("Totals"))),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                listOf(
+                    Word("#hive-engine", false, kind = TableLayout.Kind.Tag),
+                    Word("run", false),
+                    Word("npm-ci", false, kind = TableLayout.Kind.Code),
+                    Word("Totals", true, heading = 2),
+                ),
+            ),
+            TableLayout.columnWords(t),
+        )
+    }
+
+    @Test
+    fun candidatesAreTheLongestFewOfEachStyle() {
+        val words = (1..50).map { "w".repeat(it % 10 + 1) } + listOf("short")
+        val rows = words.map { row(cell(false, plain(it))) } + row(cell(false, bold("b"))) + row(cell(false, bold("bbbbbbbbbbbbbb")))
+        val candidates = TableLayout.columnCandidates(Block.Table(rows), perStyle = 2)
+        assertEquals(listOf(Word("w".repeat(10), false), Word("w".repeat(9), false), Word("bbbbbbbbbbbbbb", true), Word("b", true)), candidates.single())
+    }
+
+    @Test
+    fun aLongLinkBesideShortLabelsKeepsANarrowTableOnScreen() {
+        // `| Source | https://peakd.com/... |`: the link column takes what the label leaves and wraps, no sideways scroll
+        val r = TableLayout.widths(table(2), listOf(50.0, 900.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        assertFalse(r.scroll)
+        assertEquals(listOf(70.0, 290.0), r.widths)
+    }
+
+    @Test
+    fun twoLongColumnsInANarrowTableScroll() {
+        val r = TableLayout.widths(table(2), listOf(300.0, 300.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        assertTrue(r.scroll)
+    }
+
+    @Test
+    fun aNoBreakSpaceJoinsItsWords() {
+        val t = Block.Table(listOf(row(cell(false, plain("1,204\u00A0HBD paid")))))
+        assertEquals(listOf(listOf(Word("1,204\u00A0HBD", false), Word("paid", false))), TableLayout.columnWords(t))
     }
 }

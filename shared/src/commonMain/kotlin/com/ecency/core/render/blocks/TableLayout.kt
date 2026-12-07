@@ -9,10 +9,19 @@ package com.ecency.core.render.blocks
  */
 object TableLayout {
     /**
-     * A word a column must fit on one line. [bold] in bold runs and header cells, which draw wider; [header] in a header
-     * cell, drawn at the header size.
+     * A word a column must fit on one line, with what the platform needs to measure it as drawn: [bold] in bold runs,
+     * headings and header cells; [header] in a header cell (header size); [heading] the level of a heading in a cell
+     * (its size), 0 for none; [kind] code (monospaced) or a chip (`@user` with its avatar, `#tag`: a padded 12 pt pill).
      */
-    data class Word(val text: String, val bold: Boolean, val header: Boolean = false)
+    data class Word(
+        val text: String,
+        val bold: Boolean,
+        val header: Boolean = false,
+        val kind: Kind = Kind.Text,
+        val heading: Int = 0,
+    )
+
+    enum class Kind { Text, Code, Mention, Tag }
 
     data class Result(val widths: List<Double>, val scroll: Boolean) {
         val total: Double get() = widths.sum()
@@ -33,16 +42,36 @@ object TableLayout {
     }
 
     /**
+     * The words of each column worth measuring: for each way of drawing (weight, size, kind) the [perStyle] longest
+     * distinct ones. A width grows with its length in one font, so the widest word is among them, and a table of
+     * hundreds of rows costs a few measurements per column instead of one per word.
+     */
+    fun columnCandidates(table: Block.Table, perStyle: Int = 4): List<List<Word>> = columnWords(table).map { words ->
+        words.distinct()
+            .groupBy { it.copy(text = "") }
+            .values
+            .flatMap { group -> group.sortedByDescending { it.text.length }.take(perStyle) }
+    }
+
+    /**
      * Widths of [columnWidest].size columns. [columnWidest] is each column's widest word as the platform measured it,
      * [padding] the cell's horizontal padding (both sides). A word wider than [maxWidth] does not make its column
-     * wider than [maxWidth]: a long link still wraps, the column stays within a screen.
+     * wider than [maxWidth]: a long link still wraps, the column stays within a screen. In a table that does not scroll,
+     * one column whose word is longer than what the others leave (a link beside short labels) takes what they leave, at
+     * least [minColumn], and that word (wider than the screen, so it wraps anyway) wraps there: the table stays on screen.
      */
     fun widths(table: Block.Table, columnWidest: List<Double>, maxWidth: Double, minColumn: Double, padding: Double): Result {
         val n = columnWidest.size
         if (n == 0) return Result(emptyList(), false)
-        val need = columnWidest.map { minOf(it + padding, maxWidth) }
-        val fits = need.sum() <= maxWidth
-        if (table.maxHeaderColumns <= 3 && fits) return Result(share(need, maxWidth), false)
+        val need = columnWidest.map { minOf(it + padding, maxWidth) }.toMutableList()
+        if (table.maxHeaderColumns <= 3) {
+            if (need.sum() > maxWidth && n > 1) {
+                val widest = need.indices.maxBy { need[it] }
+                val left = maxWidth - (need.sum() - need[widest])
+                if (need[widest] >= maxWidth && left >= minColumn) need[widest] = left
+            }
+            if (need.sum() <= maxWidth) return Result(share(need, maxWidth), false)
+        }
         return Result(need.map { maxOf(it, minColumn) }, true)
     }
 
@@ -58,16 +87,18 @@ object TableLayout {
         }
     }
 
-    /** Splits a cell's text into words on white space; a word whose runs are partly bold counts as bold. */
+    /** Splits a cell's text into words on white space; a word partly bold or partly code counts as bold or code. */
     private class WordCollector(val out: MutableList<Word>, val header: Boolean) {
         private val word = StringBuilder()
         private var bold = false
+        private var code = false
+        private var heading = 0
 
         fun blocks(list: List<Block>) {
             for (b in list) {
                 when (b) {
                     is Block.Paragraph -> inlines(b.inlines, false)
-                    is Block.Heading -> inlines(b.inlines, true)
+                    is Block.Heading -> { heading = b.level; inlines(b.inlines, true); end(); heading = 0 }
                     is Block.Quote -> blocks(b.blocks)
                     is Block.ListBlock -> b.items.forEach(::blocks)
                     is Block.Container -> blocks(b.blocks)
@@ -80,27 +111,30 @@ object TableLayout {
 
         private fun inlines(list: List<Inline>, strong: Boolean) {
             for (i in list) when (i) {
-                is Inline.Text -> text(i.text, strong || Inline.Mark.Bold in i.marks)
+                is Inline.Text -> text(i.text, strong || Inline.Mark.Bold in i.marks, Inline.Mark.Code in i.marks)
                 is Inline.Link -> inlines(i.children, strong)
-                is Inline.Mention -> { end(); text("@" + i.author, strong); end() }
-                is Inline.Tag -> { end(); text("#" + i.tag, strong); end() }
+                is Inline.Mention -> { end(); out += Word("@" + i.author, false, header, Kind.Mention) }
+                is Inline.Tag -> { end(); out += Word("#" + i.tag, false, header, Kind.Tag) }
                 Inline.LineBreak -> end()
             }
         }
 
-        private fun text(s: String, strong: Boolean) {
+        private fun text(s: String, strong: Boolean, mono: Boolean) {
             for (ch in s) {
-                if (ch.isWhitespace()) end() else {
+                // a no-break space joins its words, as the drawn text keeps them on one line
+                if (ch.isWhitespace() && ch != '\u00A0' && ch != '\u202F' && ch != '\u2007') end() else {
                     word.append(ch)
                     bold = bold || strong || header
+                    code = code || mono
                 }
             }
         }
 
         private fun end() {
-            if (word.isNotEmpty()) out += Word(word.toString(), bold, header)
+            if (word.isNotEmpty()) out += Word(word.toString(), bold, header, if (code) Kind.Code else Kind.Text, heading)
             word.clear()
             bold = false
+            code = false
         }
     }
 }

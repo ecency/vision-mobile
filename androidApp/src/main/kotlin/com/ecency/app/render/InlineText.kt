@@ -51,7 +51,7 @@ import com.ecency.core.render.blocks.plainText
 @Immutable
 internal class InlineText(val text: AnnotatedString, val inlineContent: Map<String, InlineTextContent>)
 
-private val ChipText = TextStyle(fontSize = 12.sp, textDirection = TextDirection.Content)
+internal val ChipText = TextStyle(fontSize = 12.sp, textDirection = TextDirection.Content)
 private const val CHIP_HEIGHT_DP = 18
 private const val AVATAR_DP = 14
 
@@ -60,7 +60,7 @@ private const val AVATAR_INSET_DP = 2
 private const val LABEL_START_AFTER_AVATAR_DP = 4
 private const val LABEL_PADDING_DP = 6
 
-private fun chipWidthDp(labelDp: Float, avatar: Boolean): Float =
+internal fun chipWidthDp(labelDp: Float, avatar: Boolean): Float =
     labelDp + LABEL_PADDING_DP + if (avatar) AVATAR_INSET_DP + AVATAR_DP + LABEL_START_AFTER_AVATAR_DP else LABEL_PADDING_DP
 
 /**

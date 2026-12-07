@@ -360,19 +360,38 @@ struct TableView: View {
         .padding(.vertical, 6)
     }
 
-    /// Each column fits its longest word (`TableLayout`), measured in the cell's own font: header cells bold 14 (RN th).
+    /// Each column fits its longest word (`TableLayout`), measured as it is drawn: header cells bold 14 (RN th),
+    /// headings at their size, code monospaced, chips as the `ChipAttachment` pill. Kept per table, width and text size:
+    /// `body` runs again on every update, and a long table has many words.
     private func columnLayout() -> TableLayout.Result {
+        let key = TableLayoutCache.Key(table: ObjectIdentifier(table), maxWidth: maxWidth, typeSize: typeSize,
+                                       bodySize: theme.bodySize, bodyBold: theme.bodyBold)
+        if let hit = TableLayoutCache.shared.get(key, table: table) { return hit }
         let contentSize = UIContentSizeCategory(typeSize)
-        let widest = TableLayout.shared.columnWords(table: table).map { words -> KotlinDouble in
-            let w = words.map { word -> CGFloat in
-                let size = InlineTextBuilder.scaled(word.header ? 14 : theme.bodySize, contentSize)
-                let font = UIFont.systemFont(ofSize: size, weight: word.bold || theme.bodyBold ? .bold : .regular)
-                return ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
-            }.max() ?? 0
-            return KotlinDouble(value: Double(w))
+        let widest = TableLayout.shared.columnCandidates(table: table, perStyle: 4).map { words -> KotlinDouble in
+            let w = words.map { measure($0, contentSize) }.max() ?? 0
+            // +2 as on Android: no word sits on its column's exact edge
+            return KotlinDouble(value: Double(w) + 2)
         }
-        return TableLayout.shared.widths(table: table, columnWidest: widest, maxWidth: Double(maxWidth),
-                                         minColumn: Double(maxWidth / 3 - 12), padding: 20)
+        let result = TableLayout.shared.widths(table: table, columnWidest: widest, maxWidth: Double(maxWidth),
+                                               minColumn: Double(maxWidth / 3 - 12), padding: 20)
+        TableLayoutCache.shared.set(result, for: key, table: table)
+        return result
+    }
+
+    private func measure(_ word: TableLayout.Word, _ contentSize: UIContentSizeCategory) -> CGFloat {
+        if word.kind == TableLayout.Kind.mention || word.kind == TableLayout.Kind.tag {
+            let font = UIFont.systemFont(ofSize: InlineTextBuilder.scaled(12, contentSize))
+            return ChipAttachment.width(label: word.text, font: font, avatar: word.kind == TableLayout.Kind.mention)
+        } else {
+            let level = Int(word.heading)
+            let size = level > 0 ? theme.headingSizes[level - 1] : (word.header ? 14 : theme.bodySize)
+            let scaled = InlineTextBuilder.scaled(size, contentSize)
+            let weight: UIFont.Weight = word.bold || theme.bodyBold ? .bold : .regular
+            let font = word.kind == TableLayout.Kind.code ? UIFont.monospacedSystemFont(ofSize: scaled, weight: weight)
+                : UIFont.systemFont(ofSize: scaled, weight: weight)
+            return ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
+        }
     }
 
     /// RN th: bold 14 on $darkIconColor.
@@ -383,6 +402,39 @@ struct TableView: View {
             t.bodyBold = true
         }
         return t
+    }
+}
+
+/// Column widths of the tables on screen (`TableView.columnLayout`). Keyed by the table's identity; the entry keeps the
+/// table weakly and counts only while it is the same object, so a new table at a reused address is measured afresh.
+@MainActor
+final class TableLayoutCache {
+    static let shared = TableLayoutCache()
+
+    struct Key: Hashable {
+        let table: ObjectIdentifier
+        let maxWidth: CGFloat
+        let typeSize: DynamicTypeSize
+        let bodySize: CGFloat
+        let bodyBold: Bool
+    }
+
+    private struct Entry {
+        weak var table: BlockTable?
+        let result: TableLayout.Result
+    }
+
+    private var entries: [Key: Entry] = [:]
+
+    func get(_ key: Key, table: BlockTable) -> TableLayout.Result? {
+        guard let entry = entries[key], entry.table === table else { return nil }
+        return entry.result
+    }
+
+    func set(_ result: TableLayout.Result, for key: Key, table: BlockTable) {
+        if entries.count > 200 { entries = entries.filter { $0.value.table != nil } }
+        if entries.count > 200 { entries.removeAll() }
+        entries[key] = Entry(table: table, result: result)
     }
 }
 

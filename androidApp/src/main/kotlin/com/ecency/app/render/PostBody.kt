@@ -588,20 +588,15 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     val minCol = maxWidth / 3 - 12.dp
-    // Each column fits its longest word (TableLayout): measured in the cell's own font, header cells bold 14 (RN th).
-    val layout = remember(block, maxWidth, theme.bodySize, theme.bodyWeight, density) {
-        val widest = TableLayout.columnWords(block).map { words ->
-            words.maxOfOrNull { w ->
-                val size = if (w.header) 14.sp else theme.bodySize
-                val px = measurer.measure(
-                    w.text,
-                    TextStyle(fontSize = size, fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight),
-                    softWrap = false,
-                ).size.width
-                with(density) { px.toDp().value.toDouble() }
-            } ?: 0.0
+    // Each column fits its longest word (TableLayout), measured as it is drawn: header cells bold 14 (RN th), headings at
+    // their size, code monospaced, chips as the padded pill `rememberInlineText` makes.
+    val layout = remember(block, maxWidth, theme, density) {
+        val widest = TableLayout.columnCandidates(block).map { words ->
+            words.maxOfOrNull { w -> with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() } } ?: 0.0
         }
-        TableLayout.widths(block, widest, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0)
+        // +2: the word is measured in whole pixels and the cell's width and padding round on their own, which at some
+        // densities left the text 1 px short of its word
+        TableLayout.widths(block, widest.map { it + 2 }, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0)
     }
     val tableWidth = layout.total.dp
     Box(Modifier.padding(vertical = 6.dp).then(if (layout.scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
@@ -634,6 +629,31 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
             }
         }
     }
+}
+
+/** Width in pixels of a table word drawn in its cell ([TableLayout.Word]); a chip is its whole pill. */
+private fun measureWord(
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    density: androidx.compose.ui.unit.Density,
+    w: TableLayout.Word,
+    theme: PostTheme,
+): Float {
+    if (w.kind == TableLayout.Kind.Mention || w.kind == TableLayout.Kind.Tag) {
+        val label = measurer.measure(w.text, ChipText, softWrap = false).size.width.toFloat()
+        return label + with(density) { (chipWidthDp(0f, w.kind == TableLayout.Kind.Mention) + 1).dp.toPx() }
+    }
+    val size = when {
+        w.heading > 0 -> theme.headingSizes[w.heading - 1]
+        w.header -> 14.sp
+        else -> theme.bodySize
+    }
+    val style = TextStyle(
+        fontSize = size,
+        fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight,
+        fontFamily = if (w.kind == TableLayout.Kind.Code) FontFamily.Monospace else null,
+        textDirection = TextDirection.Content,
+    )
+    return measurer.measure(w.text, style, softWrap = false).size.width.toFloat()
 }
 
 /**
