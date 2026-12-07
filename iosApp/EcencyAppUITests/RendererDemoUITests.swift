@@ -4,6 +4,11 @@ import XCTest
 final class RendererDemoUITests: XCTestCase {
     private func toast(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["toast"] }
 
+    private func label(of element: XCUIElement, becomes text: String, timeout: TimeInterval = 5) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     func testParagraphLongPressHandsOverPlainText() {
         let app = XCUIApplication()
         app.launchArguments += ["-rendererDemo", "YES", "-demoToastSeconds", "60"]
@@ -49,10 +54,11 @@ final class RendererDemoUITests: XCTestCase {
         XCTAssertTrue(play.isHittable)
         XCTAssertEqual(play.label, "Play voice")
         XCTAssertEqual(app.staticTexts["speak:time"].label, "1:23")
+        // the label follows the player's state, which can land a moment after the tap on a busy machine
         play.tap()
-        XCTAssertEqual(app.buttons["speak:play"].label, "Pause voice")
+        XCTAssertTrue(label(of: app.buttons["speak:play"], becomes: "Pause voice"), app.buttons["speak:play"].label)
         app.buttons["speak:play"].tap()
-        XCTAssertEqual(app.buttons["speak:play"].label, "Play voice")
+        XCTAssertTrue(label(of: app.buttons["speak:play"], becomes: "Play voice"), app.buttons["speak:play"].label)
     }
 
     /// A wide table scrolls sideways; its scroll view is as tall as the table, so the header row and the last
