@@ -141,6 +141,14 @@ Images
 Tables
 - Header cells bold 14pt on `$darkIconColor`, body cells on `$tableTrColor` with 0.5 `$tableBorderColor` borders, padding 10, centered.
 - More than 3 header columns: horizontal scroll, each column at least content width / 3 - 12.
+- Beyond RN, as the web: every column is at least as wide as its longest word plus the padding (a browser's min-content),
+  so a word never breaks in the middle ("Infrastructur e"); capped at the content width, so a long link still wraps. A
+  narrower table gives that column its width and shares the rest; one whose words need more than the content width
+  scrolls too. A short row's last cell spans the columns it lacks. Shared `TableLayout` picks the widths from the words
+  each platform measures in the cell's font. Tests: shared `TableLayoutTest`, Android
+  `PostBodyTest.aTableColumnIsAtLeastAsWideAsItsLongestWord`, iOS
+  `RendererDemoUITests.testAWideTableShowsItsRowsWholeAndFitsItsLongestWord` (which also checks the sideways table
+  is as tall as its rows: iOS clipped the header and last rows when a cell wrapped).
 
 Embeds and audio
 - Iframes: 3Speak and all comment embeds as thumbnails; other post iframes in the player.
@@ -288,6 +296,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | "Show images" off: chip avatars | Fetched | Fetched | Deliberate: RN's UserAvatar ignores the setting too. Revisit as a product decision. |
 | Tables: header bold 14 on `$darkIconColor`, cells `$tableTrColor`, 0.5 borders, padding 10, centred | Done | Done | |
 | Table scrolls sideways above 3 header columns | Done | Done | |
+| Table column at least its longest word (web min-content, beyond RN) | Done | Done | `TableLayout` |
 | Dark theme | Done | Done | `PostTheme.Dark` / `.dark` from the system setting, background `$primaryBackgroundColor`. |
 | Video thumbnail 16:9 (3Speak 4:3), play button | Done | Done | Inline YouTube player in posts: not yet. |
 | Post preview card | Done | Done | Title, summary and thumbnail of the linked post, read when the card shows (`PostLinkCards`, #3705); the linking post's `links_meta` text until then. See README "Post link cards". |

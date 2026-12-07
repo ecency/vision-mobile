@@ -57,7 +57,7 @@ final class RendererDemoUITests: XCTestCase {
 
     /// A wide table scrolls sideways; its scroll view is as tall as the table, so the header row and the last
     /// row are not clipped when a cell wraps over several lines (a 9 column table lost both).
-    func testAWideTableShowsItsHeaderAndLastRowWhole() {
+    func testAWideTableShowsItsRowsWholeAndFitsItsLongestWord() {
         let app = XCUIApplication()
         app.launchArguments += ["-rendererDemo", "YES"]
         app.launch()
@@ -73,5 +73,9 @@ final class RendererDemoUITests: XCTestCase {
         let box = table.frame
         XCTAssertGreaterThanOrEqual(header.frame.minY, box.minY, "header row clipped: \(header.frame) in \(box)")
         XCTAssertLessThanOrEqual(last.frame.maxY, box.maxY, "last row clipped: \(last.frame) in \(box)")
+        // each column fits its longest word, as on the web: "Infrastructure," widens the first column
+        let long = table.staticTexts["Infrastructure, APIs and data"]
+        let short = table.staticTexts["Posts"]
+        XCTAssertGreaterThan(long.frame.width, short.frame.width + 5, "long word column \(long.frame), short \(short.frame)")
     }
 }
