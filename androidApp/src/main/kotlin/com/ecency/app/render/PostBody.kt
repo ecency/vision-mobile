@@ -21,6 +21,7 @@ import coil3.asDrawable
 import com.ecency.core.render.blocks.Inline
 import com.ecency.core.render.blocks.imageUrls
 import com.ecency.core.render.blocks.isHiveAccountName
+import com.ecency.core.render.blocks.TableLayout
 import com.ecency.core.render.blocks.plainText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -584,20 +585,28 @@ private fun NoParagraphSpacing(content: @Composable () -> Unit) {
 @Composable
 private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
     val theme = LocalPostTheme.current
-    val columns = block.maxHeaderColumns
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val minCol = maxWidth / 3 - 12.dp
-    val scroll = columns > 3
-    val tableWidth = if (scroll) minCol * columns else maxWidth
-    Box(Modifier.padding(vertical = 6.dp).then(if (scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
+    // Each column fits its longest word (TableLayout), measured as it is drawn: header cells bold 14 (RN th), headings at
+    // their size, code monospaced, chips as the padded pill `rememberInlineText` makes.
+    // Slack 2 (the default): the word is measured in whole pixels and the cell's width and padding round on their own,
+    // which at some densities left the text 1 px short of its word.
+    val layout = remember(block, maxWidth, theme, density) {
+        TableLayout.layout(block, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0) { w ->
+            with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() }
+        }
+    }
+    val tableWidth = layout.total.dp
+    Box(Modifier.padding(vertical = 6.dp).then(if (layout.scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
         Column(Modifier.width(tableWidth)) {
             block.rows.forEach { row ->
                 Row(Modifier.height(IntrinsicSize.Min)) {
-                    row.cells.forEach { cell ->
-                        val cellWidth = tableWidth / maxOf(1, row.cells.size)
+                    row.cells.forEachIndexed { c, cell ->
+                        val cellWidth = layout.cellWidth(c, row.cells.size).dp
                         Column(
                             Modifier
-                                .weight(1f)
-                                .widthIn(min = if (scroll) minCol else 0.dp)
+                                .width(cellWidth)
                                 .fillMaxHeight()
                                 .background(if (cell.header) theme.muted else theme.tableRow)
                                 .border(0.5.dp, theme.tableBorder)
@@ -619,6 +628,33 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
             }
         }
     }
+}
+
+/** Width in pixels of a table word drawn in its cell ([TableLayout.Word]); a chip is its whole pill. */
+private fun measureWord(
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    density: androidx.compose.ui.unit.Density,
+    w: TableLayout.Word,
+    theme: PostTheme,
+): Float {
+    if (w.kind == TableLayout.Kind.Mention || w.kind == TableLayout.Kind.Tag) {
+        val label = measurer.measure(w.text, ChipText, softWrap = false).size.width.toFloat()
+        return label + with(density) { (chipWidthDp(0f, w.kind == TableLayout.Kind.Mention) + 1).dp.toPx() }
+    }
+    val size = when {
+        w.heading > 0 -> theme.headingSizes[w.heading - 1]
+        w.header -> 14.sp
+        else -> theme.bodySize
+    }
+    val style = TextStyle(
+        fontSize = size,
+        fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight,
+        textDirection = TextDirection.Content,
+    )
+    fun width(text: String, s: TextStyle) = if (text.isEmpty()) 0f else measurer.measure(text, s, softWrap = false).size.width.toFloat()
+    if (w.kind != TableLayout.Kind.Code) return width(w.text, style)
+    // a word partly in code: each part in the font it is drawn in
+    return width(w.prose, style) + width(w.mono, style.copy(fontFamily = FontFamily.Monospace))
 }
 
 /**

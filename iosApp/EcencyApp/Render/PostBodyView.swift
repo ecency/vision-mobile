@@ -311,23 +311,24 @@ struct TableView: View {
     let actions: PostActions
     let images: GalleryImages
     @Environment(\.postTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let columns = Int(table.maxHeaderColumns)
-        let minCol = maxWidth / 3 - 12
-        let scroll = columns > 3
-        let width = scroll ? minCol * CGFloat(columns) : maxWidth
+        let layout = columnLayout()
+        let columns = layout.widths.count
+        let width = CGFloat(layout.total)
         let grid = Grid(horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(table.rows.indices, id: \.self) { r in
                 GridRow {
                     let cells = table.rows[r].cells
                     ForEach(cells.indices, id: \.self) { c in
                         let cell = cells[c]
+                        let cellWidth = CGFloat(layout.cellWidth(index: Int32(c), cells: Int32(cells.count)))
                         VStack(spacing: 0) {
                             ForEach(cell.blocks.indices, id: \.self) { b in
                                 BlockView(
                                     block: inherit(cell.blocks[b], BlockStyle(align: .center, justify: false, phishy: false)),
-                                    maxWidth: width / CGFloat(max(1, cells.count)) - 20,
+                                    maxWidth: cellWidth - 20,
                                     actions: actions,
                                     images: images
                                 )
@@ -335,22 +336,62 @@ struct TableView: View {
                         }
                         .environment(\.postTheme, cellTheme(header: cell.header))
                         .padding(10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(width: cellWidth)
+                        .frame(maxHeight: .infinity)
                         .background(cell.header ? theme.muted : theme.tableRow)
                         .border(theme.tableBorder, width: 0.5)
+                        // a short row's last cell spans the columns it lacks
+                        .gridCellColumns(c == cells.count - 1 ? max(1, columns - cells.count + 1) : 1)
                     }
                 }
             }
         }
         .frame(width: width)
+        // A horizontal ScrollView takes the height its content reports on the first pass, before wrapped cells
+        // have measured; the grid then outgrows it and is centred, clipping the header and last rows.
+        .fixedSize(horizontal: false, vertical: true)
         Group {
-            if scroll {
+            if layout.scroll {
                 ScrollView(.horizontal, showsIndicators: false) { grid }.accessibilityIdentifier("table-scroll")
             } else {
                 grid
             }
         }
         .padding(.vertical, 6)
+    }
+
+    /// Each column fits its longest word (`TableLayout`), measured as it is drawn: header cells bold 14 (RN th),
+    /// headings at their size, code monospaced, chips as the `ChipAttachment` pill. Kept per table, width and text size:
+    /// `body` runs again on every update, and a long table has many words.
+    private func columnLayout() -> TableLayout.Result {
+        let key = TableLayoutCache.Key(table: ObjectIdentifier(table), maxWidth: maxWidth, typeSize: typeSize,
+                                       bodySize: theme.bodySize, bodyBold: theme.bodyBold)
+        if let hit = TableLayoutCache.shared.get(key, table: table) { return hit }
+        let contentSize = UIContentSizeCategory(typeSize)
+        // slack 2 as on Android: no word sits on its column's exact edge
+        let result = TableLayout.shared.layout(table: table, maxWidth: Double(maxWidth), minColumn: Double(maxWidth / 3 - 12),
+                                               padding: 20, slack: 2) { word in
+            KotlinDouble(value: Double(measure(word, contentSize)))
+        }
+        TableLayoutCache.shared.set(result, for: key, table: table)
+        return result
+    }
+
+    private func measure(_ word: TableLayout.Word, _ contentSize: UIContentSizeCategory) -> CGFloat {
+        if word.kind == TableLayout.Kind.mention || word.kind == TableLayout.Kind.tag {
+            let font = UIFont.systemFont(ofSize: InlineTextBuilder.scaled(12, contentSize))
+            return ChipAttachment.width(label: word.text, font: font, avatar: word.kind == TableLayout.Kind.mention)
+        } else {
+            let level = Int(word.heading)
+            let size = level > 0 ? theme.headingSizes[level - 1] : (word.header ? 14 : theme.bodySize)
+            let scaled = InlineTextBuilder.scaled(size, contentSize)
+            let weight: UIFont.Weight = word.bold || theme.bodyBold ? .bold : .regular
+            func width(_ text: String, _ font: UIFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+            let body = UIFont.systemFont(ofSize: scaled, weight: weight)
+            guard word.kind == TableLayout.Kind.code else { return width(word.text, body) }
+            // a word partly in code: each part in the font it is drawn in
+            return width(word.prose, body) + width(word.mono, UIFont.monospacedSystemFont(ofSize: scaled, weight: weight))
+        }
     }
 
     /// RN th: bold 14 on $darkIconColor.
@@ -361,6 +402,39 @@ struct TableView: View {
             t.bodyBold = true
         }
         return t
+    }
+}
+
+/// Column widths of the tables on screen (`TableView.columnLayout`). Keyed by the table's identity; the entry keeps the
+/// table weakly and counts only while it is the same object, so a new table at a reused address is measured afresh.
+@MainActor
+final class TableLayoutCache {
+    static let shared = TableLayoutCache()
+
+    struct Key: Hashable {
+        let table: ObjectIdentifier
+        let maxWidth: CGFloat
+        let typeSize: DynamicTypeSize
+        let bodySize: CGFloat
+        let bodyBold: Bool
+    }
+
+    private struct Entry {
+        weak var table: BlockTable?
+        let result: TableLayout.Result
+    }
+
+    private var entries: [Key: Entry] = [:]
+
+    func get(_ key: Key, table: BlockTable) -> TableLayout.Result? {
+        guard let entry = entries[key], entry.table === table else { return nil }
+        return entry.result
+    }
+
+    func set(_ result: TableLayout.Result, for key: Key, table: BlockTable) {
+        if entries.count > 200 { entries = entries.filter { $0.value.table != nil } }
+        if entries.count > 200 { entries.removeAll() }
+        entries[key] = Entry(table: table, result: result)
     }
 }
 

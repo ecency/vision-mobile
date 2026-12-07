@@ -239,6 +239,13 @@ android {
             it.jvmArgs("-XX:ErrorFile=$crashDir/hs_err_pid%p.log")
             // HotSpot writes the report only into a folder that exists
             it.doFirst { crashDir.mkdirs() }
+            // Issue #3793: a failure printed only its first line, and a flake that a rerun does not repeat lost the
+            // stack that names its caller; the whole stack goes to the build log (and CI's) now
+            it.testLogging {
+                events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showStackTraces = true
+            }
         }
     }
 }
