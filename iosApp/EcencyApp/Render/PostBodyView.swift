@@ -311,23 +311,24 @@ struct TableView: View {
     let actions: PostActions
     let images: GalleryImages
     @Environment(\.postTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let columns = Int(table.maxHeaderColumns)
-        let minCol = maxWidth / 3 - 12
-        let scroll = columns > 3
-        let width = scroll ? minCol * CGFloat(columns) : maxWidth
+        let layout = columnLayout()
+        let columns = layout.widths.count
+        let width = CGFloat(layout.total)
         let grid = Grid(horizontalSpacing: 0, verticalSpacing: 0) {
             ForEach(table.rows.indices, id: \.self) { r in
                 GridRow {
                     let cells = table.rows[r].cells
                     ForEach(cells.indices, id: \.self) { c in
                         let cell = cells[c]
+                        let cellWidth = CGFloat(layout.cellWidth(index: Int32(c), cells: Int32(cells.count)))
                         VStack(spacing: 0) {
                             ForEach(cell.blocks.indices, id: \.self) { b in
                                 BlockView(
                                     block: inherit(cell.blocks[b], BlockStyle(align: .center, justify: false, phishy: false)),
-                                    maxWidth: width / CGFloat(max(1, cells.count)) - 20,
+                                    maxWidth: cellWidth - 20,
                                     actions: actions,
                                     images: images
                                 )
@@ -335,22 +336,43 @@ struct TableView: View {
                         }
                         .environment(\.postTheme, cellTheme(header: cell.header))
                         .padding(10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(width: cellWidth)
+                        .frame(maxHeight: .infinity)
                         .background(cell.header ? theme.muted : theme.tableRow)
                         .border(theme.tableBorder, width: 0.5)
+                        // a short row's last cell spans the columns it lacks
+                        .gridCellColumns(c == cells.count - 1 ? max(1, columns - cells.count + 1) : 1)
                     }
                 }
             }
         }
         .frame(width: width)
+        // A horizontal ScrollView takes the height its content reports on the first pass, before wrapped cells
+        // have measured; the grid then outgrows it and is centred, clipping the header and last rows.
+        .fixedSize(horizontal: false, vertical: true)
         Group {
-            if scroll {
+            if layout.scroll {
                 ScrollView(.horizontal, showsIndicators: false) { grid }.accessibilityIdentifier("table-scroll")
             } else {
                 grid
             }
         }
         .padding(.vertical, 6)
+    }
+
+    /// Each column fits its longest word (`TableLayout`), measured in the cell's own font: header cells bold 14 (RN th).
+    private func columnLayout() -> TableLayout.Result {
+        let contentSize = UIContentSizeCategory(typeSize)
+        let widest = TableLayout.shared.columnWords(table: table).map { words -> KotlinDouble in
+            let w = words.map { word -> CGFloat in
+                let size = InlineTextBuilder.scaled(word.header ? 14 : theme.bodySize, contentSize)
+                let font = UIFont.systemFont(ofSize: size, weight: word.bold || theme.bodyBold ? .bold : .regular)
+                return ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
+            }.max() ?? 0
+            return KotlinDouble(value: Double(w))
+        }
+        return TableLayout.shared.widths(table: table, columnWidest: widest, maxWidth: Double(maxWidth),
+                                         minColumn: Double(maxWidth / 3 - 12), padding: 20)
     }
 
     /// RN th: bold 14 on $darkIconColor.

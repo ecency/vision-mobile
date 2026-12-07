@@ -21,6 +21,9 @@ object RendererSamples {
                 row(true, "Week", "Posts", "Comments", "Votes", "Rewards"),
                 row(false, "1", "12", "140", "1,204", "35.120 HBD"),
                 row(false, "2", "9", "98", "877", "28.004 HBD"),
+                // A cell that wraps over several lines: the sideways table must be as tall as its rows.
+                row(false, "Infrastructure, APIs and data", "4", "51", "312", "9.870 HBD"),
+                row(false, "Total", "25", "289", "2,393", "72.994 HBD"),
             ),
         ),
         p(

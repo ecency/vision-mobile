@@ -54,4 +54,24 @@ final class RendererDemoUITests: XCTestCase {
         app.buttons["speak:play"].tap()
         XCTAssertEqual(app.buttons["speak:play"].label, "Play voice")
     }
+
+    /// A wide table scrolls sideways; its scroll view is as tall as the table, so the header row and the last
+    /// row are not clipped when a cell wraps over several lines (a 9 column table lost both).
+    func testAWideTableShowsItsHeaderAndLastRowWhole() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-rendererDemo", "YES"]
+        app.launch()
+        let table = app.scrollViews["table-scroll"]
+        let post = app.scrollViews["post"]
+        XCTAssertTrue(post.waitForExistence(timeout: 15))
+        for _ in 0..<20 where !(table.exists && table.isHittable) { post.swipeUp() }
+        XCTAssertTrue(table.exists)
+        let header = table.staticTexts["Week"]
+        let last = table.staticTexts["Total"]
+        XCTAssertTrue(header.exists)
+        XCTAssertTrue(last.exists)
+        let box = table.frame
+        XCTAssertGreaterThanOrEqual(header.frame.minY, box.minY, "header row clipped: \(header.frame) in \(box)")
+        XCTAssertLessThanOrEqual(last.frame.maxY, box.maxY, "last row clipped: \(last.frame) in \(box)")
+    }
 }

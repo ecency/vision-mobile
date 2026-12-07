@@ -217,6 +217,19 @@ class PostBodyTest {
     }
 
     @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // real text widths
+    fun aTableColumnIsAtLeastAsWideAsItsLongestWord() {
+        // The web sizes a column to its longest word; equal RN columns broke "Infrastructure" mid-word.
+        fun p(text: String) = listOf(Block.Paragraph(listOf(Inline.Text(text))))
+        val head = Block.Table.Row(listOf("Category", "2020", "2021", "2022").map { Block.Table.Cell(true, p(it)) })
+        val body = Block.Table.Row(listOf("Infrastructure, APIs & data", "38.9", "83.2", "79.0").map { Block.Table.Cell(false, p(it)) })
+        compose.setContent { PostBody(listOf(Block.Table(listOf(head, body))), 360.dp, actions) }
+        val long = compose.onNodeWithText("Infrastructure, APIs & data").fetchSemanticsNode().boundsInRoot.width
+        val short = compose.onNodeWithText("38.9").fetchSemanticsNode().boundsInRoot.width
+        assertTrue("long word column $long, short column $short", long > short + 5f)
+    }
+
+    @Test
     fun showImagesOffDoesNotFetchVideoThumbnailsButKeepsThePlayButton() {
         val blocks = listOf(Block.Video("https://www.youtube.com/embed/abc", "https://img.youtube.com/vi/abc/0.jpg", youtubeId = "abc"))
         compose.setContent { PostBody(blocks, 360.dp, PostActions(onLink = { taps += it }, showImages = false)) }

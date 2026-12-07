@@ -21,6 +21,7 @@ import coil3.asDrawable
 import com.ecency.core.render.blocks.Inline
 import com.ecency.core.render.blocks.imageUrls
 import com.ecency.core.render.blocks.isHiveAccountName
+import com.ecency.core.render.blocks.TableLayout
 import com.ecency.core.render.blocks.plainText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -584,20 +585,34 @@ private fun NoParagraphSpacing(content: @Composable () -> Unit) {
 @Composable
 private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
     val theme = LocalPostTheme.current
-    val columns = block.maxHeaderColumns
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val minCol = maxWidth / 3 - 12.dp
-    val scroll = columns > 3
-    val tableWidth = if (scroll) minCol * columns else maxWidth
-    Box(Modifier.padding(vertical = 6.dp).then(if (scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
+    // Each column fits its longest word (TableLayout): measured in the cell's own font, header cells bold 14 (RN th).
+    val layout = remember(block, maxWidth, theme.bodySize, theme.bodyWeight, density) {
+        val widest = TableLayout.columnWords(block).map { words ->
+            words.maxOfOrNull { w ->
+                val size = if (w.header) 14.sp else theme.bodySize
+                val px = measurer.measure(
+                    w.text,
+                    TextStyle(fontSize = size, fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight),
+                    softWrap = false,
+                ).size.width
+                with(density) { px.toDp().value.toDouble() }
+            } ?: 0.0
+        }
+        TableLayout.widths(block, widest, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0)
+    }
+    val tableWidth = layout.total.dp
+    Box(Modifier.padding(vertical = 6.dp).then(if (layout.scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
         Column(Modifier.width(tableWidth)) {
             block.rows.forEach { row ->
                 Row(Modifier.height(IntrinsicSize.Min)) {
-                    row.cells.forEach { cell ->
-                        val cellWidth = tableWidth / maxOf(1, row.cells.size)
+                    row.cells.forEachIndexed { c, cell ->
+                        val cellWidth = layout.cellWidth(c, row.cells.size).dp
                         Column(
                             Modifier
-                                .weight(1f)
-                                .widthIn(min = if (scroll) minCol else 0.dp)
+                                .width(cellWidth)
                                 .fillMaxHeight()
                                 .background(if (cell.header) theme.muted else theme.tableRow)
                                 .border(0.5.dp, theme.tableBorder)
