@@ -368,7 +368,7 @@ struct TableView: View {
                                        bodySize: theme.bodySize, bodyBold: theme.bodyBold)
         if let hit = TableLayoutCache.shared.get(key, table: table) { return hit }
         let contentSize = UIContentSizeCategory(typeSize)
-        let widest = TableLayout.shared.columnCandidates(table: table, perStyle: 4).map { words -> KotlinDouble in
+        let widest = TableLayout.shared.columnCandidates(table: table, all: 40, perStyle: 16).map { words -> KotlinDouble in
             let w = words.map { measure($0, contentSize) }.max() ?? 0
             // +2 as on Android: no word sits on its column's exact edge
             return KotlinDouble(value: Double(w) + 2)
@@ -388,9 +388,11 @@ struct TableView: View {
             let size = level > 0 ? theme.headingSizes[level - 1] : (word.header ? 14 : theme.bodySize)
             let scaled = InlineTextBuilder.scaled(size, contentSize)
             let weight: UIFont.Weight = word.bold || theme.bodyBold ? .bold : .regular
-            let font = word.kind == TableLayout.Kind.code ? UIFont.monospacedSystemFont(ofSize: scaled, weight: weight)
-                : UIFont.systemFont(ofSize: scaled, weight: weight)
-            return ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
+            func width(_ font: UIFont) -> CGFloat { ceil((word.text as NSString).size(withAttributes: [.font: font]).width) }
+            let plain = width(UIFont.systemFont(ofSize: scaled, weight: weight))
+            guard word.kind == TableLayout.Kind.code else { return plain }
+            // a word only partly code draws partly proportional: the wider of both fonts
+            return max(plain, width(UIFont.monospacedSystemFont(ofSize: scaled, weight: weight)))
         }
     }
 

@@ -144,11 +144,11 @@ Tables
 - Beyond RN, as the web: every column is at least as wide as its longest word plus the padding (a browser's min-content),
   so a word never breaks in the middle ("Infrastructur e"); capped at the content width, so a long link still wraps. A
   narrower table gives that column its width and shares the rest; one whose words need more than the content width
-  scrolls too, except for one word wider than the screen (a link beside short labels): its column takes what the others
+  scrolls too, except for one word that cannot fit even a full-width column (a link beside short labels): its column takes what the others
   leave and the link wraps, as before. A no-break space joins its words. A short row's last cell spans the columns it
   lacks. Shared `TableLayout` picks the widths from the words each platform measures as drawn (header 14 bold,
-  headings at their size, code monospaced, `@user` / `#tag` as their pill), the few longest of each style per column
-  (`columnCandidates`), plus 2 so pixel rounding never leaves a word 1 px short; iOS keeps the result per table. Tests: shared `TableLayoutTest`, Android
+  headings at their size, code in the wider of monospace and the body font, `@user` / `#tag` as their pill), every
+  distinct word of a column up to 40 and the 16 longest of each style beyond (`columnCandidates`), plus 2 so pixel rounding never leaves a word 1 px short; iOS keeps the result per table. Tests: shared `TableLayoutTest`, Android
   `PostBodyTest.aTableColumnIsAtLeastAsWideAsItsLongestWord`, iOS
   `RendererDemoUITests.testAWideTableShowsItsRowsWholeAndFitsItsLongestWord` (which also checks the sideways table
   is as tall as its rows: iOS clipped the header and last rows when a cell wrapped).

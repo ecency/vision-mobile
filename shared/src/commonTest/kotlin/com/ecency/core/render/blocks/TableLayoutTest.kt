@@ -126,11 +126,26 @@ class TableLayoutTest {
     }
 
     @Test
-    fun candidatesAreTheLongestFewOfEachStyle() {
-        val words = (1..50).map { "w".repeat(it % 10 + 1) } + listOf("short")
+    fun aSmallColumnMeasuresEveryDistinctWord() {
+        // "WWWW" is shorter than "iiiiii" but may draw wider: in a small column every word is measured
+        val rows = List(5) { row(cell(false, plain("iiiiii"))) } + row(cell(false, plain("WWWW")))
+        assertEquals(listOf(Word("iiiiii", false), Word("WWWW", false)), TableLayout.columnCandidates(Block.Table(rows), perStyle = 1).single())
+    }
+
+    @Test
+    fun aLargeColumnMeasuresTheLongestFewOfEachStyle() {
+        val words = (1..50).map { "w".repeat(it % 10 + 1) + "x".repeat(it / 10) } + listOf("short")
         val rows = words.map { row(cell(false, plain(it))) } + row(cell(false, bold("b"))) + row(cell(false, bold("bbbbbbbbbbbbbb")))
-        val candidates = TableLayout.columnCandidates(Block.Table(rows), perStyle = 2)
-        assertEquals(listOf(Word("w".repeat(10), false), Word("w".repeat(9), false), Word("bbbbbbbbbbbbbb", true), Word("b", true)), candidates.single())
+        val candidates = TableLayout.columnCandidates(Block.Table(rows), all = 10, perStyle = 2).single()
+        assertEquals(listOf(Word("wwwwwwwwwwxxxx", false), Word("wwwwwwwwwwxxx", false), Word("bbbbbbbbbbbbbb", true), Word("b", true)), candidates)
+    }
+
+    @Test
+    fun aWordThatFitsAFullWidthColumnIsNotSqueezed() {
+        // 340 + 20 padding fits a 360 column exactly: the table scrolls rather than break it
+        val r = TableLayout.widths(table(2), listOf(50.0, 340.0), maxWidth = 360.0, minColumn = 108.0, padding = 20.0)
+        assertTrue(r.scroll)
+        assertEquals(listOf(108.0, 360.0), r.widths)
     }
 
     @Test

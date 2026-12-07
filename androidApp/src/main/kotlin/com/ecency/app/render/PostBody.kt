@@ -650,10 +650,12 @@ private fun measureWord(
     val style = TextStyle(
         fontSize = size,
         fontWeight = if (w.bold) FontWeight.Bold else theme.bodyWeight,
-        fontFamily = if (w.kind == TableLayout.Kind.Code) FontFamily.Monospace else null,
         textDirection = TextDirection.Content,
     )
-    return measurer.measure(w.text, style, softWrap = false).size.width.toFloat()
+    val plain = measurer.measure(w.text, style, softWrap = false).size.width.toFloat()
+    if (w.kind != TableLayout.Kind.Code) return plain
+    // a word only partly code draws partly proportional: the wider of both fonts
+    return maxOf(plain, measurer.measure(w.text, style.copy(fontFamily = FontFamily.Monospace), softWrap = false).size.width.toFloat())
 }
 
 /**

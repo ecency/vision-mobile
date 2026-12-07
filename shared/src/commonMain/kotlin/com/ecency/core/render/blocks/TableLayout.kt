@@ -11,7 +11,8 @@ object TableLayout {
     /**
      * A word a column must fit on one line, with what the platform needs to measure it as drawn: [bold] in bold runs,
      * headings and header cells; [header] in a header cell (header size); [heading] the level of a heading in a cell
-     * (its size), 0 for none; [kind] code (monospaced) or a chip (`@user` with its avatar, `#tag`: a padded 12 pt pill).
+     * (its size), 0 for none; [kind] code (monospaced; a word only partly code is code, and the platform takes the wider
+     * of both fonts) or a chip (`@user` with its avatar, `#tag`: a padded 12 pt pill).
      */
     data class Word(
         val text: String,
@@ -42,15 +43,14 @@ object TableLayout {
     }
 
     /**
-     * The words of each column worth measuring: for each way of drawing (weight, size, kind) the [perStyle] longest
-     * distinct ones. A width grows with its length in one font, so the widest word is among them, and a table of
-     * hundreds of rows costs a few measurements per column instead of one per word.
+     * The words of each column worth measuring: every distinct one while a column has at most [all], else for each way
+     * of drawing (weight, size, kind) the [perStyle] longest. A long table then costs a bounded number of measurements
+     * per column; in a column that large, a short word wider than every long one of its style is the rare miss.
      */
-    fun columnCandidates(table: Block.Table, perStyle: Int = 4): List<List<Word>> = columnWords(table).map { words ->
-        words.distinct()
-            .groupBy { it.copy(text = "") }
-            .values
-            .flatMap { group -> group.sortedByDescending { it.text.length }.take(perStyle) }
+    fun columnCandidates(table: Block.Table, all: Int = 40, perStyle: Int = 16): List<List<Word>> = columnWords(table).map { words ->
+        val distinct = words.distinct()
+        if (distinct.size <= all) distinct
+        else distinct.groupBy { it.copy(text = "") }.values.flatMap { group -> group.sortedByDescending { it.text.length }.take(perStyle) }
     }
 
     /**
@@ -68,7 +68,8 @@ object TableLayout {
             if (need.sum() > maxWidth && n > 1) {
                 val widest = need.indices.maxBy { need[it] }
                 val left = maxWidth - (need.sum() - need[widest])
-                if (need[widest] >= maxWidth && left >= minColumn) need[widest] = left
+                // only a word that cannot fit even a full-width column: it wraps anyway
+                if (columnWidest[widest] + padding > maxWidth && left >= minColumn) need[widest] = left
             }
             if (need.sum() <= maxWidth) return Result(share(need, maxWidth), false)
         }
