@@ -81,7 +81,7 @@ internal object ImageLoading {
         val client = network.build()
         var built: ImageLoader? = null
         val app = context.applicationContext
-        // An image from the proxy that failed to decode while the app asks for AVIF, with AVIF bytes on disk: its
+        // An image from the proxy that failed to decode, with AVIF bytes on disk: its
         // file is dropped and it is asked again as WebP (a body image names AVIF in its URL, so its view switches to
         // its WebP URL instead). A second image failing so means this phone cannot decode the proxy's AVIF, whatever
         // the probe found: AVIF goes off (kept per system build) and the disk cache is cleared (every AVIF in it is as
@@ -91,7 +91,9 @@ internal object ImageLoading {
             val result = chain.proceed()
             val url = chain.request.data as? String
             val key = chain.request.diskCacheKey ?: url
-            val failedAvif = result is coil3.request.ErrorResult && url != null && key != null && avif() &&
+            // decided on the bytes on disk, not on whether AVIF is still on: a request in flight when AVIF went off
+            // can still leave its undecodable file there
+            val failedAvif = result is coil3.request.ErrorResult && url != null && key != null &&
                 chain.request.httpHeaders[NO_AVIF] == null &&
                 ImageAccept.header(url, avif = true, webp = webp) != null &&
                 result.throwable !is coil3.network.HttpException &&

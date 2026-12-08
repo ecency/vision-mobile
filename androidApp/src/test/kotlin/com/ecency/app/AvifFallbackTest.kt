@@ -98,6 +98,22 @@ class AvifFallbackTest {
         assertNull("the undecodable file is not kept", loader.diskCache!!.openSnapshot(url))
     }
 
+    /**
+     * An AVIF request in flight when AVIF went off can still leave its file on disk: the image is asked again as WebP
+     * whatever the setting is now, or it would stay blank.
+     */
+    @Test
+    fun anAvifLeftOnDiskAfterAvifWentOffIsStillReplaced() = runBlocking {
+        val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { false })
+        val cache = loader.diskCache!!
+        cache.clear()
+        val url = "https://i.ecency.com/p/late-${System.nanoTime()}?format=match&mode=fit"
+        cache.openEditor(url)!!.also { e -> cache.fileSystem.write(e.data) { write(undecodableAvif) } }.commitAndOpenSnapshot()!!.close()
+        val result = loader.execute(ImageRequest.Builder(context).data(url).build())
+        assertTrue("shown as WebP: $result", result is SuccessResult)
+        assertEquals(listOf("image/webp,*/*"), accepts.toList())
+    }
+
     @Test
     fun theImageCacheIsClearedOnceAfterTheUpdate() {
         val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { true })
