@@ -439,6 +439,14 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         // animated decoders and the image proxies' Accept header (ImageLoading)
         SingletonImageLoader.setSafe { context -> ImageLoading.loader(context) }
+        // once after the update that fixed the proxy's AVIF: files kept from before are undecodable on many phones
+        // and were kept for a year (ImageLoading.WIPE_MARK); off the main thread, on a cold start only
+        if (savedInstanceState == null) {
+            val app = applicationContext
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { ImageLoading.wipeOnce(app, SingletonImageLoader.get(app).diskCache) }
+            }
+        }
         // Debug only: `--ez demo true` shows the renderer demo post; add `--ez showImages false` for "Show
         // images" off. The activity is exported, so release builds must never skip the app (and its lock).
         if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) {

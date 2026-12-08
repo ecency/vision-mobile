@@ -103,7 +103,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
      */
     var onPick: ((WaveImageSource) -> Unit)?
         get() = offers.lastOrNull()?.open
-        set(value) {
+        internal set(value) {
             offers.clear()
             if (value != null) offers += Offer(value)
         }
@@ -113,19 +113,21 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
      * only that one away when the composer leaves. Several composers can be up at once (a wave composer and a reply
      * sheet, a screen under the one on top): one leaving must not take the picker from the one that stays
      * (Sentry ECENCY-MOBILE-3YZ, "Image upload is not available" on a composer on screen). A pick still waiting is
-     * cancelled only when the composer leaving is the one it was opened for, the newest. Main thread.
+     * cancelled only when the composer that opened it leaves. Main thread.
      */
     fun offerPicker(open: (WaveImageSource) -> Unit): () -> Unit {
         val offer = Offer(open)
         offers += offer
         return {
-            val wasNewest = offers.lastOrNull() === offer
             offers.remove(offer)
-            if (wasNewest) picked(null)
+            if (openedBy === offer) picked(null)
         }
     }
 
     private var waiting: kotlinx.coroutines.CompletableDeferred<PickedImage?>? = null
+
+    /** The composer whose picker the waiting pick was opened in. */
+    private var openedBy: Offer? = null
 
     /** True while a picker is open for the composer. */
     val isPicking: Boolean get() = waiting != null
@@ -136,16 +138,20 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
     }
 
     override suspend fun attach(username: String, source: WaveImageSource): String? {
-        val show = onPick ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false))
+        val offer = offers.lastOrNull() ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false))
         // a picker left over from an earlier request counts as cancelled
         waiting?.complete(null)
         val request = kotlinx.coroutines.CompletableDeferred<PickedImage?>()
         waiting = request
+        openedBy = offer
         val image = try {
-            show(source)
+            offer.open(source)
             request.await()
         } finally {
-            if (waiting === request) waiting = null
+            if (waiting === request) {
+                waiting = null
+                openedBy = null
+            }
         }
         return ImageUploads.upload(env, username, image ?: return null)
     }
@@ -153,7 +159,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
     companion object {
         /**
          * Gives [env]'s wave composer the editor's upload and its image ratios (known from the upload itself, as
-         * the editor uses them). Each app calls it once, then sets [onPick] from its composer screen.
+         * the editor uses them). Each app calls it once; each composer screen then offers its picker ([offerPicker]).
          */
         fun install(env: AppEnvironment): WaveUploadAttacher {
             val attacher = WaveUploadAttacher(env)

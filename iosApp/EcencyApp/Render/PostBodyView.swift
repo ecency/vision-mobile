@@ -640,7 +640,8 @@ func bodyImageURL(_ src: String, points: CGFloat, scale: CGFloat, avif: Bool = t
 /// every pass for every image of a long post, it hung the main thread on the back button (Sentry ECENCY-MOBILE-3ZB).
 /// Android keeps the URL with `remember(src, widthPx, avif)`. NSCache is thread safe and gives memory back.
 final class BodyImageURLs: @unchecked Sendable {
-    static let shared = BodyImageURLs()
+    /// The one the views use; replaceable in tests.
+    nonisolated(unsafe) static var shared = BodyImageURLs()
     private let make: (String, Int32, Bool) -> String
     private let cache = NSCache<NSString, NSString>()
 

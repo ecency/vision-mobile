@@ -62,6 +62,18 @@ internal object AvifProbe {
         return prefs.getString(KEY_STATE, null)?.let { it == STATE_YES }
     }
 
+    /**
+     * A real AVIF from the image proxy failed to decode here, whatever the probe found (4.0.1: the proxy wrote the
+     * AV1 High profile, 4:4:4, which many phones cannot decode, while the probe is 4:2:0): no AVIF from now on, for
+     * this system build ([ImageLoading]).
+     */
+    fun markUndecodable(context: Context, fingerprint: String = Build.FINGERPRINT) {
+        result = false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_BUILD, fingerprint).putString(KEY_STATE, STATE_NO).apply()
+        android.util.Log.i("Ecency", "AVIF decodes: false (a proxy AVIF failed to decode)")
+    }
+
     /** What [decodes] found in this process, null while it has not run (tests set it with [override]). */
     fun known(): Boolean? = result
 

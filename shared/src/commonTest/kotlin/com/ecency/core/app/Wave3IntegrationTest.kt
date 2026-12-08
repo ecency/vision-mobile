@@ -906,6 +906,28 @@ class Wave3IntegrationTest {
         assertEquals(WaveComposeModel.NO_UPLOAD, after.current.error?.message)
     }
 
+    /** A pick belongs to the composer that opened it: a later one leaving keeps it, its own leaving cancels it. */
+    @Test
+    fun aWaitingPickIsCancelledOnlyByTheComposerThatOpenedIt() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val opened = mutableListOf<String>()
+        val withdrawOpener = w.attacher.offerPicker { opened += "opener" }
+        val pending = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        assertEquals(listOf("opener"), opened)
+        // another composer comes up while the picker is open, then leaves
+        val withdrawLater = w.attacher.offerPicker { opened += "later" }
+        withdrawLater()
+        testScheduler.runCurrent()
+        assertTrue(pending.isActive, "a composer that did not open the pick does not cancel it")
+        // the opener leaving does
+        withdrawOpener()
+        testScheduler.runCurrent()
+        assertFalse(pending.isActive)
+        assertNull(pending.await())
+    }
+
     @Test
     fun withoutAPickerOnScreenTheAttachSaysSoInsteadOfWaiting() = runTest {
         val w = WaveWorld(this)

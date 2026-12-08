@@ -1274,8 +1274,9 @@ struct ImageAttachPickers: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
-                // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ)
-                withdrawPicker?()
+                // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ).
+                // Offered once: an onAppear again without an onDisappear keeps the offer, and a pick it has open
+                guard withdrawPicker == nil else { return }
                 withdrawPicker = attacher?.offerPicker { source in
                     // the camera only where there is one (not on the simulator): otherwise the attach just ends
                     if source == .clipboard {

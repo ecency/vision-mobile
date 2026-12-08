@@ -202,6 +202,16 @@ final class ResizabilityTests: XCTestCase {
         XCTAssertEqual(calls.count, 4, "once per source, width and format, not once per body pass")
     }
 
+    /// The views' `bodyImageURL` goes through the shared cache, so repeated body passes do not work a URL out again.
+    func testBodyImageURLUsesTheSharedCache() {
+        let real = BodyImageURLs.shared
+        defer { BodyImageURLs.shared = real }
+        var calls = 0
+        BodyImageURLs.shared = BodyImageURLs { src, px, _ in calls += 1; return "\(src)?w=\(px)" }
+        for _ in 0..<20 { XCTAssertEqual(bodyImageURL("https://a.example/1.jpg", points: 320, scale: 2), "https://a.example/1.jpg?w=640") }
+        XCTAssertEqual(calls, 1)
+    }
+
     func testChipsAreDrawnAtTheDisplaysScale() throws {
         let font = UIFont.systemFont(ofSize: 16)
         for scale in [CGFloat(2), 3] {
