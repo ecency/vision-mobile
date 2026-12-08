@@ -5,6 +5,7 @@ import android.os.Build
 import coil3.ImageLoader
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
+import coil3.network.httpHeaders
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.ecency.core.render.ImageAccept
 import okhttp3.Interceptor
@@ -14,6 +15,12 @@ import okhttp3.OkHttpClient
 internal object ImageLoading {
     /** Clears the image disk cache once per [WIPE_MARK]; true when it cleared it. Off the main thread. */
     const val PREFS = "ecency.images"
+
+    /** Request header between the two interceptors: ask this image as WebP. Never sent. */
+    private const val NO_AVIF = "X-Ecency-No-Avif"
+
+    /** A URL that names AVIF itself (a body image's sized variant): the Accept header does not change what it gets. */
+    private val EXPLICIT_AVIF = Regex("[?&]format=avif(&|$)")
     private const val KEY_WIPED = "wiped"
 
     /**
@@ -65,31 +72,40 @@ internal object ImageLoading {
         // first, so it runs before any interceptor a test puts after it
         network.interceptors().add(0, Interceptor { chain ->
             val request = chain.request()
-            val accept = ImageAccept.header(request.url.toString(), avif(), webp)
-            chain.proceed(if (accept == null) request else request.newBuilder().header(ImageAccept.NAME, accept).build())
+            // an image asked again after its AVIF did not decode here (avifFallback): WebP, whatever the device does
+            val noAvif = request.header(NO_AVIF) != null
+            val accept = ImageAccept.header(request.url.toString(), avif() && !noAvif, webp)
+            val asked = request.newBuilder().removeHeader(NO_AVIF)
+            chain.proceed(if (accept == null) asked.build() else asked.header(ImageAccept.NAME, accept).build())
         })
         val client = network.build()
         var built: ImageLoader? = null
         val app = context.applicationContext
-        // An image from the proxy that failed to decode while the app asks for AVIF, with AVIF bytes on disk: this
-        // phone cannot decode the proxy's AVIF, whatever the probe found. AVIF goes off (kept per system build), the
-        // disk cache is cleared (every AVIF in it is as undecodable, and kept for a year), and the image is loaded
-        // again, as WebP. Once: the retry runs with AVIF already off.
+        // An image from the proxy that failed to decode while the app asks for AVIF, with AVIF bytes on disk: its
+        // file is dropped and it is asked again as WebP (a body image names AVIF in its URL, so its view switches to
+        // its WebP URL instead). A second image failing so means this phone cannot decode the proxy's AVIF, whatever
+        // the probe found: AVIF goes off (kept per system build) and the disk cache is cleared (every AVIF in it is as
+        // undecodable, and kept a year). One bad file alone never turns AVIF off.
+        val failedKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
         val avifFallback = coil3.intercept.Interceptor { chain ->
             val result = chain.proceed()
             val url = chain.request.data as? String
-            val retry = result is coil3.request.ErrorResult && url != null && avif() &&
+            val key = chain.request.diskCacheKey ?: url
+            val failedAvif = result is coil3.request.ErrorResult && url != null && key != null && avif() &&
+                chain.request.httpHeaders[NO_AVIF] == null &&
                 ImageAccept.header(url, avif = true, webp = webp) != null &&
                 result.throwable !is coil3.network.HttpException &&
-                keptAvif(built?.diskCache, chain.request.diskCacheKey ?: url)
-            if (!retry) return@Interceptor result
-            if (undecodable.compareAndSet(false, true)) {
+                keptAvif(built?.diskCache, key)
+            if (!failedAvif) return@Interceptor result
+            built?.diskCache?.remove(key!!)
+            failedKeys += key!!
+            if (failedKeys.size >= 2 && undecodable.compareAndSet(false, true)) {
                 AvifProbe.markUndecodable(app)
                 built?.diskCache?.clear()
-            } else {
-                built?.diskCache?.remove(chain.request.diskCacheKey ?: url)
             }
-            chain.proceed()
+            if (EXPLICIT_AVIF.containsMatchIn(url!!)) return@Interceptor result
+            val headers = chain.request.httpHeaders.newBuilder().set(NO_AVIF, "1").build()
+            chain.withRequest(chain.request.newBuilder().httpHeaders(headers).build()).proceed()
         }
         return ImageLoader.Builder(context)
             .components {

@@ -65,18 +65,37 @@ class AvifFallbackTest {
     }
 
     @Test
-    fun anAvifThePhoneCannotDecodeIsLoadedAgainAsWebPAndAvifIsNotAskedForAgain() = runBlocking {
+    fun anAvifThePhoneCannotDecodeIsLoadedAgainAsWebPAndASecondTurnsAvifOff() = runBlocking {
         val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { true })
         loader.diskCache?.clear()
-        val url = "https://i.ecency.com/p/fallback-${System.nanoTime()}?format=match&mode=fit"
-        val result = loader.execute(ImageRequest.Builder(context).data(url).build())
-        assertTrue("shown after the WebP retry: $result", result is SuccessResult)
+        val base = "https://i.ecency.com/p/fallback-${System.nanoTime()}"
+        // one image that does not decode: shown as WebP, but one bad file is not proof the phone cannot decode AVIF
+        val first = loader.execute(ImageRequest.Builder(context).data("$base-1?format=match&mode=fit").build())
+        assertTrue("shown after the WebP retry: $first", first is SuccessResult)
+        assertEquals(listOf("image/avif,image/webp,*/*", "image/webp,*/*"), accepts.toList())
+        assertTrue("AVIF still on after one failure", AvifProbe.saved(context) != false)
+        // a second image that does not decode: this phone cannot decode the proxy's AVIF
+        accepts.clear()
+        val second = loader.execute(ImageRequest.Builder(context).data("$base-2?format=match&mode=fit").build())
+        assertTrue(second is SuccessResult)
         assertEquals(listOf("image/avif,image/webp,*/*", "image/webp,*/*"), accepts.toList())
         assertEquals("no AVIF on this system build from now on", false, AvifProbe.saved(context))
         // the next image goes straight to WebP
         accepts.clear()
-        loader.execute(ImageRequest.Builder(context).data("$url&next").build())
+        loader.execute(ImageRequest.Builder(context).data("$base-3?format=match&mode=fit").build())
         assertEquals(listOf("image/webp,*/*"), accepts.toList())
+    }
+
+    /** A body image names AVIF in its URL: asking again with a WebP Accept would fetch the same AVIF; its view switches. */
+    @Test
+    fun anExplicitAvifUrlIsNotFetchedAgainHereButItsBadFileIsDropped() = runBlocking {
+        val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { true })
+        loader.diskCache?.clear()
+        val url = "https://i.ecency.com/p/body-${System.nanoTime()}?format=avif&mode=fit&width=800"
+        val result = loader.execute(ImageRequest.Builder(context).data(url).build())
+        assertTrue(result is coil3.request.ErrorResult)
+        assertEquals("one fetch", 1, accepts.size)
+        assertNull("the undecodable file is not kept", loader.diskCache!!.openSnapshot(url))
     }
 
     @Test
