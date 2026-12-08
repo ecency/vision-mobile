@@ -91,8 +91,39 @@ fun interface WaveImageRatios {
  * guard, retries, stall timeout, checked answer). One image a wave, as RN. [install] wires it into an environment.
  */
 class WaveUploadAttacher internal constructor(private val env: AppEnvironment) : WaveImageAttacher {
-    /** Set by the screen that shows the composer: opens the gallery or the camera. Main thread. */
-    var onPick: ((WaveImageSource) -> Unit)? = null
+    /** One composer's picker while it is on screen ([offerPicker]). */
+    private class Offer(val open: (WaveImageSource) -> Unit)
+
+    /** The pickers of the composers on screen, newest last: the newest one opens. */
+    private val offers = mutableListOf<Offer>()
+
+    /**
+     * The picker that opens for the next attach: the newest composer's on screen. Setting it (tests) replaces them
+     * all. Main thread.
+     */
+    var onPick: ((WaveImageSource) -> Unit)?
+        get() = offers.lastOrNull()?.open
+        set(value) {
+            offers.clear()
+            if (value != null) offers += Offer(value)
+        }
+
+    /**
+     * A composer on screen offers its picker (the gallery, camera, files or clipboard); the returned call takes
+     * only that one away when the composer leaves. Several composers can be up at once (a wave composer and a reply
+     * sheet, a screen under the one on top): one leaving must not take the picker from the one that stays
+     * (Sentry ECENCY-MOBILE-3YZ, "Image upload is not available" on a composer on screen). A pick still waiting is
+     * cancelled only when the composer leaving is the one it was opened for, the newest. Main thread.
+     */
+    fun offerPicker(open: (WaveImageSource) -> Unit): () -> Unit {
+        val offer = Offer(open)
+        offers += offer
+        return {
+            val wasNewest = offers.lastOrNull() === offer
+            offers.remove(offer)
+            if (wasNewest) picked(null)
+        }
+    }
 
     private var waiting: kotlinx.coroutines.CompletableDeferred<PickedImage?>? = null
 

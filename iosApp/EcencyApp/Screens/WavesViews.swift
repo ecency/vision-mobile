@@ -1261,6 +1261,8 @@ struct ImageAttachPickers: ViewModifier {
     @State private var picker: Picker?
     /// A picked image is still being read and prepared: closing the picker sheet is not a cancel.
     @State private var readingPick = false
+    /// Takes this composer's picker away again (`offerPicker`), when it leaves the screen.
+    @State private var withdrawPicker: (() -> Void)?
     /// The Files importer while it is open for the image (RN #3561: waves had no files route).
     @State private var files: MediaSurface?
 
@@ -1272,7 +1274,9 @@ struct ImageAttachPickers: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
-                attacher?.onPick = { source in
+                // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ)
+                withdrawPicker?()
+                withdrawPicker = attacher?.offerPicker { source in
                     // the camera only where there is one (not on the simulator): otherwise the attach just ends
                     if source == .clipboard {
                         // RN _handlePasteImageBtn: the clipboard's image, prepared like a picked one
@@ -1291,8 +1295,8 @@ struct ImageAttachPickers: ViewModifier {
                 }
             }
             .onDisappear {
-                attacher?.onPick = nil
-                attacher?.picked(image: nil)
+                withdrawPicker?()
+                withdrawPicker = nil
             }
             .themedSheet(item: $picker, onDismiss: { if !readingPick { attacher?.picked(image: nil) } }) { which in
                 let results: (Int) -> Void = { count in readingPick = count > 0 }

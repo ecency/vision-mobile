@@ -861,6 +861,51 @@ class Wave3IntegrationTest {
         assertEquals(listOf(alice), w.host.signers)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3YZ: "Image upload is not available in this build yet" on a composer that was on screen.
+     * Two composers can be up at once (a wave composer and a reply sheet, or a screen under the one on top): the one
+     * leaving took the picker away from the one that stayed.
+     */
+    @Test
+    fun aComposerLeavingKeepsThePickerOfTheOneThatStays() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val first = mutableListOf<WaveImageSource>()
+        val second = mutableListOf<WaveImageSource>()
+        val withdrawFirst = w.attacher.offerPicker { first += it }
+        val withdrawSecond = w.attacher.offerPicker { second += it }
+        // the newest opens
+        val one = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        assertEquals(listOf(WaveImageSource.GALLERY), second)
+        w.attacher.picked(null)
+        assertNull(one.await())
+        // the newer one leaves: the older one, still on screen, picks again
+        withdrawSecond()
+        val composer = w.app.env.waves.composer()
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.runCurrent()
+        assertEquals(listOf(WaveImageSource.CAMERA), first, "the composer still on screen opens its picker")
+        assertNull(composer.current.error)
+        w.attacher.picked(null)
+        testScheduler.advanceUntilIdle()
+        // an older one leaving while a newer pick is open does not cancel that pick
+        val withdrawThird = w.attacher.offerPicker { second += it }
+        val pending = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        withdrawFirst()
+        testScheduler.runCurrent()
+        assertTrue(pending.isActive, "the pick on screen is still waiting")
+        w.attacher.picked(null)
+        assertNull(pending.await())
+        // the last one leaving: no picker, the attach says so
+        withdrawThird()
+        val after = w.app.env.waves.composer()
+        after.attach(WaveImageSource.GALLERY)
+        testScheduler.advanceUntilIdle()
+        assertEquals(WaveComposeModel.NO_UPLOAD, after.current.error?.message)
+    }
+
     @Test
     fun withoutAPickerOnScreenTheAttachSaysSoInsteadOfWaiting() = runTest {
         val w = WaveWorld(this)

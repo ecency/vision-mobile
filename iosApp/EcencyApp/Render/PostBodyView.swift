@@ -632,7 +632,30 @@ struct RemoteImageView: View {
 /// decodes, and the WebP of the same size as the fallback when an AVIF fails to load or decode. `scale` is the
 /// display's (`\.displayScale`), which differs between screens (iPhone Duo's two displays, external screens).
 func bodyImageURL(_ src: String, points: CGFloat, scale: CGFloat, avif: Bool = true) -> String {
-    ImageProxy.companion.bodyVariant(src: src, widthPx: Int32((points * scale).rounded()), avif: avif)
+    BodyImageURLs.shared.url(src, widthPx: Int32((points * scale).rounded()), avif: avif)
+}
+
+/// The body image URLs worked out so far (`ImageProxy.bodyVariant`), one per source, width and format. SwiftUI runs an
+/// image's body on every layout pass, and working a URL out parses it and base58-encodes it for five widths: done in
+/// every pass for every image of a long post, it hung the main thread on the back button (Sentry ECENCY-MOBILE-3ZB).
+/// Android keeps the URL with `remember(src, widthPx, avif)`. NSCache is thread safe and gives memory back.
+final class BodyImageURLs: @unchecked Sendable {
+    static let shared = BodyImageURLs()
+    private let make: (String, Int32, Bool) -> String
+    private let cache = NSCache<NSString, NSString>()
+
+    init(make: @escaping (String, Int32, Bool) -> String = { ImageProxy.companion.bodyVariant(src: $0, widthPx: $1, avif: $2) }) {
+        self.make = make
+        cache.countLimit = 2048
+    }
+
+    func url(_ src: String, widthPx: Int32, avif: Bool) -> String {
+        let key = "\(avif ? 1 : 0) \(widthPx) \(src)" as NSString
+        if let known = cache.object(forKey: key) { return known as String }
+        let url = make(src, widthPx, avif)
+        cache.setObject(url as NSString, forKey: key)
+        return url
+    }
 }
 
 /// RN AutoHeightImage's badge on animated images.

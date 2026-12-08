@@ -647,7 +647,8 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
     // the camera app needs the camera permission the QR scanner declared; refused, the attach ends
     val cameraGate = rememberCameraGate { attacher.picked(null) }
     androidx.compose.runtime.DisposableEffect(attacher) {
-        attacher.onPick = { source ->
+        // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ)
+        val withdraw = attacher.offerPicker { source ->
             val opened = runCatching {
                 when (source) {
                     WaveImageSource.GALLERY -> gallery.pickFromLibrary()
@@ -670,10 +671,7 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
             // no picker or camera on this device: the attach ends instead of waiting forever
             if (opened.isFailure) attacher.picked(null)
         }
-        onDispose {
-            attacher.onPick = null
-            attacher.picked(null)
-        }
+        onDispose { withdraw() }
     }
 }
 

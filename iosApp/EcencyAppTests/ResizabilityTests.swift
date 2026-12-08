@@ -185,6 +185,23 @@ final class ResizabilityTests: XCTestCase {
         XCTAssertEqual(bodyImageURL(src, points: 320, scale: 3), bodyImageURL(src, points: 480, scale: 2))
     }
 
+    /// Sentry ECENCY-MOBILE-3ZB: the app hung on the back button, working out body image URLs (URL parsing, base58,
+    /// five widths each) on the main thread in every body pass of every image. Each URL is worked out once.
+    func testABodyImageURLIsWorkedOutOncePerSourceWidthAndFormat() {
+        var calls: [String] = []
+        let urls = BodyImageURLs { src, px, avif in
+            calls.append("\(src) \(px) \(avif)")
+            return "\(src)?w=\(px)&avif=\(avif)"
+        }
+        for _ in 0..<50 {
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 640, avif: true), "https://a.example/1.jpg?w=640&avif=true")
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 640, avif: false), "https://a.example/1.jpg?w=640&avif=false")
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 960, avif: true), "https://a.example/1.jpg?w=960&avif=true")
+            XCTAssertEqual(urls.url("https://a.example/2.jpg", widthPx: 640, avif: true), "https://a.example/2.jpg?w=640&avif=true")
+        }
+        XCTAssertEqual(calls.count, 4, "once per source, width and format, not once per body pass")
+    }
+
     func testChipsAreDrawnAtTheDisplaysScale() throws {
         let font = UIFont.systemFont(ofSize: 16)
         for scale in [CGFloat(2), 3] {
