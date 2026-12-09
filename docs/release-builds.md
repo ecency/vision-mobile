@@ -34,8 +34,8 @@ artifacts of a public repository; get the binaries from the Play Console or App 
 ## Versions and build numbers
 
 - Marketing version: `appVersion` in `gradle/libs.versions.toml` and `MARKETING_VERSION` in
-  `iosApp/project.yml` (4.0.1). Tests fail when the apps and the core disagree.
-- Android versionCode: RN's rule. Locally `major * 10000 + minor * 100 + patch` (40001 for 4.0.1; RN 3.5.11 is 30511). In
+  `iosApp/project.yml` (4.0.2). Tests fail when the apps and the core disagree.
+- Android versionCode: RN's rule. Locally `major * 10000 + minor * 100 + patch` (40002 for 4.0.2; RN 3.5.11 is 30511). In
   CI the build number, which the workflow sets to the Unix time in seconds exactly as the RN workflow did (the RN
   store builds carry those, about 1.79 billion in 2026; Play's maximum is 2,100,000,000, reached in 2036). Gradle
   reads `ECENCY_BUILD_NUMBER` or `ecency.buildNumber` and refuses a value below the version's own code or above

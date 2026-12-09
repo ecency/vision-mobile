@@ -15,7 +15,7 @@ compileSdkMinor = "2"
 # targetSdk moves on its own, after a behaviour review of the new platform
 targetSdk = "36"
 minSdk = "24"
-appVersion = "4.0.1"
+appVersion = "4.0.2"
 junit = "4.13.2"
 secp256k1 = "0.24.0"
 kotlincrypto-hash = "0.8.0"
