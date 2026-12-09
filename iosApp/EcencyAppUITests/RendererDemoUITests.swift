@@ -10,18 +10,6 @@ final class RendererDemoUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// Waits until [element] stops moving. A swipe leaves the post coasting, and a tap on a scroll view that is
-    /// still moving only stops it: the button under the finger never gets the tap.
-    private func waitUntilStill(_ element: XCUIElement, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        var last = element.frame
-        while Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.3)
-            if element.frame == last { return }
-            last = element.frame
-        }
-    }
-
     func testParagraphLongPressHandsOverPlainText() {
         let app = XCUIApplication()
         app.launchArguments += ["-rendererDemo", "YES", "-demoToastSeconds", "60"]
@@ -64,7 +52,7 @@ final class RendererDemoUITests: XCTestCase {
         let post = app.scrollViews["post"]
         XCTAssertTrue(post.waitForExistence(timeout: 15))
         for _ in 0..<20 where !(play.exists && play.isHittable) { post.swipeUp() }
-        waitUntilStill(play)
+        XCTAssertTrue(play.waitUntilStill(), "the post is still scrolling")
         XCTAssertTrue(play.isHittable)
         XCTAssertEqual(play.label, "Play voice")
         XCTAssertEqual(app.staticTexts["speak:time"].label, "1:23")

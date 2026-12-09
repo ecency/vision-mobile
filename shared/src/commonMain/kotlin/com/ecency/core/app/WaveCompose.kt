@@ -109,19 +109,24 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         }
 
     /**
-     * A composer on screen offers its picker (the gallery, camera, files or clipboard); the returned call takes
-     * only that one away when the composer leaves. Several composers can be up at once (a wave composer and a reply
-     * sheet, a screen under the one on top): one leaving must not take the picker from the one that stays
-     * (Sentry ECENCY-MOBILE-3YZ, "Image upload is not available" on a composer on screen). A pick still waiting is
-     * cancelled only when the composer that opened it leaves. Main thread.
+     * A composer on screen offers its picker (the gallery, camera, files or clipboard) and gets its own handle: the
+     * picker reports through it ([WavePickerOffer.picked]) and takes it back when the composer leaves
+     * ([WavePickerOffer.withdraw]). Several composers can be up at once (a wave composer and a reply sheet, a screen
+     * under the one on top): one leaving must not take the picker from the one that stays (Sentry
+     * ECENCY-MOBILE-3YZ, "Image upload is not available" on a composer on screen). A waiting pick is filled or
+     * cancelled only through the handle of the composer that opened it, so a late result or sheet dismissal from a
+     * composer that left never reaches another's pick. Main thread.
      */
-    fun offerPicker(open: (WaveImageSource) -> Unit): () -> Unit {
+    fun offerPicker(open: (WaveImageSource) -> Unit): WavePickerOffer {
         val offer = Offer(open)
         offers += offer
-        return {
-            offers.remove(offer)
-            if (openedBy === offer) picked(null)
-        }
+        return WavePickerOffer(
+            picked = { image -> if (openedBy === offer) picked(image) },
+            withdraw = {
+                offers.remove(offer)
+                if (openedBy === offer) picked(null)
+            },
+        )
     }
 
     private var waiting: kotlinx.coroutines.CompletableDeferred<PickedImage?>? = null
@@ -132,8 +137,8 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
     /** True while a picker is open for the composer. */
     val isPicking: Boolean get() = waiting != null
 
-    /** The picker closed: with the prepared image, or null when nothing was picked. Main thread. */
-    fun picked(image: PickedImage?) {
+    /** The waiting pick ends: with the prepared image, or null when nothing was picked. Tests; apps use their offer. */
+    internal fun picked(image: PickedImage?) {
         waiting?.complete(image)
     }
 
@@ -168,6 +173,15 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
             return attacher
         }
     }
+}
+
+/** One composer's picker offer ([WaveUploadAttacher.offerPicker]). Main thread. */
+class WavePickerOffer internal constructor(private val picked: (PickedImage?) -> Unit, private val withdraw: () -> Unit) {
+    /** This composer's picker closed: with the prepared image, or null when nothing was picked. */
+    fun picked(image: PickedImage?) = picked.invoke(image)
+
+    /** The composer left: its picker is no longer offered, and a pick it opened is cancelled. */
+    fun withdraw() = withdraw.invoke()
 }
 
 /**

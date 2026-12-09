@@ -300,8 +300,9 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
                 setState { VideoUploadState(locked = it.locked, error = SOURCE_GONE) }
             } catch (e: Exception) {
                 val status = (e as? TusException)?.status ?: 0
-                // 3Speak's rate limit is shown ("too many upload requests"), not a bug (Sentry 40D)
-                if (status != 429) ErrorReports.handled(e, "videoUpload.upload")
+                // the upload token's rate limit is shown ("too many upload requests"), not a bug (Sentry 40D); a 429
+                // on the upload itself is still reported
+                if (!(e is com.ecency.core.api.speak.SpeakTokenRefused && status == 429)) ErrorReports.handled(e, "videoUpload.upload")
                 setState { it.copy(uploading = false, canResume = upload != null, error = if (!ownerSignedIn(owner)) PaidCopy.otherAccount(owner) else message(status)) }
             } finally {
                 target.uploadsChanged(-1)

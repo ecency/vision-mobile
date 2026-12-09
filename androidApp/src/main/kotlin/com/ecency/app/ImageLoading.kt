@@ -42,17 +42,12 @@ internal object ImageLoading {
         return true
     }
 
-    /** Whether the bytes kept on disk for [key] are an AVIF (ISO BMFF `ftyp` box with an `avif` or `avis` brand). */
-    private fun keptAvif(diskCache: coil3.disk.DiskCache?, key: String): Boolean {
-        val snapshot = diskCache?.openSnapshot(key) ?: return false
-        return snapshot.use {
-            val head = runCatching {
-                diskCache.fileSystem.read(it.data) { val buf = okio.Buffer(); while (buf.size < 64 && read(buf, 64 - buf.size) != -1L) Unit; buf.readByteArray() }
-            }.getOrNull() ?: return false
-            head.size >= 12 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp" &&
-                String(head, 8, head.size - 8, Charsets.ISO_8859_1).let { b -> "avif" in b || "avis" in b }
-        }
-    }
+    /**
+     * The bytes arrived but did not decode: BitmapFactory gave no bitmap (Coil's IllegalStateException), or
+     * ImageDecoder refused them. Not a network failure or an HTTP error.
+     */
+    private fun undecoded(t: Throwable): Boolean =
+        t is IllegalStateException || (Build.VERSION.SDK_INT >= 28 && t is android.graphics.ImageDecoder.DecodeException)
 
     /**
      * Coil decodes GIF and animated WebP only with an animated decoder registered: Android 9+ decodes both
@@ -64,50 +59,40 @@ internal object ImageLoading {
     fun loader(context: Context, sdk: Int = Build.VERSION.SDK_INT, network: OkHttpClient.Builder = OkHttpClient.Builder(), avifProbe: () -> Boolean = { AvifProbe.decodes(context.applicationContext) }): ImageLoader {
         // asked on the first image request (an OkHttp thread, never the main one), then kept; the probe itself decodes
         // once per system build (AvifProbe)
-        val probed by lazy { sdk >= 31 && avifProbe() }
-        // a real proxy AVIF that failed to decode here turns AVIF off for good (avifFallback)
-        val undecodable = java.util.concurrent.atomic.AtomicBoolean(false)
-        val avif = { probed && !undecodable.get() }
+        val avif by lazy { sdk >= 31 && avifProbe() }
         val webp = sdk >= 28
         // first, so it runs before any interceptor a test puts after it
         network.interceptors().add(0, Interceptor { chain ->
             val request = chain.request()
-            // an image asked again after its AVIF did not decode here (avifFallback): WebP, whatever the device does
+            // an image asked again after it did not decode here (avifFallback): WebP, whatever the device does
             val noAvif = request.header(NO_AVIF) != null
-            val accept = ImageAccept.header(request.url.toString(), avif() && !noAvif, webp)
+            val accept = ImageAccept.header(request.url.toString(), avif && !noAvif, webp)
             val asked = request.newBuilder().removeHeader(NO_AVIF)
             chain.proceed(if (accept == null) asked.build() else asked.header(ImageAccept.NAME, accept).build())
         })
         val client = network.build()
         var built: ImageLoader? = null
-        val app = context.applicationContext
-        // An image from the proxy that failed to decode, with AVIF bytes on disk: its
-        // file is dropped and it is asked again as WebP (a body image names AVIF in its URL, so its view switches to
-        // its WebP URL instead). A second image failing so means this phone cannot decode the proxy's AVIF, whatever
-        // the probe found: AVIF goes off (kept per system build) and the disk cache is cleared (every AVIF in it is as
-        // undecodable, and kept a year). One bad file alone never turns AVIF off.
-        val failedKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+        // An image from the proxy that did not decode is asked once more, as WebP, after its file is dropped: up to
+        // 4.0.1 the proxy wrote AVIF many phones cannot decode, kept on disk for a year, and the update's cache wipe
+        // can still be running. Decided on the failure alone, never on the file (the wipe can remove it first); a
+        // network failure is not fetched again. The retry never reads the disk: another request for the same image
+        // can write the old file back meanwhile. AVIF stays on: the probe matches what the proxy writes now. A body
+        // image names AVIF in its URL, so asking again would fetch the same AVIF: its view switches to its WebP URL.
         val avifFallback = coil3.intercept.Interceptor { chain ->
             val result = chain.proceed()
             val url = chain.request.data as? String
-            val key = chain.request.diskCacheKey ?: url
-            // decided on the bytes on disk, not on whether AVIF is still on: a request in flight when AVIF went off
-            // can still leave its undecodable file there
-            val failedAvif = result is coil3.request.ErrorResult && url != null && key != null &&
+            val retry = result is coil3.request.ErrorResult && url != null &&
                 chain.request.httpHeaders[NO_AVIF] == null &&
                 ImageAccept.header(url, avif = true, webp = webp) != null &&
-                result.throwable !is coil3.network.HttpException &&
-                keptAvif(built?.diskCache, key)
-            if (!failedAvif) return@Interceptor result
-            built?.diskCache?.remove(key!!)
-            failedKeys += key!!
-            if (failedKeys.size >= 2 && undecodable.compareAndSet(false, true)) {
-                AvifProbe.markUndecodable(app)
-                built?.diskCache?.clear()
-            }
+                undecoded(result.throwable)
+            if (!retry) return@Interceptor result
+            val key = chain.request.diskCacheKey ?: url!!
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { built?.diskCache?.remove(key) }
             if (EXPLICIT_AVIF.containsMatchIn(url!!)) return@Interceptor result
             val headers = chain.request.httpHeaders.newBuilder().set(NO_AVIF, "1").build()
-            chain.withRequest(chain.request.newBuilder().httpHeaders(headers).build()).proceed()
+            chain.withRequest(
+                chain.request.newBuilder().httpHeaders(headers).diskCachePolicy(coil3.request.CachePolicy.WRITE_ONLY).build(),
+            ).proceed()
         }
         return ImageLoader.Builder(context)
             .components {

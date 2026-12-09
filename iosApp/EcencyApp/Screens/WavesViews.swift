@@ -1261,8 +1261,9 @@ struct ImageAttachPickers: ViewModifier {
     @State private var picker: Picker?
     /// A picked image is still being read and prepared: closing the picker sheet is not a cancel.
     @State private var readingPick = false
-    /// Takes this composer's picker away again (`offerPicker`), when it leaves the screen.
-    @State private var withdrawPicker: (() -> Void)?
+    /// This composer's picker offer (`offerPicker`): picks report through it, and it is withdrawn when the composer
+    /// leaves. Gone after that, so a late result or sheet dismissal reaches no other composer's pick.
+    @State private var offer: WavePickerOffer?
     /// The Files importer while it is open for the image (RN #3561: waves had no files route).
     @State private var files: MediaSurface?
 
@@ -1276,36 +1277,40 @@ struct ImageAttachPickers: ViewModifier {
             .onAppear {
                 // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ).
                 // Offered once: an onAppear again without an onDisappear keeps the offer, and a pick it has open
-                guard withdrawPicker == nil else { return }
-                withdrawPicker = attacher?.offerPicker { source in
+                guard offer == nil else { return }
+                offer = attacher?.offerPicker { source in
                     // the camera only where there is one (not on the simulator): otherwise the attach just ends
                     if source == .clipboard {
                         // RN _handlePasteImageBtn: the clipboard's image, prepared like a picked one
                         guard let data = UIPasteboard.general.image?.jpegData(compressionQuality: 1) else {
                             _ = ui?.toast(text: WaveComposeCopy.shared.CLIPBOARD_EMPTY)
-                            attacher?.picked(image: nil)
+                            offer?.picked(image: nil)
                             return
                         }
+                        let reporting = offer
                         Task.detached(priority: .userInitiated) {
                             let image = EditorImages.prepare(data: data, name: "clipboard.jpg", index: 0)
-                            await MainActor.run { attacher?.picked(image: image) }
+                            await MainActor.run { reporting?.picked(image: image) }
                         }
                     } else if source == .files {
                         files = .wave
-                    } else if source == .camera, !CameraPicker.isAvailable { attacher?.picked(image: nil) } else { picker = source == .camera ? .camera : .photos }
+                    } else if source == .camera, !CameraPicker.isAvailable { offer?.picked(image: nil) } else { picker = source == .camera ? .camera : .photos }
                 }
             }
             .onDisappear {
-                withdrawPicker?()
-                withdrawPicker = nil
+                offer?.withdraw()
+                offer = nil
             }
-            .themedSheet(item: $picker, onDismiss: { if !readingPick { attacher?.picked(image: nil) } }) { which in
+            .themedSheet(item: $picker, onDismiss: { if !readingPick { offer?.picked(image: nil) } }) { which in
                 let results: (Int) -> Void = { count in readingPick = count > 0 }
+                // the offer this sheet opened with: a photo still being prepared when the composer left and came
+                // back reports to its own offer, which no longer has a pick
+                let reporting = offer
                 let picked: ([PickedImage]) -> Void = { images in
                     readingPick = false
                     picker = nil
                     if images.isEmpty { _ = ui?.toast(text: UiCopy.shared.INVALID_IMAGE) }
-                    attacher?.picked(image: images.first)
+                    reporting?.picked(image: images.first)
                 }
                 switch which {
                 case .photos: PhotoPicker(limit: 1, onResults: results, onPicked: picked).ignoresSafeArea()
@@ -1313,7 +1318,7 @@ struct ImageAttachPickers: ViewModifier {
                 }
             }
             // an unsupported file is said by the importer; nothing picked ends the attach
-            .mediaFileImporter(surface: $files) { _, images in attacher?.picked(image: images.first) }
+            .mediaFileImporter(surface: $files) { _, images in offer?.picked(image: images.first) }
     }
 }
 

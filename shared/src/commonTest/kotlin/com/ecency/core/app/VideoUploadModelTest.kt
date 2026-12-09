@@ -279,6 +279,24 @@ class VideoUploadModelTest {
         }
     }
 
+    /** Only the upload token's rate limit is expected: an upload that 3Speak keeps refusing with 429 is still reported. */
+    @Test
+    fun anUploadRefusedWith429AfterItsTokenIsStillReported() = runTest {
+        val w = World(this)
+        val reporter = RecordingReporter()
+        ErrorReports.install({ reporter }, { 0L })
+        try {
+            w.server.onPatch = { _, _ -> HttpResult(429, "") }
+            val m = w.sheet(w.editor())
+            m.start()
+            w.idle()
+            assertNotNull(m.current.error)
+            assertTrue(reporter.reports.any { it.message == "upload refused" || it.message == "upload failed" }, reporter.reports.joinToString { it.message })
+        } finally {
+            ErrorReports.install({ CrashReporter.None }, { 0L })
+        }
+    }
+
     /**
      * Sentry ECENCY-MOBILE-3WZ: one phone's uploads kept failing as "no upload token", the same report for a daily
      * limit, a refused sign-in or 3Speak down. The report names the proxy's status, so the cause can be told apart.
