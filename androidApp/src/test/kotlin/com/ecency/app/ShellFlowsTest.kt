@@ -297,7 +297,7 @@ class ShellFlowsTest {
         waitFor("account")
         openDrawer()
         assertEquals(SideMenu.LOGGED_OUT.map { "menu:${it.id}" }, tags("menu:"))
-        compose.onNodeWithTag("drawerVersion", useUnmergedTree = true).assertTextContains("v4.0.1, 7")
+        compose.onNodeWithTag("drawerVersion", useUnmergedTree = true).assertTextContains("v4.0.2, 7")
         assertFalse(exists("drawerUser"))
         compose.onNodeWithTag("menu:docs").apply { runCatching { performScrollTo() } }.performClick() // pinned, or in the one scroll on a short screen
         compose.waitForIdle()

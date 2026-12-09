@@ -18,7 +18,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "4.0.1"
+    MARKETING_VERSION: "4.0.2"
     # Build number (CFBundleVersion). CI passes CURRENT_PROJECT_VERSION=<Unix time>, as the RN workflow did, so every
     # upload increases; see docs/release-builds.md.
     CURRENT_PROJECT_VERSION: "1"
