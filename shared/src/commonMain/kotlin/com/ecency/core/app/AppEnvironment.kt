@@ -1191,7 +1191,7 @@ class AppEnvironment(
                 auth = auth ?: AuthServices.platform(userAgent),
             ).also {
                 // demo runs (replaced auth services) never reach the image host
-                if (auth == null) it.imageTransport = com.ecency.core.api.ecency.KtorImageUploadTransport()
+                if (auth == null) it.imageTransport = com.ecency.core.api.ecency.KtorImageUploadTransport.platform(userAgent)
                 // a demo Hive transport keeps its offline node: no published list, no saved server
                 it.managesHiveNodes = hive == null
             }

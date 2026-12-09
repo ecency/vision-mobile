@@ -5,6 +5,7 @@ import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.auth.ClientIdentity
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.l10n.L
@@ -93,9 +94,20 @@ fun interface ImageUploadTransport {
     }
 }
 
-/** [ImageUploadTransport] over Ktor (OkHttp, NSURLSession). */
-class KtorImageUploadTransport(client: HttpClient) : ImageUploadTransport {
-    constructor() : this(com.ecency.core.api.rpc.platformHttpClient())
+/**
+ * [ImageUploadTransport] over Ktor (OkHttp, NSURLSession). An upload to a first-party host names the app with
+ * [userAgent], as every other call to an Ecency host does ([com.ecency.core.auth.KtorAuthHttp], #3796); without it the
+ * HTTP stack's generic default goes out and the image host cannot tell the app from a script.
+ */
+class KtorImageUploadTransport(client: HttpClient, val userAgent: String) : ImageUploadTransport {
+    // explicit overloads: Swift sees no default arguments
+    constructor(client: HttpClient) : this(client, ClientIdentity.DEFAULT_USER_AGENT)
+
+    companion object {
+        /** The app's transport, naming the app with the build's user agent (null, blank or unusable: the default). */
+        fun platform(userAgent: String?): KtorImageUploadTransport =
+            KtorImageUploadTransport(com.ecency.core.api.rpc.platformHttpClient(), ClientIdentity.userAgent(userAgent))
+    }
 
     // the upload address is the image host's own: a redirect would send the file to wherever the answer names
     private val client = client.config { followRedirects = false }
@@ -104,6 +116,8 @@ class KtorImageUploadTransport(client: HttpClient) : ImageUploadTransport {
     override suspend fun upload(url: String, authorization: String, file: UploadFile, onProgress: (Long, Long) -> Unit): HttpResult {
         val response = client.post(url) {
             header(HttpHeaders.Authorization, authorization)
+            // the build's name goes to Ecency's own hosts only, never to a host it does not run
+            if (ClientIdentity.isFirstPartyHost(url)) header(HttpHeaders.UserAgent, userAgent)
             setBody(
                 MultiPartFormDataContent(
                     formData {
