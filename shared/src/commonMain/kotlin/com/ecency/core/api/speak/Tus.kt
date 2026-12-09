@@ -24,6 +24,9 @@ interface TusSource {
 /** A tus upload failed for good. [status] is the HTTP status that ended it, 0 for none (network, timeout, a bad answer). */
 open class TusException(val status: Int, message: String) : Exception(message)
 
+/** The proxy gave no upload token; [status] is its answer (429: 3Speak's daily limit for the account). */
+class SpeakTokenRefused(status: Int) : TusException(status, "no upload token: status $status")
+
 /** The file being uploaded could not be read any more (deleted, moved): nothing a retry can send. */
 class TusSourceGone : TusException(0, "file not readable")
 

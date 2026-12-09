@@ -100,6 +100,22 @@ class EditorGoldenTest {
         }
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3ZZ: an edit failed with "URI malformed". Changing one emoji for another that shares its
+     * high surrogate (U+1F600 to U+1F603) splits the pair in the diff, and the patch text cannot be URI encoded
+     * (JS encodeURI throws on a lone surrogate the same way). The full new body is a valid edit too: sent as is.
+     */
+    @Test
+    fun anEditThatSplitsAnEmojiSendsTheFullBody() {
+        val text = "A long enough paragraph that a patch would be much shorter than the whole body. ".repeat(20)
+        val oldBody = text + "Feeling \uD83D\uDE00 today. " + text
+        val newBody = text + "Feeling \uD83D\uDE03 today. " + text
+        assertEquals(newBody, EditorMeta.editBody(oldBody, newBody))
+        // an edit away from the emoji is still sent as a patch
+        val elsewhere = text + "Feeling \uD83D\uDE00 today! " + text
+        assertTrue(EditorMeta.editBody(oldBody, elsewhere).startsWith("@@"))
+    }
+
     @Test
     fun editBodyIsThePatchOnlyWhenShorterThanTheOldBody() {
         assertTrue(v.edits.any { it.isPatch } && v.edits.any { !it.isPatch })

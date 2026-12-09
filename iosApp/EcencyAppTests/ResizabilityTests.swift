@@ -185,6 +185,33 @@ final class ResizabilityTests: XCTestCase {
         XCTAssertEqual(bodyImageURL(src, points: 320, scale: 3), bodyImageURL(src, points: 480, scale: 2))
     }
 
+    /// Sentry ECENCY-MOBILE-3ZB: the app hung on the back button, working out body image URLs (URL parsing, base58,
+    /// five widths each) on the main thread in every body pass of every image. Each URL is worked out once.
+    func testABodyImageURLIsWorkedOutOncePerSourceWidthAndFormat() {
+        var calls: [String] = []
+        let urls = BodyImageURLs { src, px, avif in
+            calls.append("\(src) \(px) \(avif)")
+            return "\(src)?w=\(px)&avif=\(avif)"
+        }
+        for _ in 0..<50 {
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 640, avif: true), "https://a.example/1.jpg?w=640&avif=true")
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 640, avif: false), "https://a.example/1.jpg?w=640&avif=false")
+            XCTAssertEqual(urls.url("https://a.example/1.jpg", widthPx: 960, avif: true), "https://a.example/1.jpg?w=960&avif=true")
+            XCTAssertEqual(urls.url("https://a.example/2.jpg", widthPx: 640, avif: true), "https://a.example/2.jpg?w=640&avif=true")
+        }
+        XCTAssertEqual(calls.count, 4, "once per source, width and format, not once per body pass")
+    }
+
+    /// The views' `bodyImageURL` goes through the shared cache, so repeated body passes do not work a URL out again.
+    func testBodyImageURLUsesTheSharedCache() {
+        let real = BodyImageURLs.shared
+        defer { BodyImageURLs.shared = real }
+        var calls = 0
+        BodyImageURLs.shared = BodyImageURLs { src, px, _ in calls += 1; return "\(src)?w=\(px)" }
+        for _ in 0..<20 { XCTAssertEqual(bodyImageURL("https://a.example/1.jpg", points: 320, scale: 2), "https://a.example/1.jpg?w=640") }
+        XCTAssertEqual(calls, 1)
+    }
+
     func testChipsAreDrawnAtTheDisplaysScale() throws {
         let font = UIFont.systemFont(ofSize: 16)
         for scale in [CGFloat(2), 3] {

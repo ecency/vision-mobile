@@ -57,3 +57,19 @@ extension XCUIApplication {
         }
     }
 }
+
+extension XCUIElement {
+    /// Waits until the element stops moving; false when it still moves at [timeout]. A swipe or a scroll to a section
+    /// leaves the list coasting, and a tap on a scroll view that is still moving only stops it: the button under the
+    /// finger never gets the tap, even though it is already hittable.
+    func waitUntilStill(timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = frame
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.3)
+            if frame == last { return true }
+            last = frame
+        }
+        return false
+    }
+}

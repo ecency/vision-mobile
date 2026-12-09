@@ -861,6 +861,100 @@ class Wave3IntegrationTest {
         assertEquals(listOf(alice), w.host.signers)
     }
 
+    /**
+     * Sentry ECENCY-MOBILE-3YZ: "Image upload is not available in this build yet" on a composer that was on screen.
+     * Two composers can be up at once (a wave composer and a reply sheet, or a screen under the one on top): the one
+     * leaving took the picker away from the one that stayed.
+     */
+    @Test
+    fun aComposerLeavingKeepsThePickerOfTheOneThatStays() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val first = mutableListOf<WaveImageSource>()
+        val second = mutableListOf<WaveImageSource>()
+        val withdrawFirst = w.attacher.offerPicker { first += it }
+        val withdrawSecond = w.attacher.offerPicker { second += it }
+        // the newest opens
+        val one = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        assertEquals(listOf(WaveImageSource.GALLERY), second)
+        w.attacher.picked(null)
+        assertNull(one.await())
+        // the newer one leaves: the older one, still on screen, picks again
+        withdrawSecond.withdraw()
+        val composer = w.app.env.waves.composer()
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.runCurrent()
+        assertEquals(listOf(WaveImageSource.CAMERA), first, "the composer still on screen opens its picker")
+        assertNull(composer.current.error)
+        w.attacher.picked(null)
+        testScheduler.advanceUntilIdle()
+        // an older one leaving while a newer pick is open does not cancel that pick
+        val withdrawThird = w.attacher.offerPicker { second += it }
+        val pending = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        withdrawFirst.withdraw()
+        testScheduler.runCurrent()
+        assertTrue(pending.isActive, "the pick on screen is still waiting")
+        w.attacher.picked(null)
+        assertNull(pending.await())
+        // the last one leaving: no picker, the attach says so
+        withdrawThird.withdraw()
+        val after = w.app.env.waves.composer()
+        after.attach(WaveImageSource.GALLERY)
+        testScheduler.advanceUntilIdle()
+        assertEquals(WaveComposeModel.NO_UPLOAD, after.current.error?.message)
+    }
+
+    /** A pick belongs to the composer that opened it: a later one leaving keeps it, its own leaving cancels it. */
+    @Test
+    fun aWaitingPickIsCancelledOnlyByTheComposerThatOpenedIt() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val opened = mutableListOf<String>()
+        val withdrawOpener = w.attacher.offerPicker { opened += "opener" }
+        val pending = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        assertEquals(listOf("opener"), opened)
+        // another composer comes up while the picker is open, then leaves
+        val withdrawLater = w.attacher.offerPicker { opened += "later" }
+        withdrawLater.withdraw()
+        testScheduler.runCurrent()
+        assertTrue(pending.isActive, "a composer that did not open the pick does not cancel it")
+        // the opener leaving does
+        withdrawOpener.withdraw()
+        testScheduler.runCurrent()
+        assertFalse(pending.isActive)
+        assertNull(pending.await())
+    }
+
+    /**
+     * A picker result or sheet dismissal that lands after its composer left (an image still being prepared, an iOS
+     * sheet that finishes closing) belongs to that composer's pick, never to a pick another composer opened since.
+     */
+    @Test
+    fun aLateResultFromAComposerThatLeftNeverFillsAnothersPick() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val stays = w.attacher.offerPicker { }
+        val leaves = w.attacher.offerPicker { }
+        val first = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        leaves.withdraw()
+        assertNull(first.await())
+        // the composer that stays opens its picker; the one that left reports late
+        val second = async { w.attacher.attach(alice, WaveImageSource.GALLERY) }
+        testScheduler.runCurrent()
+        leaves.picked(photo())
+        testScheduler.runCurrent()
+        assertTrue(second.isActive, "a late image from a composer that left does not fill another's pick")
+        leaves.picked(null)
+        testScheduler.runCurrent()
+        assertTrue(second.isActive, "a late dismissal from a composer that left does not cancel another's pick")
+        stays.picked(null)
+        assertNull(second.await())
+    }
+
     @Test
     fun withoutAPickerOnScreenTheAttachSaysSoInsteadOfWaiting() = runTest {
         val w = WaveWorld(this)

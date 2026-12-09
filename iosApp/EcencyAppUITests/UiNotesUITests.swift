@@ -80,6 +80,7 @@ final class UiNotesUITests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
         let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: reply)
         wait(for: [hittable], timeout: 10)
+        XCTAssertTrue(reply.waitUntilStill(), "the post is still scrolling to the comments")
         reply.tap()
         XCTAssertTrue(app.textViews["reply-text"].waitForExistence(timeout: 10))
     }

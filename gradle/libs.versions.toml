@@ -4,6 +4,9 @@ kotlin = "2.4.21"
 coroutines = "1.11.0"
 composeBom = "2026.11.01"
 activityCompose = "1.10.1"
+# Pinned past what Compose pulls in (1.1.0): 1.2.0 ignores a back gesture sent to an input already removed, which
+# crashed the app ("This input is not added to any dispatcher", Sentry ECENCY-MOBILE-3ZC, b/515890298)
+navigationEvent = "1.2.0"
 # the launch screen (README "Launch screen")
 coreSplashscreen = "1.2.0"
 compileSdk = "37"
@@ -46,6 +49,7 @@ androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = 
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version.ref = "navigationEvent" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }

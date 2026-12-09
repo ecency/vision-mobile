@@ -618,16 +618,19 @@ private fun PickerChip(label: String, active: Boolean, tag: String, onClick: () 
 internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app.WaveUploadAttacher) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // this composer's own offer: a result that lands after it left reaches no other composer's pick
+    val offer = remember { arrayOfNulls<com.ecency.core.app.WavePickerOffer>(1) }
+    fun picked(image: com.ecency.core.app.PickedImage?) { offer[0]?.picked(image) }
     fun done(uri: android.net.Uri?) {
         if (uri == null) {
-            attacher.picked(null)
+            picked(null)
             return
         }
         val appContext = context.applicationContext
         scope.launch {
             val image = com.ecency.app.EditorImages.prepare(appContext, uri, 0)
             if (image == null) env.ui.toast(UiCopy.INVALID_IMAGE)
-            attacher.picked(image)
+            picked(image)
         }
     }
     // the one media picking layer (MediaPicker.kt): an unsupported file ends the attach with its message
@@ -641,13 +644,14 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
             done(uri)
         } else {
             uri?.let { com.ecency.app.EditorImages.deleteIfCapture(context, it) } // cancelled: no temp file stays behind
-            attacher.picked(null)
+            picked(null)
         }
     }
     // the camera app needs the camera permission the QR scanner declared; refused, the attach ends
-    val cameraGate = rememberCameraGate { attacher.picked(null) }
+    val cameraGate = rememberCameraGate { picked(null) }
     androidx.compose.runtime.DisposableEffect(attacher) {
-        attacher.onPick = { source ->
+        // offered, not set: another composer on screen keeps its own when this one leaves (Sentry 3YZ)
+        val offered = attacher.offerPicker { source ->
             val opened = runCatching {
                 when (source) {
                     WaveImageSource.GALLERY -> gallery.pickFromLibrary()
@@ -657,7 +661,7 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
                             val uri = com.ecency.app.EditorImages.newCameraUri(context)
                             cameraUri = uri
                             camera.launch(uri)
-                        }.onFailure { attacher.picked(null) }
+                        }.onFailure { picked(null) }
                     }
                     // RN _handlePasteImageBtn: the clipboard's image, prepared like a picked one
                     WaveImageSource.CLIPBOARD -> {
@@ -668,11 +672,12 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
                 }
             }
             // no picker or camera on this device: the attach ends instead of waiting forever
-            if (opened.isFailure) attacher.picked(null)
+            if (opened.isFailure) picked(null)
         }
+        offer[0] = offered
         onDispose {
-            attacher.onPick = null
-            attacher.picked(null)
+            offer[0] = null
+            offered.withdraw()
         }
     }
 }

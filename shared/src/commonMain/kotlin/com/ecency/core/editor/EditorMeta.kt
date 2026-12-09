@@ -409,10 +409,12 @@ object EditorMeta {
 
     /**
      * The body an edit broadcasts (RN _submitEdit): the patch from the old body to the trimmed new one when it is
-     * shorter (UTF-16 units) than the old body in UTF-8 bytes, else the new body as typed.
+     * shorter (UTF-16 units) than the old body in UTF-8 bytes, else the new body as typed. Also the new body when
+     * no patch can be written: a diff that splits an emoji's surrogate pair (one emoji changed for another with the
+     * same high surrogate) cannot be URI encoded, which RN's encodeURI threw on too (Sentry ECENCY-MOBILE-3ZZ).
      */
     fun editBody(oldBody: String, newBody: String): String {
-        val patch = createPatch(oldBody, Js.trim(newBody))
+        val patch = runCatching { createPatch(oldBody, Js.trim(newBody)) }.getOrNull()
         return if (!patch.isNullOrEmpty() && patch.length < Js.utf8(oldBody).size) patch else newBody
     }
 

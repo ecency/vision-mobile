@@ -52,6 +52,7 @@ final class RendererDemoUITests: XCTestCase {
         let post = app.scrollViews["post"]
         XCTAssertTrue(post.waitForExistence(timeout: 15))
         for _ in 0..<20 where !(play.exists && play.isHittable) { post.swipeUp() }
+        XCTAssertTrue(play.waitUntilStill(), "the post is still scrolling")
         XCTAssertTrue(play.isHittable)
         XCTAssertEqual(play.label, "Play voice")
         XCTAssertEqual(app.staticTexts["speak:time"].label, "1:23")
