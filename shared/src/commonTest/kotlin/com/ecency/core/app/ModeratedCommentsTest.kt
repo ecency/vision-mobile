@@ -31,7 +31,8 @@ class ModeratedCommentsTest {
     private fun names(vararg n: String) = n.joinToString(",", "[", "]") { """{"name":"$it","blacklist_description":"","muted_list_description":""}""" }
 
     /** Answers per list: the JSON result, or null for a failed read. */
-    private class Lists(var ecency: String? = "[]", var hiveio: String? = "[]") {
+    /** [discussionsOk]: discussion reads answered before they start failing (null: never fail). */
+    private class Lists(var ecency: String? = "[]", var hiveio: String? = "[]", var discussionsOk: Int? = null) {
         val asked = mutableListOf<String>()
 
         /** While set, every list read waits for it (a slow node). */
@@ -46,7 +47,9 @@ class ModeratedCommentsTest {
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
         "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root"))
-        "bridge.get_discussion" -> FakeTransport.result(req, discussion())
+        "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
+            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion()).also { lists.discussionsOk = ok?.minus(1) }
+        }
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
             val list = "${p["observer"]?.jsonPrimitive?.content}/${p["follow_type"]?.jsonPrimitive?.content}"
@@ -335,6 +338,26 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf(PostKey("dave", "c-dave")), model.current.botComments.map { it.key })
         assertTrue(model.flagged("carol"), "${model.current.comments.map { it.key }}")
+        model.close()
+    }
+
+    /** Review (Codex): a late read flagging a bot covers it at once, also when the read that moves it fails. */
+    @Test
+    fun aBotALateReadFlagsIsCoveredWhenTheReloadFails() = runTest {
+        val lists = Lists(hiveio = names("carol"), discussionsOk = 1)
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
+        // the cached discussion is gone (aged out), and reading it again fails
+        app.env.api.posts.clearUserData()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        val carol = (model.current.comments + model.current.botComments).single { it.post.author == "carol" }
+        assertTrue(carol.card.isMuted && carol.card.mutedText == L.native.reading.flaggedAccountWarning, "${carol.card}")
         model.close()
     }
 
