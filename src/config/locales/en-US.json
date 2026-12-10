@@ -501,6 +501,7 @@
     "more_replies": "replies",
     "title": "Comments",
     "reveal_comment": "Muted! Tap To Reveal",
+    "flagged_account_warning": "This account is flagged for spam or phishing links. Never enter your keys on a site it links to.",
     "bot_comments": "Comments",
     "no_comments": "Be the first to respond..."
   },

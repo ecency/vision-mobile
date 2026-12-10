@@ -5,6 +5,7 @@ import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.repository.CommentSort
 import com.ecency.core.api.repository.Discussion
+import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.Block
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -311,8 +312,14 @@ class PostModel internal constructor(
         setState { it.copy(commentsLoading = true, commentsError = null) }
         commentsJob = scope.launch {
             try {
+                // web #2255: the thread waits for the moderation lists, so a flagged comment never shows open first; a
+                // flagged account is never a bot (the bot list shows replies in full)
+                val (botNames, moderated) = kotlinx.coroutines.coroutineScope {
+                    val names = async { env.moderatedAuthors.names() }
+                    env.botAuthors() to names.await()
+                }
                 val d = env.api.posts.getDiscussion(
-                    key.author, key.permlink, env.session.current.username, current.commentSort, env.botAuthors(), refresh = refresh,
+                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames - moderated, refresh = refresh,
                 )
                 discussion = d
                 // the discussion carries a fresh copy of the post (votes, payout)
@@ -325,7 +332,7 @@ class PostModel internal constructor(
                 val nodes = flatten(d)
                 suspend fun item(node: Triple<Post, Int, Boolean>): CommentItem {
                     val (post, level, hidden) = node
-                    return CommentItem(post, level, hidden, post.key in localKeys, card(post, withSummary = false), env.renderBody(post), isSending = post.key in d.sending)
+                    return CommentItem(post, level, hidden, post.key in localKeys, covered(card(post, withSummary = false), moderated), env.renderBody(post), isSending = post.key in d.sending)
                 }
                 val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
                 setState { it.copy(botComments = notDeleted(bots)) }
@@ -402,6 +409,18 @@ class PostModel internal constructor(
         val user = env.session.current.username
         val local = env.localVotes.get(post.key)
         return Cards.of(post, if (withSummary) env.renderer else NoSummary, user, local, env.proxyBase)
+    }
+
+    /**
+     * A comment's [card] covered behind the muted hint until revealed: by an account on a moderation list ([moderated],
+     * web #2255's warning; never the reader's own), or by an author the reader muted (RN CommentView hideContent). A
+     * comment the moderation rules mute already comes covered from [Cards.of], with its reason.
+     */
+    private fun covered(card: PostCard, moderated: Set<String>): PostCard = when {
+        card.author in moderated && card.author != env.session.current.username ->
+            card.copy(isMuted = true, mutedText = L.comments.flaggedAccountWarning)
+        !card.isMuted && card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
+        else -> card
     }
 
     /** [items] with the local votes that changed after [since] applied; the other rows keep their instances. */

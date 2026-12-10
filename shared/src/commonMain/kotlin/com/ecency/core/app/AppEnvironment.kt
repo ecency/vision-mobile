@@ -721,6 +721,9 @@ class AppEnvironment(
         }
     }
 
+    /** Accounts whose comments start covered behind a warning (@ecency/sdk 2.11.0, web #2255). One per app. */
+    val moderatedAuthors: ModeratedAuthors by lazy { ModeratedAuthors({ api.hive }, nowMillis) }
+
     /** The post options menu and its actions. One per app. */
     val postActions: PostActionsModel by lazy { PostActionsModel(this) }
 
