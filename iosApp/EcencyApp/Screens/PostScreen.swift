@@ -593,8 +593,11 @@ struct CommentRow: View {
                 }
             }
             if covered {
-                MutedHintButton(card: card) { revealed = true }
-                    .padding(.leading, Self.bodyInset)
+                MutedHintButton(card: card) {
+                    app.env.mutedReveals.reveal(key: item.key)
+                    revealed = true
+                }
+                .padding(.leading, Self.bodyInset)
             } else {
                 PostBodyView(blocks: item.blocks, contentWidth: bodyWidth, actions: bodyActions)
                     .padding(.leading, Self.bodyInset)

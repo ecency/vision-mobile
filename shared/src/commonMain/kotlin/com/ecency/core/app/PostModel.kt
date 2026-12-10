@@ -73,6 +73,9 @@ class PostModel internal constructor(
 
     private var postJob: Job? = null
     private var commentsJob: Job? = null
+
+    /** Covers the shown thread when a moderation read that outlasted [MODERATION_WAIT_MILLIS] lands. */
+    private var lateCoverJob: Job? = null
     private var discussion: Discussion? = null
     private var localKeys: Set<PostKey> = emptySet()
 
@@ -162,6 +165,7 @@ class PostModel internal constructor(
                 if (post == null) {
                     // deleted while open: only "not found" shows, never the old post under it (#3704)
                     commentsJob?.cancel()
+                    lateCoverJob?.cancel()
                     bodyJob?.cancel()
                     setState { PostState(key = it.key, notFound = true, commentSort = it.commentSort) }
                     return@launch
@@ -313,6 +317,7 @@ class PostModel internal constructor(
 
     private fun loadComments(refresh: Boolean) {
         commentsJob?.cancel()
+        lateCoverJob?.cancel()
         setState { it.copy(commentsLoading = true, commentsError = null) }
         commentsJob = scope.launch {
             try {
@@ -323,8 +328,8 @@ class PostModel internal constructor(
                 val read = env.api.posts.getDiscussion(
                     key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
                 )
-                val moderated = kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { names.await() }
-                    ?: env.moderatedAuthors.last.also { names.cancel() }
+                val waited = kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { names.await() }
+                val moderated = waited ?: env.moderatedAuthors.last.also { names.cancel() }
                 coverNames = moderated
                 // a flagged account is never a bot (the bot list shows replies in full): split again, from the cache
                 val d = if (read.botThreads.none { it.comment.author in moderated }) read else env.api.posts.getDiscussion(
@@ -358,6 +363,14 @@ class PostModel internal constructor(
                 }
                 env.localVotes.retireConfirmed(nodes.map { it.first }, env.session.current.username)
                 if (d.sending.isNotEmpty()) watchSending(d.sending)
+                // the read that outlasted the wait goes on (shared, ModeratedAuthors); its names cover the thread when it lands
+                if (waited == null) lateCoverJob = scope.launch {
+                    val late = env.moderatedAuthors.names()
+                    if (late != coverNames) {
+                        coverNames = late
+                        coverAgain { true }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

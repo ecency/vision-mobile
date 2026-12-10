@@ -300,6 +300,26 @@ class ModeratedCommentsTest {
         next.close()
     }
 
+    /** Review (Codex): the thread still open when a slow read lands covers its flagged comments then, without a reload. */
+    @Test
+    fun aSlowListCoversTheOpenThreadWhenItLands() = runTest {
+        val lists = Lists(hiveio = names("bob"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertFalse(model.comment("bob").card.isMuted, "shown open after the wait")
+        val discussions = app.transport.sent.count { it.method == "bridge.get_discussion" }
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "covered when the read lands: ${model.comment("bob").card}")
+        assertFalse(model.comment("carol").card.isMuted)
+        assertEquals(discussions, app.transport.sent.count { it.method == "bridge.get_discussion" }, "no reload")
+        model.close()
+    }
+
     /** Review: a thread closed while the lists are read does not stop the read; another thread gets its names. */
     @Test
     fun aThreadClosedDuringTheReadLeavesItToTheNext() = runTest {
