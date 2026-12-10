@@ -88,6 +88,9 @@ object DebugLaunch {
     /** `--ez demoScrollTop true`: the lists' scroll to top button shows at once (recordings; it otherwise needs 5000 dp). */
     @Volatile var demoScrollTop = false
 
+    /** `--ez scrollToComments true`: an opened post shows its comments (design shots, #3799; iOS `-scrollToComments`). */
+    @Volatile var scrollToComments = false
+
     /** `--ez customiseTabs true`: another account's profile opens with its tab customise sheet (design shots, #3783). */
     @Volatile var customiseTabs = false
 

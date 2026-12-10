@@ -683,6 +683,7 @@ class MainActivity : FragmentActivity() {
         // `--es demoShare <text>` (debug only): a share of that text, as if another app sent it
         if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("demoShare")?.let { env.share.receive(listOf(it), emptyList()) }
         if (BuildConfig.DEBUG && savedInstanceState == null) com.ecency.app.ui.DebugLaunch.demoScrollTop = intent.getBooleanExtra("demoScrollTop", false)
+        if (BuildConfig.DEBUG && savedInstanceState == null) com.ecency.app.ui.DebugLaunch.scrollToComments = intent.getBooleanExtra("scrollToComments", false)
         // `--es editorSheet dictation|translate|video|aiAssist|aiImage` and `--ez openDigest true` (debug only, demo runs): screenshots
         if (BuildConfig.DEBUG && savedInstanceState == null && EcencyGraph.demoAuth) {
             com.ecency.app.ui.DebugLaunch.editorSheet = intent.getStringExtra("editorSheet")
