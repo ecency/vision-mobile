@@ -196,6 +196,26 @@ class ModeratedCommentsTest {
         model.close()
     }
 
+    /**
+     * Review (ecency/vision-web#2256, a deliberate difference from SDK 2.11.0, which keeps every earlier name): a failed
+     * list keeps only its own earlier names; an account the answering list took off shows normally.
+     */
+    @Test
+    fun aFailedListKeepsOnlyItsOwnEarlierNames() = runTest {
+        val lists = Lists(ecency = names("bob"), hiveio = names("dave"))
+        val app = app(this, lists)
+        app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.ecency = "[]"
+        lists.hiveio = null
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.comment("bob").card.isMuted, "taken off the list that answered")
+        assertTrue(model.flagged("dave"), "kept from the list that failed")
+        model.close()
+    }
+
     /** Review: the wall clock moved back after a read does not keep the lists from being read again. */
     @Test
     fun theStaleTimeIsNotTheWallClock() = runTest {

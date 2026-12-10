@@ -17,8 +17,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *   secured. The bridge only labels these, and only for the observer `hiveio`.
  *
  * Read again once [STALE_MILLIS] old, on the monotonic clock. A list that fails (the RPC client has already tried the
- * other nodes) or answers something that is not a list leaves the other in force, and the names of the last answer
- * stay: an outage is not a delisting. When both fail the last names stay and a thread opened [RETRY_MILLIS] later asks
+ * other nodes) or answers something that is not a list leaves the other in force, and that list's names of its last
+ * answer stay: an outage is not a delisting. Only its own: SDK 2.11.0 keeps every earlier name, also those the answering
+ * list took off (ecency/vision-web#2256), a deliberate difference until that is fixed. When both fail the last names stay and a thread opened [RETRY_MILLIS] later asks
  * again (web asks on the next thread; every thread would then wait for the failing nodes again). The read runs in
  * [scope], shared by every thread asking meanwhile: a thread that stops waiting or closes does not stop it. Main thread.
  */
@@ -30,6 +31,9 @@ class ModeratedAuthors internal constructor(
     /** The accounts on either list as last read; empty before any list answered. */
     var last: Set<String> = emptySet()
         private set
+
+    /** Each list's names as it last answered. */
+    private val perList = mutableMapOf<Pair<String, String>, Set<String>>()
 
     /** When the lists are due to be read again; null: never read. */
     private var dueAt: Long? = null
@@ -46,13 +50,12 @@ class ModeratedAuthors internal constructor(
 
     private suspend fun read(): Set<String> {
         val results = LISTS.map { (observer, type) -> scope.async { list(observer, type) } }.awaitAll()
-        val loaded = results.filterNotNull()
-        if (loaded.isEmpty()) {
+        if (results.all { it == null }) {
             dueAt = monotonicMillis() + RETRY_MILLIS
             return last
         }
-        val fresh = loaded.flatten().toMutableSet()
-        if (loaded.size < results.size) fresh += last
+        LISTS.zip(results).forEach { (list, names) -> if (names != null) perList[list] = names.toSet() }
+        val fresh = perList.values.flatten().toSet()
         last = fresh
         dueAt = monotonicMillis() + STALE_MILLIS
         return fresh
