@@ -318,7 +318,7 @@ fun MutedHint(card: PostCard, modifier: Modifier = Modifier, hiddenFromA11y: Boo
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // the badge is decoration (the reason says it all), as iOS hides it from VoiceOver
-        Text("!", fontWeight = FontWeight.Bold, color = Color_White, modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.darkGray).padding(horizontal = 7.dp).clearAndSetSemantics {})
+        Text("!", fontWeight = FontWeight.Bold, color = colors.lightBackground, modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.darkGray).padding(horizontal = 7.dp).clearAndSetSemantics {})
         Text(
             "${card.mutedText ?: ""} ${com.ecency.core.app.MutedReveals.REVEAL}", fontSize = 13.sp, color = colors.darkGray,
             modifier = Modifier.padding(start = 8.dp),
