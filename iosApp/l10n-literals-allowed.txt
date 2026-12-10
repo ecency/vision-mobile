@@ -20,5 +20,6 @@ FakeHiveTransport.swift	Spike Photos	fake data community title
 FakeHiveTransport.swift	Fixture post number {}	fake data post title
 FakeHiveTransport.swift	Fixture post	fake data post title
 FakeHiveTransport.swift	A 3Speak video	fake data post title
+FakeHiveTransport.swift	A moderated thread	fake data post title
 IconGalleryView.swift	Icons ({})	debug icon gallery
 RegisterViews.swift	Demo run: the verification step is skipped.	demo runs only, never in a real sign up

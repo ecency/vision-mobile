@@ -138,6 +138,8 @@ class TestNode {
             // the register screen's availability lookup: names from the prefix on, as the chain answers
             "condenser_api.lookup_accounts" -> ok(existingAccounts.filter { it >= (req["params"] as kotlinx.serialization.json.JsonArray)[0].jsonPrimitive.content }.joinToString(",", "[", "]") { "\"$it\"" })
             "bridge.get_post" -> ok(root())
+            // the moderation lists (#3799): nobody on them unless a test says so
+            "bridge.get_follow_list" -> ok("[]")
             "bridge.get_discussion" -> ok(
                 """{"alice/trending-one":${root()},""" +
                     """"carol/re-one":${entry("carol", "re-one", parent = "alice" to "trending-one", extra = commentBodyExtra)}}""",

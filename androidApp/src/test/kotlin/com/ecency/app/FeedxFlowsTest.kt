@@ -130,7 +130,7 @@ class FeedxFlowsTest {
         waitFor("postTitle")
         fun inRow(row: String, matcher: androidx.compose.ui.test.SemanticsMatcher) =
             compose.onAllNodes(matcher and hasAnyAncestor(hasTestTag(row)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-        val warning = "${com.ecency.core.l10n.L.comments.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
+        val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
         compose.scrollListTo("postList", hasTestTag("comment:lure/re-lure"))
         compose.await("the flagged reply's hint") { inRow("comment:lure/re-lure", hasTestTag("mutedHint")) }
         assertTrue(inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText(warning)))

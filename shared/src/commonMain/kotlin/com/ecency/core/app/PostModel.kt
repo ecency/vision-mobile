@@ -101,6 +101,10 @@ class PostModel internal constructor(
                 if (event is AppEvent.WavePosted) deletedHere -= event.key
                 when {
                     event is AppEvent.CommentPosted && event.root == key -> loadComments(refresh = false)
+                    // RN commentView reads the account's mutes on every render: a mute or unmute covers or uncovers at once
+                    event is AppEvent.AuthorMuted -> coverAgain { it == event.author }
+                    event is AppEvent.AuthorUnmuted -> coverAgain { it == event.author }
+                    event is AppEvent.MutesLoaded -> coverAgain { true }
                     // the menu changed this post (pin, mute, reblog) or one of its comments
                     event is AppEvent.PostChanged && event.key == key && current.post != null -> refresh()
                     (event is AppEvent.PostChanged && current.comments.any { it.key == event.key }) ||
@@ -312,14 +316,19 @@ class PostModel internal constructor(
         setState { it.copy(commentsLoading = true, commentsError = null) }
         commentsJob = scope.launch {
             try {
-                // web #2255: the thread waits for the moderation lists, so a flagged comment never shows open first; a
-                // flagged account is never a bot (the bot list shows replies in full)
-                val (botNames, moderated) = kotlinx.coroutines.coroutineScope {
-                    val names = async { env.moderatedAuthors.names() }
-                    env.botAuthors() to names.await()
-                }
-                val d = env.api.posts.getDiscussion(
-                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames - moderated, refresh = refresh,
+                // web #2255: the moderation lists are read beside the discussion and the thread waits for them (at most
+                // MODERATION_WAIT_MILLIS, then the last names known), so a flagged comment never shows open first
+                val names = async { env.moderatedAuthors.names() }
+                val botNames = env.botAuthors()
+                val read = env.api.posts.getDiscussion(
+                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
+                )
+                val moderated = kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { names.await() }
+                    ?: env.moderatedAuthors.last.also { names.cancel() }
+                coverNames = moderated
+                // a flagged account is never a bot (the bot list shows replies in full): split again, from the cache
+                val d = if (read.botThreads.none { it.comment.author in moderated }) read else env.api.posts.getDiscussion(
+                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames - moderated, refresh = false,
                 )
                 discussion = d
                 // the discussion carries a fresh copy of the post (votes, payout)
@@ -411,6 +420,19 @@ class PostModel internal constructor(
         return Cards.of(post, if (withSummary) env.renderer else NoSummary, user, local, env.proxyBase)
     }
 
+    /** The moderation names the shown comments were covered with ([covered]). */
+    private var coverNames: Set<String> = emptySet()
+
+    /** The shown comments by [authors] covered again from their posts (the reader's mutes changed); no read. */
+    private fun coverAgain(authors: (String) -> Boolean) {
+        fun again(items: List<CommentItem>): List<CommentItem> = items.map { item ->
+            if (!authors(item.post.author)) return@map item
+            val card = covered(card(item.post, withSummary = false), coverNames)
+            if (card == item.card) item else item.copy(card = card)
+        }
+        setState { it.copy(comments = again(it.comments), botComments = again(it.botComments)) }
+    }
+
     /**
      * A comment's [card] covered behind the muted hint until revealed: by an account on a moderation list ([moderated],
      * web #2255's warning; never the reader's own), or by an author the reader muted (RN CommentView hideContent). A
@@ -418,7 +440,7 @@ class PostModel internal constructor(
      */
     private fun covered(card: PostCard, moderated: Set<String>): PostCard = when {
         card.author in moderated && card.author != env.session.current.username ->
-            card.copy(isMuted = true, mutedText = L.comments.flaggedAccountWarning)
+            card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
         !card.isMuted && card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
         else -> card
     }
@@ -445,18 +467,21 @@ class PostModel internal constructor(
         }
     }
 
-    private companion object {
+    companion object {
+        /** The longest the comments wait for the moderation lists; then they show with the last names known. */
+        const val MODERATION_WAIT_MILLIS = 5_000L
+
         /** RN src/constants/waves.ts hosts: their entries are waves, shown without a parent box. */
-        val WAVES_HOSTS: Set<String> = com.ecency.core.api.waves.Waves.CONTAINER_HOSTS.toSet()
+        private val WAVES_HOSTS: Set<String> = com.ecency.core.api.waves.Waves.CONTAINER_HOSTS.toSet()
 
         /** Comments rendered and shown before the rest of a long discussion (about two screens). */
-        const val FIRST_COMMENTS = 12
+        private const val FIRST_COMMENTS = 12
 
         /** Between chain checks of a reply still sending (a block is 3 s). */
-        const val SENDING_CHECK_MILLIS = 3_000L
+        private const val SENDING_CHECK_MILLIS = 3_000L
 
         /** Chain checks of a reply still sending: 75 s, past the 60 s a transaction can still land in. */
-        const val SENDING_CHECKS = 25
+        private const val SENDING_CHECKS = 25
     }
 
     /** Post headers need no summary or card image; skip that work. */

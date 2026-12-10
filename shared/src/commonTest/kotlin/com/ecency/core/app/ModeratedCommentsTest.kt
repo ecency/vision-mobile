@@ -33,6 +33,9 @@ class ModeratedCommentsTest {
     /** Answers per list: the JSON result, or null for a failed read. */
     private class Lists(var ecency: String? = "[]", var hiveio: String? = "[]") {
         val asked = mutableListOf<String>()
+
+        /** While set, every list read waits for it (a slow node). */
+        var hold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]"): TestApp {
@@ -41,13 +44,14 @@ class ModeratedCommentsTest {
         return app
     }
 
-    private fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
+    private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
         "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root"))
         "bridge.get_discussion" -> FakeTransport.result(req, discussion())
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
             val list = "${p["observer"]?.jsonPrimitive?.content}/${p["follow_type"]?.jsonPrimitive?.content}"
             lists.asked += list
+            lists.hold?.await()
             when (list) {
                 "ecency/muted" -> lists.ecency
                 "hiveio/blacklisted" -> lists.hiveio
@@ -59,7 +63,7 @@ class ModeratedCommentsTest {
 
     private fun PostModel.comment(author: String) = current.comments.single { it.post.author == author }
 
-    private fun PostModel.flagged(author: String): Boolean = comment(author).card.let { it.isMuted && it.mutedText == L.comments.flaggedAccountWarning }
+    private fun PostModel.flagged(author: String): Boolean = comment(author).card.let { it.isMuted && it.mutedText == L.native.reading.flaggedAccountWarning }
 
     @Test
     fun aCommentByAnAccountOnEitherListIsCoveredWithTheWarning() = runTest {
@@ -117,7 +121,7 @@ class ModeratedCommentsTest {
         val app = app(this, lists)
         app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
         // stale: asked again, the ecency list answers an object, the hiveio list newly has dave
-        app.now += ModeratedAuthors.STALE_MILLIS + 1
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
         lists.ecency = """{"name":"bob"}"""
         lists.hiveio = names("dave")
         val model = app.env.postModel("alice", "root")
@@ -129,7 +133,7 @@ class ModeratedCommentsTest {
     }
 
     @Test
-    fun bothListsFailingShowTheThreadAndAskAgainOnTheNextOpen() = runTest {
+    fun bothListsFailingShowTheThreadAndAskAgainAMinuteLater() = runTest {
         val lists = Lists(ecency = null, hiveio = null)
         val app = app(this, lists)
         val first = app.env.postModel("alice", "root")
@@ -140,6 +144,11 @@ class ModeratedCommentsTest {
         first.close()
         lists.ecency = names("bob")
         lists.hiveio = "[]"
+        // review: not on every open, each would wait for the failing nodes again
+        val failedReads = lists.asked.size
+        app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
+        assertEquals(failedReads, lists.asked.size, "${lists.asked}")
+        app.monotonic += ModeratedAuthors.RETRY_MILLIS + 1
         val again = app.env.postModel("alice", "root")
         again.start()
         testScheduler.advanceUntilIdle()
@@ -153,7 +162,7 @@ class ModeratedCommentsTest {
         val app = app(this, lists)
         repeat(2) { app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() } }
         assertEquals(2, lists.asked.size, "${lists.asked}")
-        app.now += ModeratedAuthors.STALE_MILLIS + 1
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
         app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
         assertEquals(4, lists.asked.size, "${lists.asked}")
     }
@@ -165,7 +174,7 @@ class ModeratedCommentsTest {
         val app = app(this, lists)
         app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
         lists.hiveio = "[]"
-        app.now += ModeratedAuthors.STALE_MILLIS + 1
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
         val model = app.env.postModel("alice", "root")
         model.start()
         testScheduler.advanceUntilIdle()
@@ -185,5 +194,109 @@ class ModeratedCommentsTest {
         assertTrue(card.isMuted, "$card")
         assertEquals(UiCopy.MUTED, card.mutedText)
         model.close()
+    }
+
+    /** Review: the wall clock moved back after a read does not keep the lists from being read again. */
+    @Test
+    fun theStaleTimeIsNotTheWallClock() = runTest {
+        val lists = Lists(ecency = names("bob"))
+        val app = app(this, lists)
+        app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
+        app.now -= 24 * 60 * 60 * 1000L
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
+        assertEquals(4, lists.asked.size, "${lists.asked}")
+    }
+
+    /** Review (RN commentView `isMuted` follows the account's mutes): muting an author covers their comments at once. */
+    @Test
+    fun mutingAnAuthorCoversTheirCommentsAndUnmutingUncoversThem() = runTest {
+        val app = app(this, Lists())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.comment("carol").card.isMuted)
+        app.env.setAuthorMuted("carol", true)
+        testScheduler.advanceUntilIdle()
+        assertEquals(UiCopy.MUTED, model.comment("carol").card.mutedText)
+        assertFalse(model.comment("bob").card.isMuted, "only that author")
+        app.env.setAuthorMuted("carol", false)
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.comment("carol").card.isMuted)
+        model.close()
+    }
+
+    /** Review: the ignore list arriving after the thread was built (a cold start into a post) covers it then. */
+    @Test
+    fun theReadersMutesArrivingLateCoverTheThread() = runTest {
+        val app = app(this, Lists())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        app.env.mutedAuthors += "dave"
+        app.env.emit(AppEvent.MutesLoaded)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.comment("dave").card.isMuted)
+        model.close()
+    }
+
+    /** Review: a flagged comment muted by the reader keeps the flagged warning; unmuting does not uncover it. */
+    @Test
+    fun unmutingAFlaggedAuthorKeepsTheWarning() = runTest {
+        val app = app(this, Lists(hiveio = names("bob")))
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        app.env.setAuthorMuted("bob", true)
+        app.env.setAuthorMuted("bob", false)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"))
+        model.close()
+    }
+
+    /**
+     * Review: a slow list read holds the comments back for [PostModel.MODERATION_WAIT_MILLIS] at most; the read goes on
+     * and the next thread uses it.
+     */
+    @Test
+    fun aSlowListShowsTheCommentsAfterTheWaitAndTheNextThreadUsesIt() = runTest {
+        val lists = Lists(hiveio = names("bob"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val first = app.env.postModel("alice", "root")
+        first.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertEquals(3, first.current.comments.size, "shown without the lists")
+        assertFalse(first.current.comments.any { it.card.isMuted })
+        first.close()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        val next = app.env.postModel("alice", "root")
+        next.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.flagged("bob"))
+        assertEquals(2, lists.asked.size, "the read that went on was kept: ${lists.asked}")
+        next.close()
+    }
+
+    /** Review: a thread closed while the lists are read does not stop the read; another thread gets its names. */
+    @Test
+    fun aThreadClosedDuringTheReadLeavesItToTheNext() = runTest {
+        val lists = Lists(ecency = names("bob"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val first = app.env.postModel("alice", "root")
+        first.start()
+        testScheduler.runCurrent()
+        first.close()
+        val next = app.env.postModel("alice", "root")
+        next.start()
+        testScheduler.runCurrent()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.flagged("bob"))
+        assertEquals(2, lists.asked.size, "one read for both: ${lists.asked}")
+        next.close()
     }
 }
