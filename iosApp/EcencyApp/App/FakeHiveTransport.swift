@@ -80,6 +80,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
             result = Self.speakVideoPost(author: author, permlink: permlink)
+                ?? Self.moderatedThread(author: author, permlink: permlink)?["\(author)/\(permlink)"]
                 ?? demoThread(author: author, permlink: permlink)?.first
                 ?? discussion(rootAuthor: author, rootPermlink: permlink)["\(author)/\(permlink)"]
                 ?? entry(author: author, permlink: permlink)
@@ -87,6 +88,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             let author = params["author"] as? String ?? ""
             let permlink = params["permlink"] as? String ?? ""
             result = Self.speakVideoPost(author: author, permlink: permlink).map { ["\(author)/\(permlink)": $0] as [String: Any] }
+                ?? Self.moderatedThread(author: author, permlink: permlink)
                 ?? demoThread(author: author, permlink: permlink).map { thread in
                 Dictionary(uniqueKeysWithValues: thread.map { (key(of: $0), $0) })
             } ?? discussion(rootAuthor: author, rootPermlink: permlink)
@@ -136,6 +138,10 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             let prefix = ((request["params"] as? [Any])?.first as? String) ?? ""
             result = authors.filter { $0 >= prefix }
         // ---- feed, posts and reading: synthetic answers for the menu, voters, reblogs and quick profile ----
+        case "bridge.get_follow_list":
+            // the moderation lists (#3799): hiveio's blacklist holds the lure of `moderatedThread`, ecency mutes nobody
+            let list = "\(params["observer"] as? String ?? "")/\(params["follow_type"] as? String ?? "")"
+            result = list == "hiveio/blacklisted" ? [["name": "spike-lure"]] : [[String: Any]]()
         case "bridge.list_votes":
             // the voters screen (HiveApi.entryVotes): one short page
             result = params["start"] == nil ? activeVotes() : []
@@ -317,6 +323,21 @@ final class FakeHiveTransport: NSObject, RpcTransport {
 
     /// `-openPost spike-bob/speak-video` (#3787): a 3Speak video linked as a bare player address, with no image in
     /// the body or metadata, so its thumbnail comes from 3Speak's watch API (`FakeRestHttp`).
+    /// `-openPost spike-bob/moderated-thread` (#3799): a comment by `spike-lure`, which the fake's hiveio blacklist
+    /// holds (`bridge.get_follow_list`), a gray comment and a plain one. No other thread has `spike-lure`.
+    static func moderatedThread(author: String, permlink: String) -> [String: [String: Any]]? {
+        guard author == "spike-bob", permlink == "moderated-thread" else { return nil }
+        let root = (author, permlink)
+        let all = [
+            entry(author: author, permlink: permlink, title: "A moderated thread", children: 3, votes: 2,
+                  replies: ["spike-lure/re-lure", "spike-carol/re-gray", "spike-dave/re-plain"]),
+            entry(author: "spike-lure", permlink: "re-lure", parent: root, depth: 1, body: "A lure comment."),
+            entry(author: "spike-carol", permlink: "re-gray", parent: root, depth: 1, body: "A gray comment.", gray: true),
+            entry(author: "spike-dave", permlink: "re-plain", parent: root, depth: 1, body: "A plain comment."),
+        ]
+        return Dictionary(uniqueKeysWithValues: all.map { (key(of: $0), $0) })
+    }
+
     static func speakVideoPost(author: String, permlink: String) -> [String: Any]? {
         guard author == "spike-bob", permlink == "speak-video" else { return nil }
         return entry(author: author, permlink: permlink, title: "A 3Speak video",

@@ -103,6 +103,30 @@ final class FeedReadingUITests: XCTestCase {
         XCTAssertTrue(element(app, "video-speak-thumbnail").waitForExistence(timeout: 20), app.debugDescription)
     }
 
+    /// #3799 (@ecency/sdk 2.11.0, web #2255; RN CommentView hideContent): a comment by an account on the hiveio
+    /// blacklist shows the warning in place of its text, and a gray comment its muted reason, each until tapped; a
+    /// plain comment shows in full (the fake's `spike-bob/moderated-thread`).
+    func testAFlaggedAndAMutedCommentWaitBehindTheHintUntilTapped() {
+        let app = launch(["-openPost", "spike-bob/moderated-thread"])
+        XCTAssertTrue(element(app, "post-title").waitForExistence(timeout: 20), app.debugDescription)
+        // the comments are below the post: their bodies join the tree once on screen
+        let plain = app.staticTexts["A plain comment."]
+        for _ in 0..<6 where !plain.exists { app.swipeUp() }
+        XCTAssertTrue(plain.waitForExistence(timeout: 5), app.debugDescription)
+        let hints = app.buttons.matching(identifier: "muted-reveal")
+        let flagged = hints.matching(NSPredicate(format: "label BEGINSWITH %@", "This account is flagged")).firstMatch
+        let muted = hints.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", "This account is flagged")).firstMatch
+        XCTAssertTrue(flagged.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(muted.exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["A lure comment."].exists, "the flagged comment's text waits behind the hint")
+        XCTAssertFalse(app.staticTexts["A gray comment."].exists, "the muted comment's text waits behind the hint")
+        flagged.tap()
+        XCTAssertTrue(app.staticTexts["A lure comment."].waitForExistence(timeout: 5), app.debugDescription)
+        muted.tap()
+        XCTAssertTrue(app.staticTexts["A gray comment."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(hints.firstMatch.exists)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))
