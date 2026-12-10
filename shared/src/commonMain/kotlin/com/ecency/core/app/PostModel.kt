@@ -366,9 +366,14 @@ class PostModel internal constructor(
                 // the read that outlasted the wait goes on (shared, ModeratedAuthors); its names cover the thread when it lands
                 if (waited == null) lateCoverJob = scope.launch {
                     val late = env.moderatedAuthors.names()
-                    if (late != coverNames) {
-                        coverNames = late
-                        coverAgain { true }
+                    when {
+                        late == coverNames -> Unit
+                        // a flagged bot leaves the bot list: the split is made again, from the cache (the names are fresh now)
+                        discussion?.botThreads.orEmpty().any { it.comment.author in late } -> loadComments(refresh = false)
+                        else -> {
+                            coverNames = late
+                            coverAgain { true }
+                        }
                     }
                 }
             } catch (e: CancellationException) {

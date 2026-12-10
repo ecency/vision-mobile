@@ -320,6 +320,24 @@ class ModeratedCommentsTest {
         model.close()
     }
 
+    /** Review (Codex): a bot a late read flags leaves the bot list for the thread, covered, as on a first load. */
+    @Test
+    fun aSlowListFlaggingABotMovesItIntoTheThread() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(PostKey("dave", "c-dave")), model.current.botComments.map { it.key })
+        assertTrue(model.flagged("carol"), "${model.current.comments.map { it.key }}")
+        model.close()
+    }
+
     /** Review: a thread closed while the lists are read does not stop the read; another thread gets its names. */
     @Test
     fun aThreadClosedDuringTheReadLeavesItToTheNext() = runTest {
