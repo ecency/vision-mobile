@@ -118,6 +118,27 @@ class SearchApi(
         )
     }
 
+    /**
+     * @ecency/sdk getSearchPathQueryOptions: `POST {host}/search-api/search-path` with `{q}`, the `author/permlink`
+     * paths starting with [q] (RN promote's suggestions); an empty answer is [q] itself, as the SDK.
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun searchPath(q: String): List<String> {
+        val body = buildJsonObject { put("q", q) }
+        val result = try {
+            http.send(AuthHttpRequest("POST", "$host/search-api/search-path", headers(), body.toString()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SearchApiException((e as? com.ecency.core.api.EcencyHttpException)?.takeIf { it.isRedirect }?.status ?: 0, e.message)
+        }
+        if (result.status !in 200..299) throw SearchApiException(result.status, "search path failed")
+        val paths = (SafeJson.parseOrNull(result.body) as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            ?: throw SearchApiException(result.status, "unexpected response")
+        return paths.ifEmpty { listOf(q) }
+    }
+
     /** The headers every search call carries (tests check them). */
     fun headers(): Map<String, String> = mapOf(
         "Content-Type" to "application/json",

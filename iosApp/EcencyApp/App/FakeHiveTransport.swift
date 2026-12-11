@@ -460,6 +460,8 @@ final class FakeRestHttp: NSObject, AuthHttp {
         if url.hasSuffix("/detect") { return #"[{"confidence":90,"language":"de"}]"# }
         if url.hasSuffix("/translate") { return #"{"translatedText":"Translated fixture text.","detectedLanguage":{"language":"de"}}"# }
         if url.contains("poll.ecency.com") { return "[]" }
+        // promote's suggestions (SDK getSearchPathQueryOptions)
+        if url.hasSuffix("/search-api/search-path") { return #"["spike-alice/fake-post-1","spike-alice/fake-post-2"]"# }
         // "Read next" only on request (-fakeSimilar YES), so the other screens and the screenshots keep their layout
         if url.contains("/search-api/similar") {
             guard UserDefaults.standard.bool(forKey: "fakeSimilar") else { return #"{"results":[]}"# }

@@ -515,6 +515,18 @@ fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit
             Text(s.balance?.let { RedeemCopy.points(com.ecency.core.l10n.LocaleFormat.toFixed(it, 3)) } ?: "--", color = colors.blueText, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("redeemBalance"))
             if (s.kind == RedeemKind.RC_TOPUP) Text(RedeemCopy.RC_DESC, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
             if (s.kind == RedeemKind.PROMOTE) Field(RedeemCopy.POST, s.permlink, model::setPermlink, "redeemPermlink", enabled = !s.busy, placeholder = RedeemCopy.PERMLINK_PLACEHOLDER, ltr = true)
+            // RN promoteView Autocomplete: the paths matching what is typed, under the field; a tap takes one
+            if (s.kind == RedeemKind.PROMOTE && s.suggestions.isNotEmpty() && !s.busy) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.grayBackground).testTag("promoteSuggestions")) {
+                    s.suggestions.forEach { path ->
+                        Text(
+                            path, color = colors.text, style = androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
+                            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { model.pickSuggestion(path) }
+                                .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp).testTag("suggestion:$path"),
+                        )
+                    }
+                }
+            }
             s.boostedUntil?.let { Warning(RedeemCopy.alreadyBoosted(it), "alreadyBoosted") }
             if (s.pricesLoading) LoadingBlock()
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

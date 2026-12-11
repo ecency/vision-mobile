@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.ecency.app.ui.AppHost
@@ -201,6 +203,23 @@ class PerksFlowsTest {
         // RN: the Boost (Get Points) screen
         until { navigator.state.stack.lastOrNull()?.screen?.route == RouteName.BOOST }
         waitFor("getPoints")
+    }
+
+    /** User report (RN promoteView Autocomplete): typing a post's `author/` lists the matching paths, a tap takes one. */
+    @Test
+    fun promoteSuggestsThePathsOfWhatIsTyped() {
+        signIn()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) HttpResult(200, """["tester/first-post","tester/second-post"]""") else rest?.invoke(r)
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/second-post")
+        click("suggestion:tester/second-post")
+        until { !exists("suggestion:tester/first-post") }
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).assertTextEquals("tester/second-post", includeEditableText = true)
     }
 
     @Test

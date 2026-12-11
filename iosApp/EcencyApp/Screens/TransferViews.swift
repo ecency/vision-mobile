@@ -538,6 +538,15 @@ struct RedeemView: View {
                 Text(s.balance.map { rc.points(value: LocaleFormat.shared.toFixed(value: $0.doubleValue, decimals: 3)) } ?? "--").bold().foregroundStyle(theme.accentText).accessibilityIdentifier("redeem-balance")
                 if s.kind == .rcTopup { Text(rc.RC_DESC).font(.footnote).foregroundStyle(theme.secondary) }
                 if s.kind == .promote { WalletField(label: rc.PERMLINK_PLACEHOLDER, text: binding(s.permlink) { model.setPermlink(text: $0) }, disabled: s.busy, id: "redeem-permlink") }
+                // RN promoteView Autocomplete: the paths matching what is typed, under the field; a tap takes one
+                if s.kind == .promote && !s.busy {
+                    ForEach(s.suggestions, id: \.self) { path in
+                        Button(path) { model.pickSuggestion(path: path) }
+                            .foregroundStyle(theme.text)
+                            .environment(\.layoutDirection, .leftToRight)
+                            .accessibilityIdentifier("redeem-suggestion:\(path)")
+                    }
+                }
                 if let until = s.boostedUntil { Text(rc.alreadyBoosted(date: until)).font(.footnote).foregroundStyle(theme.dangerText).announces(rc.alreadyBoosted(date: until), debounce: true) }
             }
             Section {

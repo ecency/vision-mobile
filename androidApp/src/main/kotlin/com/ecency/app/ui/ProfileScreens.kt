@@ -930,7 +930,8 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
                             )
                         }
                     }
-                    item(key = "space") { Spacer(Modifier.height(96.dp)) }
+                    // the last field scrolls clear of Save, which sits above the navigation bar
+                    item(key = "space") { Spacer(Modifier.height(96.dp + WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding())) }
                 }
             }
         }

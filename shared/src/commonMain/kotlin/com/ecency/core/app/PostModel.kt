@@ -87,8 +87,13 @@ class PostModel internal constructor(
     /** The bots the shown split used: [readBots] without the flagged ones. */
     private var splitBots: Set<String>? = null
 
-    /** A comment load is reading the discussion: it uses the names that land meanwhile itself. */
-    private var readingDiscussion = false
+    /**
+     * Comment loads started ([loads]) and the one whose discussion [read] holds ([readLoad]): while the running load has
+     * not read yet, it uses the names that land meanwhile itself. A counter, not a flag: a replaced load's late end
+     * cannot mark the newer one done.
+     */
+    private var loads = 0
+    private var readLoad = 0
     private var discussion: Discussion? = null
     private var localKeys: Set<PostKey> = emptySet()
 
@@ -333,21 +338,18 @@ class PostModel internal constructor(
         commentsJob?.cancel()
         setState { it.copy(commentsLoading = true, commentsError = null) }
         val moderation = watchModeration()
+        val load = ++loads
         commentsJob = scope.launch {
             try {
                 // web #2255: the moderation lists are read beside the discussion and the thread waits for them (at most
                 // MODERATION_WAIT_MILLIS, then the last names known; the names that land later cover it then)
                 val botNames = env.botAuthors()
-                readingDiscussion = true
-                val fetched = try {
-                    env.api.posts.getDiscussion(
-                        key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
-                    )
-                } finally {
-                    readingDiscussion = false
-                }
+                val fetched = env.api.posts.getDiscussion(
+                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
+                )
                 read = fetched
                 readBots = botNames
+                readLoad = load
                 if (kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { moderation.join() } == null) {
                     coverNames = env.moderatedAuthors.last
                 }
@@ -369,7 +371,7 @@ class PostModel internal constructor(
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
         // still reading the discussion uses the names itself)
         val last = read ?: return@launch
-        if (readingDiscussion || readBots - names == splitBots) return@launch
+        if ((commentsJob?.isActive == true && readLoad != loads) || readBots - names == splitBots) return@launch
         commentsJob?.cancel()
         commentsJob = scope.launch {
             try {
@@ -386,7 +388,6 @@ class PostModel internal constructor(
     private suspend fun show(fetched: Discussion, botNames: Set<String>) {
         // a flagged account is never a bot (the bot list shows replies in full)
         val split = botNames - coverNames
-        splitBots = split
         val d = if (split == botNames) fetched else Discussion.build(key, fetched.entries.values, fetched.sort, split, onTop = fetched.pending)
             .copy(sending = fetched.sending)
         discussion = d
@@ -416,6 +417,8 @@ class PostModel internal constructor(
             val items = nodes.map { item(it) }
             setState { it.copy(comments = notDeleted(coveredNow(withVotesSince(items, votesAtBuild))), commentsLoading = false) }
         }
+        // the split shown (a show cancelled before this never counts as shown)
+        splitBots = split
         env.localVotes.retireConfirmed(nodes.map { it.first }, env.session.current.username)
         if (d.sending.isNotEmpty()) watchSending(d.sending)
     }

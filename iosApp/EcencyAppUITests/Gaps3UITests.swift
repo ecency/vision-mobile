@@ -10,6 +10,20 @@ final class Gaps3UITests: XCTestCase {
         return app
     }
 
+    /// User report (RN promoteView Autocomplete): typing a post's `author/` lists the matching paths, a tap takes one.
+    func testPromoteSuggestsThePathsOfWhatIsTyped() {
+        let app = launch(["-openScreen", "route:REDEEM"])
+        let field = app.textFields["redeem-permlink"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("spike-alice/")
+        let suggestion = app.buttons["redeem-suggestion:spike-alice/fake-post-2"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10), "the paths of what is typed")
+        suggestion.tap()
+        XCTAssertEqual(field.value as? String, "spike-alice/fake-post-2")
+        XCTAssertFalse(app.buttons["redeem-suggestion:spike-alice/fake-post-1"].exists, "the list closed")
+    }
+
     func testTheRcOfferTopUpOpensThePointsTopUp() {
         let app = launch(["-demoRcOffer", "YES"])
         let title = app.staticTexts["rc-offer-title"]

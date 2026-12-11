@@ -21,8 +21,8 @@ import kotlin.test.assertTrue
  * blacklists start covered behind a warning for every reader, except the reader's own.
  */
 class ModeratedCommentsTest {
-    private fun discussion() = """{
-        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave"))},
+    private fun discussion(erin: Boolean = false) = """{
+        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList())},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
         "bob/c-bob": ${entry("bob", "c-bob", parent = "alice" to "root")},
         "carol/c-carol": ${entry("carol", "c-carol", parent = "alice" to "root")},
         "dave/c-dave": ${entry("dave", "c-dave", parent = "alice" to "root")}
@@ -40,6 +40,12 @@ class ModeratedCommentsTest {
 
         /** The ecency list's next reads that answer something else than a list (a bad node), before the good ones. */
         var ecencyBadAnswers = 0
+
+        /** The next discussion reads wait for these, one each, through a cancel too (a network read unwinds late). */
+        val discussionHolds = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
+
+        /** The discussion has a fourth comment, by erin (a newer read). */
+        var erin = false
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
@@ -51,7 +57,8 @@ class ModeratedCommentsTest {
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
         "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root"))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
-            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion()).also { lists.discussionsOk = ok?.minus(1) }
+            lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
+            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin)).also { lists.discussionsOk = ok?.minus(1) }
         }
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
@@ -484,6 +491,44 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
         assertFalse(model.current.comments.any { it.post.author == "carol" })
+        model.close()
+    }
+
+    /**
+     * Review (adversarial): a reload that replaces another while both read the discussion, and names landing that move a
+     * bot, keep the newer reload: the older one's end never lets the names show the discussion read before them.
+     */
+    @Test
+    fun aReloadReplacingAnotherKeepsItsReadWhenNamesMoveABot() = runTest {
+        val lists = Lists()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("carol")
+        lists.erin = true
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val second = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lists.discussionHolds += first
+        lists.discussionHolds += second
+        model.refresh()
+        testScheduler.runCurrent()
+        // a second reload replaces the first while both read; the first's read ends after the second started
+        model.refresh()
+        testScheduler.runCurrent()
+        first.complete(Unit)
+        testScheduler.runCurrent()
+        // the names land while the second still reads, and take carol from the bots
+        lists.hold!!.complete(Unit)
+        testScheduler.runCurrent()
+        second.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.comments.any { it.post.author == "erin" }, "the newer read: ${model.current.comments.map { it.key }}")
+        assertTrue(model.flagged("carol"))
+        assertFalse(model.current.commentsLoading)
         model.close()
     }
 }

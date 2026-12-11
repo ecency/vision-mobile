@@ -326,14 +326,19 @@ fun MutedHint(card: PostCard, modifier: Modifier = Modifier, hiddenFromA11y: Boo
     }
 }
 
-/** The RN post card: header, image, title, summary, actions. */
 private val NoReveals = kotlinx.coroutines.flow.MutableStateFlow(emptySet<com.ecency.core.api.model.PostKey>())
 
-/** [key] revealed this session ([com.ecency.core.app.MutedReveals.keys], observed): a reveal anywhere uncovers every row of it. */
+/**
+ * [key] revealed this session ([com.ecency.core.app.MutedReveals.keys], observed): a reveal anywhere uncovers every row
+ * of it; only the rows whose own answer changed recompose.
+ */
 @Composable
-internal fun isRevealed(reveals: com.ecency.core.app.MutedReveals?, key: com.ecency.core.api.model.PostKey): Boolean =
-    key in (reveals?.keys ?: NoReveals).collectAsState().value
+internal fun isRevealed(reveals: com.ecency.core.app.MutedReveals?, key: com.ecency.core.api.model.PostKey): Boolean {
+    val keys = (reveals?.keys ?: NoReveals).collectAsState()
+    return androidx.compose.runtime.remember(keys, key) { androidx.compose.runtime.derivedStateOf { key in keys.value } }.value
+}
 
+/** The RN post card: header, image, title, summary, actions. */
 @Composable
 fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions: FeedActions, modifier: Modifier = Modifier) {
     val colors = LocalEcencyColors.current
