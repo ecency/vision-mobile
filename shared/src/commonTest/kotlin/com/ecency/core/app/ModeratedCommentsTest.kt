@@ -53,6 +53,9 @@ class ModeratedCommentsTest {
 
         /** Who voted the post, as `bridge.get_post` answers it (the discussion's copy has no votes). */
         var rootVotes: List<String> = emptyList()
+
+        /** `bridge.get_post` fails (the post then comes only with the discussion). */
+        var postFails = false
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
@@ -62,7 +65,7 @@ class ModeratedCommentsTest {
     }
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
-        "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
+        "bridge.get_post" -> if (lists.postFails) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
             if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin)).also { lists.discussionsOk = ok?.minus(1) }
@@ -649,6 +652,24 @@ class ModeratedCommentsTest {
         val loaded = seen.first { !it.commentsLoading }
         assertEquals(listOf("dave"), loaded.botComments.map { it.post.author }, "loaded before the re-split was shown")
         assertTrue(model.current.commentsError != null, "the failed reload is still said")
+        model.close()
+    }
+
+    /** Review (CodeRabbit): when only the discussion brought the post, names landing during the first load still show it. */
+    @Test
+    fun namesLandingWhileTheOnlyCopyOfThePostLoadsStillShowIt() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.postFails = true
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.post != null, "the discussion's copy of the post")
+        assertTrue(model.flagged("carol"))
         model.close()
     }
 }

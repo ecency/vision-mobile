@@ -280,9 +280,8 @@ class PerksFlowsTest {
 
     /** Review (Codex): at a large text size a row is taller than 48 dp; a card with less room than one row does not show. */
     @Test
-    @Config(qualifiers = "w320dp-h285dp")
+    @Config(qualifiers = "w320dp-h320dp")
     fun atALargeTextSizeASuggestionRowIsNeverShownCut() {
-        org.robolectric.RuntimeEnvironment.setFontScale(2f)
         signIn()
         val searched = java.util.concurrent.atomic.AtomicInteger()
         val rest = node.auth.rest
@@ -294,7 +293,7 @@ class PerksFlowsTest {
                 rest?.invoke(r)
             }
         }
-        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))), fontScale = 2f)
         waitFor("redeemPermlink")
         compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
         until { searched.get() > 0 }

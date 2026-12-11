@@ -397,7 +397,8 @@ class PostModel internal constructor(
 
     /**
      * [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. A [replay] of a
-     * read already shown takes only its comments: the post read since then may be fresher than its copy.
+     * read already made takes only its comments while a post is shown: the post read since then may be fresher than
+     * its copy; with none shown (the post read failed, or the first load was replaced) its copy is the post.
      */
     private suspend fun show(fetched: Discussion, botNames: Set<String>, replay: Boolean = false) {
         // a flagged account is never a bot (the bot list shows replies in full)
@@ -406,7 +407,7 @@ class PostModel internal constructor(
             .copy(sending = fetched.sending)
         discussion = d
         // the discussion carries a fresh copy of the post (votes, payout)
-        if (!replay) d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
+        if (!replay || current.post == null) d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
         localKeys = d.pending
         // the body comes first: comment bodies render only once it is ready (they are below it)
         bodyJob?.join()
