@@ -1523,6 +1523,8 @@ class EditorFlowsTest {
         write(body = "Typed.")
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
+        // Record does nothing until the price is in (a tap before it was lost on a loaded machine), as the other tests wait
+        waitUntil { compose.onAllNodes(hasText("15 Points per 30 seconds"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         tap("dictationMain")
         waitFor("dictationRecording")
         tap("dictationMain")

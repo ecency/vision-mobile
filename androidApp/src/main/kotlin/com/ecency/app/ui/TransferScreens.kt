@@ -524,7 +524,7 @@ private fun PromoteSuggestions(paths: List<String>, widthPx: Int, belowPx: Int, 
     val windowBottom = androidx.compose.ui.platform.LocalView.current.rootView.height -
         maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
     val room = with(density) { (windowBottom - belowPx).toDp() } - 8.dp
-    androidx.compose.ui.window.Popup(popupPositionProvider = BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
+    Popup(BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         androidx.compose.material3.Surface(
             shape = RoundedCornerShape(8.dp), color = colors.grayBackground, shadowElevation = 6.dp,
             modifier = Modifier.width(width).heightIn(max = room.coerceIn(48.dp, 240.dp)).testTag("promoteSuggestions"),
