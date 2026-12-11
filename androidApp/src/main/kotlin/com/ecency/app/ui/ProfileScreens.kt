@@ -37,6 +37,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fitInside
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -932,7 +937,11 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
         }
         if (state.saveEnabled || state.isSaving) {
             Row(
-                Modifier.align(Alignment.BottomEnd).padding(24.dp).clip(RoundedCornerShape(24.dp)).background(colors.blue)
+                // above three-button navigation (the screen's fitInside consumes the insets, so read them raw); with the
+                // keyboard up the screen already ends at the keyboard
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(bottom = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding())
+                    .padding(24.dp).clip(RoundedCornerShape(24.dp)).background(colors.blue)
                     .clickable(enabled = !state.isSaving, onClick = model::save, role = Role.Button).padding(horizontal = 24.dp, vertical = 12.dp).testTag("saveProfile"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

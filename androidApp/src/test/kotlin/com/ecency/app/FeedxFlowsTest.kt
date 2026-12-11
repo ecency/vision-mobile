@@ -263,6 +263,29 @@ class FeedxFlowsTest {
         assertTrue(compose.onAllNodes(hasText("Reblog Post")).fetchSemanticsNodes().isNotEmpty())
     }
 
+    /** Tester report: with three-button navigation the Reblog Post / Undo Reblog button sat on the navigation bar. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theReblogButtonSitsAboveTheNavigationBar() {
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onAllNodes(hasTestTag("reblogs") and hasAnyAncestor(hasTestTag("card:alice/trending-one")))[0].performClick()
+        waitFor("reblogButton")
+        val navBar = 126
+        compose.runOnUiThread {
+            val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+            val insets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, navBar))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), true).build()
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(root, insets)
+        }
+        compose.waitForIdle()
+        val window = compose.activity.window.decorView.height.toFloat()
+        val button = compose.onNodeWithTag("reblogButton", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val margin = 20 * compose.activity.resources.displayMetrics.density
+        assertEquals("20 dp above the navigation bar ($button in $window)", window - navBar - margin, button.bottom, 1f)
+    }
+
     @Test
     fun customisingNeedsThreeFilters() {
         node.signIn()

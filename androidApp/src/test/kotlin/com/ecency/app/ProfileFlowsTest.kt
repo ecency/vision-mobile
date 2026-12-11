@@ -1049,6 +1049,31 @@ class ProfileFlowsTest {
         assertTrue("save above the keyboard: ${bounds("saveProfile")}", bounds("saveProfile").bottom <= window - keyboard + 1f)
     }
 
+    /** Tester report (the reblog button, same pattern): Save sat on three-button navigation with the keyboard down. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun profileEditSaveSitsAboveTheNavigationBar() {
+        node.signIn()
+        launch(AppScreen.Profile("tester"))
+        waitFor("editProfile")
+        compose.onNodeWithTag("editProfile").performClick()
+        waitFor("field:NAME")
+        compose.onNodeWithTag("field:NAME").performTextInput("x")
+        waitFor("saveProfile")
+        val navBar = 126
+        compose.runOnUiThread {
+            val insets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, navBar))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), true).build()
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0), insets)
+        }
+        compose.waitForIdle()
+        val window = compose.activity.window.decorView.height.toFloat()
+        val save = compose.onNodeWithTag("saveProfile", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val margin = 24 * compose.activity.resources.displayMetrics.density
+        assertEquals("24 dp above the navigation bar ($save in $window)", window - navBar - margin, save.bottom, 1f)
+    }
+
     @Test
     fun ownProfileEditSavesAccountUpdate2AndCloses() {
         node.signIn()
