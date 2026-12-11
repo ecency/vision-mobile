@@ -17,6 +17,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.Column
@@ -59,7 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ecency.core.app.AppEnvironment
@@ -503,7 +507,6 @@ private fun TradeDone(s: com.ecency.core.app.TradeState, onNew: () -> Unit, onDo
     }
 }
 
-/** RN redeemScreen: promote a post, Boost+ or RC top-up with points. */
 /** Under the anchor, as wide as it, over what follows; not focusable, so the keyboard stays up while it shows. */
 private object BelowAnchor : androidx.compose.ui.window.PopupPositionProvider {
     override fun calculatePosition(
@@ -513,13 +516,18 @@ private object BelowAnchor : androidx.compose.ui.window.PopupPositionProvider {
 }
 
 @Composable
-private fun PromoteSuggestions(paths: List<String>, widthPx: Int, onPick: (String) -> Unit) {
+private fun PromoteSuggestions(paths: List<String>, widthPx: Int, belowPx: Int, onPick: (String) -> Unit) {
     val colors = LocalEcencyColors.current
-    val width = with(androidx.compose.ui.platform.LocalDensity.current) { widthPx.toDp() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val width = with(density) { widthPx.toDp() }
+    // never under the keyboard or the navigation bar: on a short screen it takes what is left and scrolls
+    val windowBottom = androidx.compose.ui.platform.LocalView.current.rootView.height -
+        maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
+    val room = with(density) { (windowBottom - belowPx).toDp() } - 8.dp
     androidx.compose.ui.window.Popup(popupPositionProvider = BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         androidx.compose.material3.Surface(
             shape = RoundedCornerShape(8.dp), color = colors.grayBackground, shadowElevation = 6.dp,
-            modifier = Modifier.width(width).heightIn(max = 240.dp).testTag("promoteSuggestions"),
+            modifier = Modifier.width(width).heightIn(max = room.coerceIn(48.dp, 240.dp)).testTag("promoteSuggestions"),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 paths.forEach { path ->
@@ -534,6 +542,7 @@ private fun PromoteSuggestions(paths: List<String>, widthPx: Int, onPick: (Strin
     }
 }
 
+/** RN redeemScreen: promote a post, Boost+ or RC top-up with points. */
 @Composable
 fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit) {
     val colors = LocalEcencyColors.current
@@ -551,9 +560,10 @@ fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit
                 // RN promoteView Autocomplete: the paths matching what is typed float under the field, over the rest of
                 // the form, which stays where it is; a tap takes one
                 var fieldWidth by remember { mutableIntStateOf(0) }
-                Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
+                var fieldBottom by remember { mutableIntStateOf(0) }
+                Box(Modifier.onGloballyPositioned { fieldWidth = it.size.width; fieldBottom = it.boundsInWindow().bottom.toInt() }) {
                     Field(RedeemCopy.POST, s.permlink, model::setPermlink, "redeemPermlink", enabled = !s.busy, placeholder = RedeemCopy.PERMLINK_PLACEHOLDER, ltr = true)
-                    if (s.suggestions.isNotEmpty() && !s.busy) PromoteSuggestions(s.suggestions, fieldWidth, model::pickSuggestion)
+                    if (s.suggestions.isNotEmpty() && !s.busy) PromoteSuggestions(s.suggestions, fieldWidth, fieldBottom, model::pickSuggestion)
                 }
             }
             s.boostedUntil?.let { Warning(RedeemCopy.alreadyBoosted(it), "alreadyBoosted") }

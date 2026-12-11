@@ -569,7 +569,8 @@ struct RedeemView: View {
             if let field, s.kind == .promote, !s.busy, !s.suggestions.isEmpty {
                 GeometryReader { geo in
                     let rect = geo[field]
-                    PromoteSuggestions(paths: s.suggestions) { model.pickSuggestion(path: $0) }
+                    // never under the keyboard: the form's area ends above it, and a short one leaves the list less room
+                    PromoteSuggestions(paths: s.suggestions, room: geo.size.height - rect.maxY - 14) { model.pickSuggestion(path: $0) }
                         .frame(width: rect.width)
                         .offset(x: rect.minX, y: rect.maxY + 6)
                 }
@@ -589,6 +590,8 @@ private struct PromoteFieldKey: PreferenceKey {
 /// The promote post field's path suggestions: a card over the form, scrolling past five rows.
 private struct PromoteSuggestions: View {
     let paths: [String]
+    /// The height left under the field; the list scrolls in what there is, at least one row.
+    let room: CGFloat
     let onPick: (String) -> Void
     @Environment(\.appTheme) private var theme
     /// One row with its divider, growing with the text size.
@@ -611,7 +614,7 @@ private struct PromoteSuggestions: View {
                 }
             }
         }
-        .frame(height: CGFloat(min(paths.count, 5)) * row)
+        .frame(height: max(row, min(CGFloat(min(paths.count, 5)) * row, room)))
         .background(theme.background, in: shape)
         .clipShape(shape)
         .overlay(shape.stroke(theme.border))

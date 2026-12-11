@@ -233,6 +233,26 @@ class PerksFlowsTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h400dp")
+    fun onAShortScreenThePromoteSuggestionsStayOnScreen() {
+        signIn()
+        val paths = (1..10).map { "tester/post-$it" }
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) HttpResult(200, paths.joinToString(",", "[", "]") { "\"$it\"" }) else rest?.invoke(r)
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/post-1")
+        val screen = compose.onNodeWithTag("redeemScreen").fetchSemanticsNode().boundsInWindow
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val list = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().boundsInWindow
+        // the list takes the room under the field and scrolls, never past the bottom of the screen
+        assertTrue("the list fits under the field: ${list.height}, room ${screen.bottom - field.bottom}", list.height <= screen.bottom - field.bottom)
+    }
+
+    @Test
     fun theSpendOptionsOpenTheirScreens() {
         signIn()
         val navigator = Navigator(NavState().push(AppScreen.Perks))
