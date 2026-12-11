@@ -489,15 +489,13 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
     /**
      * RN promoteView `_handleOnPermlinkChange`: from 3 characters, half a second after the last keystroke, the search
      * API's paths for the text ([com.ecency.core.api.search.SearchApi.searchPath]); a newer keystroke drops the older
-     * search, more than ten answers show the first seven, a failed search shows none.
+     * search and clears its paths at once, more than ten answers show the first seven, a failed search shows none.
      */
     fun setPermlink(text: String) {
-        setState { it.copy(permlink = text.trim()) }
+        // the earlier text's paths go at once: a tap on one could replace what is typed now
+        setState { it.copy(permlink = text.trim(), suggestions = emptyList()) }
         suggestJob?.cancel()
-        if (current.kind != RedeemKind.PROMOTE || text.trim().length < SUGGEST_MIN_CHARS) {
-            setState { it.copy(suggestions = emptyList()) }
-            return
-        }
+        if (current.kind != RedeemKind.PROMOTE || text.trim().length < SUGGEST_MIN_CHARS) return
         suggestJob = scope.launch {
             kotlinx.coroutines.delay(SUGGEST_DELAY_MILLIS)
             val paths = try {

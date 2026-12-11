@@ -41,6 +41,9 @@ class ModeratedCommentsTest {
         /** The ecency list's next reads that answer something else than a list (a bad node), before the good ones. */
         var ecencyBadAnswers = 0
 
+        /** What those bad answers are. */
+        var ecencyBadAnswer = """[{"name":"bob"},{"names":"x"}]"""
+
         /** The next discussion reads wait for these, one each, through a cancel too (a network read unwinds late). */
         val discussionHolds = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
 
@@ -67,7 +70,7 @@ class ModeratedCommentsTest {
             lists.hold?.await()
             if (list == "ecency/muted" && lists.ecencyBadAnswers > 0) {
                 lists.ecencyBadAnswers--
-                return FakeTransport.result(req, """[{"name":"bob"},{"names":"x"}]""")
+                return FakeTransport.result(req, lists.ecencyBadAnswer)
             }
             when (list) {
                 "ecency/muted" -> lists.ecency
@@ -406,6 +409,20 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertTrue(model.flagged("bob"), "${lists.asked}")
         assertEquals(2, lists.asked.count { it == "ecency/muted" }, "${app.transport.sent.filter { it.method == "bridge.get_follow_list" }.map { it.node }}")
+        model.close()
+    }
+
+    /** Review (Codex): a name that is not a string (`123`) is a bad answer too, not the account "123". */
+    @Test
+    fun aListWithANumberForANameIsAskedOfTheNextNode() = runTest {
+        val lists = Lists(ecency = names("bob"))
+        lists.ecencyBadAnswers = 1
+        lists.ecencyBadAnswer = """[{"name":123}]"""
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "${lists.asked}")
         model.close()
     }
 

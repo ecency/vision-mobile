@@ -1470,6 +1470,10 @@ class WalletActionsTest {
         assertEquals(listOf("""{"q":"spike-author/"}"""), asked, "the earlier keystroke's search was dropped")
         // RN: more than ten answers show the first seven
         assertEquals((1..7).map { "spike-author/post-$it" }, m.current.suggestions)
+        // review (Codex): a changed text drops the earlier text's paths at once, so none of them can replace it
+        m.setPermlink("spike-other/")
+        assertEquals(emptyList(), m.current.suggestions)
+        testScheduler.advanceUntilIdle()
         m.pickSuggestion("spike-author/post-2")
         assertEquals("spike-author/post-2", m.current.permlink)
         assertEquals(emptyList(), m.current.suggestions)

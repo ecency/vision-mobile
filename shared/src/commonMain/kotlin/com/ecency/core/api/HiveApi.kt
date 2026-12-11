@@ -287,10 +287,14 @@ class HiveApi(val client: HiveRpcClient) {
                 put("observer", observer)
                 put("follow_type", followType)
             },
-            validate = { answer -> answer is JsonArray && answer.all { row -> !row.obj()?.str("name").isNullOrEmpty() } },
+            validate = { answer -> answer is JsonArray && answer.all { row -> followListName(row) != null } },
         )
-        return (result as JsonArray).map { row -> row.obj()!!.str("name")!! }
+        return (result as JsonArray).map { row -> followListName(row)!! }
     }
+
+    /** A follow list row's `name`: a non-empty string only (a number is a bad answer, not an account). */
+    private fun followListName(row: JsonElement): String? =
+        ((row as? kotlinx.serialization.json.JsonObject)?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
 
     /** `rc_api.find_rc_accounts` for one account; null when the node has none. */
     @Throws(EcencyException::class, CancellationException::class)
