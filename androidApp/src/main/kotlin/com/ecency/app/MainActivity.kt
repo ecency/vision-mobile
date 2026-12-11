@@ -505,8 +505,9 @@ class MainActivity : FragmentActivity() {
                 val delay = intent.getLongExtra("demoToastDelay", 0L)
                 if (delay > 0) window.decorView.postDelayed({ env.ui.toast(text) }, delay) else env.ui.toast(text)
             }
-            // `--es demoPromoteQuery <text>`: typed into the promote post field when the promotion opens (suggestion shots)
-            com.ecency.core.app.DemoAuthServices.demoPromoteQuery = intent.getStringExtra("demoPromoteQuery")
+            // `--es demoPromoteQuery <text>`: typed into the promote post field when the promotion opens (suggestion shots);
+            // a fresh launch only, so a recreated activity never arms a query the promotion already used
+            if (savedInstanceState == null) com.ecency.core.app.DemoAuthServices.demoPromoteQuery = intent.getStringExtra("demoPromoteQuery")
             // `--ez demoDigests true`: two synthetic email digest subscriptions (settings screenshots)
             com.ecency.core.app.DemoAuthServices.demoDigests =
                 if (intent.getBooleanExtra("demoDigests", false)) com.ecency.core.app.DemoAuthServices.SAMPLE_DIGESTS else "[]"

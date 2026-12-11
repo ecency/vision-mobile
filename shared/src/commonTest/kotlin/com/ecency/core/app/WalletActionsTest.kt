@@ -1480,6 +1480,14 @@ class WalletActionsTest {
         m.setPermlink("sp")
         testScheduler.advanceUntilIdle()
         assertEquals(emptyList(), m.current.suggestions)
+        // review (CodeRabbit): pasted spaces are neither searched nor taken back by a pick (the empty answer is the text)
+        asked.clear()
+        w.http["/search-api/search-path"] = { req -> asked += req.body.orEmpty(); HttpResult(200, "[]") }
+        m.setPermlink(" spike-author/post ")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("""{"q":"spike-author/post"}"""), asked)
+        m.pickSuggestion(" spike-author/post ")
+        assertEquals("spike-author/post", m.current.permlink)
         m.close()
     }
 

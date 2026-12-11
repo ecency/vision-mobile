@@ -253,6 +253,32 @@ class PerksFlowsTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h270dp")
+    fun withNoRoomForARowUnderTheFieldThePromoteSuggestionsStayHidden() {
+        signIn()
+        val searched = java.util.concurrent.atomic.AtomicInteger()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) {
+                searched.incrementAndGet()
+                HttpResult(200, """["tester/first-post","tester/second-post"]""")
+            } else {
+                rest?.invoke(r)
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        until { searched.get() > 0 }
+        // a row that does not fit would sit under the keyboard or off the screen: none shows rather than half of one
+        runCatching { compose.await("the suggestions", boundMillis = 3_000) { exists("promoteSuggestions") } }
+        val screen = compose.onNodeWithTag("redeemScreen").fetchSemanticsNode().boundsInWindow
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        assertTrue("under a row of room: ${screen.bottom - field.bottom}", screen.bottom - field.bottom < 56f)
+        assertFalse("no suggestions without room for a row", exists("promoteSuggestions"))
+    }
+
+    @Test
     fun theSpendOptionsOpenTheirScreens() {
         signIn()
         val navigator = Navigator(NavState().push(AppScreen.Perks))

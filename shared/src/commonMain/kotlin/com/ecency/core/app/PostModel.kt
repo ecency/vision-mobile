@@ -132,7 +132,11 @@ class PostModel internal constructor(
                         (event is AppEvent.PostDeleted && (current.comments.any { it.key == event.key } || current.botComments.any { it.key == event.key })) ->
                         loadComments(refresh = true)
                     // another observer: votes on the post and its comments differ, so fetch both again in place
-                    event is AppEvent.SessionChanged && (current.post != null || postJob?.isActive == true) -> refresh()
+                    event is AppEvent.SessionChanged && (current.post != null || postJob?.isActive == true) -> {
+                        // the shown rows are covered for the new reader at once (their own replies are not), read or not
+                        coverAgain { true }
+                        refresh()
+                    }
                 }
             }
         }
@@ -358,7 +362,23 @@ class PostModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
+                // names that landed while this read ran left the split to it ([watchModeration]): the read still
+                // shown takes it now
+                resplitShown()
             }
+        }
+    }
+
+    /** The last read discussion shown again when the names split its bots otherwise than shown; nothing read. */
+    private suspend fun resplitShown() {
+        val last = read ?: return
+        if (readBots - coverNames == splitBots) return
+        try {
+            show(last, readBots)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
         }
     }
 
@@ -370,18 +390,9 @@ class PostModel internal constructor(
         coverAgain { true }
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
         // still reading the discussion uses the names itself)
-        val last = read ?: return@launch
-        if ((commentsJob?.isActive == true && readLoad != loads) || readBots - names == splitBots) return@launch
+        if (read == null || (commentsJob?.isActive == true && readLoad != loads) || readBots - names == splitBots) return@launch
         commentsJob?.cancel()
-        commentsJob = scope.launch {
-            try {
-                show(last, readBots)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
-            }
-        }
+        commentsJob = scope.launch { resplitShown() }
     }.also { moderationJob = it }
 
     /** [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. */

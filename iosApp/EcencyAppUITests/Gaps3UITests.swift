@@ -17,9 +17,9 @@ final class Gaps3UITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20))
         let next = app.buttons["redeem-next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
-        field.tap()
+        XCTAssertTrue(field.focus())
         let nextBefore = next.frame
-        field.typeText("spike-alice/")
+        field.focusAndType("spike-alice/")
         let suggestion = app.buttons["redeem-suggestion:spike-alice/fake-post-2"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 10), "the paths of what is typed")
         // the paths float over the form under the field: nothing below the field moves

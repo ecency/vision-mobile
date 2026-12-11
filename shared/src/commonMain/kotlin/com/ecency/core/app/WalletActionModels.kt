@@ -493,13 +493,14 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
      */
     fun setPermlink(text: String) {
         // the earlier text's paths go at once: a tap on one could replace what is typed now
-        setState { it.copy(permlink = text.trim(), suggestions = emptyList()) }
+        val typed = text.trim()
+        setState { it.copy(permlink = typed, suggestions = emptyList()) }
         suggestJob?.cancel()
-        if (current.kind != RedeemKind.PROMOTE || text.trim().length < SUGGEST_MIN_CHARS) return
+        if (current.kind != RedeemKind.PROMOTE || typed.length < SUGGEST_MIN_CHARS) return
         suggestJob = scope.launch {
             kotlinx.coroutines.delay(SUGGEST_DELAY_MILLIS)
             val paths = try {
-                env.searchApi.searchPath(text)
+                env.searchApi.searchPath(typed)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -513,7 +514,8 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
     /** Takes a suggested path ([RedeemState.suggestions]); the list closes. */
     fun pickSuggestion(path: String) {
         suggestJob?.cancel()
-        setState { it.copy(permlink = path, suggestions = emptyList()) }
+        // trimmed as typed text is: the search answers the text itself when it knows no path
+        setState { it.copy(permlink = path.trim(), suggestions = emptyList()) }
     }
 
     fun setDays(days: Int) {

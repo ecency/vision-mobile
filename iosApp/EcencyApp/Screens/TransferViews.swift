@@ -570,6 +570,7 @@ struct RedeemView: View {
                 GeometryReader { geo in
                     let rect = geo[field]
                     // never under the keyboard: the form's area ends above it, and a short one leaves the list less room
+                    // (without room for one row none shows: typing goes on, a pick is optional)
                     PromoteSuggestions(paths: s.suggestions, room: geo.size.height - rect.maxY - 14) { model.pickSuggestion(path: $0) }
                         .frame(width: rect.width)
                         .offset(x: rect.minX, y: rect.maxY + 6)
@@ -590,7 +591,7 @@ private struct PromoteFieldKey: PreferenceKey {
 /// The promote post field's path suggestions: a card over the form, scrolling past five rows.
 private struct PromoteSuggestions: View {
     let paths: [String]
-    /// The height left under the field; the list scrolls in what there is, at least one row.
+    /// The height left under the field; the list scrolls in what there is, and shows only when a row fits.
     let room: CGFloat
     let onPick: (String) -> Void
     @Environment(\.appTheme) private var theme
@@ -598,8 +599,12 @@ private struct PromoteSuggestions: View {
     @ScaledMetric(relativeTo: .body) private var row: CGFloat = 45
 
     var body: some View {
+        if room >= row { card }
+    }
+
+    private var card: some View {
         let shape = RoundedRectangle(cornerRadius: 10)
-        ScrollView {
+        return ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(paths.enumerated()), id: \.element) { index, path in
                     if index > 0 { Divider() }
@@ -614,7 +619,7 @@ private struct PromoteSuggestions: View {
                 }
             }
         }
-        .frame(height: max(row, min(CGFloat(min(paths.count, 5)) * row, room)))
+        .frame(height: min(CGFloat(min(paths.count, 5)) * row, room))
         .background(theme.background, in: shape)
         .clipShape(shape)
         .overlay(shape.stroke(theme.border))

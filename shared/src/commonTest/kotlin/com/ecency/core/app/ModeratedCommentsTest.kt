@@ -548,4 +548,48 @@ class ModeratedCommentsTest {
         assertFalse(model.current.commentsLoading)
         model.close()
     }
+
+    /** Review (CodeRabbit): the reader's own flagged reply is covered for whoever reads after a sign out, read or not. */
+    @Test
+    fun aSignOutCoversTheFlaggedReplyOfTheAccountThatLeftAlsoWhenTheReloadFails() = runTest {
+        val lists = Lists(ecency = names("bob"), discussionsOk = 1)
+        val app = app(this, lists)
+        app.signIn("bob")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(model.comment("bob").card.isMuted, "his own reply")
+        app.env.session.logout("bob")
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "${model.comment("bob").card}")
+        model.close()
+    }
+
+    /** Review (CodeRabbit): names that land while a reload reads move the bot, also when that reload fails. */
+    @Test
+    fun aBotNamesFlagDuringAFailingReloadMovesIntoTheThread() = runTest {
+        val lists = Lists(discussionsOk = 1)
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("carol")
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lists.discussionHolds += reading
+        model.refresh()
+        testScheduler.runCurrent()
+        // the names land while the reload still reads; then the reload fails
+        lists.hold!!.complete(Unit)
+        testScheduler.runCurrent()
+        reading.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(PostKey("dave", "c-dave")), model.current.botComments.map { it.key })
+        assertTrue(model.flagged("carol"), "${model.current.comments.map { it.key }}")
+        model.close()
+    }
 }

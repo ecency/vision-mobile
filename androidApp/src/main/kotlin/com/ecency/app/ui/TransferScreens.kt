@@ -524,10 +524,12 @@ private fun PromoteSuggestions(paths: List<String>, widthPx: Int, belowPx: Int, 
     val windowBottom = androidx.compose.ui.platform.LocalView.current.rootView.height -
         maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
     val room = with(density) { (windowBottom - belowPx).toDp() } - 8.dp
+    // without room for one row it would sit under the keyboard: none shows; typing goes on, a pick is optional
+    if (room < 48.dp) return
     Popup(BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         androidx.compose.material3.Surface(
             shape = RoundedCornerShape(8.dp), color = colors.grayBackground, shadowElevation = 6.dp,
-            modifier = Modifier.width(width).heightIn(max = room.coerceIn(48.dp, 240.dp)).testTag("promoteSuggestions"),
+            modifier = Modifier.width(width).heightIn(max = room.coerceAtMost(240.dp)).testTag("promoteSuggestions"),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 paths.forEach { path ->
