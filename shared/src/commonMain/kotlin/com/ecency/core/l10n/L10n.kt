@@ -34,6 +34,8 @@ object L10n {
         val cache: AtomicArray<Resolved?> = atomicArrayOfNulls(L10nData.SIZE)
     }
 
+    // the fallback of every other table: one that fails its check has nothing behind it, so it keeps failing loudly
+    // (blank text everywhere would hide it); the key index and the other languages fall back (keyIndexOf, tableOrEnglish)
     private val englishTable: Array<String?> by lazy { requireNotNull(L10nData.table(SOURCE)) }
     private val englishCache: AtomicArray<Resolved?> = atomicArrayOfNulls(L10nData.SIZE)
     private val keyIndex: Map<String, Int> by lazy { keyIndexOf { L10nData.keys() } }
