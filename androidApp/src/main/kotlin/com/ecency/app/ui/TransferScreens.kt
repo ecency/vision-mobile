@@ -524,17 +524,21 @@ private fun PromoteSuggestions(paths: List<String>, widthPx: Int, belowPx: Int, 
     val windowBottom = androidx.compose.ui.platform.LocalView.current.rootView.height -
         maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
     val room = with(density) { (windowBottom - belowPx).toDp() } - 8.dp
+    // one row: a line of the text at the reader's size (a path never wraps) and its padding, at least the touch target
+    val style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+    val line = androidx.compose.ui.text.rememberTextMeasurer().measure("Ag", style, maxLines = 1).size.height
+    val row = maxOf(48.dp, with(density) { line.toDp() } + 24.dp)
     // without room for one row it would sit under the keyboard: none shows; typing goes on, a pick is optional
-    if (room < 48.dp) return
+    if (room < row) return
     Popup(BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
         androidx.compose.material3.Surface(
             shape = RoundedCornerShape(8.dp), color = colors.grayBackground, shadowElevation = 6.dp,
-            modifier = Modifier.width(width).heightIn(max = room.coerceAtMost(240.dp)).testTag("promoteSuggestions"),
+            modifier = Modifier.width(width).heightIn(max = minOf(room, row * 5)).testTag("promoteSuggestions"),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 paths.forEach { path ->
                     Text(
-                        path, color = colors.text, style = androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
+                        path, color = colors.text, style = style, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(path) }
                             .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp).testTag("suggestion:$path"),
                     )

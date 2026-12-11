@@ -278,6 +278,35 @@ class PerksFlowsTest {
         assertFalse("no suggestions without room for a row", exists("promoteSuggestions"))
     }
 
+    /** Review (Codex): at a large text size a row is taller than 48 dp; a card with less room than one row does not show. */
+    @Test
+    @Config(qualifiers = "w320dp-h285dp")
+    fun atALargeTextSizeASuggestionRowIsNeverShownCut() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        signIn()
+        val searched = java.util.concurrent.atomic.AtomicInteger()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) {
+                searched.incrementAndGet()
+                HttpResult(200, """["tester/first-post","tester/second-post"]""")
+            } else {
+                rest?.invoke(r)
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        until { searched.get() > 0 }
+        runCatching { compose.await("the suggestions", boundMillis = 3_000) { exists("promoteSuggestions") } }
+        if (exists("promoteSuggestions")) {
+            // sizes, not bounds: a row's bounds are already cut to the card
+            val card = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().size.height
+            val row = compose.onNodeWithTag("suggestion:tester/first-post", useUnmergedTree = true).fetchSemanticsNode().size.height
+            assertTrue("a whole row or none: card $card, row $row", card >= row)
+        }
+    }
+
     @Test
     fun theSpendOptionsOpenTheirScreens() {
         signIn()

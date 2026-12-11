@@ -6,6 +6,7 @@ import com.ecency.core.api.Sent
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
@@ -49,6 +50,9 @@ class ModeratedCommentsTest {
 
         /** The discussion has a fourth comment, by erin (a newer read). */
         var erin = false
+
+        /** Who voted the post, as `bridge.get_post` answers it (the discussion's copy has no votes). */
+        var rootVotes: List<String> = emptyList()
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
@@ -58,7 +62,7 @@ class ModeratedCommentsTest {
     }
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
-        "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root"))
+        "bridge.get_post" -> FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
             if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin)).also { lists.discussionsOk = ok?.minus(1) }
@@ -590,6 +594,61 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf(PostKey("dave", "c-dave")), model.current.botComments.map { it.key })
         assertTrue(model.flagged("carol"), "${model.current.comments.map { it.key }}")
+        model.close()
+    }
+
+    /** Review (Codex): the re-split after a failed reload shows the older read's comments, never its older post. */
+    @Test
+    fun aResplitAfterAFailedReloadKeepsTheFresherPost() = runTest {
+        val lists = Lists(discussionsOk = 1)
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("carol")
+        lists.rootVotes = listOf("zed", "yan")
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lists.discussionHolds += reading
+        model.refresh()
+        testScheduler.runCurrent()
+        assertEquals(2, model.current.post!!.stats.totalVotes, "the post read again")
+        lists.hold!!.complete(Unit)
+        testScheduler.runCurrent()
+        reading.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("carol"))
+        assertEquals(2, model.current.post!!.stats.totalVotes, "the older read's copy of the post")
+        model.close()
+    }
+
+    /** Review (Codex): a failed reload's re-split is shown before the comments stop loading (refreshAndWait waits for it). */
+    @Test
+    fun theCommentsLoadUntilAFailedReloadsResplitIsShown() = runTest {
+        val lists = Lists(discussionsOk = 1)
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("carol")
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lists.discussionHolds += reading
+        model.refresh()
+        testScheduler.runCurrent()
+        val seen = mutableListOf<PostState>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { model.state.collect { seen += it } }
+        lists.hold!!.complete(Unit)
+        testScheduler.runCurrent()
+        reading.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("carol"))
+        // the first state that says the comments are loaded already has carol out of the bots
+        val loaded = seen.first { !it.commentsLoading }
+        assertEquals(listOf("dave"), loaded.botComments.map { it.post.author }, "loaded before the re-split was shown")
+        assertTrue(model.current.commentsError != null, "the failed reload is still said")
         model.close()
     }
 }

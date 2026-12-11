@@ -361,10 +361,10 @@ class PostModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
                 // names that landed while this read ran left the split to it ([watchModeration]): the read still
-                // shown takes it now
+                // shown takes it now, before the comments say they are loaded
                 resplitShown()
+                setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
             }
         }
     }
@@ -374,7 +374,7 @@ class PostModel internal constructor(
         val last = read ?: return
         if (readBots - coverNames == splitBots) return
         try {
-            show(last, readBots)
+            show(last, readBots, replay = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -395,15 +395,18 @@ class PostModel internal constructor(
         commentsJob = scope.launch { resplitShown() }
     }.also { moderationJob = it }
 
-    /** [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. */
-    private suspend fun show(fetched: Discussion, botNames: Set<String>) {
+    /**
+     * [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. A [replay] of a
+     * read already shown takes only its comments: the post read since then may be fresher than its copy.
+     */
+    private suspend fun show(fetched: Discussion, botNames: Set<String>, replay: Boolean = false) {
         // a flagged account is never a bot (the bot list shows replies in full)
         val split = botNames - coverNames
         val d = if (split == botNames) fetched else Discussion.build(key, fetched.entries.values, fetched.sort, split, onTop = fetched.pending)
             .copy(sending = fetched.sending)
         discussion = d
         // the discussion carries a fresh copy of the post (votes, payout)
-        d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
+        if (!replay) d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
         localKeys = d.pending
         // the body comes first: comment bodies render only once it is ready (they are below it)
         bodyJob?.join()
