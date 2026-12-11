@@ -25,6 +25,7 @@ Sheets.kt	<body><video src=\"{}\" controls playsinline autoplay></video></body><
 ShellOverlays.kt	no activity for the toast window	exception for a programming error
 ShellOverlays.kt	EcencyToast	window title of the toast overlay, not shown
 TransferScreens.kt	 HP	ticker after a chain amount
+TransferScreens.kt	Ag	measured, never shown: the height of one line of the promote suggestion text
 WalletScreens.kt	HIVE	ticker passed to a route
 WalletScreens.kt	HP	ticker passed to a route
 EcencyWidgets.kt	Ecency	brand: the notifications widget title
