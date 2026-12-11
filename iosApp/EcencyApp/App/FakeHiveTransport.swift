@@ -324,18 +324,20 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     /// `-openPost spike-bob/speak-video` (#3787): a 3Speak video linked as a bare player address, with no image in
     /// the body or metadata, so its thumbnail comes from 3Speak's watch API (`FakeRestHttp`).
     /// `-openPost spike-bob/moderated-thread` (#3799): a comment by `spike-lure`, which the fake's hiveio blacklist
-    /// holds (`bridge.get_follow_list`), a gray comment and a plain one. No other thread has `spike-lure`.
+    /// holds (`bridge.get_follow_list`), a gray comment and a plain one; one of its comments opened alone (Open thread)
+    /// reads that comment with no replies, as Android's `DemoHiveTransport`. No other thread has `spike-lure`.
     static func moderatedThread(author: String, permlink: String) -> [String: [String: Any]]? {
-        guard author == "spike-bob", permlink == "moderated-thread" else { return nil }
-        let root = (author, permlink)
+        let root = ("spike-bob", "moderated-thread")
         let all = [
-            entry(author: author, permlink: permlink, title: "A moderated thread", children: 3, votes: 2,
+            entry(author: root.0, permlink: root.1, title: "A moderated thread", children: 3, votes: 2,
                   replies: ["spike-lure/re-lure", "spike-carol/re-gray", "spike-dave/re-plain"]),
             entry(author: "spike-lure", permlink: "re-lure", parent: root, depth: 1, body: "A lure comment."),
             entry(author: "spike-carol", permlink: "re-gray", parent: root, depth: 1, body: "A gray comment.", gray: true),
             entry(author: "spike-dave", permlink: "re-plain", parent: root, depth: 1, body: "A plain comment."),
         ]
-        return Dictionary(uniqueKeysWithValues: all.map { (key(of: $0), $0) })
+        if author == root.0, permlink == root.1 { return Dictionary(uniqueKeysWithValues: all.map { (key(of: $0), $0) }) }
+        guard let leaf = all.dropFirst().first(where: { key(of: $0) == "\(author)/\(permlink)" }) else { return nil }
+        return [key(of: leaf): leaf]
     }
 
     static func speakVideoPost(author: String, permlink: String) -> [String: Any]? {

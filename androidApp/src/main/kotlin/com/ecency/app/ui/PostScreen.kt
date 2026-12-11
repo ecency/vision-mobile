@@ -367,12 +367,15 @@ fun PostScreen(
 }
         val card = state.card
         // `--ez scrollToComments true` (debug, as iOS `-scrollToComments`): the screen opens at its comments (design shots)
-        LaunchedEffect(state.comments.isNotEmpty()) {
-            if (!DebugLaunch.scrollToComments || state.comments.isEmpty()) return@LaunchedEffect
+        val commentsShown = state.post != null && !state.commentsLoading
+        LaunchedEffect(commentsShown) {
+            if (!DebugLaunch.scrollToComments || !commentsShown) return@LaunchedEffect
+            // the first post whose comments load takes it, replies or not, so no later post jumps
+            DebugLaunch.scrollToComments = false
             // the rows above settle first, as the bar's comments icon does once they are laid out
             kotlinx.coroutines.delay(500)
             val index = commentsBase[0]
-            if (index >= 0) { DebugLaunch.scrollToComments = false; listState.scrollToItem(index) }
+            if (index >= 0) listState.scrollToItem(index)
         }
         val tip = LocalTip.current
         // RN tipsQuery: the tip count beside the gift, read again after a tip from here
@@ -552,9 +555,8 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
             // RN CommentView hideContent, web #2255: a muted or flagged comment's body waits behind the cards' hint until
             // revealed (this session, as the cards)
             val reveals = feedx?.env?.mutedReveals
-            var revealed by remember(item.key) { androidx.compose.runtime.mutableStateOf(reveals?.isRevealed(item.key) == true) }
-            if (item.card.isMuted && !revealed) {
-                MutedHint(item.card, Modifier.padding(top = 4.dp, bottom = 2.dp)) { reveals?.reveal(item.key); revealed = true }
+            if (item.card.isMuted && !isRevealed(reveals, item.key)) {
+                MutedHint(item.card, Modifier.padding(top = 4.dp, bottom = 2.dp)) { reveals?.reveal(item.key) }
             } else androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides false) {
                 PostBody(item.blocks, bodyWidth, commentBody, Modifier.padding(top = 2.dp))
                 // RN's comment view draws a reply's poll too

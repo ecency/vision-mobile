@@ -144,6 +144,36 @@ class FeedxFlowsTest {
         assertFalse(inRow("comment:lure/re-lure", hasTestTag("mutedHint")))
     }
 
+    /** Review (CodeRabbit): a reveal made on another surface (the session's reveals) uncovers a row already shown. */
+    @Test
+    fun aRevealElsewhereUncoversTheShownReply() {
+        node.extra = { method, req ->
+            when (method) {
+                "bridge.get_discussion" ->
+                    """{"alice/trending-one":${node.entry("alice", "trending-one", votes = listOf("x"), children = 2)},""" +
+                        """"lure/re-lure":${node.entry("lure", "re-lure", parent = "alice" to "trending-one")},""" +
+                        """"carol/re-one":${node.entry("carol", "re-one", parent = "alice" to "trending-one")}}"""
+                "bridge.get_follow_list" ->
+                    if (req["params"]!!.jsonObject["observer"]!!.jsonPrimitive.content == "hiveio") """[{"name":"lure"}]""" else "[]"
+                else -> null
+            }
+        }
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postTitle")
+        fun inRow(row: String, matcher: androidx.compose.ui.test.SemanticsMatcher) =
+            compose.onAllNodes(matcher and hasAnyAncestor(hasTestTag(row)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
+        compose.scrollListTo("postList", hasTestTag("comment:lure/re-lure"))
+        compose.await("the flagged reply's hint") { inRow("comment:lure/re-lure", hasTestTag("mutedHint")) }
+        assertTrue(inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText(warning)))
+        assertFalse("the body waits behind the hint", inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)))
+        compose.runOnUiThread { env.mutedReveals.reveal(com.ecency.core.api.model.PostKey("lure", "re-lure")) }
+        compose.await("the revealed body") { inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)) }
+        assertFalse(inRow("comment:lure/re-lure", hasTestTag("mutedHint")))
+    }
+
     /** RN commentView: an own reply carries the Edit pencil (Delete only without votes); others' replies neither. */
     @Test
     fun anOwnReplyShowsEditInItsFooterWhichOpensTheEditor() {

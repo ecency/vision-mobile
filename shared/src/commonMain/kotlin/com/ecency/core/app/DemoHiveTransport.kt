@@ -244,22 +244,24 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         return commentThread(author, parentAuthor, match.groupValues[2].toInt())
     }
 
-    /** A listed demo comment with its replies, or one of those replies alone; null for any other key. */
     /**
      * `spike-bob/moderated-thread` (#3799, as the iOS fake): a comment by [LURE], which the demo's hiveio blacklist holds,
-     * a gray comment and a plain one, for the covered comments' screenshots and checks. No other thread has [LURE].
+     * a gray comment and a plain one, for the covered comments' screenshots and checks; one of its comments opened
+     * alone (Open thread) reads that comment with no replies. No other thread has [LURE].
      */
     private fun moderatedThread(author: String, permlink: String): List<JsonObject>? {
-        if (author != "spike-bob" || permlink != "moderated-thread") return null
-        val root = author to permlink
-        return listOf(
-            entry(author, permlink, title = "A moderated thread", children = 3, votes = 2, replies = listOf("$LURE/re-lure", "spike-carol/re-gray", "spike-dave/re-plain")),
+        val root = "spike-bob" to "moderated-thread"
+        val thread = listOf(
+            entry(root.first, root.second, title = "A moderated thread", children = 3, votes = 2, replies = listOf("$LURE/re-lure", "spike-carol/re-gray", "spike-dave/re-plain")),
             entry(LURE, "re-lure", parent = root, depth = 1, body = "A lure comment."),
             entry("spike-carol", "re-gray", parent = root, depth = 1, body = "A gray comment.", gray = true),
             entry("spike-dave", "re-plain", parent = root, depth = 1, body = "A plain comment."),
         )
+        if (author to permlink == root) return thread
+        return thread.drop(1).firstOrNull { keyOf(it) == "$author/$permlink" }?.let(::listOf)
     }
 
+    /** A listed demo comment with its replies, or one of those replies alone; null for any other key. */
     private fun demoThread(author: String, permlink: String): List<JsonObject>? {
         commentThread(author, permlink)?.let { return it }
         // a reply: re-<commenter>-<the comment's permlink>
