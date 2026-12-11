@@ -336,6 +336,10 @@ object DemoAuthServices {
         """[{"id":"d1","email":"reader@example.com","type":"own","target":"spike-alice","cadence":"weekly","status":"active"},""" +
             """{"id":"d2","email":"reader@example.com","type":"creator","target":"spike-bob","cadence":"monthly","status":"pending_confirmation"}]"""
 
+    /** Text typed into the promote post field when a demo run opens the promotion (the apps' `demoPromoteQuery`
+     *  option), so its path suggestions can be shot without typing; used once. */
+    var demoPromoteQuery: String? = null
+
     /** What `/private-api/spotlights` answers in demo runs; empty unless a run sets it (the apps' `demoSpotlight` option). */
     var demoSpotlights: String = "[]"
 

@@ -15,10 +15,16 @@ final class Gaps3UITests: XCTestCase {
         let app = launch(["-openScreen", "route:REDEEM"])
         let field = app.textFields["redeem-permlink"]
         XCTAssertTrue(field.waitForExistence(timeout: 20))
+        let next = app.buttons["redeem-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
         field.tap()
+        let nextBefore = next.frame
         field.typeText("spike-alice/")
         let suggestion = app.buttons["redeem-suggestion:spike-alice/fake-post-2"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 10), "the paths of what is typed")
+        // the paths float over the form under the field: nothing below the field moves
+        XCTAssertEqual(next.frame, nextBefore, "the form stays where it is")
+        XCTAssertGreaterThanOrEqual(app.buttons["redeem-suggestion:spike-alice/fake-post-1"].frame.minY, field.frame.maxY, "the paths are under the field")
         suggestion.tap()
         XCTAssertEqual(field.value as? String, "spike-alice/fake-post-2")
         XCTAssertFalse(app.buttons["redeem-suggestion:spike-alice/fake-post-1"].exists, "the list closed")

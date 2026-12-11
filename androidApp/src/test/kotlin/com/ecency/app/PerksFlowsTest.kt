@@ -25,6 +25,7 @@ import com.ecency.core.secure.VaultAccount
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import androidx.compose.ui.test.getBoundsInRoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -214,9 +215,18 @@ class PerksFlowsTest {
             if (r.url.endsWith("/search-api/search-path")) HttpResult(200, """["tester/first-post","tester/second-post"]""") else rest?.invoke(r)
         }
         launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
-        waitFor("redeemPermlink")
+        waitFor("redeemNext")
+        val nextBefore = compose.onNodeWithTag("redeemNext").getBoundsInRoot()
         compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
         waitFor("suggestion:tester/second-post")
+        // the paths float over the form under the field: nothing below the field moves
+        // within 2 dp: the field's own text line moves by one between its placeholder and typed text
+        val nextAfter = compose.onNodeWithTag("redeemNext").getBoundsInRoot()
+        assertTrue("the form stays where it is: $nextBefore, now $nextAfter", kotlin.math.abs((nextAfter.top - nextBefore.top).value) <= 2f)
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val list = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().boundsInWindow
+        // a popup is a window of its own here, so only its width compares with the field's
+        assertEquals("as wide as the field", field.width, list.width, 1f)
         click("suggestion:tester/second-post")
         until { !exists("suggestion:tester/first-post") }
         compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).assertTextEquals("tester/second-post", includeEditableText = true)

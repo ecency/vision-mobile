@@ -219,7 +219,13 @@ class AppEnvironment(
 
     fun tradeModel(fund: String): TradeModel = TradeModel(this, fund)
 
-    fun redeemModel(kind: RedeemKind, permlink: String): RedeemModel = RedeemModel(this, kind, permlink)
+    fun redeemModel(kind: RedeemKind, permlink: String): RedeemModel = RedeemModel(this, kind, permlink).also { model ->
+        // a demo run's typed query (screenshots); null in every real run
+        DemoAuthServices.demoPromoteQuery?.takeIf { kind == RedeemKind.PROMOTE }?.let { query ->
+            DemoAuthServices.demoPromoteQuery = null
+            model.setPermlink(query)
+        }
+    }
 
     fun tipModel(author: String, permlink: String): TipModel = TipModel(this, author, permlink)
 
