@@ -306,6 +306,23 @@ class PerksFlowsTest {
         }
     }
 
+    /** Review (Codex): the large-text card does show where a whole row fits, every row whole. */
+    @Test
+    @Config(qualifiers = "w320dp-h400dp")
+    fun atALargeTextSizeTheSuggestionsShowWhereARowFits() {
+        signIn()
+        val rest = node.auth.rest
+        node.auth.rest = { r -> if (r.url.endsWith("/search-api/search-path")) HttpResult(200, """["tester/first-post","tester/second-post"]""") else rest?.invoke(r) }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))), fontScale = 2f)
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/first-post")
+        val card = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().size.height
+        val row = compose.onNodeWithTag("suggestion:tester/first-post", useUnmergedTree = true).fetchSemanticsNode().size.height
+        assertTrue("a whole row at least: card $card, row $row", card >= row)
+        assertEquals("one line a row, at the large size", row, compose.onNodeWithTag("suggestion:tester/second-post", useUnmergedTree = true).fetchSemanticsNode().size.height)
+    }
+
     @Test
     fun theSpendOptionsOpenTheirScreens() {
         signIn()

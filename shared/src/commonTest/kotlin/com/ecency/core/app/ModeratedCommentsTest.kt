@@ -22,8 +22,8 @@ import kotlin.test.assertTrue
  * blacklists start covered behind a warning for every reader, except the reader's own.
  */
 class ModeratedCommentsTest {
-    private fun discussion(erin: Boolean = false) = """{
-        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList())},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
+    private fun discussion(erin: Boolean = false, rootVotes: List<String> = emptyList()) = """{
+        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList(), votes = rootVotes)},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
         "bob/c-bob": ${entry("bob", "c-bob", parent = "alice" to "root")},
         "carol/c-carol": ${entry("carol", "c-carol", parent = "alice" to "root")},
         "dave/c-dave": ${entry("dave", "c-dave", parent = "alice" to "root")}
@@ -56,6 +56,9 @@ class ModeratedCommentsTest {
 
         /** `bridge.get_post` fails (the post then comes only with the discussion). */
         var postFails = false
+
+        /** Who voted the post, as the discussion's copy has it. */
+        var discussionRootVotes: List<String> = emptyList()
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
@@ -68,7 +71,7 @@ class ModeratedCommentsTest {
         "bridge.get_post" -> if (lists.postFails) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
-            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin)).also { lists.discussionsOk = ok?.minus(1) }
+            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes)).also { lists.discussionsOk = ok?.minus(1) }
         }
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
@@ -670,6 +673,25 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertTrue(model.current.post != null, "the discussion's copy of the post")
         assertTrue(model.flagged("carol"))
+        model.close()
+    }
+
+    /** Review (Codex): names landing while the first load waits re-split that load's own read, whose post copy is the freshest. */
+    @Test
+    fun namesLandingWhileTheFirstLoadWaitsKeepItsFresherPost() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.rootVotes = listOf("zed")
+        lists.discussionRootVotes = listOf("zed", "yan")
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("carol"))
+        assertEquals(2, model.current.post!!.stats.totalVotes, "the discussion's newer copy of the post")
         model.close()
     }
 }

@@ -369,12 +369,16 @@ class PostModel internal constructor(
         }
     }
 
-    /** The last read discussion shown again when the names split its bots otherwise than shown; nothing read. */
-    private suspend fun resplitShown() {
+    /**
+     * The last read discussion shown again when the names split its bots otherwise than shown; nothing read. A
+     * [replay] is a read shown before (its copy of the post may be older than the one shown); false: the newest read,
+     * which a cancelled load had not shown yet, post included.
+     */
+    private suspend fun resplitShown(replay: Boolean = true) {
         val last = read ?: return
         if (readBots - coverNames == splitBots) return
         try {
-            show(last, readBots, replay = true)
+            show(last, readBots, replay = replay)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -391,8 +395,10 @@ class PostModel internal constructor(
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
         // still reading the discussion uses the names itself)
         if (read == null || (commentsJob?.isActive == true && readLoad != loads) || readBots - names == splitBots) return@launch
+        // a load still running has read its discussion and not shown it yet: that read is the newest, post included
+        val newest = commentsJob?.isActive == true
         commentsJob?.cancel()
-        commentsJob = scope.launch { resplitShown() }
+        commentsJob = scope.launch { resplitShown(replay = !newest) }
     }.also { moderationJob = it }
 
     /**
