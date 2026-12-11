@@ -82,6 +82,19 @@ class SelectTextFlowsTest {
 
     private val paragraph = listOf(Inline.Text("Hi "), Inline.Mention("spike-bob"), Inline.Text(", thanks for reading."))
 
+    /** Sentry (iOS app hang laying out a paragraph tagging 2,257 accounts): past the cap, mentions draw as links. */
+    @Test
+    fun aParagraphTaggingThousandsDrawsThemAsLinks() {
+        val many = (1..2257).flatMap { listOf(Inline.Mention("user$it"), Inline.Text(" ")) }
+        var built: com.ecency.app.render.InlineText? = null
+        compose.setContent {
+            EcencyTheme(dark = false) { built = rememberInlineText(many, PostActions()) }
+        }
+        compose.waitForIdle()
+        assertEquals(0, built!!.inlineContent.size)
+        assertEquals(2257, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+    }
+
     @Test
     fun aMenuItemGetsTheSelectedTextWithTheChipAsItsName() {
         val state = SelectionState()

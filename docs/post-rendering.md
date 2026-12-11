@@ -298,6 +298,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | `phishy` red | Done | Done | |
 | `@user` chip: hairline `$iconColor` pill, 18 high, 12pt link label, round small avatar | Done | Done | Placeholder disc until the avatar loads. iOS draws the chip into an `NSTextAttachment` image and redraws once `AvatarCache` has the avatar. PostBodyTest, PostRenderTests. |
 | `#tag` chip | Done | Done | |
+| More than 100 chips in one paragraph | Links | Links | Beyond RN: past `MAX_PARAGRAPH_CHIPS` (shared `chipsCapped`) every `@user` / `#tag` of the paragraph draws as a link with its text and still opens its target. A post tagging 2,257 accounts in one paragraph held the iOS main thread for seconds laying out the chip attachments (2.4 s in `PostRenderTests.testAParagraphTaggingThousandsDrawsThemAsLinks`, 58 ms as links; 100 chips take 7 ms). Tests: shared `ChipCapTest`, Android `SelectTextFlowsTest.aParagraphTaggingThousandsDrawsThemAsLinks`. |
 | Link taps map to `LinkTarget` | Done | Done | iOS resolves taps itself (TextKit hit test, custom attribute), never via UIKit link handling. |
 | Paragraph long-press gives plain text | Done | Done | Shared `plainText()`. PostBodyTest, RendererDemoUITests. |
 | Images: rounded 8, cover, `$primaryLightBackground` until loaded, natural size capped | Done | Done | `metadata.image_ratios` initial height: not yet (needs metadata in the block model). |

@@ -95,7 +95,8 @@ struct InlineTextBuilder {
             }
         }
 
-        emit(inlines, link: nil)
+        // past the cap, mentions and tags draw as links: thousands of chips hung the layout (ChipCap.kt)
+        emit(ChipCapKt.chipsCapped(inlines: inlines), link: nil)
         return Built(text: out, targets: targets, targetNames: names)
     }
 

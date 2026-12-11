@@ -223,6 +223,33 @@ final class PostRenderTests: XCTestCase {
         for sub in view.subviews { if let hit = find(type, in: sub) { return hit } }
         return nil
     }
+
+    /// Sentry (app hang in `PostTextView.sizeThatFits`): a paragraph tagging 2,257 accounts laid out thousands of chip
+    /// attachments on the main thread. Past the cap they draw as links, each still opening its profile.
+    func testAParagraphTaggingThousandsDrawsThemAsLinks() {
+        let inlines: [any Inline] = (1...2257).flatMap { i -> [any Inline] in [InlineMention(author: "user\(i)"), InlineText(text: " ", marks: [])] }
+        let built = InlineTextBuilder(theme: .light, size: 16).build(inlines)
+        XCTAssertTrue(built.chips.isEmpty, "\(built.chips.count) chips")
+        XCTAssertEqual(built.targets.count, 2257)
+        let first = (built.text.string as NSString).range(of: "@user1 ").location
+        XCTAssertEqual((built.target(at: first) as? LinkTargetAuthor)?.author, "user1")
+        let view = PostUITextView(usingTextLayoutManager: false)
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.attributedText = built.text
+        let start = Date()
+        _ = view.sizeThatFits(CGSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
+        print("chip-cap layout: \(Int(Date().timeIntervalSince(start) * 1000)) ms for \(built.text.length) characters")
+        // the most chips a paragraph still draws
+        let most: [any Inline] = (1...Int(ChipCapKt.MAX_PARAGRAPH_CHIPS)).flatMap { i -> [any Inline] in [InlineMention(author: "user\(i)"), InlineText(text: " ", marks: [])] }
+        let chips = InlineTextBuilder(theme: .light, size: 16).build(most)
+        XCTAssertEqual(chips.chips.count, Int(ChipCapKt.MAX_PARAGRAPH_CHIPS))
+        view.attributedText = chips.text
+        let atCap = Date()
+        _ = view.sizeThatFits(CGSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
+        print("chip-cap layout at the cap: \(Int(Date().timeIntervalSince(atCap) * 1000)) ms for \(chips.chips.count) chips")
+    }
 }
 
 /// Review fix (#3699): a reply sheet shows the environment's current composer for its parent, not one replaced since.
