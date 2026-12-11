@@ -276,8 +276,8 @@ class HiveApi(val client: HiveRpcClient) {
 
     /**
      * `bridge.get_follow_list`: the accounts [observer] put on its [followType] list ("muted", "blacklisted", ...), as
-     * the SDK's getModeratedAuthorsQueryOptions reads them. An answer that is not a list is a failed read, not an empty
-     * list (@ecency/sdk 2.11.0).
+     * the SDK's getModeratedAuthorsQueryOptions reads them. An answer that is not a list of named rows is a bad node
+     * (the next node is asked), never a shorter or empty list (@ecency/sdk 2.11.0).
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun followList(observer: String, followType: String): List<String> {
@@ -287,9 +287,9 @@ class HiveApi(val client: HiveRpcClient) {
                 put("observer", observer)
                 put("follow_type", followType)
             },
+            validate = { answer -> answer is JsonArray && answer.all { row -> !row.obj()?.str("name").isNullOrEmpty() } },
         )
-        val rows = result as? JsonArray ?: throw NodeFailureException(client.currentNode, "malformed follow list")
-        return rows.mapNotNull { row -> row.obj()?.str("name")?.takeIf { it.isNotEmpty() } }
+        return (result as JsonArray).map { row -> row.obj()!!.str("name")!! }
     }
 
     /** `rc_api.find_rc_accounts` for one account; null when the node has none. */

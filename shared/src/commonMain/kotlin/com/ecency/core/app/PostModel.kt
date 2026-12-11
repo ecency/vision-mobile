@@ -74,8 +74,21 @@ class PostModel internal constructor(
     private var postJob: Job? = null
     private var commentsJob: Job? = null
 
-    /** Covers the shown thread when a moderation read that outlasted [MODERATION_WAIT_MILLIS] lands. */
-    private var lateCoverJob: Job? = null
+    /**
+     * Watches the moderation read ([ModeratedAuthors]) apart from the comment loads, so a reload that fails or replaces
+     * another never drops it: its names cover the shown thread when they land, also after [MODERATION_WAIT_MILLIS].
+     */
+    private var moderationJob: Job? = null
+
+    /** The last discussion read, split with [readBots] only; the moderation names split it again in memory. */
+    private var read: Discussion? = null
+    private var readBots: Set<String> = emptySet()
+
+    /** The bots the shown split used: [readBots] without the flagged ones. */
+    private var splitBots: Set<String>? = null
+
+    /** A comment load is reading the discussion: it uses the names that land meanwhile itself. */
+    private var readingDiscussion = false
     private var discussion: Discussion? = null
     private var localKeys: Set<PostKey> = emptySet()
 
@@ -165,7 +178,8 @@ class PostModel internal constructor(
                 if (post == null) {
                     // deleted while open: only "not found" shows, never the old post under it (#3704)
                     commentsJob?.cancel()
-                    lateCoverJob?.cancel()
+                    moderationJob?.cancel()
+                    read = null
                     bodyJob?.cancel()
                     setState { PostState(key = it.key, notFound = true, commentSort = it.commentSort) }
                     return@launch
@@ -317,68 +331,93 @@ class PostModel internal constructor(
 
     private fun loadComments(refresh: Boolean) {
         commentsJob?.cancel()
-        lateCoverJob?.cancel()
         setState { it.copy(commentsLoading = true, commentsError = null) }
+        val moderation = watchModeration()
         commentsJob = scope.launch {
             try {
                 // web #2255: the moderation lists are read beside the discussion and the thread waits for them (at most
-                // MODERATION_WAIT_MILLIS, then the last names known), so a flagged comment never shows open first
-                val names = async { env.moderatedAuthors.names() }
+                // MODERATION_WAIT_MILLIS, then the last names known; the names that land later cover it then)
                 val botNames = env.botAuthors()
-                val read = env.api.posts.getDiscussion(
-                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
-                )
-                val waited = kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { names.await() }
-                val moderated = waited ?: env.moderatedAuthors.last.also { names.cancel() }
-                coverNames = moderated
-                // a flagged account is never a bot (the bot list shows replies in full): split again, from the cache
-                val d = if (read.botThreads.none { it.comment.author in moderated }) read else env.api.posts.getDiscussion(
-                    key.author, key.permlink, env.session.current.username, current.commentSort, botNames - moderated, refresh = false,
-                )
-                discussion = d
-                // the discussion carries a fresh copy of the post (votes, payout)
-                d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
-                localKeys = d.pending
-                // the body comes first: comment bodies render only once it is ready (they are below it)
-                bodyJob?.join()
-                // votes made while the items render are applied again before the final list replaces the state
-                val votesAtBuild = env.localVotes.state.value
-                val nodes = flatten(d)
-                suspend fun item(node: Triple<Post, Int, Boolean>): CommentItem {
-                    val (post, level, hidden) = node
-                    return CommentItem(post, level, hidden, post.key in localKeys, covered(card(post, withSummary = false), moderated), env.renderBody(post), isSending = post.key in d.sending)
+                readingDiscussion = true
+                val fetched = try {
+                    env.api.posts.getDiscussion(
+                        key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
+                    )
+                } finally {
+                    readingDiscussion = false
                 }
-                val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
-                setState { it.copy(botComments = notDeleted(bots)) }
-                // A long discussion shows its first screens at once and the rest when rendered. Only on a
-                // first load: a reload keeps the list the reader may be scrolled into until the new one is complete.
-                if (current.comments.isEmpty() && nodes.size > FIRST_COMMENTS) {
-                    val first = nodes.subList(0, FIRST_COMMENTS).map { item(it) }
-                    setState { it.copy(comments = notDeleted(first)) }
-                    val rest = nodes.subList(FIRST_COMMENTS, nodes.size).map { item(it) }
-                    setState { it.copy(comments = notDeleted(withVotesSince(first + rest, votesAtBuild)), commentsLoading = false) }
-                } else {
-                    val items = nodes.map { item(it) }
-                    setState { it.copy(comments = notDeleted(withVotesSince(items, votesAtBuild)), commentsLoading = false) }
+                read = fetched
+                readBots = botNames
+                if (kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { moderation.join() } == null) {
+                    coverNames = env.moderatedAuthors.last
                 }
-                env.localVotes.retireConfirmed(nodes.map { it.first }, env.session.current.username)
-                if (d.sending.isNotEmpty()) watchSending(d.sending)
-                // the read that outlasted the wait goes on (shared, ModeratedAuthors); its names cover the thread when it lands
-                if (waited == null) lateCoverJob = scope.launch {
-                    val late = env.moderatedAuthors.names()
-                    if (late == coverNames) return@launch
-                    coverNames = late
-                    coverAgain { true }
-                    // a flagged bot leaves the bot list: the split is made again (the names are fresh now); covered
-                    // above already, so a failed read leaves it covered where it is
-                    if (discussion?.botThreads.orEmpty().any { it.comment.author in late }) loadComments(refresh = false)
-                }
+                show(fetched, botNames)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
             }
         }
+    }
+
+    /** The running moderation watch, else a new one ([moderationJob]). */
+    private fun watchModeration(): Job = moderationJob?.takeIf { it.isActive } ?: scope.launch {
+        val names = env.moderatedAuthors.names()
+        if (names == coverNames) return@launch
+        coverNames = names
+        coverAgain { true }
+        // the bots these names flag or delist move between the lists: split again from the read already made (a load
+        // still reading the discussion uses the names itself)
+        val last = read ?: return@launch
+        if (readingDiscussion || readBots - names == splitBots) return@launch
+        commentsJob?.cancel()
+        commentsJob = scope.launch {
+            try {
+                show(last, readBots)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setState { it.copy(commentsLoading = false, commentsError = AppError.from(e, "post.comments")) }
+            }
+        }
+    }.also { moderationJob = it }
+
+    /** [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. */
+    private suspend fun show(fetched: Discussion, botNames: Set<String>) {
+        // a flagged account is never a bot (the bot list shows replies in full)
+        val split = botNames - coverNames
+        splitBots = split
+        val d = if (split == botNames) fetched else Discussion.build(key, fetched.entries.values, fetched.sort, split, onTop = fetched.pending)
+            .copy(sending = fetched.sending)
+        discussion = d
+        // the discussion carries a fresh copy of the post (votes, payout)
+        d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
+        localKeys = d.pending
+        // the body comes first: comment bodies render only once it is ready (they are below it)
+        bodyJob?.join()
+        // votes made while the items render are applied again before the final list replaces the state
+        val votesAtBuild = env.localVotes.state.value
+        val nodes = flatten(d)
+        suspend fun item(node: Triple<Post, Int, Boolean>): CommentItem {
+            val (post, level, hidden) = node
+            return CommentItem(post, level, hidden, post.key in localKeys, covered(card(post, withSummary = false), coverNames), env.renderBody(post), isSending = post.key in d.sending)
+        }
+        // every list is covered again as it is shown: mutes and names that landed while it rendered
+        val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
+        setState { it.copy(botComments = notDeleted(coveredNow(bots))) }
+        // A long discussion shows its first screens at once and the rest when rendered. Only on a
+        // first load: a reload keeps the list the reader may be scrolled into until the new one is complete.
+        if (current.comments.isEmpty() && nodes.size > FIRST_COMMENTS) {
+            val first = nodes.subList(0, FIRST_COMMENTS).map { item(it) }
+            setState { it.copy(comments = notDeleted(coveredNow(first))) }
+            val rest = nodes.subList(FIRST_COMMENTS, nodes.size).map { item(it) }
+            setState { it.copy(comments = notDeleted(coveredNow(withVotesSince(first + rest, votesAtBuild))), commentsLoading = false) }
+        } else {
+            val items = nodes.map { item(it) }
+            setState { it.copy(comments = notDeleted(coveredNow(withVotesSince(items, votesAtBuild))), commentsLoading = false) }
+        }
+        env.localVotes.retireConfirmed(nodes.map { it.first }, env.session.current.username)
+        if (d.sending.isNotEmpty()) watchSending(d.sending)
     }
 
     private var sendingJob: Job? = null
@@ -440,12 +479,14 @@ class PostModel internal constructor(
 
     /** The shown comments by [authors] covered again from their posts (the reader's mutes changed); no read. */
     private fun coverAgain(authors: (String) -> Boolean) {
-        fun again(items: List<CommentItem>): List<CommentItem> = items.map { item ->
-            if (!authors(item.post.author)) return@map item
-            val card = covered(card(item.post, withSummary = false), coverNames)
-            if (card == item.card) item else item.copy(card = card)
-        }
-        setState { it.copy(comments = again(it.comments), botComments = again(it.botComments)) }
+        setState { it.copy(comments = coveredNow(it.comments, authors), botComments = coveredNow(it.botComments, authors)) }
+    }
+
+    /** [items] by [authors] covered from their posts with the mutes and [coverNames] now; unchanged rows keep their instances. */
+    private fun coveredNow(items: List<CommentItem>, authors: (String) -> Boolean = { true }): List<CommentItem> = items.map { item ->
+        if (!authors(item.post.author)) return@map item
+        val card = covered(card(item.post, withSummary = false), coverNames)
+        if (card == item.card) item else item.copy(card = card)
     }
 
     /**

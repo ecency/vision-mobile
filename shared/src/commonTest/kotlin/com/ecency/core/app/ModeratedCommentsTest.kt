@@ -37,10 +37,13 @@ class ModeratedCommentsTest {
 
         /** While set, every list read waits for it (a slow node). */
         var hold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+        /** The ecency list's next reads that answer something else than a list (a bad node), before the good ones. */
+        var ecencyBadAnswers = 0
     }
 
-    private fun app(scope: TestScope, lists: Lists, bots: String = "[]"): TestApp {
-        val app = TestApp(scope) { req -> answer(req, lists) }
+    private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
+        val app = if (renderer == null) TestApp(scope) { req -> answer(req, lists) } else TestApp(scope, bodyRenderer = renderer) { req -> answer(req, lists) }
         app.authBackend.rest = { r -> if (r.url.endsWith("/private-api/public/bots")) HttpResult(200, bots) else null }
         return app
     }
@@ -55,6 +58,10 @@ class ModeratedCommentsTest {
             val list = "${p["observer"]?.jsonPrimitive?.content}/${p["follow_type"]?.jsonPrimitive?.content}"
             lists.asked += list
             lists.hold?.await()
+            if (list == "ecency/muted" && lists.ecencyBadAnswers > 0) {
+                lists.ecencyBadAnswers--
+                return FakeTransport.result(req, """[{"name":"bob"},{"names":"x"}]""")
+            }
             when (list) {
                 "ecency/muted" -> lists.ecency
                 "hiveio/blacklisted" -> lists.hiveio
@@ -379,5 +386,104 @@ class ModeratedCommentsTest {
         assertTrue(next.flagged("bob"))
         assertEquals(2, lists.asked.size, "one read for both: ${lists.asked}")
         next.close()
+    }
+
+    /** Review (Greptile): a bad answer from one node is a failed node, so the next node is asked, not a failed list. */
+    @Test
+    fun aListANodeAnswersBadlyIsAskedOfTheNextNode() = runTest {
+        val lists = Lists(ecency = names("bob"))
+        lists.ecencyBadAnswers = 1
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "${lists.asked}")
+        assertEquals(2, lists.asked.count { it == "ecency/muted" }, "${app.transport.sent.filter { it.method == "bridge.get_follow_list" }.map { it.node }}")
+        model.close()
+    }
+
+    /** Review (Greptile, CodeRabbit): a refresh whose discussion read fails still covers the shown thread when a slow read lands. */
+    @Test
+    fun aFailedRefreshStillCoversTheThreadWhenASlowListLands() = runTest {
+        val lists = Lists(hiveio = names("bob"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertFalse(model.comment("bob").card.isMuted)
+        lists.discussionsOk = 0
+        model.refresh()
+        // the read tries every node before it fails
+        repeat(300) { if (model.current.commentsError == null) testScheduler.advanceTimeBy(100) }
+        assertTrue(model.current.commentsError != null, "the refresh failed")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "${model.comment("bob").card}")
+        model.close()
+    }
+
+    /** Review (Codex, CodeRabbit, Qodo): a mute that lands while the comments render is kept when they are shown. */
+    @Test
+    fun aMuteWhileTheCommentsRenderIsKept() = runTest {
+        var app: TestApp? = null
+        val inner = InterimPostBodyRenderer(TestApp.PROXY)
+        val renderer = object : PostBodyRenderer by inner {
+            override fun blocks(post: com.ecency.core.api.model.Post): List<com.ecency.core.render.blocks.Block> {
+                if (post.permlink == "c-dave") {
+                    app!!.env.mutedAuthors += "carol"
+                    app!!.env.emit(AppEvent.MutesLoaded)
+                }
+                return inner.blocks(post)
+            }
+        }
+        app = app(this, Lists(), renderer = renderer)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(UiCopy.MUTED, model.comment("carol").card.mutedText, "${model.comment("carol").card}")
+        model.close()
+    }
+
+    /** Review (Qodo): the bots split again from the discussion already read, so the cache aging out cannot fail it. */
+    @Test
+    fun aFlaggedBotIsSplitFromTheReadDiscussion() = runTest {
+        val lists = Lists(hiveio = names("carol"), discussionsOk = 1)
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.runCurrent()
+        // the discussion is read; the lists are still out when the cache ages out
+        app.env.api.posts.clearUserData()
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.commentsError)
+        assertTrue(model.flagged("carol"), "${model.current.comments.map { it.key }}")
+        assertEquals(listOf(PostKey("dave", "c-dave")), model.current.botComments.map { it.key })
+        assertEquals(1, app.transport.sent.count { it.method == "bridge.get_discussion" })
+        model.close()
+    }
+
+    /** Review (Qodo): a bot a slow read takes off the list goes back to the bot list. */
+    @Test
+    fun aBotASlowListDelistsGoesBackToTheBots() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        app.env.postModel("alice", "root").apply { start(); testScheduler.advanceUntilIdle(); close() }
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = "[]"
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(PostModel.MODERATION_WAIT_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertTrue(model.flagged("carol"), "the last names first")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf("carol", "dave"), model.current.botComments.map { it.post.author }.toSet())
+        assertFalse(model.current.comments.any { it.post.author == "carol" })
+        model.close()
     }
 }
