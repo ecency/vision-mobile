@@ -37,6 +37,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fitInside
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -730,7 +735,6 @@ private fun CommentRow(card: PostCard, nowMillis: Long, voteInFlight: Boolean, a
     val colors = LocalEcencyColors.current
     // RN CommentView hideContent: a muted comment's text stays hidden behind the cards' hint until revealed (this session)
     val reveals = LocalFeedx.current?.env?.mutedReveals
-    var revealed by androidx.compose.runtime.remember(card.key) { androidx.compose.runtime.mutableStateOf(reveals?.isRevealed(card.key) == true) }
     Column(Modifier.fillMaxWidth().testTag("comment:${card.key}")) {
         Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(card.avatarUrl, 24.dp)
@@ -741,7 +745,7 @@ private fun CommentRow(card: PostCard, nowMillis: Long, voteInFlight: Boolean, a
             }
             actions.onMenu?.let { onMenu -> OptionsButton { onMenu(card) } }
         }
-        if (card.isMuted && !revealed) MutedHint(card, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { reveals?.reveal(card.key); revealed = true }
+        if (card.isMuted && !isRevealed(reveals, card.key)) MutedHint(card, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { reveals?.reveal(card.key) }
         else Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { actions.onOpen(card) }.padding(horizontal = 16.dp).testTag("open:${card.key}")) {
             if (card.title.isNotEmpty()) Text(card.title, fontSize = 13.sp, color = colors.darkGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(card.summary, fontSize = 15.sp, lineHeight = 21.sp, color = colors.text, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -926,13 +930,18 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
                             )
                         }
                     }
-                    item(key = "space") { Spacer(Modifier.height(96.dp)) }
+                    // the last field scrolls clear of Save, which sits above the navigation bar
+                    item(key = "space") { Spacer(Modifier.height(96.dp + WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding())) }
                 }
             }
         }
         if (state.saveEnabled || state.isSaving) {
             Row(
-                Modifier.align(Alignment.BottomEnd).padding(24.dp).clip(RoundedCornerShape(24.dp)).background(colors.blue)
+                // above three-button navigation (the screen's fitInside consumes the insets, so read them raw); with the
+                // keyboard up the screen already ends at the keyboard
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(bottom = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding())
+                    .padding(24.dp).clip(RoundedCornerShape(24.dp)).background(colors.blue)
                     .clickable(enabled = !state.isSaving, onClick = model::save, role = Role.Button).padding(horizontal = 24.dp, vertical = 12.dp).testTag("saveProfile"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

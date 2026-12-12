@@ -120,7 +120,8 @@ internal fun rememberInlineText(inlines: List<Inline>, actions: PostActions): In
                     Inline.LineBreak -> append('\n')
                 }
             }
-            emit(inlines)
+            // past the cap, mentions and tags draw as links: thousands of chips hung the layout (ChipCap.kt)
+            emit(com.ecency.core.render.blocks.chipsCapped(inlines))
         }
         InlineText(text, chips)
     }

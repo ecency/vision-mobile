@@ -263,6 +263,8 @@ class PostModelTest {
                     FakeTransport.error(req, -32602, "Invalid parameters: Post alice/reply does not exist")
                 req.method.startsWith("bridge.get_post") ->
                     FakeTransport.result(req, """{"author":"alice","permlink":"reply","parent_author":"bob","parent_permlink":"parent","depth":1,"body":"A reply."}""")
+                // the moderation lists (a bad answer would mark the nodes defective and slow the reads under test)
+                req.method == "bridge.get_follow_list" -> FakeTransport.result(req, "[]")
                 else -> FakeTransport.result(req, "{}")
             }
         }

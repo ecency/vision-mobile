@@ -540,6 +540,11 @@ struct CommentRow: View {
     let onReply: () -> Void
     @EnvironmentObject private var app: AppContainer
     @Environment(\.appTheme) private var theme
+    /// RN CommentView hideContent, web #2255: a muted or flagged comment's body waits behind the cards' hint until
+    /// revealed (this session, as the cards).
+    @State private var revealed = false
+
+    private var covered: Bool { item.card.isMuted && !revealed && !app.env.mutedReveals.isRevealed(key: item.key) }
 
     /// Indent per level past the first, as in the RN comment list.
     static func indent(level: Int32) -> CGFloat { CGFloat(max(0, min(3, Int(level)) - 1)) * 22 }
@@ -587,9 +592,17 @@ struct CommentRow: View {
                     app.openMenu(item.post, context: PostMenuContext(translate: true, openThread: true, ownProfile: false, selectText: true), root: root)
                 }
             }
-            PostBodyView(blocks: item.blocks, contentWidth: bodyWidth, actions: bodyActions)
+            if covered {
+                MutedHintButton(card: card) {
+                    app.env.mutedReveals.reveal(key: item.key)
+                    revealed = true
+                }
                 .padding(.leading, Self.bodyInset)
-            if item.card.hasPoll { RowPoll(post: item.post).padding(.leading, Self.bodyInset) }
+            } else {
+                PostBodyView(blocks: item.blocks, contentWidth: bodyWidth, actions: bodyActions)
+                    .padding(.leading, Self.bodyInset)
+                if item.card.hasPoll { RowPoll(post: item.post).padding(.leading, Self.bodyInset) }
+            }
             // one row; at large text sizes the vote and count over the other controls, and at the largest the
             // replies (count and caret, kept together) on a line of their own
             ViewThatFits(in: .horizontal) {

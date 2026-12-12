@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import kotlinx.coroutines.flow.update
 import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.model.Post
@@ -120,7 +121,10 @@ object Promoted {
 
 /** RN useMutedReveal: muted cards revealed this session (in memory, as RN). */
 class MutedReveals {
-    private val revealed = mutableSetOf<com.ecency.core.api.model.PostKey>()
+    private val revealed = kotlinx.coroutines.flow.MutableStateFlow<Set<com.ecency.core.api.model.PostKey>>(emptySet())
+
+    /** The keys revealed this session, observed: a reveal on one surface uncovers every row showing that key at once. */
+    val keys: kotlinx.coroutines.flow.StateFlow<Set<com.ecency.core.api.model.PostKey>> = revealed
     private val flaggedWaves = mutableSetOf<com.ecency.core.api.model.PostKey>()
 
     /**
@@ -133,12 +137,12 @@ class MutedReveals {
 
     /** The post screen of [key] covers its body's media: a flagged wave under "Always warn", not revealed yet. */
     fun coversWave(key: com.ecency.core.api.model.PostKey, mode: NsfwMode): Boolean =
-        mode == NsfwMode.WARN && key in flaggedWaves && key !in revealed
+        mode == NsfwMode.WARN && key in flaggedWaves && key !in revealed.value
 
-    fun isRevealed(key: com.ecency.core.api.model.PostKey): Boolean = key in revealed
+    fun isRevealed(key: com.ecency.core.api.model.PostKey): Boolean = key in revealed.value
 
     fun reveal(key: com.ecency.core.api.model.PostKey) {
-        revealed += key
+        revealed.update { it + key }
     }
 
     companion object {

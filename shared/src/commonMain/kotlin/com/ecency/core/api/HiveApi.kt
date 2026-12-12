@@ -274,6 +274,28 @@ class HiveApi(val client: HiveRpcClient) {
         return result.arr().orEmpty().mapNotNull { row -> row.obj()?.str(if (following) "following" else "follower") }
     }
 
+    /**
+     * `bridge.get_follow_list`: the accounts [observer] put on its [followType] list ("muted", "blacklisted", ...), as
+     * the SDK's getModeratedAuthorsQueryOptions reads them. An answer that is not a list of named rows is a bad node
+     * (the next node is asked), never a shorter or empty list (@ecency/sdk 2.11.0).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun followList(observer: String, followType: String): List<String> {
+        val result = client.call(
+            "bridge.get_follow_list",
+            buildJsonObject {
+                put("observer", observer)
+                put("follow_type", followType)
+            },
+            validate = { answer -> answer is JsonArray && answer.all { row -> followListName(row) != null } },
+        )
+        return (result as JsonArray).map { row -> followListName(row)!! }
+    }
+
+    /** A follow list row's `name`: a non-empty string only (a number is a bad answer, not an account). */
+    private fun followListName(row: JsonElement): String? =
+        ((row as? kotlinx.serialization.json.JsonObject)?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
+
     /** `rc_api.find_rc_accounts` for one account; null when the node has none. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun rcAccount(account: String): RcAccount? {

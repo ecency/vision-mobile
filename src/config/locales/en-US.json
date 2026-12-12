@@ -2497,7 +2497,8 @@
       "banner_text": "This post is in {source}. Translate to {target}?",
       "translated_from_text": "Translated from {source}",
       "select_text": "Select text",
-      "quote": "Quote"
+      "quote": "Quote",
+      "flagged_account_warning": "This account is flagged for spam or phishing links. Never enter your keys on a site it links to."
     },
     "community": {
       "stats": "{subscribers, plural, one {# Member} other {# Members}} • {authors, plural, one {# Poster} other {# Posters}} • {posts, plural, one {# Post} other {# Posts}}",

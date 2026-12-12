@@ -50,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -365,6 +366,17 @@ fun PostScreen(
         }
 }
         val card = state.card
+        // `--ez scrollToComments true` (debug, as iOS `-scrollToComments`): the screen opens at its comments (design shots)
+        val commentsShown = state.post != null && !state.commentsLoading
+        LaunchedEffect(commentsShown) {
+            if (!DebugLaunch.scrollToComments || !commentsShown) return@LaunchedEffect
+            // the first post whose comments load takes it, replies or not, so no later post jumps
+            DebugLaunch.scrollToComments = false
+            // the rows above settle first, as the bar's comments icon does once they are laid out
+            kotlinx.coroutines.delay(500)
+            val index = commentsBase[0]
+            if (index >= 0) listState.scrollToItem(index)
+        }
         val tip = LocalTip.current
         // RN tipsQuery: the tip count beside the gift, read again after a tip from here
         // kept in the stack entry (closed with it) like the screen's other models; without an entry, remembered here
@@ -540,7 +552,12 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
                     OptionsButton { feedx.openMenu(item.post, com.ecency.core.app.PostMenuContext(translate = true, openThread = true, selectText = true), actions.root ?: item.post.key) }
                 }
             }
-            androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides false) {
+            // RN CommentView hideContent, web #2255: a muted or flagged comment's body waits behind the cards' hint until
+            // revealed (this session, as the cards)
+            val reveals = feedx?.env?.mutedReveals
+            if (item.card.isMuted && !isRevealed(reveals, item.key)) {
+                MutedHint(item.card, Modifier.padding(top = 4.dp, bottom = 2.dp)) { reveals?.reveal(item.key) }
+            } else androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides false) {
                 PostBody(item.blocks, bodyWidth, commentBody, Modifier.padding(top = 2.dp))
                 // RN's comment view draws a reply's poll too
                 val env = feedx?.env

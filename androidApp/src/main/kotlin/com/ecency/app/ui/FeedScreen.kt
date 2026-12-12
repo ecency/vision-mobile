@@ -318,12 +318,24 @@ fun MutedHint(card: PostCard, modifier: Modifier = Modifier, hiddenFromA11y: Boo
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // the badge is decoration (the reason says it all), as iOS hides it from VoiceOver
-        Text("!", fontWeight = FontWeight.Bold, color = Color_White, modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.darkGray).padding(horizontal = 7.dp).clearAndSetSemantics {})
+        Text("!", fontWeight = FontWeight.Bold, color = colors.lightBackground, modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.darkGray).padding(horizontal = 7.dp).clearAndSetSemantics {})
         Text(
             "${card.mutedText ?: ""} ${com.ecency.core.app.MutedReveals.REVEAL}", fontSize = 13.sp, color = colors.darkGray,
             modifier = Modifier.padding(start = 8.dp),
         )
     }
+}
+
+private val NoReveals = kotlinx.coroutines.flow.MutableStateFlow(emptySet<com.ecency.core.api.model.PostKey>())
+
+/**
+ * [key] revealed this session ([com.ecency.core.app.MutedReveals.keys], observed): a reveal anywhere uncovers every row
+ * of it; only the rows whose own answer changed recompose.
+ */
+@Composable
+internal fun isRevealed(reveals: com.ecency.core.app.MutedReveals?, key: com.ecency.core.api.model.PostKey): Boolean {
+    val keys = (reveals?.keys ?: NoReveals).collectAsState()
+    return androidx.compose.runtime.remember(keys, key) { androidx.compose.runtime.derivedStateOf { key in keys.value } }.value
 }
 
 /** The RN post card: header, image, title, summary, actions. */
@@ -333,8 +345,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
     SideEffect { CompositionProbe.onCard?.invoke(card.key) }
     // RN useMutedReveal: dimmed with a "Tap to reveal" hint until the reader reveals it (this session)
     val reveals = LocalFeedx.current?.env?.mutedReveals
-    var revealed by androidx.compose.runtime.remember(card.key) { androidx.compose.runtime.mutableStateOf(reveals?.isRevealed(card.key) == true) }
-    val dimmed = card.isMuted && !revealed
+    val dimmed = card.isMuted && !isRevealed(reveals, card.key)
     // one TalkBack stop per card: the summary, a double tap opens the post, the card's taps are custom actions.
     // Built once per card, state and language (not on every recomposition); the summary is read when asked for.
     val payoutDetails = rememberPayoutDetails()
@@ -342,7 +353,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
     val pro = isProMember(LocalFeedx.current?.env, card.author)
     val a11yActions = androidx.compose.runtime.remember(card, dimmed, actions, language) {
         buildList {
-            if (dimmed) add(a11yAction(com.ecency.core.app.MutedReveals.REVEAL) { reveals?.reveal(card.key); revealed = true })
+            if (dimmed) add(a11yAction(com.ecency.core.app.MutedReveals.REVEAL) { reveals?.reveal(card.key) })
             add(a11yAction(com.ecency.core.app.UiCopy.UPVOTE) { actions.onVote(card) })
             add(a11yAction(com.ecency.core.l10n.L.post.a11yCommentsHint) { actions.onOpen(card) })
             add(a11yAction(com.ecency.core.app.UiCopy.profileOf(card.author)) { actions.onAuthor(card.author) })
@@ -397,7 +408,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             actions.onMenu?.let { onMenu -> OptionsButton(Modifier.padding(end = 6.dp)) { onMenu(card) } }
         }
         // the card's merged summary carries the reveal as a custom action, so its hint is hidden from TalkBack
-        if (dimmed) MutedHint(card, Modifier.padding(horizontal = 12.dp), hiddenFromA11y = true) { reveals?.reveal(card.key); revealed = true }
+        if (dimmed) MutedHint(card, Modifier.padding(horizontal = 12.dp), hiddenFromA11y = true) { reveals?.reveal(card.key) }
         Column(Modifier.alpha(if (dimmed) 0.3f else 1f).clickable(role = Role.Button) { actions.onOpen(card) }.then(HiddenFromA11y).testTag("open:${card.key}")) {
             card.featuredText?.let {
                 Text(it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(start = 17.dp, bottom = 6.dp).testTag("featured"))

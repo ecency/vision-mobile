@@ -32,6 +32,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -103,6 +105,73 @@ class FeedxFlowsTest {
         compose.onAllNodes(hasTestTag("options") and hasAnyAncestor(hasTestTag("card:alice/trending-one")))[0].performClick()
         waitFor("menu:copy")
         settle()
+    }
+
+    /**
+     * #3799 (@ecency/sdk 2.11.0, web #2255): a reply by an account on the hiveio blacklist shows the warning in place of
+     * its body until tapped; another reply shows in full.
+     */
+    @Test
+    fun aReplyByAFlaggedAccountShowsTheWarningUntilTapped() {
+        node.extra = { method, req ->
+            when (method) {
+                "bridge.get_discussion" ->
+                    """{"alice/trending-one":${node.entry("alice", "trending-one", votes = listOf("x"), children = 2)},""" +
+                        """"lure/re-lure":${node.entry("lure", "re-lure", parent = "alice" to "trending-one")},""" +
+                        """"carol/re-one":${node.entry("carol", "re-one", parent = "alice" to "trending-one")}}"""
+                "bridge.get_follow_list" ->
+                    if (req["params"]!!.jsonObject["observer"]!!.jsonPrimitive.content == "hiveio") """[{"name":"lure"}]""" else "[]"
+                else -> null
+            }
+        }
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postTitle")
+        fun inRow(row: String, matcher: androidx.compose.ui.test.SemanticsMatcher) =
+            compose.onAllNodes(matcher and hasAnyAncestor(hasTestTag(row)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
+        compose.scrollListTo("postList", hasTestTag("comment:lure/re-lure"))
+        compose.await("the flagged reply's hint") { inRow("comment:lure/re-lure", hasTestTag("mutedHint")) }
+        assertTrue(inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText(warning)))
+        assertFalse("the body waits behind the hint", inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)))
+        compose.scrollListTo("postList", hasTestTag("comment:carol/re-one"))
+        assertFalse(inRow("comment:carol/re-one", hasTestTag("mutedHint")))
+        assertTrue(inRow("comment:carol/re-one", androidx.compose.ui.test.hasText("Body of re-one", substring = true)))
+        compose.scrollListTo("postList", hasTestTag("comment:lure/re-lure"))
+        compose.onAllNodes(hasTestTag("mutedHint") and hasAnyAncestor(hasTestTag("comment:lure/re-lure")))[0].performSemanticsAction(SemanticsActions.OnClick)
+        compose.await("the revealed body") { inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)) }
+        assertFalse(inRow("comment:lure/re-lure", hasTestTag("mutedHint")))
+    }
+
+    /** Review (CodeRabbit): a reveal made on another surface (the session's reveals) uncovers a row already shown. */
+    @Test
+    fun aRevealElsewhereUncoversTheShownReply() {
+        node.extra = { method, req ->
+            when (method) {
+                "bridge.get_discussion" ->
+                    """{"alice/trending-one":${node.entry("alice", "trending-one", votes = listOf("x"), children = 2)},""" +
+                        """"lure/re-lure":${node.entry("lure", "re-lure", parent = "alice" to "trending-one")},""" +
+                        """"carol/re-one":${node.entry("carol", "re-one", parent = "alice" to "trending-one")}}"""
+                "bridge.get_follow_list" ->
+                    if (req["params"]!!.jsonObject["observer"]!!.jsonPrimitive.content == "hiveio") """[{"name":"lure"}]""" else "[]"
+                else -> null
+            }
+        }
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postTitle")
+        fun inRow(row: String, matcher: androidx.compose.ui.test.SemanticsMatcher) =
+            compose.onAllNodes(matcher and hasAnyAncestor(hasTestTag(row)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
+        compose.scrollListTo("postList", hasTestTag("comment:lure/re-lure"))
+        compose.await("the flagged reply's hint") { inRow("comment:lure/re-lure", hasTestTag("mutedHint")) }
+        assertTrue(inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText(warning)))
+        assertFalse("the body waits behind the hint", inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)))
+        compose.runOnUiThread { env.mutedReveals.reveal(com.ecency.core.api.model.PostKey("lure", "re-lure")) }
+        compose.await("the revealed body") { inRow("comment:lure/re-lure", androidx.compose.ui.test.hasText("Body of re-lure", substring = true)) }
+        assertFalse(inRow("comment:lure/re-lure", hasTestTag("mutedHint")))
     }
 
     /** RN commentView: an own reply carries the Edit pencil (Delete only without votes); others' replies neither. */
@@ -222,6 +291,29 @@ class FeedxFlowsTest {
         waitFor("reblogsScreen")
         pump { exists("reblogger:carol") }
         assertTrue(compose.onAllNodes(hasText("Reblog Post")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** Tester report: with three-button navigation the Reblog Post / Undo Reblog button sat on the navigation bar. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theReblogButtonSitsAboveTheNavigationBar() {
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onAllNodes(hasTestTag("reblogs") and hasAnyAncestor(hasTestTag("card:alice/trending-one")))[0].performClick()
+        waitFor("reblogButton")
+        val navBar = 126
+        compose.runOnUiThread {
+            val root = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+            val insets = androidx.core.view.WindowInsetsCompat.Builder()
+                .setInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), androidx.core.graphics.Insets.of(0, 0, 0, navBar))
+                .setVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars(), true).build()
+            androidx.core.view.ViewCompat.dispatchApplyWindowInsets(root, insets)
+        }
+        compose.waitForIdle()
+        val window = compose.activity.window.decorView.height.toFloat()
+        val button = compose.onNodeWithTag("reblogButton", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val margin = 20 * compose.activity.resources.displayMetrics.density
+        assertEquals("20 dp above the navigation bar ($button in $window)", window - navBar - margin, button.bottom, 1f)
     }
 
     @Test

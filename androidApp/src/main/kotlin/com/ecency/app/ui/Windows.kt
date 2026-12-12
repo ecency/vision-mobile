@@ -112,3 +112,12 @@ fun Popup(
     properties: PopupProperties = PopupProperties(),
     content: @Composable () -> Unit,
 ) = androidx.compose.ui.window.Popup(alignment, offset, onDismissRequest, properties) { FollowAppLanguage(content) }
+
+/** A popup placed by [positionProvider] (a list under its field). */
+@Composable
+fun Popup(
+    positionProvider: androidx.compose.ui.window.PopupPositionProvider,
+    onDismissRequest: (() -> Unit)? = null,
+    properties: PopupProperties = PopupProperties(),
+    content: @Composable () -> Unit,
+) = androidx.compose.ui.window.Popup(positionProvider, onDismissRequest, properties) { FollowAppLanguage(content) }

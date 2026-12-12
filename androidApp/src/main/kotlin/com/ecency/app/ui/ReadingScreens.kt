@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -298,7 +300,8 @@ fun ReblogsScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, loggedIn
         Column(Modifier.fillMaxSize()) {
             TopBar(s.title, onBack = onBack)
             OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-            LazyColumn(Modifier.fillMaxSize()) {
+            // the last rows scroll clear of the button and the navigation bar
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 when {
                     s.isLoading && s.accounts.isEmpty() -> item { LoadingBlock(Modifier.padding(top = 48.dp)) }
                     s.error != null && s.accounts.isEmpty() -> item { ErrorBlock(s.error!!, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::refresh) }
@@ -318,7 +321,8 @@ fun ReblogsScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, loggedIn
                 if (!loggedIn) onLogin() else model.toggle(Post(author = key.author, permlink = key.permlink))
             },
             colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).testTag("reblogButton"),
+            // above three-button navigation (tester report: it sat on the bar beside back)
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).testTag("reblogButton"),
         ) { Text(s.buttonLabel, color = Color.White) }
     }
 }

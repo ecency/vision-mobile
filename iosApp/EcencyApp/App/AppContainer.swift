@@ -347,6 +347,8 @@ final class AppContainer: ObservableObject {
             if UserDefaults.standard.bool(forKey: "demoRcOffer") { env.rcOffer.raise() }
             // -demoAnnouncement YES / -demoUpdate YES: the prompts, from synthetic answers
             DemoAuthServices.shared.demoAnnouncements = UserDefaults.standard.bool(forKey: "demoAnnouncement") ? DemoAuthServices.shared.SAMPLE_ANNOUNCEMENT : "[]"
+            // -demoPromoteQuery "<text>": typed into the promote post field when the promotion opens (suggestion shots)
+            DemoAuthServices.shared.demoPromoteQuery = UserDefaults.standard.string(forKey: "demoPromoteQuery")
             // -demoDigests YES: two synthetic email digest subscriptions (settings screenshots, UI tests)
             DemoAuthServices.shared.demoDigests = UserDefaults.standard.bool(forKey: "demoDigests") ? DemoAuthServices.shared.SAMPLE_DIGESTS : "[]"
             // -demoStreak YES: quests with a streak and a freeze (perks screenshots, UI tests)

@@ -1,6 +1,7 @@
 package com.ecency.app.ui
 
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 
 import androidx.compose.ui.semantics.heading
 
@@ -16,6 +17,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.Column
@@ -45,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ecency.core.app.AppEnvironment
@@ -500,6 +507,47 @@ private fun TradeDone(s: com.ecency.core.app.TradeState, onNew: () -> Unit, onDo
     }
 }
 
+/** Under the anchor, as wide as it, over what follows; not focusable, so the keyboard stays up while it shows. */
+private object BelowAnchor : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize,
+    ) = androidx.compose.ui.unit.IntOffset(anchorBounds.left, anchorBounds.bottom)
+}
+
+@Composable
+private fun PromoteSuggestions(paths: List<String>, widthPx: Int, belowPx: Int, onPick: (String) -> Unit) {
+    val colors = LocalEcencyColors.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val width = with(density) { widthPx.toDp() }
+    // never under the keyboard or the navigation bar: on a short screen it takes what is left and scrolls
+    val windowBottom = androidx.compose.ui.platform.LocalView.current.rootView.height -
+        maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
+    val room = with(density) { (windowBottom - belowPx).toDp() } - 8.dp
+    // one row: a line of the text at the reader's size (a path never wraps) and its padding, at least the touch target
+    val style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+    val line = androidx.compose.ui.text.rememberTextMeasurer().measure("Ag", style, maxLines = 1).size.height
+    val row = maxOf(48.dp, with(density) { line.toDp() } + 24.dp)
+    // without room for one row it would sit under the keyboard: none shows; typing goes on, a pick is optional
+    if (room < row) return
+    Popup(BelowAnchor, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
+        androidx.compose.material3.Surface(
+            shape = RoundedCornerShape(8.dp), color = colors.grayBackground, shadowElevation = 6.dp,
+            modifier = Modifier.width(width).heightIn(max = minOf(room, row * 5)).testTag("promoteSuggestions"),
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                paths.forEach { path ->
+                    Text(
+                        path, color = colors.text, style = style, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(path) }
+                            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp).testTag("suggestion:$path"),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** RN redeemScreen: promote a post, Boost+ or RC top-up with points. */
 @Composable
 fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit) {
@@ -514,7 +562,16 @@ fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit
             Text("${RedeemCopy.USER}: ${com.ecency.core.l10n.Bidi.inUi("@" + s.user.orEmpty())}", color = colors.text)
             Text(s.balance?.let { RedeemCopy.points(com.ecency.core.l10n.LocaleFormat.toFixed(it, 3)) } ?: "--", color = colors.blueText, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("redeemBalance"))
             if (s.kind == RedeemKind.RC_TOPUP) Text(RedeemCopy.RC_DESC, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
-            if (s.kind == RedeemKind.PROMOTE) Field(RedeemCopy.POST, s.permlink, model::setPermlink, "redeemPermlink", enabled = !s.busy, placeholder = RedeemCopy.PERMLINK_PLACEHOLDER, ltr = true)
+            if (s.kind == RedeemKind.PROMOTE) {
+                // RN promoteView Autocomplete: the paths matching what is typed float under the field, over the rest of
+                // the form, which stays where it is; a tap takes one
+                var fieldWidth by remember { mutableIntStateOf(0) }
+                var fieldBottom by remember { mutableIntStateOf(0) }
+                Box(Modifier.onGloballyPositioned { fieldWidth = it.size.width; fieldBottom = it.boundsInWindow().bottom.toInt() }) {
+                    Field(RedeemCopy.POST, s.permlink, model::setPermlink, "redeemPermlink", enabled = !s.busy, placeholder = RedeemCopy.PERMLINK_PLACEHOLDER, ltr = true)
+                    if (s.suggestions.isNotEmpty() && !s.busy) PromoteSuggestions(s.suggestions, fieldWidth, fieldBottom, model::pickSuggestion)
+                }
+            }
             s.boostedUntil?.let { Warning(RedeemCopy.alreadyBoosted(it), "alreadyBoosted") }
             if (s.pricesLoading) LoadingBlock()
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

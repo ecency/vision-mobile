@@ -505,6 +505,9 @@ class MainActivity : FragmentActivity() {
                 val delay = intent.getLongExtra("demoToastDelay", 0L)
                 if (delay > 0) window.decorView.postDelayed({ env.ui.toast(text) }, delay) else env.ui.toast(text)
             }
+            // `--es demoPromoteQuery <text>`: typed into the promote post field when the promotion opens (suggestion shots);
+            // a fresh launch only, so a recreated activity never arms a query the promotion already used
+            if (savedInstanceState == null) com.ecency.core.app.DemoAuthServices.demoPromoteQuery = intent.getStringExtra("demoPromoteQuery")
             // `--ez demoDigests true`: two synthetic email digest subscriptions (settings screenshots)
             com.ecency.core.app.DemoAuthServices.demoDigests =
                 if (intent.getBooleanExtra("demoDigests", false)) com.ecency.core.app.DemoAuthServices.SAMPLE_DIGESTS else "[]"
@@ -683,6 +686,7 @@ class MainActivity : FragmentActivity() {
         // `--es demoShare <text>` (debug only): a share of that text, as if another app sent it
         if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("demoShare")?.let { env.share.receive(listOf(it), emptyList()) }
         if (BuildConfig.DEBUG && savedInstanceState == null) com.ecency.app.ui.DebugLaunch.demoScrollTop = intent.getBooleanExtra("demoScrollTop", false)
+        if (BuildConfig.DEBUG && savedInstanceState == null) com.ecency.app.ui.DebugLaunch.scrollToComments = intent.getBooleanExtra("scrollToComments", false)
         // `--es editorSheet dictation|translate|video|aiAssist|aiImage` and `--ez openDigest true` (debug only, demo runs): screenshots
         if (BuildConfig.DEBUG && savedInstanceState == null && EcencyGraph.demoAuth) {
             com.ecency.app.ui.DebugLaunch.editorSheet = intent.getStringExtra("editorSheet")

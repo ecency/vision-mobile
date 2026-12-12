@@ -416,7 +416,7 @@ internal fun WaveView(
     val feedx = LocalFeedx.current
     val colors = LocalEcencyColors.current
     val card = item.card
-    var revealed by remember(item.key) { mutableStateOf(env.mutedReveals.isRevealed(item.key)) }
+    val revealed = isRevealed(env.mutedReveals, item.key)
     // TalkBack: the header is one stop (author, age, votes) carrying the wave's taps as custom actions; the text after
     // it opens the thread and keeps its links; the small taps are hidden from TalkBack (LocalMergedRow)
     val payoutDetails = rememberPayoutDetails()
@@ -474,15 +474,14 @@ internal fun WaveView(
                     }
                 }
                 val bodyWidth = contentWidth - 44.dp
-                // read again on every composition: a reveal on the thread screen uncovers the row too
-                val covered = card.isNsfw && !revealed && !env.mutedReveals.isRevealed(item.key)
+                // observed: a reveal on the thread screen uncovers the row too
+                val covered = card.isNsfw && !revealed
                 if (covered) {
                     // RN #3586: the text stays readable, the media is covered until this wave is revealed
                     Text(
                         UiCopy.NSFW_TAP_TO_REVEAL, fontSize = 13.sp, color = colors.darkGray,
                         modifier = Modifier.clickable(role = Role.Button) {
                             env.mutedReveals.reveal(item.key)
-                            revealed = true
                         }.padding(vertical = 10.dp).testTag("wave:nsfw"),
                     )
                 }

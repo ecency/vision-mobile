@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.ecency.app.ui.AppHost
@@ -23,6 +25,7 @@ import com.ecency.core.secure.VaultAccount
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import androidx.compose.ui.test.getBoundsInRoot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -201,6 +204,123 @@ class PerksFlowsTest {
         // RN: the Boost (Get Points) screen
         until { navigator.state.stack.lastOrNull()?.screen?.route == RouteName.BOOST }
         waitFor("getPoints")
+    }
+
+    /** User report (RN promoteView Autocomplete): typing a post's `author/` lists the matching paths, a tap takes one. */
+    @Test
+    fun promoteSuggestsThePathsOfWhatIsTyped() {
+        signIn()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) HttpResult(200, """["tester/first-post","tester/second-post"]""") else rest?.invoke(r)
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemNext")
+        val nextBefore = compose.onNodeWithTag("redeemNext").getBoundsInRoot()
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/second-post")
+        // the paths float over the form under the field: nothing below the field moves
+        // within 2 dp: the field's own text line moves by one between its placeholder and typed text
+        val nextAfter = compose.onNodeWithTag("redeemNext").getBoundsInRoot()
+        assertTrue("the form stays where it is: $nextBefore, now $nextAfter", kotlin.math.abs((nextAfter.top - nextBefore.top).value) <= 2f)
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val list = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().boundsInWindow
+        // a popup is a window of its own here, so only its width compares with the field's
+        assertEquals("as wide as the field", field.width, list.width, 1f)
+        click("suggestion:tester/second-post")
+        until { !exists("suggestion:tester/first-post") }
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).assertTextEquals("tester/second-post", includeEditableText = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h400dp")
+    fun onAShortScreenThePromoteSuggestionsStayOnScreen() {
+        signIn()
+        val paths = (1..10).map { "tester/post-$it" }
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) HttpResult(200, paths.joinToString(",", "[", "]") { "\"$it\"" }) else rest?.invoke(r)
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/post-1")
+        val screen = compose.onNodeWithTag("redeemScreen").fetchSemanticsNode().boundsInWindow
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val list = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().boundsInWindow
+        // the list takes the room under the field and scrolls, never past the bottom of the screen
+        assertTrue("the list fits under the field: ${list.height}, room ${screen.bottom - field.bottom}", list.height <= screen.bottom - field.bottom)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h270dp")
+    fun withNoRoomForARowUnderTheFieldThePromoteSuggestionsStayHidden() {
+        signIn()
+        val searched = java.util.concurrent.atomic.AtomicInteger()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) {
+                searched.incrementAndGet()
+                HttpResult(200, """["tester/first-post","tester/second-post"]""")
+            } else {
+                rest?.invoke(r)
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))))
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        until { searched.get() > 0 }
+        // a row that does not fit would sit under the keyboard or off the screen: none shows rather than half of one
+        runCatching { compose.await("the suggestions", boundMillis = 3_000) { exists("promoteSuggestions") } }
+        val screen = compose.onNodeWithTag("redeemScreen").fetchSemanticsNode().boundsInWindow
+        val field = compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        assertTrue("under a row of room: ${screen.bottom - field.bottom}", screen.bottom - field.bottom < 56f)
+        assertFalse("no suggestions without room for a row", exists("promoteSuggestions"))
+    }
+
+    /** Review (Codex): at a large text size a row is taller than 48 dp; a card with less room than one row does not show. */
+    @Test
+    @Config(qualifiers = "w320dp-h320dp")
+    fun atALargeTextSizeASuggestionRowIsNeverShownCut() {
+        signIn()
+        val searched = java.util.concurrent.atomic.AtomicInteger()
+        val rest = node.auth.rest
+        node.auth.rest = { r ->
+            if (r.url.endsWith("/search-api/search-path")) {
+                searched.incrementAndGet()
+                HttpResult(200, """["tester/first-post","tester/second-post"]""")
+            } else {
+                rest?.invoke(r)
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))), fontScale = 2f)
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        until { searched.get() > 0 }
+        runCatching { compose.await("the suggestions", boundMillis = 3_000) { exists("promoteSuggestions") } }
+        if (exists("promoteSuggestions")) {
+            // sizes, not bounds: a row's bounds are already cut to the card
+            val card = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().size.height
+            val row = compose.onNodeWithTag("suggestion:tester/first-post", useUnmergedTree = true).fetchSemanticsNode().size.height
+            assertTrue("a whole row or none: card $card, row $row", card >= row)
+        }
+    }
+
+    /** Review (Codex): the large-text card does show where a whole row fits, every row whole. */
+    @Test
+    @Config(qualifiers = "w320dp-h400dp")
+    fun atALargeTextSizeTheSuggestionsShowWhereARowFits() {
+        signIn()
+        val rest = node.auth.rest
+        node.auth.rest = { r -> if (r.url.endsWith("/search-api/search-path")) HttpResult(200, """["tester/first-post","tester/second-post"]""") else rest?.invoke(r) }
+        launch(Navigator(NavState().push(AppScreen.Redeem("promote"))), fontScale = 2f)
+        waitFor("redeemPermlink")
+        compose.onNodeWithTag("redeemPermlink", useUnmergedTree = true).performTextInput("tester/")
+        waitFor("suggestion:tester/first-post")
+        val card = compose.onNodeWithTag("promoteSuggestions").fetchSemanticsNode().size.height
+        val row = compose.onNodeWithTag("suggestion:tester/first-post", useUnmergedTree = true).fetchSemanticsNode().size.height
+        assertTrue("a whole row at least: card $card, row $row", card >= row)
+        assertEquals("one line a row, at the large size", row, compose.onNodeWithTag("suggestion:tester/second-post", useUnmergedTree = true).fetchSemanticsNode().size.height)
     }
 
     @Test

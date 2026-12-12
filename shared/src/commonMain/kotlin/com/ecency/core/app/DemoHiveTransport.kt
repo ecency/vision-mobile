@@ -66,13 +66,18 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
             "bridge.get_post" -> {
                 val author = text("author").orEmpty()
                 val permlink = text("permlink").orEmpty()
-                demoThread(author, permlink)?.first() ?: discussion(author, permlink)["$author/$permlink"] ?: entry(author, permlink)
+                moderatedThread(author, permlink)?.first() ?: demoThread(author, permlink)?.first()
+                    ?: discussion(author, permlink)["$author/$permlink"] ?: entry(author, permlink)
             }
             "bridge.get_discussion" -> {
                 val author = text("author").orEmpty()
                 val permlink = text("permlink").orEmpty()
-                JsonObject(demoThread(author, permlink)?.associateBy(::keyOf) ?: discussion(author, permlink))
+                JsonObject((moderatedThread(author, permlink) ?: demoThread(author, permlink))?.associateBy(::keyOf) ?: discussion(author, permlink))
             }
+            // the moderation lists (#3799): hiveio's blacklist holds the lure of [moderatedThread], ecency mutes nobody
+            "bridge.get_follow_list" -> JsonArray(
+                if (text("observer") == "hiveio" && text("follow_type") == "blacklisted") listOf(buildJsonObject { put("name", LURE) }) else emptyList(),
+            )
             "condenser_api.get_accounts" -> JsonArray(
                 (listed?.firstOrNull() as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.filter { it in AUTHORS }.map(::account),
             )
@@ -239,6 +244,23 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         return commentThread(author, parentAuthor, match.groupValues[2].toInt())
     }
 
+    /**
+     * `spike-bob/moderated-thread` (#3799, as the iOS fake): a comment by [LURE], which the demo's hiveio blacklist holds,
+     * a gray comment and a plain one, for the covered comments' screenshots and checks; one of its comments opened
+     * alone (Open thread) reads that comment with no replies. No other thread has [LURE].
+     */
+    private fun moderatedThread(author: String, permlink: String): List<JsonObject>? {
+        val root = "spike-bob" to "moderated-thread"
+        val thread = listOf(
+            entry(root.first, root.second, title = "A moderated thread", children = 3, votes = 2, replies = listOf("$LURE/re-lure", "spike-carol/re-gray", "spike-dave/re-plain")),
+            entry(LURE, "re-lure", parent = root, depth = 1, body = "A lure comment."),
+            entry("spike-carol", "re-gray", parent = root, depth = 1, body = "A gray comment.", gray = true),
+            entry("spike-dave", "re-plain", parent = root, depth = 1, body = "A plain comment."),
+        )
+        if (author to permlink == root) return thread
+        return thread.drop(1).firstOrNull { keyOf(it) == "$author/$permlink" }?.let(::listOf)
+    }
+
     /** A listed demo comment with its replies, or one of those replies alone; null for any other key. */
     private fun demoThread(author: String, permlink: String): List<JsonObject>? {
         commentThread(author, permlink)?.let { return it }
@@ -303,6 +325,9 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
 
         val AUTHORS = listOf("spike-alice", "spike-bob", "spike-carol", "spike-dave", "spike-erin", "spike-frank")
         const val COMMUNITY = "hive-100001"
+
+        /** The account on the demo's hiveio blacklist (#3799). */
+        const val LURE = "spike-lure"
 
         /** The demo comments of the profile's Comments and Replies tabs. */
         private val COMMENT_PERMLINK = Regex("re-([a-z0-9.-]+)-fake-post-([1-3])")

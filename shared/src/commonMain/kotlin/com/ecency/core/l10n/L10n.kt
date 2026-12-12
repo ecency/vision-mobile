@@ -34,10 +34,32 @@ object L10n {
         val cache: AtomicArray<Resolved?> = atomicArrayOfNulls(L10nData.SIZE)
     }
 
+    // the fallback of every other table: one that fails its check has nothing behind it, so it keeps failing loudly
+    // (blank text everywhere would hide it); the key index and the other languages fall back (keyIndexOf, tableOrEnglish)
     private val englishTable: Array<String?> by lazy { requireNotNull(L10nData.table(SOURCE)) }
     private val englishCache: AtomicArray<Resolved?> = atomicArrayOfNulls(L10nData.SIZE)
-    private val keyIndex: Map<String, Int> by lazy {
-        HashMap<String, Int>(L10nData.SIZE * 2).also { m -> L10nData.keys().forEachIndexed { i, k -> if (k != null) m[k] = i } }
+    private val keyIndex: Map<String, Int> by lazy { keyIndexOf { L10nData.keys() } }
+
+    /**
+     * The index of every dotted key [keys] decodes; none when the table fails its check, so a lookup by key falls back
+     * (as an unknown key) instead of taking the app down (Sentry: one phone counted 4660 entries in a push's text).
+     */
+    internal fun keyIndexOf(keys: () -> Array<String?>): Map<String, Int> {
+        val decoded = try {
+            keys()
+        } catch (e: IllegalStateException) {
+            com.ecency.core.app.ErrorReports.quiet(e, "l10n.keys")
+            return emptyMap()
+        }
+        return HashMap<String, Int>(L10nData.SIZE * 2).also { m -> decoded.forEachIndexed { i, k -> if (k != null) m[k] = i } }
+    }
+
+    /** The table [read] decodes for the language [id]; English (null) when it fails its check, reported, never a crash. */
+    internal fun tableOrEnglish(id: String, read: () -> Array<String?>?): Array<String?>? = try {
+        read()
+    } catch (e: IllegalStateException) {
+        com.ecency.core.app.ErrorReports.quiet(e, "l10n.table.$id")
+        null
     }
 
     private val active = MutableStateFlow(Active(SOURCE, null, rtl = false, pluralLocale = SOURCE))
@@ -76,7 +98,7 @@ object L10n {
         }
         val target = LocaleMatch.registered(id) ?: SOURCE
         if (active.value.id == target) return
-        install(target, if (target == SOURCE) null else L10nData.table(target), isRtl(target), target)
+        install(target, if (target == SOURCE) null else tableOrEnglish(target) { L10nData.table(target) }, isRtl(target), target)
     }
 
     /**

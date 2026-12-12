@@ -62,6 +62,10 @@ object DemoAuthServices {
                 if ("slowload" in body) delay(120_000)
                 return@AuthHttp HttpResult(200, if ("nohits" in body) """{"took":1,"hits":0,"results":[]}""" else demoSearch())
             }
+            // promote's suggestions (as the iOS fake)
+            if (request.url.endsWith("/search-api/search-path")) {
+                return@AuthHttp HttpResult(200, """["spike-alice/fake-post-1","spike-alice/fake-post-2"]""")
+            }
             if (!request.url.endsWith("/auth-api/hs-token-refresh")) return@AuthHttp HttpResult(503, "offline")
             val code = runCatching { Json.parseToJsonElement(request.body ?: "{}").jsonObject["code"]?.jsonPrimitive?.content }.getOrNull().orEmpty()
             val user = if (code.startsWith("refresh-")) code.removePrefix("refresh-")
@@ -331,6 +335,10 @@ object DemoAuthServices {
     const val SAMPLE_DIGESTS =
         """[{"id":"d1","email":"reader@example.com","type":"own","target":"spike-alice","cadence":"weekly","status":"active"},""" +
             """{"id":"d2","email":"reader@example.com","type":"creator","target":"spike-bob","cadence":"monthly","status":"pending_confirmation"}]"""
+
+    /** Text typed into the promote post field when a demo run opens the promotion (the apps' `demoPromoteQuery`
+     *  option), so its path suggestions can be shot without typing; used once. */
+    var demoPromoteQuery: String? = null
 
     /** What `/private-api/spotlights` answers in demo runs; empty unless a run sets it (the apps' `demoSpotlight` option). */
     var demoSpotlights: String = "[]"

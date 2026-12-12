@@ -197,6 +197,8 @@ class TestApp(
             )
             "condenser_api.get_block_header" -> FakeTransport.result(request, """{"previous":"$REF_ID"}""")
             "database_api.find_comments" -> comments(request, null)
+            // the moderation lists (#3799): nobody on them unless a test says so
+            "bridge.get_follow_list" -> FakeTransport.result(request, "[]")
             "transaction_status_api.find_transaction" ->
                 if (request.params.toString().contains(HAS_TX)) FakeTransport.result(request, """{"status":"within_reversible_block"}""") else null
             else -> null

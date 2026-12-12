@@ -537,7 +537,10 @@ struct RedeemView: View {
                 Text("\(rc.USER): \(bidiValue("@" + (s.user ?? "")))")
                 Text(s.balance.map { rc.points(value: LocaleFormat.shared.toFixed(value: $0.doubleValue, decimals: 3)) } ?? "--").bold().foregroundStyle(theme.accentText).accessibilityIdentifier("redeem-balance")
                 if s.kind == .rcTopup { Text(rc.RC_DESC).font(.footnote).foregroundStyle(theme.secondary) }
-                if s.kind == .promote { WalletField(label: rc.PERMLINK_PLACEHOLDER, text: binding(s.permlink) { model.setPermlink(text: $0) }, disabled: s.busy, id: "redeem-permlink") }
+                if s.kind == .promote {
+                    WalletField(label: rc.PERMLINK_PLACEHOLDER, text: binding(s.permlink) { model.setPermlink(text: $0) }, disabled: s.busy, id: "redeem-permlink")
+                        .anchorPreference(key: PromoteFieldKey.self, value: .bounds) { $0 }
+                }
                 if let until = s.boostedUntil { Text(rc.alreadyBoosted(date: until)).font(.footnote).foregroundStyle(theme.dangerText).announces(rc.alreadyBoosted(date: until), debounce: true) }
             }
             Section {
@@ -560,8 +563,67 @@ struct RedeemView: View {
         .onAppear { model.start() }
         .modifier(CloseOn(closed: s.closed))
         .modifier(TradeAlertModifier(prompt: s.prompt, title: s.kind.title, onConfirm: { model.confirm() }, onDismiss: { model.dismissPrompt() }))
+        // RN promoteView Autocomplete: the paths matching what is typed float under the field, over the rest of the
+        // form, which stays where it is; a tap takes one
+        .overlayPreferenceValue(PromoteFieldKey.self) { field in
+            if let field, s.kind == .promote, !s.busy, !s.suggestions.isEmpty {
+                GeometryReader { geo in
+                    let rect = geo[field]
+                    // never under the keyboard: the form's area ends above it, and a short one leaves the list less room
+                    // (without room for one row none shows: typing goes on, a pick is optional)
+                    PromoteSuggestions(paths: s.suggestions, room: geo.size.height - rect.maxY - 14) { model.pickSuggestion(path: $0) }
+                        .frame(width: rect.width)
+                        .offset(x: rect.minX, y: rect.maxY + 6)
+                }
+            }
+        }
         .modifier(LeaveGuard(busy: s.busy))
         .accessibilityIdentifier("redeem-screen")
+    }
+}
+
+/// Where the promote post field is, for the suggestions drawn over the form under it.
+private struct PromoteFieldKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// The promote post field's path suggestions: a card over the form, scrolling past five rows.
+private struct PromoteSuggestions: View {
+    let paths: [String]
+    /// The height left under the field; the list scrolls in what there is, and shows only when a row fits.
+    let room: CGFloat
+    let onPick: (String) -> Void
+    @Environment(\.appTheme) private var theme
+    /// One row with its divider, growing with the text size.
+    @ScaledMetric(relativeTo: .body) private var row: CGFloat = 45
+
+    var body: some View {
+        if room >= row { card }
+    }
+
+    private var card: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(paths.enumerated()), id: \.element) { index, path in
+                    if index > 0 { Divider() }
+                    Button { onPick(path) } label: {
+                        Text(path).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, minHeight: row - 1, alignment: .leading).padding(.horizontal, 12)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .accessibilityIdentifier("redeem-suggestion:\(path)")
+                }
+            }
+        }
+        .frame(height: min(CGFloat(min(paths.count, 5)) * row, room))
+        .background(theme.background, in: shape)
+        .clipShape(shape)
+        .overlay(shape.stroke(theme.border))
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 }
 

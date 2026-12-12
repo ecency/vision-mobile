@@ -59,6 +59,29 @@ class DemoHiveTransportTest {
         assertTrue(replies.isNotEmpty() && replies.all { it.author != "spike-alice" && it.parentAuthor == "spike-alice" }, "replies of others to spike-alice")
     }
 
+    /** #3799: the moderated thread of the screenshots: a lure on the hiveio blacklist, a gray comment and a plain one. */
+    @Test
+    fun theModeratedThreadHasALureOnTheBlacklistAGrayAndAPlainComment() = runTest {
+        assertEquals(listOf(DemoHiveTransport.LURE), api.hive.followList("hiveio", "blacklisted"))
+        assertEquals(emptyList(), api.hive.followList("ecency", "muted"))
+        val thread = assertNotNull(api.hive.discussion("spike-bob", "moderated-thread", "spike-alice"))
+        assertEquals(
+            listOf("spike-bob/moderated-thread" to false, "${DemoHiveTransport.LURE}/re-lure" to false, "spike-carol/re-gray" to true, "spike-dave/re-plain" to false),
+            thread.map { "${it.author}/${it.permlink}" to it.isMuted },
+        )
+        assertEquals("spike-bob", assertNotNull(api.hive.post("spike-bob", "moderated-thread", "spike-alice")).author)
+    }
+
+    /** Review (CodeRabbit): a comment of the moderated thread opens as itself (Open thread), with no replies. */
+    @Test
+    fun aModeratedThreadCommentOpensAsItself() = runTest {
+        for ((key, body) in listOf("${DemoHiveTransport.LURE}/re-lure" to "A lure comment.", "spike-carol/re-gray" to "A gray comment.", "spike-dave/re-plain" to "A plain comment.")) {
+            val (author, permlink) = key.split("/")
+            assertEquals(body, assertNotNull(api.hive.post(author, permlink, "spike-alice")).body, key)
+            assertEquals(listOf(key), assertNotNull(api.hive.discussion(author, permlink, "spike-alice")).map { "${it.author}/${it.permlink}" }, key)
+        }
+    }
+
     /** Opening a listed comment reads it again (get_post, get_discussion): the same comment, not a made-up root post. */
     @Test
     fun aListedCommentOpensAsTheSameComment() = runTest {

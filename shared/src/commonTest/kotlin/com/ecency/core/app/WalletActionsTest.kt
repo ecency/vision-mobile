@@ -1442,6 +1442,55 @@ class WalletActionsTest {
         assertEquals("""{"user":"spike-voter","author":"spike-author","permlink":"p","duration":3}""", op["json"]!!.jsonPrimitive.content)
     }
 
+    /**
+     * User report (RN promoteView Autocomplete, SDK getSearchPathQueryOptions): typing a post's `author/` asks the
+     * search API for the paths that start with it, after a half-second pause and from 3 characters; a tap takes one.
+     */
+    @Test
+    fun promotingSuggestsThePathsOfWhatIsTyped() = runTest {
+        val w = world(this)
+        val asked = mutableListOf<String>()
+        w.http["/search-api/search-path"] = { req ->
+            asked += req.body.orEmpty()
+            HttpResult(200, (1..12).joinToString(",", "[", "]") { "\"spike-author/post-$it\"" })
+        }
+        val m = w.env.redeemModel(RedeemKind.PROMOTE, "")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setPermlink("sp")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), asked, "under 3 characters")
+        m.setPermlink("spike-a")
+        testScheduler.advanceTimeBy(200)
+        m.setPermlink("spike-author/")
+        testScheduler.advanceTimeBy(499)
+        testScheduler.runCurrent()
+        assertEquals(emptyList(), asked, "after the pause only")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("""{"q":"spike-author/"}"""), asked, "the earlier keystroke's search was dropped")
+        // RN: more than ten answers show the first seven
+        assertEquals((1..7).map { "spike-author/post-$it" }, m.current.suggestions)
+        // review (Codex): a changed text drops the earlier text's paths at once, so none of them can replace it
+        m.setPermlink("spike-other/")
+        assertEquals(emptyList(), m.current.suggestions)
+        testScheduler.advanceUntilIdle()
+        m.pickSuggestion("spike-author/post-2")
+        assertEquals("spike-author/post-2", m.current.permlink)
+        assertEquals(emptyList(), m.current.suggestions)
+        m.setPermlink("sp")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), m.current.suggestions)
+        // review (CodeRabbit): pasted spaces are neither searched nor taken back by a pick (the empty answer is the text)
+        asked.clear()
+        w.http["/search-api/search-path"] = { req -> asked += req.body.orEmpty(); HttpResult(200, "[]") }
+        m.setPermlink(" spike-author/post ")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("""{"q":"spike-author/post"}"""), asked)
+        m.pickSuggestion(" spike-author/post ")
+        assertEquals("spike-author/post", m.current.permlink)
+        m.close()
+    }
+
     @Test
     fun boostPlusUsesTheServerPricesAndIsRefusedWhileABoostRuns() = runTest {
         val w = world(this)

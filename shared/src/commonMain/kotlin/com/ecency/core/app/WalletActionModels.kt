@@ -395,6 +395,8 @@ data class RedeemState(
     val user: String? = null,
     val balance: Double? = null,
     val permlink: String = "",
+    /** Promote: the `author/permlink` paths matching what is typed (RN promoteView's Autocomplete); tap one to take it. */
+    val suggestions: List<String> = emptyList(),
     val prices: List<DurationPrice> = emptyList(),
     val days: Int = 0,
     val boostedUntil: String? = null,
@@ -482,7 +484,39 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
     private fun boostEnd(expires: String): Long? =
         expires.toLongOrNull() ?: runCatching { ChainTime.toEpochSeconds(expires.take(19)) * 1000 }.getOrNull()
 
-    fun setPermlink(text: String) = setState { it.copy(permlink = text.trim()) }
+    private var suggestJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * RN promoteView `_handleOnPermlinkChange`: from 3 characters, half a second after the last keystroke, the search
+     * API's paths for the text ([com.ecency.core.api.search.SearchApi.searchPath]); a newer keystroke drops the older
+     * search and clears its paths at once, more than ten answers show the first seven, a failed search shows none.
+     */
+    fun setPermlink(text: String) {
+        // the earlier text's paths go at once: a tap on one could replace what is typed now
+        val typed = text.trim()
+        setState { it.copy(permlink = typed, suggestions = emptyList()) }
+        suggestJob?.cancel()
+        if (current.kind != RedeemKind.PROMOTE || typed.length < SUGGEST_MIN_CHARS) return
+        suggestJob = scope.launch {
+            kotlinx.coroutines.delay(SUGGEST_DELAY_MILLIS)
+            val paths = try {
+                env.searchApi.searchPath(typed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "promote.searchPath")
+                emptyList()
+            }
+            setState { it.copy(suggestions = if (paths.size > 10) paths.take(7) else paths) }
+        }
+    }
+
+    /** Takes a suggested path ([RedeemState.suggestions]); the list closes. */
+    fun pickSuggestion(path: String) {
+        suggestJob?.cancel()
+        // trimmed as typed text is: the search answers the text itself when it knows no path
+        setState { it.copy(permlink = path.trim(), suggestions = emptyList()) }
+    }
 
     fun setDays(days: Int) {
         if (current.prices.any { it.duration == days }) setState { it.copy(days = days) }
@@ -551,6 +585,12 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
             is SendPhase.Cancelled -> { owned.done(id); setState { it.copy(actionId = null, phase = null) } }
             else -> Unit
         }
+    }
+
+    private companion object {
+        /** RN promoteView: no search under 3 characters, and one half a second after the last keystroke. */
+        const val SUGGEST_MIN_CHARS = 3
+        const val SUGGEST_DELAY_MILLIS = 500L
     }
 }
 
