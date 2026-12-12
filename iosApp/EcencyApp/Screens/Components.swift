@@ -82,7 +82,8 @@ struct AuthorLine: View {
                         ageAndBadges
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        category(lineLimit: 3)
+                        // its full height: in a feed card the line was otherwise cut to one at AX5 ("in Spike Com…", #3800)
+                        category(lineLimit: 3).fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 4) { ageAndBadges }
                     }
                 }
