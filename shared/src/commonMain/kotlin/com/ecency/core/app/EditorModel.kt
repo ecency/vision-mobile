@@ -1142,7 +1142,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         if (discarded || (!dirty && !savingLocal)) return
         val s = current
         val owner = s.owner ?: return
-        if (published || s.loading) return
+        if (published || s.loading || s.draftLoadFailed) return
         dirty = false
         val draft = localDraft(s)
         val key = slot
@@ -1298,26 +1298,25 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 false
             }
             // #3802: text changed while the request ran is not on the server: the editor stays unsaved and its local
-            // copy stays (RN kept the cache after an update), so the next save or leaving sends it
+            // copy stays (RN kept the cache after an update), so the next save or leaving sends it. The comparison and
+            // the delete run in one step on the main thread, where the autosave runs: a later autosave writes after it.
             if (updated) {
-                val same = withContext(dispatchers.main) {
+                withContext(dispatchers.main) {
                     val same = draftPayload(current) == draftPayload(s)
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false) }
-                    same
+                    if (same) env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
                 }
-                if (same) env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
             } else {
                 if (published) return
                 val created = env.editorApi.addDraft(owner, s.title, s.body, tags, meta) ?: throw IllegalStateException("newly saved draft not returned in response")
-                val same = withContext(dispatchers.main) {
+                withContext(dispatchers.main) {
                     val same = draftPayload(current) == draftPayload(s)
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false, draftId = created.id) }
-                    same
+                    // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's)
+                    // goes; a move the device refused keeps the old copy
+                    val moved = !fromModel || same || run { saveLocal(); !current.localSaveFailed }
+                    if (moved) env.localDrafts.delete(owner, if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST)
                 }
-                // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's) goes;
-                // a move the device refused keeps the old copy
-                val moved = !fromModel || same || withContext(dispatchers.main) { saveLocal(); !current.localSaveFailed }
-                if (moved) env.localDrafts.delete(owner, if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST)
             }
             onMain {
                 env.ui.toast(L.editor.draftSaveSuccess)

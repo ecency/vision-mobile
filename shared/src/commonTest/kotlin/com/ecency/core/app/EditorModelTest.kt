@@ -2081,6 +2081,25 @@ class EditorModelTest {
         m.close()
     }
 
+    /** #3802 (review): an option changed while the draft still loads is not written when the load then fails. */
+    @Test
+    fun anOptionChangedWhileTheDraftLoadsIsNotWrittenWhenTheLoadFails() = runTest {
+        val w = World(this)
+        w.draftsListDown = true
+        val m = w.app.env.editorModel(EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        m.start()
+        // before the load has run: the editor still loads
+        assertTrue(m.current.loading)
+        m.setDescription("a summary")
+        assertEquals("a summary", m.current.description)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError)
+        m.leave()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "nothing written for the unread draft")
+    }
+
     /** #3802: a draft whose read fails opens on the load error, never as an empty editor that leaving writes over it. */
     @Test
     fun aDraftThatFailedToLoadShowsTheErrorAndIsNeverOverwritten() = runTest {
