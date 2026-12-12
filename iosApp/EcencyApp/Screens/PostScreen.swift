@@ -177,16 +177,13 @@ struct PostScreen: View {
 
                     if state.card != nil {
                         if let parent = state.parent { ParentPostBox(parent: parent, summary: state.parentSummary) }
-                        if let reading = state.reading, bodyCovered(state) {
-                            // a covered body is not summarised or read aloud until revealed
-                            ReadingBar(info: reading)
-                        } else if let reading = state.reading {
+                        if let reading = state.reading {
                             ReadingBar(info: reading, recap: extras.recap)
                                 .task(id: "\(state.post?.updated ?? "")|\(app.session.state.username ?? "")") {
                                     if let p = state.post { (extras.recap.model as! RecapModel).start(post: p, owner: app.session.state.username) }
                                 }
                         }
-                        if state.post != nil, !bodyCovered(state) {
+                        if state.post != nil {
                             ListenSection(screen: listen, onLogin: { app.sheet = .login }) {
                                 app.push(AppScreenCompanion.shared.of(route: .boost, arg: ""))
                             }

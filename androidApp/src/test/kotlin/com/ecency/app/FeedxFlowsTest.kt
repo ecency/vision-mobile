@@ -160,13 +160,11 @@ class FeedxFlowsTest {
         waitFor("postTitle")
         val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
         compose.await("the opened post's cover") { exists("postBodyCover") }
-        assertFalse("nothing reads the covered body aloud", exists("listenBar"))
         assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasText(warning) and hasAnyAncestor(hasTestTag("postList")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         assertFalse("the body waits behind the hint", exists("bodyStart"))
         compose.onNodeWithTag("postBodyCover", useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
         compose.await("the revealed body") { exists("bodyStart") }
         assertFalse(exists("postBodyCover"))
-        compose.await("listen, once revealed") { exists("listenBar") }
     }
 
     /** Review (CodeRabbit): a reveal made on another surface (the session's reveals) uncovers a row already shown. */

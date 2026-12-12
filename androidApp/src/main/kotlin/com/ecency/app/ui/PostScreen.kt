@@ -294,13 +294,11 @@ fun PostScreen(
                 if (reading != null && env != null) {
                     item(key = "reading") {
                         val p = state.post
-                        // a covered body is not summarised or read aloud until revealed
-                        val shownRecap = recap.takeUnless { bodyCovered }
-                        if (shownRecap != null && p != null) LaunchedEffect(shownRecap, p.body, me) { shownRecap.start(p, me) }
-                        ReadingBar(reading, shownRecap)
+                        if (recap != null && p != null) LaunchedEffect(recap, p.body, me) { recap.start(p, me) }
+                        ReadingBar(reading, recap)
                     }
                 }
-                if (listen != null && state.post != null && feedx != null && !bodyCovered) {
+                if (listen != null && state.post != null && feedx != null) {
                     item(key = "listen") {
                         ListenSection(listen.first, listen.second, onLogin = feedx::requestLogin) {
                             actions.onScreen(AppScreen.of(com.ecency.core.app.RouteName.BOOST))
