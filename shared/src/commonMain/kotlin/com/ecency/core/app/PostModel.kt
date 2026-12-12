@@ -58,6 +58,11 @@ data class PostState(
     val reading: ReadingInfo? = null,
     /** RN postDisplayView footer `<Tags>`: the category and tags, community titles filled in as they are looked up. */
     val tags: List<PostTag> = emptyList(),
+    /**
+     * The post or comment opened itself, covered: its author is on a moderation list or muted by the reader (never the
+     * reader's own). The screen shows this card's hint in place of the body until revealed ([MutedReveals]); null shows it.
+     */
+    val bodyCover: PostCard? = null,
 )
 
 /**
@@ -151,7 +156,12 @@ class PostModel internal constructor(
 
     /** Loads the post and comments unless already loaded or loading. */
     fun start() {
-        if (current.post != null || postJob?.isActive == true) return
+        if (current.post != null || postJob?.isActive == true) {
+            // a screen returned to: another screen may have read the moderation names since (they notify no one), so the
+            // post and its comments are covered again from the latest ones, read again when due
+            if (current.post != null) watchModeration()
+            return
+        }
         loadPost(refresh = false)
         loadComments(refresh = false)
     }
@@ -271,7 +281,7 @@ class PostModel internal constructor(
     private suspend fun showPost(post: Post) {
         val previous = current.post
         val card = card(post, withSummary = false)
-        setState { it.copy(post = post, card = card, notFound = false, tags = PostTags.of(post, tagTitles)) }
+        setState { it.copy(post = post, card = card, notFound = false, tags = PostTags.of(post, tagTitles), bodyCover = bodyCoverOf(card)) }
         lookUpTagTitles(post)
         env.localVotes.retireConfirmed(listOf(post), env.session.current.username)
         resolveUnknownVote(post)
@@ -294,14 +304,22 @@ class PostModel internal constructor(
         }
         bodyJob = scope.launch {
             val blocks = env.renderBody(post)
+            // the opened item's own cover is known before its body shows, as the comments wait for the names (at most
+            // MODERATION_WAIT_MILLIS; names that land later cover it then)
+            // once per screen: a body the comments' load already waited for (its only copy) does not wait again
+            if (!namesWaited) kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { watchModeration().join() }
+            namesWaited = true
             if (current.post?.updated == post.updated) {
-                setState { it.copy(body = blocks) }
+                setState { it.copy(body = blocks, bodyCover = it.card?.let(::bodyCoverOf)) }
                 PerfMarks.mark(PerfEvent.POST_BODY_READY)
             }
         }
     }
 
     private var bodyJob: Job? = null
+
+    /** The names were waited for once on this screen ([MODERATION_WAIT_MILLIS]): later bodies show at once. */
+    private var namesWaited = false
 
     /** Community titles of the post's tags (RN tagContainer getCommunity): a title, or null for no such community. */
     private val tagTitles = mutableMapOf<String, String?>()
@@ -366,6 +384,7 @@ class PostModel internal constructor(
                 if (kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { moderation.join() } == null) {
                     coverNames = env.moderatedAuthors.last
                 }
+                namesWaited = true
                 show(fetched, botNames)
             } catch (e: CancellationException) {
                 throw e
@@ -394,7 +413,12 @@ class PostModel internal constructor(
     /** The running moderation watch, else a new one ([moderationJob]). */
     private fun watchModeration(): Job = moderationJob?.takeIf { it.isActive } ?: scope.launch {
         val names = env.moderatedAuthors.names()
-        if (names == coverNames) return@launch
+        if (names == coverNames) {
+            // the comments' split stands; the opened post's cover follows every completed read (it may have come from
+            // the names last read elsewhere, which this read has replaced)
+            setState { it.copy(bodyCover = it.card?.let(::bodyCoverOf)) }
+            return@launch
+        }
         coverNames = names
         coverAgain { true }
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
@@ -508,7 +532,27 @@ class PostModel internal constructor(
 
     /** The shown comments by [authors] covered again from their posts (the reader's mutes changed); no read. */
     private fun coverAgain(authors: (String) -> Boolean) {
-        setState { it.copy(comments = coveredNow(it.comments, authors), botComments = coveredNow(it.botComments, authors)) }
+        setState {
+            it.copy(
+                comments = coveredNow(it.comments, authors), botComments = coveredNow(it.botComments, authors),
+                bodyCover = it.card?.let(::bodyCoverOf),
+            )
+        }
+    }
+
+    /**
+     * [PostState.bodyCover]: the post or comment opened itself, by a flagged account or one the reader muted, waits
+     * behind the hint as its replies do; it is often reached from a reply notification, not chosen (web #2255 covers
+     * only the discussion's items). The names last read anywhere decide (the newest; a failed read keeps the earlier ones). A post
+     * only the moderation rules mute keeps the screen it had; one of a flagged or muted author is covered also when the
+     * rules mute it too (downvoted or low-trust lures are the likely ones).
+     */
+    private fun bodyCoverOf(card: PostCard): PostCard? = when {
+        card.author == env.session.current.username -> null
+        card.author in env.moderatedAuthors.last -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
+        // the reader's own mute names its cause even where the moderation rules mute the post too
+        card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
+        else -> null
     }
 
     /** [items] by [authors] covered from their posts with the mutes and [coverNames] now; unchanged rows keep their instances. */

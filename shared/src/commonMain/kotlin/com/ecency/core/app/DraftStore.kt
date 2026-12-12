@@ -117,6 +117,11 @@ data class LocalDraft(
     val videoThumbs: List<com.ecency.core.editor.VideoThumb> = emptyList(),
     /** The quick reply's uploaded image ([ReplyState.imageUrl]), kept apart from the body until it is sent. */
     val replyImage: String? = null,
+    /**
+     * This copy holds words its server draft ([draftId]) does not: a save answered after them (#3802). It wins when the
+     * draft opens again whatever the server's time says, until a save that holds them answers.
+     */
+    val aheadOfServer: Boolean = false,
 ) {
     /** RN: an id-less draft counts when it has a title, tags or a body. */
     val hasContent: Boolean get() = title.isNotEmpty() || body.isNotEmpty() || tags.isNotEmpty()
@@ -146,6 +151,7 @@ data class LocalDraft(
         if (aiTools.isNotEmpty()) putJsonArray("aiTools") { aiTools.forEach { add(JsonPrimitive(it)) } }
         if (videoThumbs.isNotEmpty()) putJsonArray("videoThumbs") { videoThumbs.forEach { add(buildJsonArray { add(JsonPrimitive(it.embedUrl)); add(JsonPrimitive(it.thumbUrl)) }) } }
         replyImage?.let { put("replyImage", it) }
+        if (aheadOfServer) put("ahead", true)
     }.toString()
 
     companion object {
@@ -177,6 +183,7 @@ data class LocalDraft(
                 },
                 aiTools = o["aiTools"].arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.filter { it in AI_TOOLS },
                 replyImage = o.str("replyImage")?.takeIf { it.isNotEmpty() },
+                aheadOfServer = o.bool("ahead") == true,
             )
         }
 

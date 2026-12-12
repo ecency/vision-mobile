@@ -80,6 +80,15 @@ class EditorModelTest {
 
         /** When set, the whole body of the unpaged `drafts` list (a malformed answer). */
         var draftsListBody: String? = null
+
+        /** When set, the unpaged `drafts` list fails (a 503) while the rest answers. */
+        var draftsListDown = false
+
+        /** When set, `drafts-update` stores what it was sent, with this as the server's `modified` time. */
+        var updateModified: String? = null
+
+        /** While set, the community read (`bridge.get_community`) waits for it. */
+        var communityGate: CompletableDeferred<Unit>? = null
         var postingAuths = """[["ecency.app",1]]"""
         var accountsDown = false
 
@@ -152,7 +161,7 @@ class EditorModelTest {
                     FakeTransport.result(req, rows.joinToString(",", "[", "]"))
                 }
                 "condenser_api.lookup_accounts" -> FakeTransport.result(req, """["bob","bobby","carol"]""")
-                "bridge.get_community" -> FakeTransport.result(req, """{"name":"hive-125125","title":"Ecency","type_id":1,"context":{"role":"guest","subscribed":true}}""")
+                "bridge.get_community" -> communityGate?.await().let { _ -> FakeTransport.result(req, """{"name":"hive-125125","title":"Ecency","type_id":1,"context":{"role":"guest","subscribed":true}}""") }
                 else -> TestApp.chain(req) ?: HttpResult(500, "")
             }
         }
@@ -188,7 +197,7 @@ class EditorModelTest {
                     HttpResult(200, """{"data":${JsonArray(olderDrafts!!)},"pagination":{"total":40,"limit":20,"offset":20,"has_next":false}}""")
                 }
                 path.startsWith("drafts?") -> wrapped(drafts)
-                path == "drafts" -> HttpResult(200, draftsListBody ?: JsonArray(drafts).toString())
+                path == "drafts" -> if (draftsListDown) HttpResult(503, "{}") else HttpResult(200, draftsListBody ?: JsonArray(drafts).toString())
                 path == "drafts-add" && draftAddStatus != null -> HttpResult(draftAddStatus!!, "{}")
                 path == "drafts-add" -> {
                     val d = Json.parseToJsonElement("""{"_id":"d${drafts.size + 1}","modified":"2026-10-06T11:00:00.000Z","created":"2026-10-06T11:00:00.000Z"}""").jsonObject
@@ -198,8 +207,17 @@ class EditorModelTest {
                 }
                 // the private API passes the store's 404 through for a draft id it no longer has
                 path == "drafts-update" && draftUpdateStatus != null -> HttpResult(draftUpdateStatus!!, "{}")
-                path == "drafts-update" ->
-                    if (drafts.any { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }) HttpResult(200, "{}") else HttpResult(404, "Not found")
+                path == "drafts-update" -> {
+                    val i = drafts.indexOfFirst { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
+                    if (i < 0) {
+                        HttpResult(404, "Not found")
+                    } else {
+                        updateModified?.let { at ->
+                            drafts[i] = JsonObject(drafts[i] + body.filterKeys { it in setOf("title", "body", "tags") } + ("modified" to kotlinx.serialization.json.JsonPrimitive(at)))
+                        }
+                        HttpResult(200, "{}")
+                    }
+                }
                 path == "drafts-delete" -> {
                     drafts.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
                     HttpResult(200, "{}")
@@ -1974,6 +1992,404 @@ class EditorModelTest {
         assertEquals(1, w.api.count { it.first == "drafts-add" })
         val update = w.api.single { it.first == "drafts-update" }.second
         assertEquals("a new summary", update["meta"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: words typed while a draft save runs are kept, and the editor is not said to be saved meanwhile. */
+    @Test
+    fun typingWhileADraftSaveRunsIsKeptAfterItAnswers() = runTest {
+        val w = World(this)
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-add")) gate.await() }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("Hello world, more", TextSelection(17))
+        // the autosave writes the newer text on the device while the save is out
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isDraftSaved, "the newer text is not on the server yet")
+        val id = m.current.draftId!!
+        assertEquals("Hello world, more", w.app.env.localDrafts.load(user, LocalDrafts.draft(id))?.body, "the device copy, in the new draft's slot")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        val update = w.api.single { it.first == "drafts-update" }.second
+        assertEquals("Hello world, more", update["body"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: the same for an update of an open draft: its device copy with the newer words stays, and leaving sends them. */
+    @Test
+    fun typingWhileADraftUpdateRunsKeepsTheDeviceCopy() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        m.setBody("new body", TextSelection(8))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("new body, more", TextSelection(14))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isDraftSaved, "the newer text is not on the server yet")
+        assertEquals("new body, more", w.app.env.localDrafts.load(user, LocalDrafts.draft("d9"))?.body, "the device copy")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        assertEquals("new body, more", w.api.filter { it.first == "drafts-update" }.last().second["body"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: a tag still in the tag field (no space typed after it) is saved with the draft. */
+    @Test
+    fun aTagLeftInTheTagFieldIsSavedWithTheDraft() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("photography")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ecency", "test", "photography"), w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.tags, "the device copy")
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency test photography", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
+        // typing on after the saved tag
+        m.setTagInput("photography bees")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        assertEquals("ecency test photography bees", w.api.single { it.first == "drafts-update" }.second["tags"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: Publish takes the tag still in the tag field as a tag. */
+    @Test
+    fun publishingTakesTheTagLeftInTheTagField() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("photography")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val meta = Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject
+        assertEquals(listOf("ecency", "test", "photography"), meta["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    /** #3802: options changed on the load error write nothing, so Retry still finds no copy and shows the error. */
+    @Test
+    fun optionsChangedOnTheLoadErrorLeaveNoEmptyCopyBehind() = runTest {
+        val w = World(this)
+        w.draftsListDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        m.setReward(RewardType.POWER_UP)
+        m.setDescription("a summary")
+        testScheduler.advanceUntilIdle()
+        assertEquals("", m.current.description, "nothing changes on the load error")
+        assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "nothing written for the unread draft")
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError, "still the load error")
+        m.close()
+    }
+
+    /** #3802 (review): an option changed while the draft still loads is not written when the load then fails. */
+    @Test
+    fun anOptionChangedWhileTheDraftLoadsIsNotWrittenWhenTheLoadFails() = runTest {
+        val w = World(this)
+        w.draftsListDown = true
+        val m = w.app.env.editorModel(EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        m.start()
+        // before the load has run: the editor still loads
+        assertTrue(m.current.loading)
+        m.setDescription("a summary")
+        assertEquals("a summary", m.current.description)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError)
+        m.leave()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "nothing written for the unread draft")
+    }
+
+    /** #3802: a draft whose read fails opens on the load error, never as an empty editor that leaving writes over it. */
+    @Test
+    fun aDraftThatFailedToLoadShowsTheErrorAndIsNeverOverwritten() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.draftsListDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError, "the load error, with Retry")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.api.none { it.first == "drafts-update" || it.first == "drafts-add" }, "${w.api.map { it.first }}")
+        w.draftsListDown = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.showsLoadError)
+        assertEquals("old body", m.current.body)
+        m.close()
+    }
+
+    /** #3802 (review): a drafts list that answers but cannot be read is a failed read, never an empty one. */
+    @Test
+    fun anUnreadableDraftsListShowsTheLoadError() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.draftsListBody = """{"error":"not a list"}"""
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertTrue(m.current.showsLoadError, "${m.current.error}")
+        m.close()
+    }
+
+    /** #3802 (review): words a save answered behind win when the draft opens again, whatever the server's time says. */
+    @Test
+    fun aReopenedDraftKeepsTheWordsASaveAnsweredBehind() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.updateModified = "2099-01-01T00:00:00.000Z"
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        m.setBody("new body", TextSelection(8))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("new body, more", TextSelection(14))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        // the app is closed without leaving the editor (killed): the device copy is all that holds the newer words
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertEquals("new body, more", again.current.body)
+        again.close()
+    }
+
+    /** #3802 (review, Codex): a title-only draft a save answered behind keeps its newer title on reopen. */
+    @Test
+    fun aTitleOnlyDraftASaveAnsweredBehindKeepsItsTitle() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d8","title":"Old title","body":"","tags":"a","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.updateModified = "2099-01-01T00:00:00.000Z"
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d8"))
+        m.setTitle("New title")
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setTitle("Newer title")
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d8"))
+        assertEquals("Newer title", again.current.title)
+        again.close()
+    }
+
+    /** #3802 (review, Codex): Publish takes a one-letter tag left in the field, as the draft saved it. */
+    @Test
+    fun publishingTakesAOneLetterTagLeftInTheField() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("x")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val meta = Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject
+        assertEquals(listOf("ecency", "test", "x"), meta["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    /** #3802 (review, Greptile, CodeRabbit): an edit while Publish waits for the community cancels that Publish. */
+    @Test
+    fun anEditWhileTheCommunityIsReadCancelsPublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125")
+        testScheduler.advanceUntilIdle()
+        w.communityGate = CompletableDeferred()
+        m.submit()
+        repeat(10) { testScheduler.runCurrent() }
+        m.setBody("Hello world, edited after Publish", TextSelection(33))
+        w.communityGate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.ops().isEmpty(), "what was confirmed changed: nothing is sent")
+        m.close()
+    }
+
+    /** #3802 (review, owner/Codex): a row whose id is not a string makes an absent draft a failed read, not a blank one. */
+    @Test
+    fun aRowWithANumberForAnIdMakesAnAbsentDraftAFailedRead() = runTest {
+        val w = World(this)
+        w.draftsListBody = """[{"_id":123,"title":"Other","body":"x","tags":"","modified":"2026-10-06T11:00:00.000Z"}]"""
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertTrue(m.current.showsLoadError)
+        m.close()
+    }
+
+    /** #3802 (review, owner/Codex): a draft cleared while its save ran stays cleared when it opens again. */
+    @Test
+    fun aDraftClearedWhileItsSaveRanStaysClearedOnReopen() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.updateModified = "2099-01-01T00:00:00.000Z"
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        m.setBody("new body", TextSelection(8))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setTitle("")
+        m.setBody("", TextSelection(0))
+        m.removeTag("a")
+        m.removeTag("b")
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertEquals("", again.current.body)
+        assertEquals("", again.current.title)
+        again.close()
+    }
+
+    /** #3802 (review, Codex): a schedule chosen while Publish waits for the community cancels that Publish too. */
+    @Test
+    fun aScheduleChosenWhileTheCommunityIsReadCancelsPublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125")
+        testScheduler.advanceUntilIdle()
+        w.communityGate = CompletableDeferred()
+        m.submit()
+        repeat(10) { testScheduler.runCurrent() }
+        m.setSchedule("2027-01-01T10:00:00")
+        w.communityGate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.ops().isEmpty())
+        assertTrue(w.api.none { it.first == "schedules-add" }, "${w.api.map { it.first }}")
+        m.close()
+    }
+
+    /** #3802 (review, CodeRabbit): an unreadable row elsewhere in the list does not block the draft's own row. */
+    @Test
+    fun anUnreadableRowElsewhereDoesNotBlockTheDraft() = runTest {
+        val w = World(this)
+        w.draftsListBody = """[null, {"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}]"""
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertEquals("old body", m.current.body)
+        assertFalse(m.current.showsLoadError)
+        m.close()
+    }
+
+    /** #3802 (review, CodeRabbit): a tag at the field's full length is saved too. */
+    @Test
+    fun aFullLengthTagLeftInTheFieldIsSaved() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        val long = "a".repeat(com.ecency.core.editor.EditorTags.MAX_INPUT_LENGTH)
+        m.setTagInput(long)
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency test $long", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
+        m.close()
+    }
+
+    /** #3802 (review): the support chip changes nothing on a draft's load error, the account's default included. */
+    @Test
+    fun theSupportChipChangesNothingOnALoadError() = runTest {
+        val w = World(this)
+        w.draftsListDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertTrue(m.current.showsLoadError)
+        m.toggleSupport()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.api.none { it.first == "support-settings-update" }, "${w.api.map { it.first }}")
+        m.close()
+    }
+
+    /** #3802 (review): a one-letter tag left in the field is saved, as one typed with a space is. */
+    @Test
+    fun aOneLetterTagLeftInTheFieldIsSaved() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("x")
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency test x", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
+        m.close()
+    }
+
+    /** #3802 (review): Publish waits for the community of a tag it commits, so the community's rules apply. */
+    @Test
+    fun publishWaitsForTheCommunityOfATagLeftInTheField() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125")
+        testScheduler.advanceUntilIdle()
+        w.communityGate = CompletableDeferred()
+        m.submit()
+        repeat(10) { testScheduler.runCurrent() }
+        assertTrue(w.ops().isEmpty(), "nothing is sent while the community is read")
+        w.communityGate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("hive-125125", m.current.community?.name)
+        assertEquals("hive-125125", field(w.ops().single(), 0, "parent_permlink"))
+        m.close()
+    }
+
+    /** #3802 (review): a device copy a refused move left behind goes with the next save that answers in step. */
+    @Test
+    fun aCopyARefusedMoveLeftIsRemovedByTheNextSave() = runTest {
+        val w = World(this)
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-add")) gate.await() }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("Hello world, more", TextSelection(17))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        var refuse = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun write(account: String, slot: String, value: String?) {
+                if (refuse && value != null && slot == LocalDrafts.draft("d1")) throw IllegalStateException("disk full")
+                w.storage.write(account, slot, value)
+            }
+        }
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("d1", m.current.draftId)
+        assertTrue(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.NEW_POST)), "the refused move keeps the old copy")
+        refuse = false
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.isDraftSaved)
+        assertFalse(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.NEW_POST)), "the old copy goes with the save in step")
+        m.close()
     }
 
     /** Sentry ECENCY-MOBILE-3R2: saving a draft deleted elsewhere (web, another phone) failed with a 404 every time. */

@@ -104,6 +104,22 @@ class EditorApi(private val private: EcencyPrivateApi) {
         return id in ids
     }
 
+    /**
+     * The draft [id] from the unpaged list, read strictly as [hasDraft] (#3802): null only when a readable list does not
+     * hold it; an answer that cannot be read throws, so an editor never opens a draft it could not read as an empty one.
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun draftById(username: String, id: String): RemoteDraft? {
+        val result = call(username, "drafts")
+        val rows = result.arr() ?: result.obj()?.get("data").arr() ?: throw EcencyException("unreadable drafts list")
+        // the draft's own row decides; an unreadable row elsewhere only matters when the draft is not found
+        // a row's id is a JSON string (a number or anything else is an unreadable row)
+        fun idOf(row: JsonElement): String? = ((row as? JsonObject)?.get("_id") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        rows.firstOrNull { idOf(it) == id }?.let { return draft(it.obj()!!) ?: throw EcencyException("unreadable draft") }
+        if (rows.any { idOf(it) == null }) throw EcencyException("unreadable drafts list")
+        return null
+    }
+
     /** `drafts-add`; [tags] is RN's space-joined string. Returns the new draft when the answer carries it. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun addDraft(username: String, title: String, body: String, tags: String, meta: JsonElement): RemoteDraft? {

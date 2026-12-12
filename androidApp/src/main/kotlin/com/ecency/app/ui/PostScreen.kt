@@ -203,6 +203,11 @@ fun PostScreen(
     val recap = remember(entry, env) { env?.let { e -> entry?.get("recap") { e.recapModel(model.key.author, model.key.permlink, feedx.host.readerLanguage()) } } }
     val similar = remember(entry, env) { env?.let { e -> entry?.get("similar") { e.similarEntriesModel() } } }
     val translation = translate?.state?.collectAsState()?.value
+    // the post or comment opened itself, by a flagged account or one the reader muted: its body waits behind the hint
+    // until revealed (this session, as the cards and replies)
+    val bodyCover = state.bodyCover
+    val bodyReveals = feedx?.env?.mutedReveals
+    val bodyCovered = bodyCover != null && !isRevealed(bodyReveals, model.key)
     val poll = remember(state.post?.metadata?.rawJson, env) { state.post?.let { p -> env?.pollModel(p) } }
     androidx.compose.runtime.DisposableEffect(poll) { onDispose { poll?.close() } }
     // RN listenBar: the status and the player belong to the screen (its stack entry), not to the lazy list item, so the
@@ -307,7 +312,11 @@ fun PostScreen(
                 val body = state.body
                 if (card != null && body == null) item(key = "bodyLoading") { PostBodySkeleton() }
                 val translated = translation?.translated
-                if (translated != null) {
+                if (bodyCovered && body != null) {
+                    item(key = "bodyCover") {
+                        MutedHint(bodyCover!!, Modifier.padding(vertical = 8.dp).testTag("postBodyCover")) { bodyReveals?.reveal(model.key) }
+                    }
+                } else if (translated != null) {
                     item(key = "translatedBody") { TranslatedBody(translated, translation.rtl) }
                 } else if (body != null) {
                     bodyBase[0] = counted.count + 1

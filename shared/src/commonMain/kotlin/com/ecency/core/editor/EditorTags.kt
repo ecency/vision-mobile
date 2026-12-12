@@ -82,6 +82,13 @@ object EditorTags {
         return result
     }
 
+    /**
+     * The draft is saved or published with text still in the field: that text (one token, a separator would have made
+     * it a chip) becomes a tag, one letter too and at the field's full length (#3802).
+     */
+    fun finish(tags: List<String>, rest: String): TagInputResult =
+        if (rest.isNotBlank()) register(tags, rest) else TagInputResult(tags, rest)
+
     /** The field lost focus: what is left becomes a tag when it is longer than one character. */
     fun endEditing(tags: List<String>, rest: String): TagInputResult =
         if (rest.length > 1) register(tags, rest) else TagInputResult(tags, rest)

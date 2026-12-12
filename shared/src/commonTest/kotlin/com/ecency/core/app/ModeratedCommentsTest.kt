@@ -22,8 +22,8 @@ import kotlin.test.assertTrue
  * blacklists start covered behind a warning for every reader, except the reader's own.
  */
 class ModeratedCommentsTest {
-    private fun discussion(erin: Boolean = false, rootVotes: List<String> = emptyList()) = """{
-        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList(), votes = rootVotes)},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
+    private fun discussion(erin: Boolean = false, rootVotes: List<String> = emptyList(), rootNetRshares: Long = 1000) = """{
+        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList(), votes = rootVotes, netRshares = rootNetRshares)},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
         "bob/c-bob": ${entry("bob", "c-bob", parent = "alice" to "root")},
         "carol/c-carol": ${entry("carol", "c-carol", parent = "alice" to "root")},
         "dave/c-dave": ${entry("dave", "c-dave", parent = "alice" to "root")}
@@ -60,6 +60,9 @@ class ModeratedCommentsTest {
         /** Who voted the post, as the discussion's copy has it. */
         var discussionRootVotes: List<String> = emptyList()
 
+        /** The post's net rshares as `bridge.get_post` answers it (below 0: downvoted, which the moderation rules mute). */
+        var rootNetRshares: Long = 1000
+
         /** While set, `bridge.get_post` waits for it (the post read answers after the discussion). */
         var postHold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     }
@@ -71,10 +74,10 @@ class ModeratedCommentsTest {
     }
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
-        "bridge.get_post" -> if (lists.postHold?.await().let { lists.postFails }) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
+        "bridge.get_post" -> if (lists.postHold?.await().let { lists.postFails }) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes, netRshares = lists.rootNetRshares))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
-            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes)).also { lists.discussionsOk = ok?.minus(1) }
+            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes, lists.rootNetRshares)).also { lists.discussionsOk = ok?.minus(1) }
         }
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
@@ -718,6 +721,190 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertTrue(model.flagged("carol"))
         assertEquals(2, model.current.post!!.stats.totalVotes, "the discussion's older copy of the post")
+        model.close()
+    }
+
+    /** A post or comment of a flagged account opened by a link or a notification waits behind the warning too. */
+    @Test
+    fun aPostOfAFlaggedAccountOpenedDirectlyWaitsBehindTheWarning() = runTest {
+        val app = app(this, Lists(hiveio = names("alice")))
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "${model.current.bodyCover}")
+        assertTrue(model.current.bodyCover!!.isMuted)
+        model.close()
+    }
+
+    @Test
+    fun theReadersOwnPostIsNeverCovered() = runTest {
+        val app = app(this, Lists(hiveio = names("alice")))
+        app.signIn("alice")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        model.close()
+    }
+
+    @Test
+    fun namesLandingLateCoverTheOpenedPost() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.post != null)
+        assertNull(model.current.bodyCover, "no names yet")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText)
+        model.close()
+    }
+
+    @Test
+    fun aPostOfAnAuthorTheReaderMutesIsCoveredAndAnUnmuteUncoversIt() = runTest {
+        val app = app(this, Lists())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        app.env.setAuthorMuted("alice", true)
+        testScheduler.advanceUntilIdle()
+        assertEquals(UiCopy.MUTED, model.current.bodyCover?.mutedText)
+        app.env.setAuthorMuted("alice", false)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        model.close()
+    }
+
+    /** Review (adversarial): a lure the moderation rules also mute (downvoted) is covered with the warning too. */
+    @Test
+    fun aFlaggedPostTheRulesAlsoMuteIsCoveredWithTheWarning() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        // hidden by downvotes (Moderation: below -10e9 rshares with 5 votes or more), on both copies of the post
+        lists.rootNetRshares = -20_000_000_000L
+        lists.rootVotes = listOf("v1", "v2", "v3", "v4", "v5")
+        lists.discussionRootVotes = lists.rootVotes
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.card!!.isMuted, "the rules mute it: ${model.current.card}")
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText)
+        model.close()
+    }
+
+    /** Review (adversarial): the opened post's body waits for the names (as the comments do), so a lure never shows first. */
+    @Test
+    fun theOpenedPostsBodyWaitsForTheNames() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.post != null)
+        assertNull(model.current.body, "the body waits for the names")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.body != null)
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "covered when it first shows")
+        model.close()
+    }
+
+    /** Review (CodeRabbit, Qodo): a read that takes a name off uncovers the opened post, also when this screen held none. */
+    @Test
+    fun aReadThatTakesTheNameOffUncoversTheOpenedPost() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        val app = app(this, lists)
+        // another screen read the lists (alice listed); its discussion is not this post's, so nothing is cached here
+        val first = app.env.postModel("dave", "other")
+        first.start()
+        testScheduler.advanceUntilIdle()
+        first.close()
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = "[]"
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        // this screen's discussion fails at once: it never takes names of its own
+        lists.discussionsOk = 0
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(6_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.bodyCover != null, "the names last read cover it meanwhile")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is off the list now")
+        model.close()
+    }
+
+    /** Review (CodeRabbit): a screen returned to covers its post when another screen's read flagged the author meanwhile. */
+    @Test
+    fun aScreenReturnedToCoversThePostAnotherScreensReadFlagged() = runTest {
+        val lists = Lists()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is on no list yet")
+        // another screen opened later reads the lists again, now with alice listed
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("alice")
+        val other = app.env.postModel("dave", "other")
+        other.start()
+        testScheduler.advanceUntilIdle()
+        other.close()
+        // the reader comes back to the first screen
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "${model.current.bodyCover}")
+        model.close()
+    }
+
+    /** Review (Qodo): the post the discussion alone brings waits for the names once, not twice. */
+    @Test
+    fun theOnlyCopyOfThePostWaitsForTheNamesOnce() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.postFails = true
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(5_500)
+        testScheduler.runCurrent()
+        assertTrue(model.current.body != null, "shown after one wait")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        model.close()
+    }
+
+    /** Review (CodeRabbit): a read that answered empty stands over this screen's own older names. */
+    @Test
+    fun anEmptyReadStandsOverTheScreensOlderNames() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.bodyCover != null)
+        // another screen reads the lists later: alice is off them
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = "[]"
+        val other = app.env.postModel("dave", "other")
+        other.start()
+        testScheduler.advanceUntilIdle()
+        other.close()
+        // a mute and an unmute make this screen cover again from what it knows
+        app.env.setAuthorMuted("zed", true)
+        app.env.setAuthorMuted("zed", false)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is off the list now")
         model.close()
     }
 }

@@ -83,6 +83,8 @@ class AiModelsTest {
                     answers.removeFirstOrNull()?.invoke() ?: if (path == "ai-assist") HttpResult(200, """{"action":${o["action"]},"output":${Json.encodeToString(assistOutput)},"cost":5}""")
                     else HttpResult(200, """{"url":"https://images.example/ai/one.png","cost":150}""")
                 }
+                // the saved draft a second editor opens (a drafts list, as the server answers it)
+                "drafts" -> HttpResult(200, """[{"_id":"d7","title":"A title","body":"","tags":"","modified":"2026-10-06T11:00:00.000Z"}]""")
                 else -> HttpResult(200, "{}")
             }
         }

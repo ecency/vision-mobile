@@ -127,6 +127,23 @@ final class FeedReadingUITests: XCTestCase {
         XCTAssertFalse(hints.firstMatch.exists)
     }
 
+    /// A comment of a flagged account opened itself (a link, a reply notification) waits behind the warning too; another
+    /// comment opened alone shows its body.
+    func testAFlaggedAccountsCommentOpenedItselfWaitsBehindTheWarning() {
+        let flagged = NSPredicate(format: "label BEGINSWITH %@", "This account is flagged")
+        let app = launch(["-openPost", "spike-lure/re-lure"])
+        let cover = app.buttons.matching(flagged).firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["A lure comment."].exists, "the body waits behind the hint")
+        cover.tap()
+        XCTAssertTrue(app.staticTexts["A lure comment."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(cover.exists)
+        app.terminate()
+        let plain = launch(["-openPost", "spike-dave/re-plain"])
+        XCTAssertTrue(plain.staticTexts["A plain comment."].waitForExistence(timeout: 20), plain.debugDescription)
+        XCTAssertFalse(plain.buttons.matching(flagged).firstMatch.exists)
+    }
+
     func testSignedInFeedShowsRnFiltersAndCustomise() {
         let app = launch(["-seedAccounts", "YES"])
         XCTAssertTrue(app.buttons["filter-FOLLOWING"].waitForExistence(timeout: 15))
