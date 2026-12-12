@@ -177,13 +177,16 @@ struct PostScreen: View {
 
                     if state.card != nil {
                         if let parent = state.parent { ParentPostBox(parent: parent, summary: state.parentSummary) }
-                        if let reading = state.reading {
+                        if let reading = state.reading, bodyCovered(state) {
+                            // a covered body is not summarised or read aloud until revealed
+                            ReadingBar(info: reading)
+                        } else if let reading = state.reading {
                             ReadingBar(info: reading, recap: extras.recap)
                                 .task(id: "\(state.post?.updated ?? "")|\(app.session.state.username ?? "")") {
                                     if let p = state.post { (extras.recap.model as! RecapModel).start(post: p, owner: app.session.state.username) }
                                 }
                         }
-                        if state.post != nil {
+                        if state.post != nil, !bodyCovered(state) {
                             ListenSection(screen: listen, onLogin: { app.sheet = .login }) {
                                 app.push(AppScreenCompanion.shared.of(route: .boost, arg: ""))
                             }
@@ -191,7 +194,7 @@ struct PostScreen: View {
                         if let p = state.post { TranslateBanner(model: extras.translate, post: p) }
                         // the post or comment opened itself, by a flagged account or one the reader muted: its body
                         // waits behind the hint until revealed (this session, as the cards and replies)
-                        if let cover = state.bodyCover, state.body != nil, !bodyRevealed, !app.env.mutedReveals.isRevealed(key: model.key) {
+                        if let cover = state.bodyCover, state.body != nil, bodyCovered(state) {
                             MutedHintButton(card: cover) {
                                 app.env.mutedReveals.reveal(key: model.key)
                                 bodyRevealed = true
@@ -343,6 +346,11 @@ struct PostScreen: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 8)
+    }
+
+    /// The opened post's body waits behind its cover ([PostState.bodyCover]) until revealed here or elsewhere this session.
+    private func bodyCovered(_ state: PostState) -> Bool {
+        state.bodyCover != nil && !bodyRevealed && !app.env.mutedReveals.isRevealed(key: model.key)
     }
 
     @ViewBuilder

@@ -22,8 +22,8 @@ import kotlin.test.assertTrue
  * blacklists start covered behind a warning for every reader, except the reader's own.
  */
 class ModeratedCommentsTest {
-    private fun discussion(erin: Boolean = false, rootVotes: List<String> = emptyList()) = """{
-        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList(), votes = rootVotes)},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
+    private fun discussion(erin: Boolean = false, rootVotes: List<String> = emptyList(), rootNetRshares: Long = 1000) = """{
+        "alice/root": ${entry("alice", "root", replies = listOf("bob/c-bob", "carol/c-carol", "dave/c-dave") + if (erin) listOf("erin/c-erin") else emptyList(), votes = rootVotes, netRshares = rootNetRshares)},${if (erin) "\n        \"erin/c-erin\": ${entry("erin", "c-erin", parent = "alice" to "root")}," else ""}
         "bob/c-bob": ${entry("bob", "c-bob", parent = "alice" to "root")},
         "carol/c-carol": ${entry("carol", "c-carol", parent = "alice" to "root")},
         "dave/c-dave": ${entry("dave", "c-dave", parent = "alice" to "root")}
@@ -60,6 +60,9 @@ class ModeratedCommentsTest {
         /** Who voted the post, as the discussion's copy has it. */
         var discussionRootVotes: List<String> = emptyList()
 
+        /** The post's net rshares as `bridge.get_post` answers it (below 0: downvoted, which the moderation rules mute). */
+        var rootNetRshares: Long = 1000
+
         /** While set, `bridge.get_post` waits for it (the post read answers after the discussion). */
         var postHold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     }
@@ -71,10 +74,10 @@ class ModeratedCommentsTest {
     }
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
-        "bridge.get_post" -> if (lists.postHold?.await().let { lists.postFails }) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
+        "bridge.get_post" -> if (lists.postHold?.await().let { lists.postFails }) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes, netRshares = lists.rootNetRshares))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
-            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes)).also { lists.discussionsOk = ok?.minus(1) }
+            if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes, lists.rootNetRshares)).also { lists.discussionsOk = ok?.minus(1) }
         }
         "bridge.get_follow_list" -> {
             val p = req.params.jsonObject
@@ -776,6 +779,42 @@ class ModeratedCommentsTest {
         app.env.setAuthorMuted("alice", false)
         testScheduler.advanceUntilIdle()
         assertNull(model.current.bodyCover)
+        model.close()
+    }
+
+    /** Review (adversarial): a lure the moderation rules also mute (downvoted) is covered with the warning too. */
+    @Test
+    fun aFlaggedPostTheRulesAlsoMuteIsCoveredWithTheWarning() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        // hidden by downvotes (Moderation: below -10e9 rshares with 5 votes or more), on both copies of the post
+        lists.rootNetRshares = -20_000_000_000L
+        lists.rootVotes = listOf("v1", "v2", "v3", "v4", "v5")
+        lists.discussionRootVotes = lists.rootVotes
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.card!!.isMuted, "the rules mute it: ${model.current.card}")
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText)
+        model.close()
+    }
+
+    /** Review (adversarial): the opened post's body waits for the names (as the comments do), so a lure never shows first. */
+    @Test
+    fun theOpenedPostsBodyWaitsForTheNames() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.post != null)
+        assertNull(model.current.body, "the body waits for the names")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.body != null)
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "covered when it first shows")
         model.close()
     }
 }

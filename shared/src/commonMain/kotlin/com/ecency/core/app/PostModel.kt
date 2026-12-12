@@ -299,8 +299,11 @@ class PostModel internal constructor(
         }
         bodyJob = scope.launch {
             val blocks = env.renderBody(post)
+            // the opened item's own cover is known before its body shows, as the comments wait for the names (at most
+            // MODERATION_WAIT_MILLIS; names that land later cover it then)
+            kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { watchModeration().join() }
             if (current.post?.updated == post.updated) {
-                setState { it.copy(body = blocks) }
+                setState { it.copy(body = blocks, bodyCover = it.card?.let(::bodyCoverOf)) }
                 PerfMarks.mark(PerfEvent.POST_BODY_READY)
             }
         }
@@ -525,10 +528,16 @@ class PostModel internal constructor(
      * [PostState.bodyCover]: the post or comment opened itself, by a flagged account or one the reader muted, waits
      * behind the hint as its replies do; it is often reached from a reply notification, not chosen (web #2255 covers
      * only the discussion's items). Before the lists first answer here, the names last read anywhere decide. A post
-     * the moderation rules mute keeps the screen it had: only these two causes cover the opened one.
+     * only the moderation rules mute keeps the screen it had; one of a flagged or muted author is covered also when the
+     * rules mute it too (downvoted or low-trust lures are the likely ones).
      */
-    private fun bodyCoverOf(card: PostCard): PostCard? =
-        covered(card, coverNames.ifEmpty { env.moderatedAuthors.last }).takeIf { it.isMuted && !card.isMuted }
+    private fun bodyCoverOf(card: PostCard): PostCard? = when {
+        card.author == env.session.current.username -> null
+        card.author in coverNames.ifEmpty { env.moderatedAuthors.last } -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
+        // the reader's own mute names its cause even where the moderation rules mute the post too
+        card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
+        else -> null
+    }
 
     /** [items] by [authors] covered from their posts with the mutes and [coverNames] now; unchanged rows keep their instances. */
     private fun coveredNow(items: List<CommentItem>, authors: (String) -> Boolean = { true }): List<CommentItem> = items.map { item ->
