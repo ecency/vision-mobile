@@ -59,6 +59,9 @@ class ModeratedCommentsTest {
 
         /** Who voted the post, as the discussion's copy has it. */
         var discussionRootVotes: List<String> = emptyList()
+
+        /** While set, `bridge.get_post` waits for it (the post read answers after the discussion). */
+        var postHold: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     }
 
     private fun app(scope: TestScope, lists: Lists, bots: String = "[]", renderer: PostBodyRenderer? = null): TestApp {
@@ -68,7 +71,7 @@ class ModeratedCommentsTest {
     }
 
     private suspend fun FakeTransport.answer(req: Sent, lists: Lists): HttpResult = when (req.method) {
-        "bridge.get_post" -> if (lists.postFails) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
+        "bridge.get_post" -> if (lists.postHold?.await().let { lists.postFails }) HttpResult(500, "") else FakeTransport.result(req, entry("alice", "root", votes = lists.rootVotes))
         "bridge.get_discussion" -> lists.discussionsOk.let { ok ->
             lists.discussionHolds.removeFirstOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { it.await() } }
             if (ok != null && ok <= 0) HttpResult(500, "") else FakeTransport.result(req, discussion(lists.erin, lists.discussionRootVotes)).also { lists.discussionsOk = ok?.minus(1) }
@@ -692,6 +695,29 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         assertTrue(model.flagged("carol"))
         assertEquals(2, model.current.post!!.stats.totalVotes, "the discussion's newer copy of the post")
+        model.close()
+    }
+
+    /** Review (CodeRabbit): a post read answering after the waiting load's discussion stays when the names land. */
+    @Test
+    fun namesLandingAfterAFresherPostReadKeepThatPost() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.rootVotes = listOf("zed", "yan")
+        lists.discussionRootVotes = listOf("zed")
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        lists.postHold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists, bots = """["carol","dave"]""")
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        lists.postHold!!.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, model.current.post!!.stats.totalVotes, "the post read")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("carol"))
+        assertEquals(2, model.current.post!!.stats.totalVotes, "the discussion's older copy of the post")
         model.close()
     }
 }

@@ -84,6 +84,13 @@ class PostModel internal constructor(
     private var read: Discussion? = null
     private var readBots: Set<String> = emptySet()
 
+    /**
+     * Post reads answered ([postReads]), and how many had when [read] answered ([readAfterPostReads]): a post read
+     * answering after the discussion is the fresher copy of the post, also when its `updated` is the same (votes).
+     */
+    private var postReads = 0
+    private var readAfterPostReads = 0
+
     /** The bots the shown split used: [readBots] without the flagged ones. */
     private var splitBots: Set<String>? = null
 
@@ -193,6 +200,7 @@ class PostModel internal constructor(
                     setState { PostState(key = it.key, notFound = true, commentSort = it.commentSort) }
                     return@launch
                 }
+                postReads++
                 showPost(post)
                 setState { it.copy(isLoading = false, isRefreshing = false) }
             } catch (e: CancellationException) {
@@ -352,6 +360,7 @@ class PostModel internal constructor(
                     key.author, key.permlink, env.session.current.username, current.commentSort, botNames, refresh = refresh,
                 )
                 read = fetched
+                readAfterPostReads = postReads
                 readBots = botNames
                 readLoad = load
                 if (kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { moderation.join() } == null) {
@@ -369,16 +378,12 @@ class PostModel internal constructor(
         }
     }
 
-    /**
-     * The last read discussion shown again when the names split its bots otherwise than shown; nothing read. A
-     * [replay] is a read shown before (its copy of the post may be older than the one shown); false: the newest read,
-     * which a cancelled load had not shown yet, post included.
-     */
-    private suspend fun resplitShown(replay: Boolean = true) {
+    /** The last read discussion shown again when the names split its bots otherwise than shown; nothing read. */
+    private suspend fun resplitShown() {
         val last = read ?: return
         if (readBots - coverNames == splitBots) return
         try {
-            show(last, readBots, replay = replay)
+            show(last, readBots)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -395,25 +400,25 @@ class PostModel internal constructor(
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
         // still reading the discussion uses the names itself)
         if (read == null || (commentsJob?.isActive == true && readLoad != loads) || readBots - names == splitBots) return@launch
-        // a load still running has read its discussion and not shown it yet: that read is the newest, post included
-        val newest = commentsJob?.isActive == true
         commentsJob?.cancel()
-        commentsJob = scope.launch { resplitShown(replay = !newest) }
+        commentsJob = scope.launch { resplitShown() }
     }.also { moderationJob = it }
 
     /**
-     * [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. A [replay] of a
-     * read already made takes only its comments while a post is shown: the post read since then may be fresher than
-     * its copy; with none shown (the post read failed, or the first load was replaced) its copy is the post.
+     * [fetched] split again with [botNames] less the flagged ones ([coverNames]), rendered and shown. Its copy of the
+     * post is shown unless the shown one is fresher: updated later, or as recent and read after it ([postReads]).
      */
-    private suspend fun show(fetched: Discussion, botNames: Set<String>, replay: Boolean = false) {
+    private suspend fun show(fetched: Discussion, botNames: Set<String>) {
         // a flagged account is never a bot (the bot list shows replies in full)
         val split = botNames - coverNames
         val d = if (split == botNames) fetched else Discussion.build(key, fetched.entries.values, fetched.sort, split, onTop = fetched.pending)
             .copy(sending = fetched.sending)
         discussion = d
         // the discussion carries a fresh copy of the post (votes, payout)
-        if (!replay || current.post == null) d.root?.let { root -> if (current.post == null || root.updated >= current.post!!.updated) showPost(root) }
+        d.root?.let { root ->
+            val shown = current.post
+            if (shown == null || root.updated > shown.updated || (root.updated == shown.updated && postReads == readAfterPostReads)) showPost(root)
+        }
         localKeys = d.pending
         // the body comes first: comment bodies render only once it is ready (they are below it)
         bodyJob?.join()
