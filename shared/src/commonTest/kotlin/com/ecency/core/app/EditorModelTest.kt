@@ -2074,6 +2074,7 @@ class EditorModelTest {
         m.setReward(RewardType.POWER_UP)
         m.setDescription("a summary")
         testScheduler.advanceUntilIdle()
+        assertEquals("", m.current.description, "nothing changes on the load error")
         assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "nothing written for the unread draft")
         m.retryLoad()
         testScheduler.advanceUntilIdle()
