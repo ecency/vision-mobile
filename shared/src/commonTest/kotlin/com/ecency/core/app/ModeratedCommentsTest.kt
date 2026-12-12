@@ -844,6 +844,29 @@ class ModeratedCommentsTest {
         model.close()
     }
 
+    /** Review (CodeRabbit): a screen returned to covers its post when another screen's read flagged the author meanwhile. */
+    @Test
+    fun aScreenReturnedToCoversThePostAnotherScreensReadFlagged() = runTest {
+        val lists = Lists()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is on no list yet")
+        // another screen opened later reads the lists again, now with alice listed
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = names("alice")
+        val other = app.env.postModel("dave", "other")
+        other.start()
+        testScheduler.advanceUntilIdle()
+        other.close()
+        // the reader comes back to the first screen
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "${model.current.bodyCover}")
+        model.close()
+    }
+
     /** Review (Qodo): the post the discussion alone brings waits for the names once, not twice. */
     @Test
     fun theOnlyCopyOfThePostWaitsForTheNamesOnce() = runTest {

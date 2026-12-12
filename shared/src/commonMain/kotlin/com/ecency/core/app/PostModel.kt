@@ -156,7 +156,12 @@ class PostModel internal constructor(
 
     /** Loads the post and comments unless already loaded or loading. */
     fun start() {
-        if (current.post != null || postJob?.isActive == true) return
+        if (current.post != null || postJob?.isActive == true) {
+            // a screen returned to: another screen may have read the moderation names since (they notify no one), so the
+            // post and its comments are covered again from the latest ones, read again when due
+            if (current.post != null) watchModeration()
+            return
+        }
         loadPost(refresh = false)
         loadComments(refresh = false)
     }
