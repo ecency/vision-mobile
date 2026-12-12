@@ -111,6 +111,8 @@ struct PostScreen: View {
     @State private var expandedThreads: Set<PostKey> = []
     /// An API-flagged wave opened from a list: its media stays covered until revealed (review L8).
     @State private var waveRevealed = false
+    /// The opened post's own cover ([PostState.bodyCover]) was tapped here (the session's reveals keep it).
+    @State private var bodyRevealed = false
     /// #2403: the body block an `#id` link jumps to (a new value per tap, so the same link jumps again).
     @State private var anchorJump: AnchorJump?
     /// Bumped by the bar's comments icon: the list goes to the comments header (with its Reply).
@@ -187,7 +189,17 @@ struct PostScreen: View {
                             }
                         }
                         if let p = state.post { TranslateBanner(model: extras.translate, post: p) }
-                        if let translated = extras.translate.state.translated {
+                        // the post or comment opened itself, by a flagged account or one the reader muted: its body
+                        // waits behind the hint until revealed (this session, as the cards and replies)
+                        if let cover = state.bodyCover, state.body != nil, !bodyRevealed, !app.env.mutedReveals.isRevealed(key: model.key) {
+                            MutedHintButton(card: cover) {
+                                app.env.mutedReveals.reveal(key: model.key)
+                                bodyRevealed = true
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .accessibilityIdentifier("post-body-cover")
+                        } else if let translated = extras.translate.state.translated {
                             TranslatedBody(text: translated, rtl: extras.translate.state.rtl)
                         } else {
                             bodySection(state, width: contentWidth)

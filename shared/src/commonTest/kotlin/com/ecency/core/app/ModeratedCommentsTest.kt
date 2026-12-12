@@ -720,4 +720,62 @@ class ModeratedCommentsTest {
         assertEquals(2, model.current.post!!.stats.totalVotes, "the discussion's older copy of the post")
         model.close()
     }
+
+    /** A post or comment of a flagged account opened by a link or a notification waits behind the warning too. */
+    @Test
+    fun aPostOfAFlaggedAccountOpenedDirectlyWaitsBehindTheWarning() = runTest {
+        val app = app(this, Lists(hiveio = names("alice")))
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "${model.current.bodyCover}")
+        assertTrue(model.current.bodyCover!!.isMuted)
+        model.close()
+    }
+
+    @Test
+    fun theReadersOwnPostIsNeverCovered() = runTest {
+        val app = app(this, Lists(hiveio = names("alice")))
+        app.signIn("alice")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        model.close()
+    }
+
+    @Test
+    fun namesLandingLateCoverTheOpenedPost() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.post != null)
+        assertNull(model.current.bodyCover, "no names yet")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText)
+        model.close()
+    }
+
+    @Test
+    fun aPostOfAnAuthorTheReaderMutesIsCoveredAndAnUnmuteUncoversIt() = runTest {
+        val app = app(this, Lists())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        app.env.setAuthorMuted("alice", true)
+        testScheduler.advanceUntilIdle()
+        assertEquals(UiCopy.MUTED, model.current.bodyCover?.mutedText)
+        app.env.setAuthorMuted("alice", false)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover)
+        model.close()
+    }
 }

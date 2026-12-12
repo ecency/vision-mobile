@@ -58,6 +58,11 @@ data class PostState(
     val reading: ReadingInfo? = null,
     /** RN postDisplayView footer `<Tags>`: the category and tags, community titles filled in as they are looked up. */
     val tags: List<PostTag> = emptyList(),
+    /**
+     * The post or comment opened itself, covered: its author is on a moderation list or muted by the reader (never the
+     * reader's own). The screen shows this card's hint in place of the body until revealed ([MutedReveals]); null shows it.
+     */
+    val bodyCover: PostCard? = null,
 )
 
 /**
@@ -271,7 +276,7 @@ class PostModel internal constructor(
     private suspend fun showPost(post: Post) {
         val previous = current.post
         val card = card(post, withSummary = false)
-        setState { it.copy(post = post, card = card, notFound = false, tags = PostTags.of(post, tagTitles)) }
+        setState { it.copy(post = post, card = card, notFound = false, tags = PostTags.of(post, tagTitles), bodyCover = bodyCoverOf(card)) }
         lookUpTagTitles(post)
         env.localVotes.retireConfirmed(listOf(post), env.session.current.username)
         resolveUnknownVote(post)
@@ -508,8 +513,22 @@ class PostModel internal constructor(
 
     /** The shown comments by [authors] covered again from their posts (the reader's mutes changed); no read. */
     private fun coverAgain(authors: (String) -> Boolean) {
-        setState { it.copy(comments = coveredNow(it.comments, authors), botComments = coveredNow(it.botComments, authors)) }
+        setState {
+            it.copy(
+                comments = coveredNow(it.comments, authors), botComments = coveredNow(it.botComments, authors),
+                bodyCover = it.card?.let(::bodyCoverOf),
+            )
+        }
     }
+
+    /**
+     * [PostState.bodyCover]: the post or comment opened itself, by a flagged account or one the reader muted, waits
+     * behind the hint as its replies do; it is often reached from a reply notification, not chosen (web #2255 covers
+     * only the discussion's items). Before the lists first answer here, the names last read anywhere decide. A post
+     * the moderation rules mute keeps the screen it had: only these two causes cover the opened one.
+     */
+    private fun bodyCoverOf(card: PostCard): PostCard? =
+        covered(card, coverNames.ifEmpty { env.moderatedAuthors.last }).takeIf { it.isMuted && !card.isMuted }
 
     /** [items] by [authors] covered from their posts with the mutes and [coverNames] now; unchanged rows keep their instances. */
     private fun coveredNow(items: List<CommentItem>, authors: (String) -> Boolean = { true }): List<CommentItem> = items.map { item ->

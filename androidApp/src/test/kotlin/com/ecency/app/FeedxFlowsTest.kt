@@ -144,6 +144,29 @@ class FeedxFlowsTest {
         assertFalse(inRow("comment:lure/re-lure", hasTestTag("mutedHint")))
     }
 
+    /** A post of a flagged account opened itself (a link, a reply notification) waits behind the warning until tapped. */
+    @Test
+    fun aPostOfAFlaggedAccountOpenedShowsTheWarningUntilTapped() {
+        node.extra = { method, req ->
+            when (method) {
+                "bridge.get_follow_list" ->
+                    if (req["params"]!!.jsonObject["observer"]!!.jsonPrimitive.content == "hiveio") """[{"name":"alice"}]""" else "[]"
+                else -> null
+            }
+        }
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onNodeWithTag("open:alice/trending-one").performClick()
+        waitFor("postTitle")
+        val warning = "${com.ecency.core.l10n.L.native.reading.flaggedAccountWarning} ${com.ecency.core.app.MutedReveals.REVEAL}"
+        compose.scrollListTo("postList", hasTestTag("postBodyCover"))
+        assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasText(warning) and hasAnyAncestor(hasTestTag("postList")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertFalse("the body waits behind the hint", exists("bodyStart"))
+        compose.onNodeWithTag("postBodyCover", useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
+        compose.await("the revealed body") { exists("bodyStart") }
+        assertFalse(exists("postBodyCover"))
+    }
+
     /** Review (CodeRabbit): a reveal made on another surface (the session's reveals) uncovers a row already shown. */
     @Test
     fun aRevealElsewhereUncoversTheShownReply() {
