@@ -113,8 +113,10 @@ class EditorApi(private val private: EcencyPrivateApi) {
         val result = call(username, "drafts")
         val rows = result.arr() ?: result.obj()?.get("data").arr() ?: throw EcencyException("unreadable drafts list")
         // the draft's own row decides; an unreadable row elsewhere only matters when the draft is not found
-        rows.firstOrNull { it.obj()?.str("_id") == id }?.let { return draft(it.obj()!!) ?: throw EcencyException("unreadable draft") }
-        if (rows.any { it.obj()?.str("_id") == null }) throw EcencyException("unreadable drafts list")
+        // a row's id is a JSON string (a number or anything else is an unreadable row)
+        fun idOf(row: JsonElement): String? = ((row as? JsonObject)?.get("_id") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        rows.firstOrNull { idOf(it) == id }?.let { return draft(it.obj()!!) ?: throw EcencyException("unreadable draft") }
+        if (rows.any { idOf(it) == null }) throw EcencyException("unreadable drafts list")
         return null
     }
 

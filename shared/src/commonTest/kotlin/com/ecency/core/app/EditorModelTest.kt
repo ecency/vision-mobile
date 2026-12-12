@@ -2230,6 +2230,65 @@ class EditorModelTest {
         m.close()
     }
 
+    /** #3802 (review, owner/Codex): a row whose id is not a string makes an absent draft a failed read, not a blank one. */
+    @Test
+    fun aRowWithANumberForAnIdMakesAnAbsentDraftAFailedRead() = runTest {
+        val w = World(this)
+        w.draftsListBody = """[{"_id":123,"title":"Other","body":"x","tags":"","modified":"2026-10-06T11:00:00.000Z"}]"""
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertTrue(m.current.showsLoadError)
+        m.close()
+    }
+
+    /** #3802 (review, owner/Codex): a draft cleared while its save ran stays cleared when it opens again. */
+    @Test
+    fun aDraftClearedWhileItsSaveRanStaysClearedOnReopen() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.updateModified = "2099-01-01T00:00:00.000Z"
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        m.setBody("new body", TextSelection(8))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setTitle("")
+        m.setBody("", TextSelection(0))
+        m.removeTag("a")
+        m.removeTag("b")
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertEquals("", again.current.body)
+        assertEquals("", again.current.title)
+        again.close()
+    }
+
+    /** #3802 (review, Codex): a schedule chosen while Publish waits for the community cancels that Publish too. */
+    @Test
+    fun aScheduleChosenWhileTheCommunityIsReadCancelsPublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125")
+        testScheduler.advanceUntilIdle()
+        w.communityGate = CompletableDeferred()
+        m.submit()
+        repeat(10) { testScheduler.runCurrent() }
+        m.setSchedule("2027-01-01T10:00:00")
+        w.communityGate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.ops().isEmpty())
+        assertTrue(w.api.none { it.first == "schedules-add" }, "${w.api.map { it.first }}")
+        m.close()
+    }
+
     /** #3802 (review, CodeRabbit): an unreadable row elsewhere in the list does not block the draft's own row. */
     @Test
     fun anUnreadableRowElsewhereDoesNotBlockTheDraft() = runTest {

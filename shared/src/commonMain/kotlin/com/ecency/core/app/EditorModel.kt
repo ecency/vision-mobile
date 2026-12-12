@@ -466,10 +466,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /**
      * RN _getStorageDraft: the device copy of a server draft wins when it has a body and is newer; one a save answered
-     * behind ([LocalDraft.aheadOfServer], #3802) wins with any content, whatever the clocks say.
+     * behind ([LocalDraft.aheadOfServer], #3802) wins whatever it holds (cleared included) and whatever the clocks say.
      */
     private fun localWins(local: LocalDraft, remoteMillis: Long): Boolean =
-        (local.aheadOfServer && local.hasContent) || (local.body.isNotEmpty() && remoteMillis < local.updated)
+        local.aheadOfServer || (local.body.isNotEmpty() && remoteMillis < local.updated)
 
     private suspend fun applyLocal(local: LocalDraft) {
         aheadOfServer = local.aheadOfServer
@@ -1395,10 +1395,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         communityLoad?.takeIf { it.isActive }?.let { load ->
             // what the reader confirmed is what goes: an edit while the community is read cancels this Publish
-            val confirmed = draftPayload(current)
+            fun asked(s: EditorState) = draftPayload(s) + listOf(s.scheduledFor, s.reblog)
+            val confirmed = asked(current)
             scope.launch {
                 load.join()
-                if (draftPayload(current) == confirmed) submit()
+                if (asked(current) == confirmed) submit()
             }
             return
         }
