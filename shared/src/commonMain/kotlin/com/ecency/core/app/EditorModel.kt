@@ -395,8 +395,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "editor.loadDraft")
-                // #3802: nothing to show: the load error with Retry, never an empty editor that leaving saves over the draft
-                if (local == null) {
+                // #3802: nothing to show (no device copy with a body): the load error with Retry, never an empty
+                // editor that leaving saves over the draft
+                if (local == null || local.body.isEmpty()) {
                     setState { it.copy(draftLoadFailed = true) }
                     throw e
                 }
@@ -661,7 +662,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     // ---- fields ----
 
     private fun change(transform: (EditorState) -> EditorState) {
-        if (current.isSending) return
+        // nothing is written while a draft that could not be read is on its load error (#3802)
+        if (current.isSending || current.draftLoadFailed) return
         setState { transform(it).copy(isDraftSaved = false, recentDraftAvailable = false) }
         markChanged()
     }
@@ -1114,7 +1116,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val s = current
         val owner = s.owner ?: return
         // RN _saveCurrentDraft: nothing after a publish, so a late save cannot bring a published post back as a draft
-        if (published || s.loading) return
+        if (published || s.loading || s.draftLoadFailed) return
         dirty = false
         savingLocal = true
         val ok = try {
@@ -1166,7 +1168,6 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * draft, as RN does; a reply stays a local draft; an edit's recovery copy is dropped.
      */
     fun leave() {
-        if (!current.isEdit && !published) endTagEditing()
         val s = current
         val owner = s.owner ?: return
         if (published) return
@@ -1205,7 +1206,6 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** RN's save button: update the open draft, or (with [saveAsNew], or without one) create a draft. */
     fun saveDraft(saveAsNew: Boolean = false) {
-        if (!current.isReply && !current.isEdit) endTagEditing()
         val s = current
         val owner = s.owner ?: return
         if (s.isReply || s.isEdit || s.isDraftSaving || s.isSending || (s.body.isEmpty() && s.title.isEmpty())) return
@@ -1223,7 +1223,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** Everything a server draft stores (body, title, tags and the meta), for "did it change since it was sent". */
     private fun draftPayload(s: EditorState): List<Any?> = listOf(
-        s.title, s.body, draftTags(s), s.beneficiaries, s.beneficiariesExplicit, s.community, s.poll, s.reward, s.description,
+        s.title, s.body, draftTags(s), s.beneficiaries, s.beneficiariesExplicit, s.poll, s.reward, s.description,
         s.thumbUrl, s.videoThumbs, s.videoThumbUrls,
     )
 
@@ -1314,9 +1314,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false, draftId = created.id) }
                     same
                 }
-                // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's) goes
-                if (fromModel && !same) withContext(dispatchers.main) { saveLocal() }
-                env.localDrafts.delete(owner, if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST)
+                // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's) goes;
+                // a move the device refused keeps the old copy
+                val moved = !fromModel || same || withContext(dispatchers.main) { saveLocal(); !current.localSaveFailed }
+                if (moved) env.localDrafts.delete(owner, if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST)
             }
             onMain {
                 env.ui.toast(L.editor.draftSaveSuccess)

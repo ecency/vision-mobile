@@ -1996,6 +1996,8 @@ class EditorModelTest {
         gate.complete(Unit)
         testScheduler.advanceUntilIdle()
         assertFalse(m.current.isDraftSaved, "the newer text is not on the server yet")
+        val id = m.current.draftId!!
+        assertEquals("Hello world, more", w.app.env.localDrafts.load(user, LocalDrafts.draft(id))?.body, "the device copy, in the new draft's slot")
         m.leave()
         testScheduler.advanceUntilIdle()
         m.close()
@@ -2041,11 +2043,42 @@ class EditorModelTest {
         m.saveDraft()
         testScheduler.advanceUntilIdle()
         assertEquals("ecency test photography", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
-        m.setTagInput("bees")
+        // typing on after the saved tag
+        m.setTagInput("photography bees")
         m.leave()
         testScheduler.advanceUntilIdle()
         m.close()
         assertEquals("ecency test photography bees", w.api.single { it.first == "drafts-update" }.second["tags"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: Publish takes the tag still in the tag field as a tag. */
+    @Test
+    fun publishingTakesTheTagLeftInTheTagField() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("photography")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val meta = Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject
+        assertEquals(listOf("ecency", "test", "photography"), meta["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    /** #3802: options changed on the load error write nothing, so Retry still finds no copy and shows the error. */
+    @Test
+    fun optionsChangedOnTheLoadErrorLeaveNoEmptyCopyBehind() = runTest {
+        val w = World(this)
+        w.draftsListDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        m.setReward(RewardType.POWER_UP)
+        m.setDescription("a summary")
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "nothing written for the unread draft")
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError, "still the load error")
+        m.close()
     }
 
     /** #3802: a draft whose read fails opens on the load error, never as an empty editor that leaving writes over it. */
