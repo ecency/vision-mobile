@@ -41,7 +41,7 @@ final class AccessibilityUITests: XCTestCase {
         let unresolved = findings.unresolved
         // every run lists them (test log), and only the descriptions known for this screen pass
         if !unresolved.isEmpty { print("AccessibilityUITests \(screen): unresolved: " + unresolved.joined(separator: "; ")) }
-        // a bounded allowance per screen and description (the numbers measured on 2026-10-27); more fails
+        // a bounded allowance per screen and description (measured on 2026-10-27 unless its entry says later); more fails
         let allowed = AuditExclusions.allowance(screen)
         for (description, count) in Dictionary(grouping: unresolved, by: { $0 }).mapValues(\.count) where count > allowed[description] ?? 0 {
             found.append("\(count) unresolved \"\(description)\", at most \(allowed[description] ?? 0) allowed here")
@@ -387,7 +387,7 @@ enum AuditExclusions {
     static let underTheBarMeasured: [String: Int] = ["feed": 1, "waves": 2, "wallet": 5, "notifications": 2]
     /// A bounded allowance, per screen and description, for clipping and Dynamic Type issues on nodes the audit
     /// cannot resolve to an element. This is not identification: the audit names no node and no text and every such
-    /// issue shares one generic description. The numbers are those measured on 2026-10-27 on screens with the tab bar
+    /// issue shares one generic description. The numbers are those measured on 2026-10-27 (or the date an entry gives) on screens with the tab bar
     /// (fixed size icons with the large content viewer), the feed's cards (summaries cut at five lines on purpose) or a
     /// system navigation bar at AX5 (back button, title, toolbar items); the screenshots show no clipped text of ours.
     /// A clipping reading the audit does name counts against the same number on a listed screen (iOS 27 names some).
