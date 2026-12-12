@@ -552,7 +552,7 @@ struct EditorScreen: View {
             }
             if state.loading {
                 PageLoading().frame(maxHeight: .infinity, alignment: .top)
-            } else if let error = state.error, state.owner != nil, state.body.isEmpty, state.kind.name != "NEW_POST" {
+            } else if state.showsLoadError, let error = state.error {
                 VStack(spacing: 12) {
                     Text(error.text).foregroundStyle(theme.secondary)
                     Button(EditorLoadCopy.shared.RETRY) { model.retryLoad() }.accessibilityIdentifier("editor-retry")

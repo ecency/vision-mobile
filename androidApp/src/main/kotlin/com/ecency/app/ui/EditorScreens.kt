@@ -458,7 +458,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
 
         when {
             state.loading -> LoadingBlock(Modifier.padding(top = 48.dp))
-            state.error != null && state.owner != null && state.body.isEmpty() && state.kind != com.ecency.core.app.EditorKind.NEW_POST ->
+            state.showsLoadError ->
                 EsieMessageBlock(com.ecency.core.esie.EsiePlacement.ERROR, state.error!!.message, Modifier.padding(top = 48.dp).testTag("editorError"), com.ecency.core.app.EditorLoadCopy.RETRY, model::retryLoad)
             state.isPreview -> BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).testTag("editorPreview")) {
                 val bodyWidth = maxWidth

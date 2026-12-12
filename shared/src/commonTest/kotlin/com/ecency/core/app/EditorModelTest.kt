@@ -80,6 +80,9 @@ class EditorModelTest {
 
         /** When set, the whole body of the unpaged `drafts` list (a malformed answer). */
         var draftsListBody: String? = null
+
+        /** When set, the unpaged `drafts` list fails (a 503) while the rest answers. */
+        var draftsListDown = false
         var postingAuths = """[["ecency.app",1]]"""
         var accountsDown = false
 
@@ -188,7 +191,7 @@ class EditorModelTest {
                     HttpResult(200, """{"data":${JsonArray(olderDrafts!!)},"pagination":{"total":40,"limit":20,"offset":20,"has_next":false}}""")
                 }
                 path.startsWith("drafts?") -> wrapped(drafts)
-                path == "drafts" -> HttpResult(200, draftsListBody ?: JsonArray(drafts).toString())
+                path == "drafts" -> if (draftsListDown) HttpResult(503, "{}") else HttpResult(200, draftsListBody ?: JsonArray(drafts).toString())
                 path == "drafts-add" && draftAddStatus != null -> HttpResult(draftAddStatus!!, "{}")
                 path == "drafts-add" -> {
                     val d = Json.parseToJsonElement("""{"_id":"d${drafts.size + 1}","modified":"2026-10-06T11:00:00.000Z","created":"2026-10-06T11:00:00.000Z"}""").jsonObject
@@ -1974,6 +1977,95 @@ class EditorModelTest {
         assertEquals(1, w.api.count { it.first == "drafts-add" })
         val update = w.api.single { it.first == "drafts-update" }.second
         assertEquals("a new summary", update["meta"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: words typed while a draft save runs are kept, and the editor is not said to be saved meanwhile. */
+    @Test
+    fun typingWhileADraftSaveRunsIsKeptAfterItAnswers() = runTest {
+        val w = World(this)
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-add")) gate.await() }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("Hello world, more", TextSelection(17))
+        // the autosave writes the newer text on the device while the save is out
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isDraftSaved, "the newer text is not on the server yet")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        val update = w.api.single { it.first == "drafts-update" }.second
+        assertEquals("Hello world, more", update["body"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: the same for an update of an open draft: its device copy with the newer words stays, and leaving sends them. */
+    @Test
+    fun typingWhileADraftUpdateRunsKeepsTheDeviceCopy() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        m.setBody("new body", TextSelection(8))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("new body, more", TextSelection(14))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isDraftSaved, "the newer text is not on the server yet")
+        assertEquals("new body, more", w.app.env.localDrafts.load(user, LocalDrafts.draft("d9"))?.body, "the device copy")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        assertEquals("new body, more", w.api.filter { it.first == "drafts-update" }.last().second["body"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: a tag still in the tag field (no space typed after it) is saved with the draft. */
+    @Test
+    fun aTagLeftInTheTagFieldIsSavedWithTheDraft() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("photography")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ecency", "test", "photography"), w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.tags, "the device copy")
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency test photography", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
+        m.setTagInput("bees")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        assertEquals("ecency test photography bees", w.api.single { it.first == "drafts-update" }.second["tags"]!!.jsonPrimitive.content)
+    }
+
+    /** #3802: a draft whose read fails opens on the load error, never as an empty editor that leaving writes over it. */
+    @Test
+    fun aDraftThatFailedToLoadShowsTheErrorAndIsNeverOverwritten() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.draftsListDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.showsLoadError, "the load error, with Retry")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.api.none { it.first == "drafts-update" || it.first == "drafts-add" }, "${w.api.map { it.first }}")
+        w.draftsListDown = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.showsLoadError)
+        assertEquals("old body", m.current.body)
+        m.close()
     }
 
     /** Sentry ECENCY-MOBILE-3R2: saving a draft deleted elsewhere (web, another phone) failed with a 404 every time. */

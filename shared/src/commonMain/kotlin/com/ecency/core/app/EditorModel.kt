@@ -101,6 +101,8 @@ data class EditorState(
     val poll: PollDraft? = null,
     val draftId: String? = null,
     val isDraftSaved: Boolean = false,
+    /** The server draft this editor opened could not be read, and the device had no copy of it ([showsLoadError]). */
+    val draftLoadFailed: Boolean = false,
     val isDraftSaving: Boolean = false,
     val isSending: Boolean = false,
     /** Uploads still running; publishing waits for them (RN isUploading). */
@@ -162,6 +164,9 @@ data class EditorState(
      * Not while a draft save is in flight (RN #3527): a server draft created after the publish would outlive it,
      * so publishing waits for the save to land (the save itself is refused while sending).
      */
+    /** The editor's load failed: the screen shows the error with Retry ([EditorModel.retryLoad]) in place of the editor. */
+    val showsLoadError: Boolean get() = error != null && owner != null && body.isEmpty() && (kind != EditorKind.NEW_POST || draftLoadFailed)
+
     val canSubmit: Boolean get() = isFormValid && !isSending && !isDraftSaving && uploading == 0 && !loading && owner != null
 
     /** RN basic_header.update / reply / schedule / publish. */
@@ -368,13 +373,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** "Retry" after the post or reply to load could not be read: the editor loads again (nothing was shown yet). */
     fun retryLoad() {
         val s = current
-        if (s.loading || s.error == null || s.body.isNotEmpty() || s.kind == EditorKind.NEW_POST) return
+        if (s.loading || s.error == null || s.body.isNotEmpty() || (s.kind == EditorKind.NEW_POST && !s.draftLoadFailed)) return
         // the editor's account only (another one signed in meanwhile: the screen goes with the account change)
         if (s.owner == null || env.session.current.username != s.owner) return
         // what the failed load still runs (its side reads) ends first: two loads never overlap
         loadJob?.cancel()
         started = false
-        setState { it.copy(error = null, loading = true) }
+        setState { it.copy(error = null, loading = true, draftLoadFailed = false) }
         start()
     }
 
@@ -390,7 +395,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "editor.loadDraft")
-                if (local == null) env.ui.toast(L.alert.fail)
+                // #3802: nothing to show: the load error with Retry, never an empty editor that leaving saves over the draft
+                if (local == null) {
+                    setState { it.copy(draftLoadFailed = true) }
+                    throw e
+                }
                 null
             }
             // RN _getStorageDraft: the local copy wins when it is newer than the remote draft and has a body
@@ -947,7 +956,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     fun setTagInput(text: String) {
         val result = EditorTags.input(current.tags, text, consumedTagText)
         consumedTagText = result.consumed
-        if (result.tags == current.tags && result.toasts.isEmpty()) setState { it.copy(tagInput = result.rest) } else applyTags(result)
+        if (result.tags == current.tags && result.toasts.isEmpty()) {
+            // the field's text is saved with the draft as a tag (#3802), so typing in it is a change of the draft
+            if (result.rest != current.tagInput) change { it.copy(tagInput = result.rest) }
+        } else {
+            applyTags(result)
+        }
     }
 
     /**
@@ -1083,8 +1097,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     // ---- local draft ----
 
+    /**
+     * The tags a draft saves: the chips and the text still in the tag field (#3802; RN committed it when the field lost
+     * focus, and a tap on Save or Back does not take the focus here). Nothing on screen changes.
+     */
+    private fun draftTags(s: EditorState): List<String> = EditorTags.endEditing(s.tags, s.tagInput).tags
+
     private fun localDraft(s: EditorState) = LocalDraft(
-        title = s.title, body = s.body, tags = s.tags, updated = env.nowMillis(), caret = s.selection.start, reward = s.reward,
+        title = s.title, body = s.body, tags = draftTags(s), updated = env.nowMillis(), caret = s.selection.start, reward = s.reward,
         description = s.description, thumbUrl = s.thumbUrl, beneficiaries = s.beneficiaries.takeIf { s.beneficiariesExplicit }, poll = s.poll,
         scheduledFor = s.scheduledFor, reblog = s.reblog, draftId = s.draftId, pending = pending,
         baseUpdated = post?.updated?.takeIf { s.isEdit }, aiTools = aiTools.toList(), videoThumbs = s.videoThumbs,
@@ -1146,6 +1166,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * draft, as RN does; a reply stays a local draft; an edit's recovery copy is dropped.
      */
     fun leave() {
+        if (!current.isEdit && !published) endTagEditing()
         val s = current
         val owner = s.owner ?: return
         if (published) return
@@ -1184,6 +1205,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** RN's save button: update the open draft, or (with [saveAsNew], or without one) create a draft. */
     fun saveDraft(saveAsNew: Boolean = false) {
+        if (!current.isReply && !current.isEdit) endTagEditing()
         val s = current
         val owner = s.owner ?: return
         if (s.isReply || s.isEdit || s.isDraftSaving || s.isSending || (s.body.isEmpty() && s.title.isEmpty())) return
@@ -1201,7 +1223,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** Everything a server draft stores (body, title, tags and the meta), for "did it change since it was sent". */
     private fun draftPayload(s: EditorState): List<Any?> = listOf(
-        s.title, s.body, s.tags, s.beneficiaries, s.beneficiariesExplicit, s.community, s.poll, s.reward, s.description,
+        s.title, s.body, draftTags(s), s.beneficiaries, s.beneficiariesExplicit, s.community, s.poll, s.reward, s.description,
         s.thumbUrl, s.videoThumbs, s.videoThumbUrls,
     )
 
@@ -1217,7 +1239,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         env.background.launch {
             val ok = try {
                 val meta = draftMetaJson(s, owner, template = name.trim())
-                env.editorApi.addDraft(owner, s.title, s.body, s.tags.joinToString(" "), meta)
+                env.editorApi.addDraft(owner, s.title, s.body, draftTags(s).joinToString(" "), meta)
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -1231,7 +1253,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** RN _saveDraftToDB's meta: the extracted metadata plus tags (as one string), beneficiaries, poll, reward and description. */
     private suspend fun draftMetaJson(s: EditorState, owner: String, template: String? = null): JsonElement {
-        val tagString = s.tags.joinToString(" ")
+        val tagString = draftTags(s).joinToString(" ")
         val summary = withContext(dispatchers.render) { RenderHelper(env.proxyBase).postBodySummary(s.body, 200) }
         val meta = EditorMeta.extractMetadata(s.body, s.thumbUrl, videoThumbUrls = s.videoThumbUrls, fetchRatios = false, linkedPost = ::linkedPost)
         meta["tags"] = JsValue.Str(tagString)
@@ -1259,7 +1281,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         try {
             if (published) return
             val meta = draftMetaJson(s, owner)
-            val tags = s.tags.joinToString(" ")
+            val tags = draftTags(s).joinToString(" ")
             // RN re-checks right before the request: a save that started before a publish must not recreate the draft
             if (published) return
             val id = s.draftId
@@ -1275,15 +1297,26 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 if (e.status != 404 || env.editorApi.hasDraft(owner, id)) throw e
                 false
             }
+            // #3802: text changed while the request ran is not on the server: the editor stays unsaved and its local
+            // copy stays (RN kept the cache after an update), so the next save or leaving sends it
             if (updated) {
-                env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
-                onMain { if (fromModel) setState { it.copy(isDraftSaved = true, isDraftSaving = false) } }
+                val same = withContext(dispatchers.main) {
+                    val same = draftPayload(current) == draftPayload(s)
+                    if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false) }
+                    same
+                }
+                if (same) env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
             } else {
                 if (published) return
                 val created = env.editorApi.addDraft(owner, s.title, s.body, tags, meta) ?: throw IllegalStateException("newly saved draft not returned in response")
-                // the id-less local copy (or the gone draft's) became this server draft
+                val same = withContext(dispatchers.main) {
+                    val same = draftPayload(current) == draftPayload(s)
+                    if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false, draftId = created.id) }
+                    same
+                }
+                // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's) goes
+                if (fromModel && !same) withContext(dispatchers.main) { saveLocal() }
                 env.localDrafts.delete(owner, if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST)
-                onMain { if (fromModel) setState { it.copy(isDraftSaved = true, isDraftSaving = false, draftId = created.id) } }
             }
             onMain {
                 env.ui.toast(L.editor.draftSaveSuccess)
@@ -1325,6 +1358,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * failure; calling again retries without posting twice.
      */
     fun submit() {
+        if (!current.isSending) endTagEditing()
         val s = current
         val owner = s.owner ?: return
         if (!s.canSubmit) return
