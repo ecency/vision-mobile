@@ -405,8 +405,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             }
             // RN _getStorageDraft: the local copy wins when it is newer than the remote draft and has a body
             val remoteMillis = remote?.let { EditorMeta.isoMillis(it.modified) ?: EditorMeta.isoMillis(it.modified + "Z") } ?: 0
-            // a copy the last save answered behind (aheadOfServer) wins whatever the clocks say (#3802)
-            if (local != null && local.body.isNotEmpty() && (remoteMillis < local.updated || local.aheadOfServer)) applyLocal(local) else if (remote != null) applyRemote(remote, owner)
+            if (local != null && localWins(local, remoteMillis)) applyLocal(local) else if (remote != null) applyRemote(remote, owner)
             return
         }
         if (args.templateId.isNotEmpty()) {
@@ -461,9 +460,16 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         scope.launch {
             val local = env.localDrafts.load(owner, LocalDrafts.draft(draft.id))
             val remoteMillis = EditorMeta.isoMillis(draft.modified) ?: EditorMeta.isoMillis(draft.modified + "Z") ?: 0
-            if (local != null && local.body.isNotEmpty() && remoteMillis < local.updated) applyLocal(local) else applyRemote(draft, owner)
+            if (local != null && localWins(local, remoteMillis)) applyLocal(local) else applyRemote(draft, owner)
         }
     }
+
+    /**
+     * RN _getStorageDraft: the device copy of a server draft wins when it has a body and is newer; one a save answered
+     * behind ([LocalDraft.aheadOfServer], #3802) wins with any content, whatever the clocks say.
+     */
+    private fun localWins(local: LocalDraft, remoteMillis: Long): Boolean =
+        (local.aheadOfServer && local.hasContent) || (local.body.isNotEmpty() && remoteMillis < local.updated)
 
     private suspend fun applyLocal(local: LocalDraft) {
         aheadOfServer = local.aheadOfServer
@@ -1383,7 +1389,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private var communityLoad: Job? = null
 
     fun submit() {
-        if (!current.isSending) endTagEditing()
+        // the field's text becomes tags as a separator makes them (one letter too), as the draft saves them
+        if (!current.isSending && current.tagInput.isNotBlank()) setTagInput(current.tagInput + " ")
         communityLoad?.takeIf { it.isActive }?.let { load ->
             scope.launch {
                 load.join()

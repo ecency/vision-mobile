@@ -2173,6 +2173,44 @@ class EditorModelTest {
         again.close()
     }
 
+    /** #3802 (review, Codex): a title-only draft a save answered behind keeps its newer title on reopen. */
+    @Test
+    fun aTitleOnlyDraftASaveAnsweredBehindKeepsItsTitle() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d8","title":"Old title","body":"","tags":"a","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
+        w.updateModified = "2099-01-01T00:00:00.000Z"
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) gate.await() }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d8"))
+        m.setTitle("New title")
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setTitle("Newer title")
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d8"))
+        assertEquals("Newer title", again.current.title)
+        again.close()
+    }
+
+    /** #3802 (review, Codex): Publish takes a one-letter tag left in the field, as the draft saved it. */
+    @Test
+    fun publishingTakesAOneLetterTagLeftInTheField() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setTagInput("x")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val meta = Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject
+        assertEquals(listOf("ecency", "test", "x"), meta["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
     /** #3802 (review): the support chip changes nothing on a draft's load error, the account's default included. */
     @Test
     fun theSupportChipChangesNothingOnALoadError() = runTest {
