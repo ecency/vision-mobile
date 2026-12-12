@@ -104,6 +104,18 @@ class EditorApi(private val private: EcencyPrivateApi) {
         return id in ids
     }
 
+    /**
+     * The draft [id] from the unpaged list, read strictly as [hasDraft] (#3802): null only when a readable list does not
+     * hold it; an answer that cannot be read throws, so an editor never opens a draft it could not read as an empty one.
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun draftById(username: String, id: String): RemoteDraft? {
+        val result = call(username, "drafts")
+        val rows = result.arr() ?: result.obj()?.get("data").arr() ?: throw EcencyException("unreadable drafts list")
+        val row = rows.firstOrNull { (it.obj() ?: throw EcencyException("unreadable drafts list")).str("_id") == id } ?: return null
+        return draft(row.obj()!!) ?: throw EcencyException("unreadable draft")
+    }
+
     /** `drafts-add`; [tags] is RN's space-joined string. Returns the new draft when the answer carries it. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun addDraft(username: String, title: String, body: String, tags: String, meta: JsonElement): RemoteDraft? {

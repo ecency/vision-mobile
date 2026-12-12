@@ -817,4 +817,47 @@ class ModeratedCommentsTest {
         assertEquals(L.native.reading.flaggedAccountWarning, model.current.bodyCover?.mutedText, "covered when it first shows")
         model.close()
     }
+
+    /** Review (CodeRabbit, Qodo): a read that takes a name off uncovers the opened post, also when this screen held none. */
+    @Test
+    fun aReadThatTakesTheNameOffUncoversTheOpenedPost() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        val app = app(this, lists)
+        // another screen read the lists (alice listed); its discussion is not this post's, so nothing is cached here
+        val first = app.env.postModel("dave", "other")
+        first.start()
+        testScheduler.advanceUntilIdle()
+        first.close()
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = "[]"
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        // this screen's discussion fails at once: it never takes names of its own
+        lists.discussionsOk = 0
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(6_000)
+        testScheduler.runCurrent()
+        assertTrue(model.current.bodyCover != null, "the names last read cover it meanwhile")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is off the list now")
+        model.close()
+    }
+
+    /** Review (Qodo): the post the discussion alone brings waits for the names once, not twice. */
+    @Test
+    fun theOnlyCopyOfThePostWaitsForTheNamesOnce() = runTest {
+        val lists = Lists(hiveio = names("carol"))
+        lists.postFails = true
+        lists.hold = kotlinx.coroutines.CompletableDeferred()
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceTimeBy(5_500)
+        testScheduler.runCurrent()
+        assertTrue(model.current.body != null, "shown after one wait")
+        lists.hold!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        model.close()
+    }
 }

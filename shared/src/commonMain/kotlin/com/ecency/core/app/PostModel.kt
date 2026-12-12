@@ -301,7 +301,9 @@ class PostModel internal constructor(
             val blocks = env.renderBody(post)
             // the opened item's own cover is known before its body shows, as the comments wait for the names (at most
             // MODERATION_WAIT_MILLIS; names that land later cover it then)
-            kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { watchModeration().join() }
+            // once per screen: a body the comments' load already waited for (its only copy) does not wait again
+            if (!namesWaited) kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { watchModeration().join() }
+            namesWaited = true
             if (current.post?.updated == post.updated) {
                 setState { it.copy(body = blocks, bodyCover = it.card?.let(::bodyCoverOf)) }
                 PerfMarks.mark(PerfEvent.POST_BODY_READY)
@@ -310,6 +312,9 @@ class PostModel internal constructor(
     }
 
     private var bodyJob: Job? = null
+
+    /** The names were waited for once on this screen ([MODERATION_WAIT_MILLIS]): later bodies show at once. */
+    private var namesWaited = false
 
     /** Community titles of the post's tags (RN tagContainer getCommunity): a title, or null for no such community. */
     private val tagTitles = mutableMapOf<String, String?>()
@@ -374,6 +379,7 @@ class PostModel internal constructor(
                 if (kotlinx.coroutines.withTimeoutOrNull(MODERATION_WAIT_MILLIS) { moderation.join() } == null) {
                     coverNames = env.moderatedAuthors.last
                 }
+                namesWaited = true
                 show(fetched, botNames)
             } catch (e: CancellationException) {
                 throw e
@@ -402,7 +408,12 @@ class PostModel internal constructor(
     /** The running moderation watch, else a new one ([moderationJob]). */
     private fun watchModeration(): Job = moderationJob?.takeIf { it.isActive } ?: scope.launch {
         val names = env.moderatedAuthors.names()
-        if (names == coverNames) return@launch
+        if (names == coverNames) {
+            // the comments' split stands; the opened post's cover follows every completed read (it may have come from
+            // the names last read elsewhere, which this read has replaced)
+            setState { it.copy(bodyCover = it.card?.let(::bodyCoverOf)) }
+            return@launch
+        }
         coverNames = names
         coverAgain { true }
         // the bots these names flag or delist move between the lists: split again from the read already made (a load
@@ -527,13 +538,13 @@ class PostModel internal constructor(
     /**
      * [PostState.bodyCover]: the post or comment opened itself, by a flagged account or one the reader muted, waits
      * behind the hint as its replies do; it is often reached from a reply notification, not chosen (web #2255 covers
-     * only the discussion's items). Before the lists first answer here, the names last read anywhere decide. A post
+     * only the discussion's items). The names last read anywhere decide (the newest), this screen's own before any. A post
      * only the moderation rules mute keeps the screen it had; one of a flagged or muted author is covered also when the
      * rules mute it too (downvoted or low-trust lures are the likely ones).
      */
     private fun bodyCoverOf(card: PostCard): PostCard? = when {
         card.author == env.session.current.username -> null
-        card.author in coverNames.ifEmpty { env.moderatedAuthors.last } -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
+        card.author in env.moderatedAuthors.last.ifEmpty { coverNames } -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
         // the reader's own mute names its cause even where the moderation rules mute the post too
         card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
         else -> null
