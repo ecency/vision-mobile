@@ -538,13 +538,13 @@ class PostModel internal constructor(
     /**
      * [PostState.bodyCover]: the post or comment opened itself, by a flagged account or one the reader muted, waits
      * behind the hint as its replies do; it is often reached from a reply notification, not chosen (web #2255 covers
-     * only the discussion's items). The names last read anywhere decide (the newest), this screen's own before any. A post
+     * only the discussion's items). The names last read anywhere decide (the newest; a failed read keeps the earlier ones). A post
      * only the moderation rules mute keeps the screen it had; one of a flagged or muted author is covered also when the
      * rules mute it too (downvoted or low-trust lures are the likely ones).
      */
     private fun bodyCoverOf(card: PostCard): PostCard? = when {
         card.author == env.session.current.username -> null
-        card.author in env.moderatedAuthors.last.ifEmpty { coverNames } -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
+        card.author in env.moderatedAuthors.last -> card.copy(isMuted = true, mutedText = L.native.reading.flaggedAccountWarning)
         // the reader's own mute names its cause even where the moderation rules mute the post too
         card.author in env.mutedAuthors -> card.copy(isMuted = true, mutedText = UiCopy.MUTED)
         else -> null

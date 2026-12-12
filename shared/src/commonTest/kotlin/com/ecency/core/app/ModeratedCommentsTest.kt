@@ -860,4 +860,28 @@ class ModeratedCommentsTest {
         testScheduler.advanceUntilIdle()
         model.close()
     }
+
+    /** Review (CodeRabbit): a read that answered empty stands over this screen's own older names. */
+    @Test
+    fun anEmptyReadStandsOverTheScreensOlderNames() = runTest {
+        val lists = Lists(hiveio = names("alice"))
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.bodyCover != null)
+        // another screen reads the lists later: alice is off them
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = "[]"
+        val other = app.env.postModel("dave", "other")
+        other.start()
+        testScheduler.advanceUntilIdle()
+        other.close()
+        // a mute and an unmute make this screen cover again from what it knows
+        app.env.setAuthorMuted("zed", true)
+        app.env.setAuthorMuted("zed", false)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.bodyCover, "alice is off the list now")
+        model.close()
+    }
 }

@@ -1113,8 +1113,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * The tags a draft saves: the chips and the text still in the tag field (#3802; RN committed it when the field lost
      * focus, and a tap on Save or Back does not take the focus here). Nothing on screen changes.
      */
-    private fun draftTags(s: EditorState): List<String> =
-        if (s.tagInput.isBlank()) s.tags else EditorTags.input(s.tags, s.tagInput + " ").tags
+    private fun draftTags(s: EditorState): List<String> = EditorTags.finish(s.tags, s.tagInput).tags
 
     /** The device copy holds words a save answered behind ([LocalDraft.aheadOfServer]). */
     private var aheadOfServer = false
@@ -1389,12 +1388,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private var communityLoad: Job? = null
 
     fun submit() {
-        // the field's text becomes tags as a separator makes them (one letter too), as the draft saves them
-        if (!current.isSending && current.tagInput.isNotBlank()) setTagInput(current.tagInput + " ")
+        // the field's text becomes a tag as the draft saves it (one letter too)
+        if (!current.isSending && current.tagInput.isNotBlank()) {
+            consumedTagText = ""
+            applyTags(EditorTags.finish(current.tags, current.tagInput))
+        }
         communityLoad?.takeIf { it.isActive }?.let { load ->
+            // what the reader confirmed is what goes: an edit while the community is read cancels this Publish
+            val confirmed = draftPayload(current)
             scope.launch {
                 load.join()
-                submit()
+                if (draftPayload(current) == confirmed) submit()
             }
             return
         }

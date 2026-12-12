@@ -112,8 +112,10 @@ class EditorApi(private val private: EcencyPrivateApi) {
     suspend fun draftById(username: String, id: String): RemoteDraft? {
         val result = call(username, "drafts")
         val rows = result.arr() ?: result.obj()?.get("data").arr() ?: throw EcencyException("unreadable drafts list")
-        val row = rows.firstOrNull { (it.obj() ?: throw EcencyException("unreadable drafts list")).str("_id") == id } ?: return null
-        return draft(row.obj()!!) ?: throw EcencyException("unreadable draft")
+        // the draft's own row decides; an unreadable row elsewhere only matters when the draft is not found
+        rows.firstOrNull { it.obj()?.str("_id") == id }?.let { return draft(it.obj()!!) ?: throw EcencyException("unreadable draft") }
+        if (rows.any { it.obj()?.str("_id") == null }) throw EcencyException("unreadable drafts list")
+        return null
     }
 
     /** `drafts-add`; [tags] is RN's space-joined string. Returns the new draft when the answer carries it. */

@@ -2211,6 +2211,50 @@ class EditorModelTest {
         assertEquals(listOf("ecency", "test", "x"), meta["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
+    /** #3802 (review, Greptile, CodeRabbit): an edit while Publish waits for the community cancels that Publish. */
+    @Test
+    fun anEditWhileTheCommunityIsReadCancelsPublish() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125")
+        testScheduler.advanceUntilIdle()
+        w.communityGate = CompletableDeferred()
+        m.submit()
+        repeat(10) { testScheduler.runCurrent() }
+        m.setBody("Hello world, edited after Publish", TextSelection(33))
+        w.communityGate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.ops().isEmpty(), "what was confirmed changed: nothing is sent")
+        m.close()
+    }
+
+    /** #3802 (review, CodeRabbit): an unreadable row elsewhere in the list does not block the draft's own row. */
+    @Test
+    fun anUnreadableRowElsewhereDoesNotBlockTheDraft() = runTest {
+        val w = World(this)
+        w.draftsListBody = """[null, {"_id":"d9","title":"Saved draft","body":"old body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}]"""
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        assertEquals("old body", m.current.body)
+        assertFalse(m.current.showsLoadError)
+        m.close()
+    }
+
+    /** #3802 (review, CodeRabbit): a tag at the field's full length is saved too. */
+    @Test
+    fun aFullLengthTagLeftInTheFieldIsSaved() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        val long = "a".repeat(com.ecency.core.editor.EditorTags.MAX_INPUT_LENGTH)
+        m.setTagInput(long)
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("ecency test $long", w.api.single { it.first == "drafts-add" }.second["tags"]!!.jsonPrimitive.content)
+        m.close()
+    }
+
     /** #3802 (review): the support chip changes nothing on a draft's load error, the account's default included. */
     @Test
     fun theSupportChipChangesNothingOnALoadError() = runTest {
