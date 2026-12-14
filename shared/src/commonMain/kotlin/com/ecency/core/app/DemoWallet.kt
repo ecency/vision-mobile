@@ -146,7 +146,7 @@ object DemoWallet {
         get() = PORTFOLIO.replaceFirst("\"balance\":1250.5,", "\"balance\":1251.25,").replaceFirst("\"pendingRewards\":0.75,\"liquid\":1250.5", "\"pendingRewards\":0,\"liquid\":1251.25")
 
     val PORTFOLIO = """{"username":"spike-alice","currency":"usd","wallets":[
-        {"name":"Ecency Points","symbol":"POINTS","layer":"points","balance":1250.5,"currency":"USD","precision":3,"actions":[{"id":"ecency_point_transfer"},{"id":"promote"},{"id":"boost"}],"pendingRewards":0.75,"liquid":1250.5},
+        {"name":"Ecency Points","symbol":"POINTS","layer":"points","balance":1250.5,"fiatRate":0.002,"currency":"USD","precision":3,"actions":[{"id":"ecency_point_transfer"},{"id":"promote"},{"id":"boost"}],"pendingRewards":0.75,"liquid":1250.5},
         {"name":"Staked Hive","symbol":"HP","layer":"hive","balance":2500.0,"fiatRate":0.25,"currency":"USD","precision":3,"actions":[{"id":"delegate_vesting_shares"},{"id":"withdraw_vesting"},{"id":"set_withdraw_vesting_route"}],
          "extraData":[{"dataKey":"received_hive_power","value":"+ 150.000 HP"},{"dataKey":"delegated_hive_power","value":"- 125.000 HP"},{"dataKey":"net_hive_power","value":"2,525.000 HP"}],"pendingRewards":1.024,"apr":4.594,"liquid":2475.0,"staked":2500.0},
         {"name":"Hive","symbol":"HIVE","layer":"hive","balance":1284.567,"fiatRate":0.25,"currency":"USD","precision":3,"actions":[{"id":"transfer"},{"id":"transfer_to_savings"},{"id":"transfer_to_vesting"},{"id":"swap_token"},{"id":"recurrent_transfer"}],"pendingRewards":0.512,"liquid":1234.567,"savings":50.0},
