@@ -92,7 +92,8 @@ class SelectTextFlowsTest {
         }
         compose.waitForIdle()
         assertEquals(0, built!!.inlineContent.size)
-        assertEquals(2257, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+        // Compose styles each link by walking every annotation: 2,257 links were an ANR (ECENCY-MOBILE-42A)
+        assertEquals(com.ecency.core.render.blocks.MAX_PARAGRAPH_CHIPS, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
     }
 
     @Test

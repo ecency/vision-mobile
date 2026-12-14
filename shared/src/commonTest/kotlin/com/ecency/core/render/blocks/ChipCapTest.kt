@@ -26,4 +26,17 @@ class ChipCapTest {
         assertEquals(0, capped.count { it is Inline.Mention || it is Inline.Tag })
         assertEquals(inlines.plainText(), capped.plainText())
     }
+
+    /** Sentry ECENCY-MOBILE-42A (Android ANR styling 2,257 link annotations): past the cap, links stop at the cap. */
+    @Test
+    fun pastTheCapAParagraphGainsNoMoreLinksThanTheCap() {
+        val inlines = mentions(2257) + Inline.Tag("hive")
+        val capped = chipsCapped(inlines)
+        assertEquals(MAX_PARAGRAPH_CHIPS, capped.count { it is Inline.Link })
+        assertEquals(Inline.Link(LinkTarget.Author("user$MAX_PARAGRAPH_CHIPS"), listOf(Inline.Text("@user$MAX_PARAGRAPH_CHIPS"))), capped[2 * (MAX_PARAGRAPH_CHIPS - 1)])
+        assertEquals(Inline.Text("@user${MAX_PARAGRAPH_CHIPS + 1}"), capped[2 * MAX_PARAGRAPH_CHIPS])
+        assertEquals(Inline.Text("#hive"), capped.last())
+        assertEquals(0, capped.count { it is Inline.Mention || it is Inline.Tag })
+        assertEquals(inlines.plainText(), capped.plainText())
+    }
 }
