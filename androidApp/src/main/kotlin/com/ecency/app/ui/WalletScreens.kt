@@ -211,7 +211,7 @@ private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit) {
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(row.balanceText, color = colors.text, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.testTag("assetBalance:${row.symbol}"))
-                row.fiatText?.let { Text(it, color = colors.darkGray, fontSize = 12.sp) }
+                row.fiatText?.let { Text(it, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("assetFiat:${row.symbol}")) }
             }
         }
         val pending = row.pendingText

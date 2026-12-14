@@ -86,7 +86,7 @@ class WalletReloadMergeTest {
         assertTrue(call >= 3, "the claims read the portfolio again ($call reads)")
         val dropped = seen.filter { it.rows.map { r -> r.symbol } != all }
         assertTrue(dropped.isEmpty(), "rows dropped: ${dropped.map { s -> s.rows.map { it.symbol } }}")
-        assertTrue(seen.none { it.totalText == "\$3.00" }, "the total never counts points alone")
+        assertTrue(seen.none { it.totalText == "\$0.00" }, "the total never counts points alone (they have no fiat value, #3804)")
     }
 
     @Test

@@ -49,15 +49,47 @@ class WalletModelsTest {
         val points = s.rows.first()
         assertEquals("Ecency Points", points.name)
         assertEquals("1,500.500", points.balanceText)
-        assertEquals("$3.00", points.fiatText)
+        assertNull(points.fiatText) // Ecency Points carry no fiat value (#3804)
         assertEquals("0.750 POINTS", points.pendingText)
-        // RN header total: every returned wallet, BNB included: 3.001 + 237.5 + 3.08625 + 5 + 0.35 + 150
-        assertEquals("$398.94", s.totalText)
+        // RN header total: every returned wallet with a fiat value, BNB included: 237.5 + 3.08625 + 5 + 0.35 + 150
+        assertEquals("$395.94", s.totalText)
         val leoRow = s.rows.last()
         assertEquals("$0.35000", leoRow.fiatText) // under 1: five decimals
         assertNull(leoRow.pendingText)
         assertEquals(WalletWorld.HIVE_PER_MVESTS, s.hivePerMVests)
         assertEquals("""{"username":"spike-voter","onlyEnabled":true,"currency":"usd"}""", w.app.authBackend.sent.first { it.url.endsWith("portfolio-v2") }.body)
+    }
+
+    /** #3804: whatever rate the server sends for POINTS (web #2261, SDK 2.11.1), it has no fiat text, value or share of the total. */
+    @Test
+    fun pointsNeverCarryAFiatValueWhateverTheServerSends() = runTest {
+        val sent = """"fiatRate":0.002,"currency":"USD","precision":3,"actions":[{"id":"ecency_point_transfer"}"""
+        for ((case, rate) in listOf("0.002" to """"fiatRate":0.002,""", "0" to """"fiatRate":0,""", "absent" to "")) {
+            val w = world(this)
+            val portfolio = WalletWorld.PORTFOLIO.replace(sent, sent.replace(""""fiatRate":0.002,""", rate))
+            assertTrue(case == "0.002" || portfolio != WalletWorld.PORTFOLIO, case)
+            w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, portfolio) }
+            w.rpc["condenser_api.get_account_history"] = { "[]" }
+            w.http["/private-api/point-list"] = { HttpResult(200, "[]") }
+            w.env.wallet.start()
+            testScheduler.advanceUntilIdle()
+            val s = w.env.wallet.current
+            val points = s.rows.first { it.symbol == "POINTS" }
+            assertEquals("1,500.500", points.balanceText, case)
+            assertNull(points.fiatText, case)
+            assertNull(s.all.first { it.symbol == "POINTS" }.fiatRate, case)
+            // the others keep theirs and are the whole total: 237.5 + 3.08625 + 5 + 0.35 + 150 (BNB, hidden row)
+            assertEquals(listOf("$237.50", "$3.09", "$5.00", "$0.35000"), s.rows.drop(1).map { it.fiatText }, case)
+            assertEquals("$395.94", s.totalText, case)
+            val details = w.env.assetDetailsModel("POINTS")
+            details.start()
+            testScheduler.advanceUntilIdle()
+            assertTrue(details.current.summary.none { it.label == "Estimated value" }, "$case: ${details.current.summary}")
+            val hive = w.env.assetDetailsModel("HIVE")
+            hive.start()
+            testScheduler.advanceUntilIdle()
+            assertTrue(hive.current.summary.any { it.label == "Estimated value" && it.value == "~$3.09" }, "$case: ${hive.current.summary}")
+        }
     }
 
     @Test
