@@ -77,7 +77,9 @@ data class PortfolioItem(
                 symbol = symbol,
                 layer = layer,
                 balance = num("balance") ?: num("accountBalance") ?: 0.0,
-                fiatRate = num("fiatRate"),
+                // Ecency Points carry no fiat value, whatever rate the server sends (#3804; SDK 2.11.1 parseToken, web
+                // #2261): no fiat text, estimated value or share of the total
+                fiatRate = if (layer == AssetLayer.POINTS && symbol.uppercase() == "POINTS") null else num("fiatRate"),
                 currency = (o.str("currency") ?: fallbackCurrency).uppercase(),
                 precision = o["precision"].asDouble()?.toInt()?.takeIf { it in 0..18 } ?: 3,
                 iconUrl = o.str("iconUrl")?.takeIf { it.startsWith("https://") } ?: AssetIcons.fallback(symbol, layer),

@@ -314,10 +314,12 @@ class WalletFlowsTest {
         val navigator = Navigator(NavState().selectTab(AppTab.WALLET))
         launch(navigator)
         until { exists("asset:POINTS") }
-        assertEquals("$20.79", text("walletTotal")) // 0.2 + 12.5 + 3.08625 + 5, two decimals
+        assertEquals("$20.59", text("walletTotal")) // 12.5 + 3.08625 + 5, two decimals: POINTS has no fiat value (#3804)
         assertEquals("100.000", text("assetBalance:POINTS"))
+        assertFalse(exists("assetFiat:POINTS")) // whatever rate the server sends (0.002 here)
         assertTrue(exists("claim:POINTS")) // RN: POINTS always offers its button (Get Points with nothing pending)
         compose.scrollListTo("walletList", hasTestTag("asset:HIVE"))
+        assertEquals("$3.09", text("assetFiat:HIVE")) // the other assets keep theirs
         compose.onNodeWithTag("asset:HIVE").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         until { exists("activity:7_2026-10-05T10:00:00") }
         assertTrue(navigator.state.top == AppScreen.AssetDetails("HIVE"))
@@ -370,14 +372,14 @@ class WalletFlowsTest {
         launch(Navigator(NavState().selectTab(AppTab.WALLET)))
         until { exists("claim:HP") }
         assertEquals("50.000", text("assetBalance:HP"))
-        assertEquals("$20.79", text("walletTotal"))
+        assertEquals("$20.59", text("walletTotal"))
         compose.onNodeWithTag("claim:HP", useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         try { until { node.broadcasts().isNotEmpty() && text("assetBalance:HP") == "50.500" } } catch (e: AssertionError) {
             throw AssertionError("balance=${text("assetBalance:HP")} sends=${env.walletSends.current} sent=${node.sent.map { it.substringAfter("method\":\"").substringBefore('"') }}")
         }
         assertTrue(node.broadcasts().single().contains("claim_reward_balance"))
         assertFalse(exists("claim:HP")) // nothing pending any more
-        assertEquals("$20.91", text("walletTotal")) // 20.78625 + 0.5 HP * 0.25
+        assertEquals("$20.71", text("walletTotal")) // 20.58625 + 0.5 HP * 0.25
     }
 
     @Test
