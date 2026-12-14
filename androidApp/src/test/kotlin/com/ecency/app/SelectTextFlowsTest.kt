@@ -82,17 +82,26 @@ class SelectTextFlowsTest {
 
     private val paragraph = listOf(Inline.Text("Hi "), Inline.Mention("spike-bob"), Inline.Text(", thanks for reading."))
 
-    /** Sentry (iOS app hang laying out a paragraph tagging 2,257 accounts): past the cap, mentions draw as links. */
+    /**
+     * Sentry (iOS app hang laying out a paragraph tagging 2,257 accounts): past the cap, mentions draw as links. Sentry
+     * ECENCY-MOBILE-42G (Android ANR in Compose's per-link restyling of that paragraph): at most MAX_PARAGRAPH_LINKS of
+     * them are links, the rest their text, and the paragraph lays out.
+     */
     @Test
     fun aParagraphTaggingThousandsDrawsThemAsLinks() {
         val many = (1..2257).flatMap { listOf(Inline.Mention("user$it"), Inline.Text(" ")) }
         var built: com.ecency.app.render.InlineText? = null
         compose.setContent {
-            EcencyTheme(dark = false) { built = rememberInlineText(many, PostActions()) }
+            EcencyTheme(dark = false) {
+                val text = rememberInlineText(many, PostActions())
+                built = text
+                BasicText(text.text, inlineContent = text.inlineContent)
+            }
         }
         compose.waitForIdle()
         assertEquals(0, built!!.inlineContent.size)
-        assertEquals(2257, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+        assertEquals(com.ecency.core.render.blocks.MAX_PARAGRAPH_LINKS, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+        assertTrue(built!!.text.text.contains("@user2257"))
     }
 
     @Test

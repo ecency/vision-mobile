@@ -230,7 +230,8 @@ final class PostRenderTests: XCTestCase {
         let inlines: [any Inline] = (1...2257).flatMap { i -> [any Inline] in [InlineMention(author: "user\(i)"), InlineText(text: " ", marks: [])] }
         let built = InlineTextBuilder(theme: .light, size: 16).build(inlines)
         XCTAssertTrue(built.chips.isEmpty, "\(built.chips.count) chips")
-        XCTAssertEqual(built.targets.count, 2257)
+        // Sentry ECENCY-MOBILE-42G: past the link cap the rest of the mentions draw as their text
+        XCTAssertEqual(built.targets.count, Int(ChipCapKt.MAX_PARAGRAPH_LINKS))
         let first = (built.text.string as NSString).range(of: "@user1 ").location
         XCTAssertEqual((built.target(at: first) as? LinkTargetAuthor)?.author, "user1")
         let view = PostUITextView(usingTextLayoutManager: false)
