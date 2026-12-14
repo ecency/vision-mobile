@@ -230,7 +230,9 @@ final class PostRenderTests: XCTestCase {
         let inlines: [any Inline] = (1...2257).flatMap { i -> [any Inline] in [InlineMention(author: "user\(i)"), InlineText(text: " ", marks: [])] }
         let built = InlineTextBuilder(theme: .light, size: 16).build(inlines)
         XCTAssertTrue(built.chips.isEmpty, "\(built.chips.count) chips")
-        XCTAssertEqual(built.targets.count, 2257)
+        // and at most MAX_PARAGRAPH_CHIPS links; the rest is plain text (ECENCY-MOBILE-42F)
+        XCTAssertEqual(built.targets.count, Int(ChipCapKt.MAX_PARAGRAPH_CHIPS))
+        XCTAssertNil(built.target(at: (built.text.string as NSString).range(of: "@user2257").location))
         let first = (built.text.string as NSString).range(of: "@user1 ").location
         XCTAssertEqual((built.target(at: first) as? LinkTargetAuthor)?.author, "user1")
         let view = PostUITextView(usingTextLayoutManager: false)
