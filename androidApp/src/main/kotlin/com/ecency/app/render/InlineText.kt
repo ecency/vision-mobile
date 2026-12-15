@@ -40,6 +40,13 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.withAnnotation
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,8 +55,51 @@ import com.ecency.core.render.blocks.Inline
 import com.ecency.core.render.blocks.LinkTarget
 import com.ecency.core.render.blocks.plainText
 
+/**
+ * [links] holds the link targets of a paragraph past [MAX_PARAGRAPH_LINKS]: its links are then plain [LINK_TAG]
+ * annotations naming their index here, opened by [linkTaps] on the text that draws it.
+ */
 @Immutable
-internal class InlineText(val text: AnnotatedString, val inlineContent: Map<String, InlineTextContent>)
+internal class InlineText(
+    val text: AnnotatedString,
+    val inlineContent: Map<String, InlineTextContent>,
+    val links: List<LinkTarget> = emptyList(),
+) {
+    /**
+     * The link drawn under [at], for a paragraph past the link cap. The nearest caret is not enough: beside a centred
+     * line it is the line's first character, and on the right half of a character the next one, so the point must
+     * fall inside the box of the character after or before it. The innermost link wins, as a `LinkAnnotation` would.
+     */
+    fun linkAt(layout: TextLayoutResult, at: Offset): LinkTarget? {
+        val caret = layout.getOffsetForPosition(at)
+        val hit = listOf(caret, caret - 1).firstOrNull { it in text.indices && layout.getBoundingBox(it).contains(at) } ?: return null
+        return text.getStringAnnotations(LINK_TAG, hit, hit + 1).lastOrNull()?.item?.toIntOrNull()?.let(links::getOrNull)
+    }
+}
+
+/**
+ * Opens the [InlineText.links] link under a tap, reading the text's last [layout]. Any other tap, a long press and a
+ * press the text selection took are left unconsumed to the gestures around it (the paragraph tap, clearing a selection).
+ */
+internal fun Modifier.linkTaps(built: InlineText, layout: () -> TextLayoutResult?, onLink: (LinkTarget) -> Unit): Modifier =
+    if (built.links.isEmpty()) this else pointerInput(built, onLink) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            // a press held past the long-press time is no tap: it selects, or copies the paragraph
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() } ?: return@awaitEachGesture
+            val target = layout()?.let { built.linkAt(it, up.position) } ?: return@awaitEachGesture
+            up.consume()
+            onLink(target)
+        }
+    }
+
+/**
+ * The most links one paragraph draws as `LinkAnnotation`s. Compose restyles the whole text and measures each link's
+ * shape once per link, on the main thread, so a paragraph of thousands (the mentions past the chip cap) froze the
+ * app. Past this many they are styled text with a [LINK_TAG] annotation instead, opened by one tap handler.
+ */
+internal const val MAX_PARAGRAPH_LINKS = 100
+internal const val LINK_TAG = "link"
 
 internal val ChipText = TextStyle(fontSize = 12.sp, textDirection = TextDirection.Content)
 private const val CHIP_HEIGHT_DP = 18
@@ -96,11 +146,19 @@ internal fun rememberInlineText(inlines: List<Inline>, actions: PostActions): In
             }
         }
 
+        // past the cap, mentions and tags draw as links: thousands of chips hung the layout (ChipCap.kt)
+        val drawn = com.ecency.core.render.blocks.chipsCapped(inlines)
+        fun countLinks(list: List<Inline>): Int = list.sumOf { if (it is Inline.Link) 1 + countLinks(it.children) else 0 }
+        val links = if (countLinks(drawn) > MAX_PARAGRAPH_LINKS) mutableListOf<LinkTarget>() else null
         val text = buildAnnotatedString {
             fun emit(list: List<Inline>) {
                 for (inline in list) when (inline) {
                     is Inline.Text -> withStyle(inline.marks.toSpanStyle(theme)) { append(inline.text) }
-                    is Inline.Link -> withLink(LinkAnnotation.Clickable(inline.target.toString(), linkStyle) { actions.onLink(inline.target) }) {
+                    is Inline.Link -> if (links != null) {
+                        withStyle(linkStyle.style ?: SpanStyle()) {
+                            withAnnotation(LINK_TAG, links.size.toString()) { links += inline.target; emit(inline.children) }
+                        }
+                    } else withLink(LinkAnnotation.Clickable(inline.target.toString(), linkStyle) { actions.onLink(inline.target) }) {
                         emit(inline.children)
                     }
                     is Inline.Mention -> {
@@ -120,10 +178,9 @@ internal fun rememberInlineText(inlines: List<Inline>, actions: PostActions): In
                     Inline.LineBreak -> append('\n')
                 }
             }
-            // past the cap, mentions and tags draw as links: thousands of chips hung the layout (ChipCap.kt)
-            emit(com.ecency.core.render.blocks.chipsCapped(inlines))
+            emit(drawn)
         }
-        InlineText(text, chips)
+        InlineText(text, chips, links.orEmpty())
     }
 }
 
