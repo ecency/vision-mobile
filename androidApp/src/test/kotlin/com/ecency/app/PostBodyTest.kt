@@ -320,6 +320,12 @@ class PostBodyTest {
         text.performTouchInput { click(androidx.compose.ui.geometry.Offset(1f, box(1).center.y)) }
         compose.waitForIdle()
         assertEquals(listOf(target(1), target(119)), taps)
+        if (!selectable) {
+            // a press on link 5 that slides onto link 6 before it lifts opens neither (in selectable text it selects)
+            text.performTouchInput { down(box(5).center); moveTo(box(6).center); up() }
+            compose.waitForIdle()
+            assertEquals(listOf(target(1), target(119)), taps)
+        }
         if (selectable) {
             // a long press selects; its release opens nothing (a mouse press: a finger's shows the platform magnifier,
             // which Robolectric has no surface for)

@@ -70,10 +70,12 @@ internal class InlineText(
      * line it is the line's first character, and on the right half of a character the next one, so the point must
      * fall inside the box of the character after or before it. The innermost link wins, as a `LinkAnnotation` would.
      */
-    fun linkAt(layout: TextLayoutResult, at: Offset): LinkTarget? {
+    fun linkAt(layout: TextLayoutResult, at: Offset): LinkTarget? = linkIndexAt(layout, at)?.let(links::getOrNull)
+
+    internal fun linkIndexAt(layout: TextLayoutResult, at: Offset): Int? {
         val caret = layout.getOffsetForPosition(at)
         val hit = listOf(caret, caret - 1).firstOrNull { it in text.indices && layout.getBoundingBox(it).contains(at) } ?: return null
-        return text.getStringAnnotations(LINK_TAG, hit, hit + 1).lastOrNull()?.item?.toIntOrNull()?.let(links::getOrNull)
+        return text.getStringAnnotations(LINK_TAG, hit, hit + 1).lastOrNull()?.item?.toIntOrNull()
     }
 }
 
@@ -84,12 +86,14 @@ internal class InlineText(
 internal fun Modifier.linkTaps(built: InlineText, layout: () -> TextLayoutResult?, onLink: (LinkTarget) -> Unit): Modifier =
     if (built.links.isEmpty()) this else pointerInput(built, onLink) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val pressed = layout()?.let { built.linkIndexAt(it, down.position) } ?: return@awaitEachGesture
             // a press held past the long-press time is no tap: it selects, or copies the paragraph
             val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() } ?: return@awaitEachGesture
-            val target = layout()?.let { built.linkAt(it, up.position) } ?: return@awaitEachGesture
+            // released on the link it pressed, as a LinkAnnotation: a press that slid onto the next link opens neither
+            if (layout()?.let { built.linkIndexAt(it, up.position) } != pressed) return@awaitEachGesture
             up.consume()
-            onLink(target)
+            built.links.getOrNull(pressed)?.let(onLink)
         }
     }
 
