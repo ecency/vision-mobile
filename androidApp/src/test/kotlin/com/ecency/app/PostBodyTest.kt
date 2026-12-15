@@ -18,6 +18,8 @@ import com.ecency.core.render.blocks.SampleHtml
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -288,6 +290,65 @@ class PostBodyTest {
         links.assertCountEquals(1)
         links[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         assertEquals(listOf(link), taps)
+    }
+
+    /**
+     * Past the link cap the links are plain annotations (Android ANR in 4.0.2), opened by the paragraph: a tap on one
+     * opens it, also on the right half of its last character with the next link right after it, and a tap beside a
+     * centred line opens none.
+     */
+    private fun tapLinkPastTheCap(selectable: Boolean) {
+        val n = 150
+        val target = { i: Int -> LinkTarget.External("https://example.com/$i") }
+        // pairs of links with nothing between them, then a space
+        val inlines = (1..n).flatMap { listOf(Inline.Link(target(it), listOf(Inline.Text("link$it"))), if (it % 2 == 1) Inline.Text("") else Inline.Text(" ")) }
+        val tapActions = PostActions(onLink = { taps += it }, onSelection = if (selectable) ({ _, _ -> }) else null)
+        val style = BlockStyle(align = BlockStyle.Align.Center)
+        compose.setContent { PostBody(listOf(Block.Paragraph(inlines, style)), 360.dp, tapActions) }
+        val text = compose.onNodeWithText("link1link2", substring = true)
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        text.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val layout = layouts.single()
+        val plain = layout.layoutInput.text.text
+        fun box(i: Int, at: Int = 1) = layout.getBoundingBox(plain.indexOf("link$i") + at)
+        // the middle of a link, and the right edge of link 119's last character with link 120 right after it
+        text.performTouchInput { click(box(1).center) }
+        val last = box(119, "link119".length - 1)
+        text.performTouchInput { click(androidx.compose.ui.geometry.Offset(last.right - 1f, last.center.y)) }
+        // the blank margin left of the centred first line
+        assertTrue("the first line is centred", layout.getLineLeft(0) > 4f)
+        text.performTouchInput { click(androidx.compose.ui.geometry.Offset(1f, box(1).center.y)) }
+        compose.waitForIdle()
+        assertEquals(listOf(target(1), target(119)), taps)
+        if (selectable) {
+            // a long press selects; its release opens nothing (a mouse press: a finger's shows the platform magnifier,
+            // which Robolectric has no surface for)
+            text.performMouseInput { longClick(box(3).center) }
+            compose.waitForIdle()
+            assertEquals(listOf(target(1), target(119)), taps)
+        }
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // real line breaks, so the tap lands on the link
+    fun pastTheLinkCapATapOpensTheTappedLink() = tapLinkPastTheCap(selectable = false)
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun pastTheLinkCapATapOpensTheTappedLinkInSelectableText() = tapLinkPastTheCap(selectable = true)
+
+    @Test
+    fun aParagraphKeepsItsLinkAnnotationsUpToTheCap() {
+        fun links(n: Int) = (1..n).flatMap { listOf(Inline.Link(LinkTarget.External("https://example.com/$it"), listOf(Inline.Text("l$it"))), Inline.Text(" ")) }
+        val built = mutableMapOf<Int, com.ecency.app.render.InlineText>()
+        compose.setContent {
+            for (n in listOf(100, 101)) built[n] = com.ecency.app.render.rememberInlineText(links(n), actions)
+        }
+        compose.waitForIdle()
+        assertEquals(100, built[100]!!.text.getLinkAnnotations(0, built[100]!!.text.length).size)
+        assertEquals(0, built[100]!!.links.size)
+        assertEquals(0, built[101]!!.text.getLinkAnnotations(0, built[101]!!.text.length).size)
+        assertEquals(101, built[101]!!.links.size)
     }
 
     @Test

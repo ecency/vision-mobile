@@ -92,7 +92,9 @@ class SelectTextFlowsTest {
         }
         compose.waitForIdle()
         assertEquals(0, built!!.inlineContent.size)
-        assertEquals(2257, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+        // and past the link cap no LinkAnnotation: Compose restyles the whole text once per link (Android ANR in 4.0.2)
+        assertEquals(0, built!!.text.getLinkAnnotations(0, built!!.text.length).size)
+        assertEquals(2257, built!!.text.getStringAnnotations(0, built!!.text.length).size)
     }
 
     @Test
