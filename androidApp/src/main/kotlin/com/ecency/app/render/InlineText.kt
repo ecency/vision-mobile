@@ -157,7 +157,8 @@ internal fun rememberInlineText(inlines: List<Inline>, actions: PostActions): In
         val text = buildAnnotatedString {
             fun emit(list: List<Inline>) {
                 for (inline in list) when (inline) {
-                    is Inline.Text -> withStyle(inline.marks.toSpanStyle(theme)) { append(inline.text) }
+                    // plain text gets no style range: an empty one per run is still walked by the text layout
+                    is Inline.Text -> if (inline.marks.isEmpty()) append(inline.text) else withStyle(inline.marks.toSpanStyle(theme)) { append(inline.text) }
                     is Inline.Link -> if (links != null) {
                         withStyle(linkStyle.style ?: SpanStyle()) {
                             withAnnotation(LINK_TAG, links.size.toString()) { links += inline.target; emit(inline.children) }
