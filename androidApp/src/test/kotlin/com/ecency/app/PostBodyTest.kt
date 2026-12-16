@@ -302,7 +302,8 @@ class PostBodyTest {
         val target = { i: Int -> LinkTarget.External("https://example.com/$i") }
         // pairs of links with nothing between them, then a space
         val inlines = (1..n).flatMap { listOf(Inline.Link(target(it), listOf(Inline.Text("link$it"))), if (it % 2 == 1) Inline.Text("") else Inline.Text(" ")) }
-        val tapActions = PostActions(onLink = { taps += it }, onSelection = if (selectable) ({ _, _ -> }) else null)
+        var paragraphTaps = 0
+        val tapActions = PostActions(onLink = { taps += it }, onParagraphTap = { paragraphTaps++ }, onSelection = if (selectable) ({ _, _ -> }) else null)
         val style = BlockStyle(align = BlockStyle.Align.Center)
         compose.setContent { PostBody(listOf(Block.Paragraph(inlines, style)), 360.dp, tapActions) }
         val text = compose.onNodeWithText("link1link2", substring = true)
@@ -315,11 +316,14 @@ class PostBodyTest {
         text.performTouchInput { click(box(1).center) }
         val last = box(119, "link119".length - 1)
         text.performTouchInput { click(androidx.compose.ui.geometry.Offset(last.right - 1f, last.center.y)) }
+        compose.waitForIdle()
+        assertEquals("a link tap is no paragraph tap", 0, paragraphTaps)
         // the blank margin left of the centred first line
         assertTrue("the first line is centred", layout.getLineLeft(0) > 4f)
         text.performTouchInput { click(androidx.compose.ui.geometry.Offset(1f, box(1).center.y)) }
         compose.waitForIdle()
         assertEquals(listOf(target(1), target(119)), taps)
+        assertEquals("the margin tap reaches the paragraph", 1, paragraphTaps)
         if (!selectable) {
             // a press on link 5 that slides onto link 6 before it lifts opens neither (in selectable text it selects)
             text.performTouchInput { down(box(5).center); moveTo(box(6).center); up() }
