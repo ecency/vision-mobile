@@ -331,6 +331,8 @@ private fun ParagraphView(
     val built = rememberInlineText(inlines, actions)
     val color = if (style.phishy) theme.danger else theme.text
     val selectable = actions.onSelection != null
+    // past the link cap the links are plain annotations (InlineText.links), opened by linkTaps
+    val layout = remember(built) { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
     SelectableBodyText(actions.onSelection) { BasicText(
         built.text,
         Modifier
@@ -343,7 +345,10 @@ private fun ParagraphView(
                         onTap = actions.onParagraphTap?.let { tap -> { _ -> tap() } },
                     )
                 } else Modifier,
-            ),
+            )
+            // inside the paragraph tap, so a link tap consumes the up before it is read as a paragraph tap
+            .linkTaps(built, { layout[0] }, actions.onLink),
+        onTextLayout = { layout[0] = it },
         style = TextStyle(
             color = color,
             fontSize = fontSize,
@@ -783,7 +788,14 @@ private fun DetailsView(block: Block.Details, maxWidth: Dp, actions: PostActions
         Row(Modifier.clickable(role = Role.Button) { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             val size = with(LocalDensity.current) { theme.bodySize.toDp() }
             Glyph(if (open) AppIcon.EXPAND else AppIcon.CHEVRON_RIGHT, theme.text, size, Modifier.padding(end = 4.dp))
-            BasicText(summary.text, style = TextStyle(color = theme.text, fontSize = theme.bodySize, fontWeight = FontWeight.Bold, textDirection = TextDirection.Content), inlineContent = summary.inlineContent)
+            val layout = remember(summary) { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+            BasicText(
+                summary.text,
+                Modifier.linkTaps(summary, { layout[0] }, actions.onLink),
+                style = TextStyle(color = theme.text, fontSize = theme.bodySize, fontWeight = FontWeight.Bold, textDirection = TextDirection.Content),
+                onTextLayout = { layout[0] = it },
+                inlineContent = summary.inlineContent,
+            )
         }
         if (open) block.blocks.forEach { BlockView(it, maxWidth, actions, images) }
     }
