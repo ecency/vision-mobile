@@ -680,7 +680,6 @@ internal fun DrawScope.drawFlair(flair: AvatarFlair, d: Float) {
                 val cap = Color(color.red * 0.6f, color.green * 0.6f, color.blue * 0.6f, color.alpha)
                 drawCircle(cap, radius = w * 0.15f, center = at + toCentre * (w / 2f))
             }
-            FlairShape.HEARTS -> drawPath(heart(at, w), color)
             FlairShape.CONFETTI -> if (i % 2 == 0) {
                 drawCircle(color, radius = w / 2f, center = at)
             } else {
@@ -688,18 +687,6 @@ internal fun DrawScope.drawFlair(flair: AvatarFlair, d: Float) {
             }
         }
     }
-}
-
-/** An upright heart [w] wide centred on [at]. */
-private fun heart(at: Offset, w: Float) = Path().apply {
-    fun p(x: Float, y: Float) = Offset(at.x + x * w, at.y + y * w)
-    val tip = p(0f, 0.45f)
-    moveTo(tip.x, tip.y)
-    val l1 = p(-0.6f, 0.05f); val l2 = p(-0.45f, -0.5f); val top = p(0f, -0.2f)
-    cubicTo(l1.x, l1.y, l2.x, l2.y, top.x, top.y)
-    val r1 = p(0.45f, -0.5f); val r2 = p(0.6f, 0.05f)
-    cubicTo(r1.x, r1.y, r2.x, r2.y, tip.x, tip.y)
-    close()
 }
 
 /** A square turned 45 degrees, [w] across its diagonal, centred on [at]. */

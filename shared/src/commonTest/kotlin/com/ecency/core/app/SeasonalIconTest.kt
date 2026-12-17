@@ -225,13 +225,20 @@ class SeasonalIconTest {
     // ---- the signed-in avatar's flair (#3811) ----
 
     @Test
-    fun theOwnAvatarWearsTodaysCelebrationWhileSeasonalIconsAreOn() {
+    fun theOwnAvatarIsDecoratedEveryDayFromDecember20ToJanuary2() {
         val m = model(InMemoryPrefs())
-        m.refresh(day(2026, 12, 24))
-        assertEquals(CHRISTMAS, m.current.flair?.icon)
-        assertEquals(FlairShape.BULBS, m.current.flair?.shape)
-        m.refresh(day(2027, 6, 1))
-        assertNull(m.current.flair, "nothing to celebrate")
+        for (d in listOf(day(2026, 12, 20), day(2026, 12, 24), day(2026, 12, 27), day(2026, 12, 30))) {
+            m.refresh(d)
+            assertEquals(FlairShape.BULBS, m.current.flair?.shape, "$d: Christmas lights, the gap before New Year too")
+        }
+        for (d in listOf(day(2026, 12, 31), day(2027, 1, 1), day(2027, 1, 2))) {
+            m.refresh(d)
+            assertEquals(FlairShape.CONFETTI, m.current.flair?.shape, "$d: New Year")
+        }
+        for (d in listOf(day(2026, 12, 19), day(2027, 1, 3), day(2027, 2, 14), day(2026, 10, 31), day(2027, 6, 1))) {
+            m.refresh(d)
+            assertNull(m.current.flair, "$d: only the Christmas and New Year period")
+        }
         m.refresh(day(2026, 12, 24))
         m.setSeasonal(false)
         assertNull(m.current.flair, "seasonal icons off: no flair either")
@@ -245,26 +252,21 @@ class SeasonalIconTest {
         val prefs = InMemoryPrefs()
         val m = model(prefs, asksFirst = true)
         m.refresh(day(2026, 12, 24))
-        assertEquals(CHRISTMAS, m.current.flair?.icon, "in-app: no system notice to ask about")
+        assertEquals(FlairShape.BULBS, m.current.flair?.shape, "in-app: no system notice to ask about")
         m.answerConsent(false)
         assertEquals(DEFAULT, m.current.current)
-        assertEquals(CHRISTMAS, m.current.flair?.icon, "declining the icon notice keeps the flair")
-        assertEquals(CHRISTMAS, model(prefs, asksFirst = true).apply { refresh(day(2026, 12, 24)) }.current.flair?.icon, "saved")
+        assertEquals(FlairShape.BULBS, m.current.flair?.shape, "declining the icon notice keeps the flair")
+        assertEquals(FlairShape.BULBS, model(prefs, asksFirst = true).apply { refresh(day(2026, 12, 24)) }.current.flair?.shape, "saved")
         m.setSeasonal(false)
         assertNull(m.current.flair, "turned off in Settings")
     }
 
     @Test
-    fun everyCelebrationHasAFlairDrawnTheSameOnBothPlatforms() {
-        for (icon in LauncherIcon.entries) {
-            val flair = AvatarFlairs.of(icon)
-            if (icon == DEFAULT) {
-                assertNull(flair)
-                continue
-            }
-            assertNotNull(flair, "$icon")
-            assertTrue(flair.marks.size in 5..9, "$icon")
-            assertTrue(flair.marks.all { it.size in 0.12..0.3 && it.color ushr 24 == 0xFFL }, "$icon: opaque, small")
+    fun theFlairsAreSmallAndOpaque() {
+        for (d in listOf(day(2026, 12, 24), day(2027, 1, 1))) {
+            val flair = assertNotNull(AvatarFlairs.on(d), "$d")
+            assertTrue(flair.marks.size in 5..9, "$d")
+            assertTrue(flair.marks.all { it.size in 0.12..0.3 && it.color ushr 24 == 0xFFL }, "$d: opaque, small")
         }
     }
 

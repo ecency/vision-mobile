@@ -323,7 +323,7 @@ data class LauncherIconState(
     val picked: LauncherIcon = LauncherIcon.DEFAULT,
     val current: LauncherIcon = LauncherIcon.DEFAULT,
     val askConsent: Boolean = false,
-    /** The flair around the signed-in avatar today ([AvatarFlairs]); null when there is none to show. */
+    /** The Christmas and New Year flair around the signed-in avatar today ([AvatarFlairs]); null outside Dec 20 to Jan 2. */
     val flair: AvatarFlair? = null,
 )
 
@@ -394,7 +394,7 @@ class LauncherIconModel internal constructor(private val prefs: () -> Prefs, dis
                 picked = picked,
                 current = if (seasonal) celebration else picked,
                 askConsent = asksFirst && answered == null && celebration != LauncherIcon.DEFAULT,
-                flair = if (answered != "0" || prefs().getString(KEY_DECLINED) == "1") AvatarFlairs.of(celebration) else null,
+                flair = if (answered != "0" || prefs().getString(KEY_DECLINED) == "1") today?.let(AvatarFlairs::on) else null,
             )
         }
     }
