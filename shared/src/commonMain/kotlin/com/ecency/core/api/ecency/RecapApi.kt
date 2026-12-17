@@ -283,6 +283,7 @@ class RecapApi(
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
+        // not reported: the list reader reports its own failures; the recap shows without the filter
         emptySet()
     }
 
