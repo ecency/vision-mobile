@@ -28,6 +28,9 @@ class ContentLinksHiveFrontendsTest {
     fun profilesAndTagsOnAnotherHiveFrontendOpenInTheApp() {
         assertEquals(listOf<AppScreen>(AppScreen.Profile("alice")), screens("https://peakd.com/@alice"))
         assertEquals(listOf<AppScreen>(AppScreen.Profile("alice", "wallet")), screens("https://hive.blog/@alice/wallet"))
+        // the year recap (#3811): the profile's recap tab, on the year the link names; never a post called "recap"
+        assertEquals(listOf<AppScreen>(AppScreen.Profile("alice", "recap/2025")), screens("https://ecency.com/@alice/recap/2025"))
+        assertEquals(listOf<AppScreen>(AppScreen.Profile("alice", "recap")), screens("https://ecency.com/@alice/recap"))
         assertEquals(listOf<AppScreen>(AppScreen.TagResult("photography", "trending")), screens("https://peakd.com/trending/photography"))
         assertEquals(listOf<AppScreen>(AppScreen.Community("hive-123456", "created")), screens("https://hive.blog/created/hive-123456"))
     }
