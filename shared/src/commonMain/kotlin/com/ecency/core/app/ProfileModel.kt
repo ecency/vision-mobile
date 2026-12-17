@@ -33,6 +33,9 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
     COMMENTS("comments", { L.search.comments }),
     REPLIES("replies", { L.profile.replies }),
     WALLET("wallet", { L.profile.wallet }),
+
+    /** The account's year recaps (#3811, web /@user/recap); not an RN tab. */
+    RECAP("recap", { L.native.recap.profileTab }),
     ;
 
     val label: String get() = labelText()
@@ -44,25 +47,33 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
             POSTS -> AccountPostsSort.POSTS
             COMMENTS -> AccountPostsSort.COMMENTS
             REPLIES -> AccountPostsSort.REPLIES
-            WAVES, WALLET -> null
+            WAVES, WALLET, RECAP -> null
         }
+
+    /** The recap tab draws the account's year recaps, not a list. */
+    val isRecap: Boolean get() = this == RECAP
 
     /** Comments and replies render as comment rows, not post cards (RN CommentsTabContent). */
     val isComments: Boolean get() = this == COMMENTS || this == REPLIES
 
     companion object {
-        /** RN DEFAULT_OWN_PROFILE_FILTERS / DEFAULT_PROFILE_FILTERS. */
+        /** RN DEFAULT_OWN_PROFILE_FILTERS / DEFAULT_PROFILE_FILTERS, then the recap (#3811). */
         fun defaults(own: Boolean): List<ProfileTab> =
-            if (own) listOf(BLOG, POSTS, WAVES, REPLIES) else listOf(BLOG, POSTS, WAVES, COMMENTS)
+            if (own) listOf(BLOG, POSTS, WAVES, REPLIES, RECAP) else listOf(BLOG, POSTS, WAVES, COMMENTS, RECAP)
 
         /**
          * RN _renderTabs with a deep link filter: a tab already there is selected; another known tab replaces
          * the last one and is selected (RN selects index 2 there, which is the waves tab: a bug not kept). Another
          * account's tabs are the reader's [chosen] ones ([ProfileTabs]); the own profile keeps its own.
          */
+        /** The year a recap link names ("recap/2025"), or 0 for the latest. */
+        fun recapYear(section: String): Int =
+            if (section.substringBefore('/') == RECAP.key) section.substringAfter('/', "").toIntOrNull() ?: 0 else 0
+
         fun forSection(own: Boolean, section: String, chosen: List<ProfileTab> = defaults(false)): Pair<List<ProfileTab>, Int> {
             val tabs = if (own) defaults(true) else chosen
-            val key = if (section == "points") "wallet" else section
+            // a recap link names its year after the tab ("recap/2025", [recapYear])
+            val key = if (section == "points") "wallet" else section.substringBefore('/')
             val tab = entries.firstOrNull { it.key == key } ?: return tabs to 0
             val index = tabs.indexOf(tab)
             if (index >= 0) return tabs to index

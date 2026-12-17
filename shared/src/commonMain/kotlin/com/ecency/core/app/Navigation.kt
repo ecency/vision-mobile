@@ -877,6 +877,9 @@ object ContentLinks {
     /** A Hive permlink as ecency.com links carry it. */
     private val PERMLINK = Regex("^[a-z0-9-]{1,256}$")
 
+    /** A recap year in a link (/@author/recap/2025). */
+    private val YEAR = Regex("^20[0-9]{2}$")
+
     /** A Mattermost channel id, as ecency.com/chats/<id> carries it: 26 lowercase letters and digits. */
     private val CHANNEL_ID = Regex("^[a-z0-9]{26}$")
 
@@ -959,6 +962,11 @@ object ContentLinks {
             parts.size == 2 && parts[0].startsWith("@") && (parts[1] == "followers" || parts[1] == "following") ->
                 return com.ecency.core.render.blocks.SafeTarget.account(parts[0].drop(1))
                     ?.let { NavEntry.screen(AppScreen.Follows(it, following = parts[1] == "following")) }
+            // /@author/recap and /@author/recap/2025: the profile's recap tab on that year (web's recap page, #3811)
+            parts.size in 2..3 && parts[0].startsWith("@") && parts[1] == "recap" && (parts.size == 2 || YEAR.matches(parts[2])) ->
+                return com.ecency.core.render.blocks.SafeTarget.account(parts[0].drop(1))?.let {
+                    NavEntry.screen(AppScreen.Profile(it, if (parts.size == 3) "recap/${parts[2]}" else "recap"))
+                }
             // /@author/wallet, /points, /comments, /replies, /posts: the profile on that tab (RN deepLinkFilter,
             // "points" is the wallet); other sections open the profile
             parts.size == 2 && parts[0].startsWith("@") && parts[1] in PROFILE_SECTIONS ->

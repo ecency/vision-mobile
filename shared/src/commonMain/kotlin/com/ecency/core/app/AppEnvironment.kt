@@ -976,6 +976,47 @@ class AppEnvironment(
     val listenApi: com.ecency.core.api.ecency.ListenApi by lazy { com.ecency.core.api.ecency.ListenApi(auth.http, auth.tokenHost) }
 
     /** The free blog of Ecency Pro (#3636): whether it exists and its claim. */
+    /** Ecency's DMCA post list, read once per process (recaps leave listed posts out). */
+    val dmcaPosts: com.ecency.core.api.ecency.DmcaPosts by lazy {
+        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http)
+        com.ecency.core.api.ecency.DmcaPosts {
+            try {
+                list.posts()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "dmca.posts")
+                throw e
+            }
+        }
+    }
+
+    /** The year recap routes of the private API (#3811). */
+    val recapApi: com.ecency.core.api.ecency.RecapApi by lazy {
+        com.ecency.core.api.ecency.RecapApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost, dmcaPosts)
+    }
+
+    /** [account]'s recap, opened on [year] (the latest when it is not a recap year). */
+    fun yearRecapModel(account: String, year: Int): YearRecapModel = YearRecapModel(this, account, year)
+
+    /** [account]'s recap of the latest year (Swift sees no default arguments). */
+    fun yearRecapModel(account: String): YearRecapModel = YearRecapModel(this, account, 0)
+
+    fun communityRecapModel(community: String): CommunityRecapModel = CommunityRecapModel(this, community)
+
+    fun recapBannerModel(): RecapBannerModel = RecapBannerModel(this)
+
+    /** A post staged for the next new post editor of its owner (a recap post), in memory. Main thread. */
+    var postPrefill: PostPrefill? = null
+
+    /** [owner]'s staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]). */
+    fun takePostPrefill(owner: String?): PostPrefill? {
+        val p = postPrefill ?: return null
+        if (owner == null || p.owner != owner) return null
+        postPrefill = null
+        return p.takeIf { nowMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
+    }
+
     val hostingApi: com.ecency.core.api.ecency.HostingApi by lazy {
         com.ecency.core.api.ecency.HostingApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost))
     }

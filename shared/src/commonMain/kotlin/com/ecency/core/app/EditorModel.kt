@@ -322,7 +322,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             setState { it.copy(owner = owner, reward = defaultReward() ?: RewardType.DEFAULT, isDefaultReward = defaultReward() != null) }
             try {
                 when (args.kind) {
-                    EditorKind.NEW_POST -> loadNewPost(owner)
+                    EditorKind.NEW_POST -> {
+                        loadNewPost(owner)
+                        env.takePostPrefill(owner)?.let(::applyPrefill)
+                    }
                     EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> loadEdit(owner)
                     EditorKind.REPLY -> loadReply(owner)
                 }
@@ -907,6 +910,26 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private fun acceptsAiWrite(): Boolean {
         val owner = current.owner ?: return false
         return !current.isSending && env.session.current.username == owner
+    }
+
+    /**
+     * A staged post (the year recap's, [AppEnvironment.postPrefill]): its title where the draft has none, its body at
+     * the caret (a draft in progress keeps its text) and its tags through the field's rules. Nothing is sent.
+     */
+    private fun applyPrefill(p: PostPrefill) {
+        if (current.title.isBlank()) setTitle(p.title)
+        if (current.body.isBlank()) {
+            change { it.copy(body = p.body, selection = TextSelection(p.body.length), bodyRevision = it.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(p.body)) }
+        } else {
+            insertSnippet(p.body)
+        }
+        var result = com.ecency.core.editor.TagInputResult(current.tags, current.tagInput)
+        for (tag in p.tags) {
+            if (result.tags.size >= EditorTags.MAX_TAGS) break
+            val r = EditorTags.input(result.tags, "$tag ")
+            result = com.ecency.core.editor.TagInputResult(r.tags.take(EditorTags.MAX_TAGS), result.rest, communitySelected = r.communitySelected ?: result.communitySelected)
+        }
+        applyTags(result)
     }
 
     /** A snippet (or shared text) over the selection, on lines of its own. */
