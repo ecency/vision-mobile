@@ -270,6 +270,14 @@ struct ProfileScreen: View {
             }
             .onChange(of: height) { _, h in filler.resize(viewport: h) }
             .onChange(of: scrollTop) { _, _ in toTop(proxy) }
+            #if DEBUG
+            // fake data only (`-openScreen recap`): the tabs under the bar once the summary is measured, for the design shots
+            .onChange(of: summaryHeight) { _, h in
+                guard app.options.fakeData, RecapDebug.pinTabs, h > 0 else { return }
+                RecapDebug.pinTabs = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if !momentum.place(contentY: summaryHeight) { proxy.scrollTo("profile-summary-end", anchor: .top) } }
+            }
+            #endif
             .onChange(of: state.selectedTab) { _, _ in
                 guard pinAfterSwitch else { filler.release(); return }
                 pinAfterSwitch = false

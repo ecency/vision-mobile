@@ -2,7 +2,7 @@
 # Screenshots of one screen of the installed debug apps for a design check, opened by debug launch arguments (no
 # coordinate taps), in the system's light and dark appearance, then one HTML page of every shot in a folder.
 #
-#   shots.sh [--platform ios|android|both] [--themes light,dark] [--wait 8] [--fresh] OUT NAME [KEY=VALUE ...]
+#   shots.sh [--platform ios|android|both] [--themes light,dark] [--wait 8] [--fresh] [--scroll] OUT NAME [KEY=VALUE ...]
 #   shots.sh --page OUT [TITLE]
 #
 # KEY=VALUE becomes `-KEY VALUE` on iOS and an extra on Android: true/false are YES/NO on iOS and `--ez`, whole numbers
@@ -17,7 +17,8 @@
 # The apps must be installed first, from the checkout under review: scripts/ios-sim.sh and scripts/android-emu.sh.
 # Simulator: ECENCY_SIM_NAME (default "Ecency Spike"), ECENCY_SIM_DISPLAY for a two-screen device (as ios-sim.sh).
 # Device: whatever adb talks to (ANDROID_SERIAL picks one). The system appearance is put back afterwards, also on Ctrl-C.
-# --fresh clears the Android app's data first (`pm clear`): the demo launch keeps settings and dismissed cards from
+# --scroll (Android) swipes the screen up once before the shot, for content under a tall header (iOS screens pin
+# by their own debug entry). --fresh clears the Android app's data first (`pm clear`): the demo launch keeps settings and dismissed cards from
 # earlier runs, while iOS fake data starts from a fresh store every launch.
 set -euo pipefail
 
@@ -92,13 +93,14 @@ if [[ "${1:-}" == "--page" ]]; then
   exit 0
 fi
 
-platform=both themes=light,dark wait=8 fresh=0
+platform=both themes=light,dark wait=8 fresh=0 scroll=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --platform) platform="${2:-}"; shift 2 ;;
     --themes) themes="${2:-}"; shift 2 ;;
     --wait) wait="${2:-}"; shift 2 ;;
     --fresh) fresh=1; shift ;;
+    --scroll) scroll=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -214,6 +216,11 @@ shoot_android() {
       echo "Android: launch failed: ${started//$'\r'/}" >&2; return 1
     fi
     sleep "$wait"
+    if [[ "$scroll" == 1 ]]; then
+      # one swipe up through the middle of the screen (no element coordinates), then a moment to settle
+      local size w h; size="$(adb shell wm size | tr -d '\r' | awk '{print $NF}')"; w="${size%x*}"; h="${size#*x}"
+      adb shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 400 && sleep 2
+    fi
     adb exec-out screencap -p > "$tmp" || { echo "Android: screencap failed" >&2; return 1; }
     keep "$file" || { echo "Android: no screenshot written for $theme" >&2; return 1; }
     echo "$run_id" > "$file.run" || { echo "cannot write $file.run" >&2; return 1; }

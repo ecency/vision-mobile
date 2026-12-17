@@ -51,7 +51,7 @@ Where the arguments are:
   it too. Tapping by coordinates is the last resort: find the element with `adb shell uiautomator dump` and read its
   bounds instead of guessing, and never keep coordinates in a script.
 
-`--wait` is how long the screen gets before the shot (8 s by default); raise it for a cold emulator, and look at
+`--scroll` swipes the Android screen up once before the shot, for content below a tall header (iOS screens scroll there through their own debug entry, as `-openScreen recap` does). `--wait` is how long the screen gets before the shot (8 s by default); raise it for a cold emulator, and look at
 every shot before sharing it: a spinner or the feed instead of the screen means the wait or the argument was wrong.
 
 ## 3. What to shoot

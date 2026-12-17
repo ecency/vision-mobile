@@ -154,6 +154,8 @@ final class ProfileRecap: ObservableObject {
 enum RecapDebug {
     static var openStory = false
     static var openCommunity = false
+    /// The profile opens scrolled to its tabs, so the recap shows.
+    static var pinTabs = false
 }
 #endif
 
@@ -617,10 +619,11 @@ struct RecapBannerView: View {
     /// the end).
     static let skyline: [CGFloat] = [35, 50, 40, 65, 45, 55, 70, 40, 60, 50, 75, 45, 55, 65, 50, 80, 60, 45, 70, 55, 85, 100, 60, 50]
 
-    /// The strip of month bars along the banner's top: 6 pt bars between 12 pt insets, in a 16 pt band 8 pt down.
+    /// The strip of month bars along the banner's top: 6 pt bars from 12 pt in to the close button (48 pt, so the strip
+    /// ends 56 pt from the edge; web's smaller close sits over the last bar), in a 16 pt band 8 pt down.
     static func monthStrip(_ ctx: GraphicsContext, size: CGSize) {
-        let inset: CGFloat = 12, top: CGFloat = 8, band: CGFloat = 16, bar: CGFloat = 6
-        let step = (size.width - 2 * inset - bar) / CGFloat(skyline.count - 1)
+        let inset: CGFloat = 12, end: CGFloat = 56, top: CGFloat = 8, band: CGFloat = 16, bar: CGFloat = 6
+        let step = (size.width - inset - end - bar) / CGFloat(skyline.count - 1)
         for (i, h) in skyline.enumerated() {
             let height = band * h / 100
             let rect = CGRect(x: inset + CGFloat(i) * step, y: top + band - height, width: bar, height: height)

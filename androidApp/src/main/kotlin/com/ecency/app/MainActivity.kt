@@ -703,11 +703,13 @@ class MainActivity : FragmentActivity() {
                 navigator.push(com.ecency.core.app.AppScreen.Profile(p[1], p.getOrElse(2) { "" }))
             }
             openScreen?.startsWith("follows:") == true -> navigator.push(com.ecency.core.app.AppScreen.Follows(openScreen.substringAfter(':'), false))
-            // year recap screenshots (#3811): `--es openScreen recap|recapStory|communityRecap` (demo runs: spike-alice's own)
-            openScreen == "recap" || openScreen == "recapStory" -> {
+            // year recap screenshots (#3811): `--es openScreen recap|recap:<user>|recapStory|communityRecap` (demo runs:
+            // spike-alice's own)
+            openScreen == "recap" || openScreen == "recapStory" || openScreen?.startsWith("recap:") == true -> {
                 com.ecency.app.ui.DebugLaunch.recapStory = openScreen == "recapStory"
                 lifecycleScope.launch {
-                    val user = env.session.state.first { !it.isLoading }.username ?: "spike-alice"
+                    val user = openScreen.orEmpty().substringAfter("recap:", "").ifEmpty { null }
+                        ?: env.session.state.first { !it.isLoading }.username ?: "spike-alice"
                     navigator.push(com.ecency.core.app.AppScreen.Profile(user, "recap"))
                 }
             }

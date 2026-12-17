@@ -563,6 +563,7 @@ final class AppContainer: ObservableObject {
             #if DEBUG
             if options.fakeData {
                 RecapDebug.openStory = recap == "recapStory"
+                RecapDebug.pinTabs = true
                 Task { @MainActor [weak self] in
                     while self?.env.session.current.isLoading == true { try? await Task.sleep(nanoseconds: 200_000_000) }
                     guard let self, let user = recap.hasPrefix("recap:") ? String(recap.dropFirst("recap:".count)) : env.session.current.username else { return }
