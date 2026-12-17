@@ -17,7 +17,7 @@ struct RootView: View {
             ZStack {
                 // the system push and its interactive swipe back; a card image or an avatar zooms into its screen on iOS 18
                 NavigationStack(path: $app.path) {
-                    TabsRoot(badges: app.badges)
+                    TabsRoot(badges: app.badges, icons: app.launcherIcons)
                         .navigationDestination(for: NavItem.self) { item in
                             DestinationView(screen: item.screen)
                                 // every pushed screen on the theme, also while it slides in (no system colour behind it)

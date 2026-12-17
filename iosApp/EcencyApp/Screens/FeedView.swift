@@ -271,6 +271,8 @@ struct HomeView: View {
         let signedOut = !session.state.isLoggedIn
         let selected = tabs.first { $0.key == selectedKey } ?? tabs.first ?? .trending
         VStack(spacing: 0) {
+            // the year recap's banner in its season, for the signed-in reader who has one (#3811, web recap-banner.tsx)
+            RecapBannerView(env: app.env)
             // RN feedScreen: the WavesOnboardingChecklist above the feed for signed-in readers
             if let username = session.state.username { FeedWavesCard(username: username) }
             FilterPills(titles: tabs.map(\.title), selected: tabs.firstIndex(of: selected) ?? 0,
