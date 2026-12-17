@@ -588,11 +588,20 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                         is AppScreen.Profile -> Guarded({ entry.get("profile") { env.profileModel(screen.author, screen.section) } }) { model ->
                             // the Recap tab's model: one per profile screen, on the year a recap link named (#3811)
                             val recap = entry.get("recap") { env.yearRecapModel(screen.author, com.ecency.core.app.ProfileTab.recapYear(screen.section)) }
+                            // one image share at a time: a second tap while the card downloads does nothing (iOS `sharing`)
+                            val imageSharing = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
                             val recapUi = remember(recap, routes) {
                                 RecapUi(
                                     open = { routes.push(it) },
                                     shareLink = host::share,
-                                    shareImage = { url -> host.shareImage(url) { ok -> if (!ok) env.ui.toast(com.ecency.core.app.RecapText.SHARE_FAILED) } },
+                                    shareImage = { url ->
+                                        if (imageSharing.compareAndSet(false, true)) {
+                                            host.shareImage(url) { ok ->
+                                                imageSharing.set(false)
+                                                if (!ok) env.ui.toast(com.ecency.core.app.RecapText.SHARE_FAILED)
+                                            }
+                                        }
+                                    },
                                     publish = { recap.publish()?.let { routes.push(it) } },
                                     setVisible = recap::setVisible,
                                 )

@@ -61,15 +61,15 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
         fun defaults(own: Boolean): List<ProfileTab> =
             if (own) listOf(BLOG, POSTS, WAVES, REPLIES, RECAP) else listOf(BLOG, POSTS, WAVES, COMMENTS, RECAP)
 
+        /** The year a recap link names ("recap/2025"), or 0 for the latest. */
+        fun recapYear(section: String): Int =
+            if (section.substringBefore('/') == RECAP.key) section.substringAfter('/', "").toIntOrNull() ?: 0 else 0
+
         /**
          * RN _renderTabs with a deep link filter: a tab already there is selected; another known tab replaces
          * the last one and is selected (RN selects index 2 there, which is the waves tab: a bug not kept). Another
          * account's tabs are the reader's [chosen] ones ([ProfileTabs]); the own profile keeps its own.
          */
-        /** The year a recap link names ("recap/2025"), or 0 for the latest. */
-        fun recapYear(section: String): Int =
-            if (section.substringBefore('/') == RECAP.key) section.substringAfter('/', "").toIntOrNull() ?: 0 else 0
-
         fun forSection(own: Boolean, section: String, chosen: List<ProfileTab> = defaults(false)): Pair<List<ProfileTab>, Int> {
             val tabs = if (own) defaults(true) else chosen
             // a recap link names its year after the tab ("recap/2025", [recapYear])

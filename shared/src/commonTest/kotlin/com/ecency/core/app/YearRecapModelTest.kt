@@ -413,6 +413,23 @@ class YearRecapModelTest {
     }
 
     @Test
+    fun theLastAccountsBannerGoesAtTheSwitchNotWhenTheNextAnswers() = runTest {
+        val app = app()
+        val banner = app.env.recapBannerModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, banner.current.account)
+        val gate = CompletableDeferred<Unit>()
+        app.authBackend.gate = { r -> if (r.url.endsWith("/recap/2026/$bob")) gate.await() }
+        app.env.session.switchTo(bob)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertNull(banner.current.account, "no 'Open my recap' to alice's year while bob's answer is on the way")
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(bob, banner.current.account)
+    }
+
+    @Test
     fun noBannerOutOfSeasonOrWithoutARecap() = runTest {
         val out = app(now = JAN_16)
         val banner = out.env.recapBannerModel().also { it.start() }

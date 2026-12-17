@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -89,7 +90,10 @@ class RecapFlowsTest {
         override fun copy(text: String) {}
         override fun share(text: String) { shared += text }
         override fun buildNumber() = "7"
+        override fun shareImage(url: String, done: (Boolean) -> Unit) { imageShares += url; imageDone = done }
     }
+    private val imageShares = mutableListOf<String>()
+    private var imageDone: ((Boolean) -> Unit)? = null
 
     private lateinit var navigator: Navigator
 
@@ -176,6 +180,21 @@ class RecapFlowsTest {
             assertEquals("chip ${2026 - i} is one line tall", first.height, b.height, 0.5f)
             assertTrue("chip ${2026 - i} is wide enough for its year", b.width >= first.width - 0.5f)
         }
+    }
+
+    @Test
+    fun aSecondTapWhileTheCardDownloadsStartsNoSecondShare() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        compose.onNodeWithTag("profileList").performScrollToNode(hasTestTag("recap-share-card"))
+        compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertEquals("one download at a time", 1, imageShares.size)
+        compose.runOnIdle { imageDone!!(true) }
+        compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertEquals("free again once it is handed over", 2, imageShares.size)
     }
 
     @Test
