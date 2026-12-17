@@ -323,6 +323,8 @@ data class LauncherIconState(
     val picked: LauncherIcon = LauncherIcon.DEFAULT,
     val current: LauncherIcon = LauncherIcon.DEFAULT,
     val askConsent: Boolean = false,
+    /** The flair around the signed-in avatar today ([AvatarFlairs]); null when there is none to show. */
+    val flair: AvatarFlair? = null,
 )
 
 /**
@@ -358,10 +360,18 @@ class LauncherIconModel internal constructor(private val prefs: () -> Prefs, dis
     fun seasonalToday(): LauncherIcon = today?.let { SeasonalIcons.pick(it, region, language) } ?: LauncherIcon.DEFAULT
 
     /** The one question: yes turns automatic switches on, no keeps them off; it is not asked again either way. */
-    fun answerConsent(agree: Boolean) = setSeasonal(agree)
+    fun answerConsent(agree: Boolean) {
+        setSeasonal(agree)
+        // no to the icon's system notice is no to that notice only: the avatar's flair asks nothing (#3811)
+        if (!agree) {
+            prefs().putString(KEY_DECLINED, "1")
+            update()
+        }
+    }
 
     fun setSeasonal(on: Boolean) {
         prefs().putString(KEY_SEASONAL, if (on) "1" else "0")
+        prefs().putString(KEY_DECLINED, null)
         update()
     }
 
@@ -369,6 +379,7 @@ class LauncherIconModel internal constructor(private val prefs: () -> Prefs, dis
     fun pick(icon: LauncherIcon) {
         prefs().putString(KEY_PICKED, icon.key)
         prefs().putString(KEY_SEASONAL, "0")
+        prefs().putString(KEY_DECLINED, null)
         update()
     }
 
@@ -383,6 +394,7 @@ class LauncherIconModel internal constructor(private val prefs: () -> Prefs, dis
                 picked = picked,
                 current = if (seasonal) celebration else picked,
                 askConsent = asksFirst && answered == null && celebration != LauncherIcon.DEFAULT,
+                flair = if (answered != "0" || prefs().getString(KEY_DECLINED) == "1") AvatarFlairs.of(celebration) else null,
             )
         }
     }
@@ -393,5 +405,8 @@ class LauncherIconModel internal constructor(private val prefs: () -> Prefs, dis
     companion object {
         const val KEY_SEASONAL = "launcherIcon.seasonal"
         const val KEY_PICKED = "launcherIcon.picked"
+
+        /** The iOS icon notice was declined: seasonal icons are off, the avatar's flair stays. */
+        const val KEY_DECLINED = "launcherIcon.declinedNotice"
     }
 }
