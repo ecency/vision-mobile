@@ -158,7 +158,7 @@ class RecapFlowsTest {
         awaitPages()
         assertTrue("third person intro", hasTextNode(RecapVoice(owner = false).introTitle(2026, "spike-bob")))
         assertFalse("no owner intro", hasTextNode(RecapVoice(owner = true).introTitle(2026, "spike-bob")))
-        assertFalse("no rewards chapter", hasTextNode(L.native.recap.rewardsTitle))
+        assertFalse("no rewards chapter", hasTextNode(L.native.recap.chapterRewards))
         assertFalse("no Points", hasTextNode(L.native.recap.pointsActivity))
         assertFalse("no publish", exists("recap-publish"))
         assertFalse("no hide switch", exists("recap-visibility"))
@@ -170,7 +170,7 @@ class RecapFlowsTest {
         openRecapTab("spike-alice")
         awaitPages()
         assertTrue("owner intro", hasTextNode(RecapVoice(owner = true).introTitle(2026, "spike-alice")))
-        assertTrue("rewards chapter", hasTextNode(L.native.recap.rewardsTitle))
+        assertTrue("rewards chapter", hasTextNode(L.native.recap.chapterRewards))
         assertTrue("Points from activity", hasTextNode(L.native.recap.pointsActivity))
         assertTrue("Points from delegation", hasTextNode(L.native.recap.pointsDelegation))
         assertTrue("the hide switch", exists("recap-visibility"))
@@ -210,10 +210,10 @@ class RecapFlowsTest {
         awaitPages()
         fun switchState() = compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ToggleableState) { null }
         assertEquals(ToggleableState.On, switchState())
-        compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).performClick()
+        compose.awaitScrolledTo("recap-visibility").performClick()
         compose.await("hidden saved") { idleMain(); switchState() == ToggleableState.Off }
         assertTrue("the demo API was told", 2026 in DemoAuthServices.demoRecapHidden)
-        compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).performClick()
+        compose.awaitScrolledTo("recap-visibility").performClick()
         compose.await("shown again") { idleMain(); switchState() == ToggleableState.On }
         assertFalse(2026 in DemoAuthServices.demoRecapHidden)
     }
@@ -222,7 +222,7 @@ class RecapFlowsTest {
     fun publishOpensTheEditorWithTheRecapTitle() {
         openRecapTab("spike-alice")
         awaitPages()
-        compose.onNodeWithTag("recap-publish", useUnmergedTree = true).performClick()
+        compose.awaitScrolledTo("recap-publish").performClick()
         compose.await("the editor") { idleMain(); navigator.state.stack.lastOrNull()?.screen is AppScreen.Editor }
         compose.await("the recap title in the editor") { idleMain(); hasTextNode(L.native.recap.postTitle("2026")) }
     }
