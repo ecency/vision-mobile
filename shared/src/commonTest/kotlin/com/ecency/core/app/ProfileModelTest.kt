@@ -169,7 +169,7 @@ class ProfileModelTest {
         assertTrue(s.isPro, "Pro is case-insensitive")
         assertFalse(s.isOwn)
         assertTrue(s.showsActions)
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), s.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP), s.tabs)
         assertEquals("ADD TO FAVOURITES", s.menuLabel(ProfileMenuItem.FAVORITE))
         // the favourite check carries the observer's code and the target
         val check = app.authBackend.sent.single { it.url.endsWith("favorites-check") }
@@ -188,7 +188,7 @@ class ProfileModelTest {
         assertTrue(model.current.isOwn)
         assertFalse(model.current.showsActions)
         assertEquals(emptyList(), model.current.menu)
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.REPLIES), model.current.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.REPLIES, ProfileTab.RECAP), model.current.tabs)
         assertFalse("bridge.get_relationship_between_accounts" in app.transport.methods())
         assertTrue(app.authBackend.sent.none { it.url.endsWith("favorites-check") })
         // no profile in posting metadata: the username stands in
@@ -213,7 +213,7 @@ class ProfileModelTest {
         app.env.session.start()
         testScheduler.advanceUntilIdle()
         assertTrue(own.current.isOwn)
-        assertEquals(ProfileTab.REPLIES, own.current.tabs.last())
+        assertEquals(listOf(ProfileTab.REPLIES, ProfileTab.RECAP), own.current.tabs.takeLast(2))
         assertTrue(other.current.showsActions)
         assertTrue(other.current.isFollowing)
         own.close()
@@ -303,7 +303,7 @@ class ProfileModelTest {
     @Test
     fun profileTabsKeepTheChoiceOfAtLeastThreeInItsOrder() = runTest {
         val prefs = app().env.prefs
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), ProfileTabs.saved(prefs))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP), ProfileTabs.saved(prefs))
         assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET)))
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs), "a refused choice keeps the saved one")
         assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.BLOG, ProfileTab.WALLET)), "a tab counts once")
@@ -490,7 +490,7 @@ class ProfileModelTest {
         with(ProfileFixtures) { signIn(app) }
         val model = app.env.profileModel("alice", "wallet")
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET), model.current.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP), model.current.tabs)
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(app.env.prefs), "the link's tab is not the reader's choice")
         assertNull(model.customiseTabs(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS)))
         app.env.session.signOut()
@@ -512,9 +512,9 @@ class ProfileModelTest {
     @Test
     fun deepLinkSectionSelectsOrReplacesTheLastTab() {
         assertEquals(ProfileTab.defaults(false) to 3, ProfileTab.forSection(false, "comments"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET) to 3, ProfileTab.forSection(false, "wallet"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET) to 3, ProfileTab.forSection(true, "points"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS) to 3, ProfileTab.forSection(true, "comments"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP) to 3, ProfileTab.forSection(false, "wallet"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP) to 3, ProfileTab.forSection(true, "points"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP) to 3, ProfileTab.forSection(true, "comments"))
         assertEquals(ProfileTab.defaults(true) to 1, ProfileTab.forSection(true, "posts"))
         assertEquals(ProfileTab.defaults(true) to 0, ProfileTab.forSection(true, "nonsense"))
     }

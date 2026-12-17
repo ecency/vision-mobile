@@ -77,6 +77,8 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
             val tab = entries.firstOrNull { it.key == key } ?: return tabs to 0
             val index = tabs.indexOf(tab)
             if (index >= 0) return tabs to index
+            // the recap stays last: the link's tab takes the place of the last RN tab before it
+            if (tabs.size > 1 && tabs.last() == RECAP) return (tabs.dropLast(2) + tab + RECAP) to tabs.size - 2
             return (tabs.dropLast(1) + tab) to tabs.size - 1
         }
     }
