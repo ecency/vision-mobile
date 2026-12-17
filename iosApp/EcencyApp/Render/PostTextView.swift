@@ -107,6 +107,21 @@ struct PostTextView: UIViewRepresentable {
         let typeSize: DynamicTypeSize
         /// The display's scale: chips are drawn at it (iPhone Duo's two displays, external screens).
         let scale: CGFloat
+
+        /// Hashed by content: an `NSArray`'s own hash is its count, so every paragraph with as many inlines
+        /// shared a hash and NSCache compared whole inline trees against each of them (#3812). Each inline
+        /// hashes by its Kotlin `hashCode`, which agrees with the `isEqual` the synthesized `==` uses. Unlike list
+        /// row ids (keyed by post key, never by a hashed card), this walks one paragraph, once per cache box.
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(inlines.count)
+            for inline in inlines { hasher.combine(inline as? NSObject) }
+            hasher.combine(style)
+            hasher.combine(size)
+            hasher.combine(bold)
+            hasher.combine(dark)
+            hasher.combine(typeSize)
+            hasher.combine(scale)
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
@@ -180,8 +195,13 @@ final class PostTextCache: @unchecked Sendable {
 
     private final class KeyBox: NSObject {
         let key: AnyHashable
-        init(_ key: AnyHashable) { self.key = key }
-        override var hash: Int { key.hashValue }
+        /// Hashed once: NSCache asks on every probe, and the hash walks the whole paragraph.
+        private let keyHash: Int
+        init(_ key: AnyHashable) {
+            self.key = key
+            keyHash = key.hashValue
+        }
+        override var hash: Int { keyHash }
         override func isEqual(_ object: Any?) -> Bool { (object as? KeyBox)?.key == key }
     }
 
