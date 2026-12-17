@@ -812,9 +812,6 @@ extension ShellToolbar {
                     let cap = d * 0.3
                     darker(color).setFill()
                     UIBezierPath(roundedRect: CGRect(x: -cap / 2, y: d / 2 - cap * 0.4, width: cap, height: cap * 0.7), cornerRadius: cap * 0.15).fill()
-                case .hearts:
-                    color.setFill()
-                    heart(d).fill()
                 default:
                     color.setFill()
                     if k % 2 == 0 {
@@ -839,18 +836,5 @@ extension ShellToolbar {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return UIColor(hue: h, saturation: s, brightness: b * 0.6, alpha: a)
-    }
-
-    /// An upright heart [d] wide, centred on the origin.
-    private static func heart(_ d: CGFloat) -> UIBezierPath {
-        let w = d, h = d * 0.9
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: 0, y: h / 2))
-        path.addCurve(to: CGPoint(x: -w / 2, y: -h / 8), controlPoint1: CGPoint(x: -w / 4, y: h / 4), controlPoint2: CGPoint(x: -w / 2, y: h / 10))
-        path.addArc(withCenter: CGPoint(x: -w / 4, y: -h / 8), radius: w / 4, startAngle: .pi, endAngle: 0, clockwise: true)
-        path.addArc(withCenter: CGPoint(x: w / 4, y: -h / 8), radius: w / 4, startAngle: .pi, endAngle: 0, clockwise: true)
-        path.addCurve(to: CGPoint(x: 0, y: h / 2), controlPoint1: CGPoint(x: w / 2, y: h / 10), controlPoint2: CGPoint(x: w / 4, y: h / 4))
-        path.close()
-        return path
     }
 }

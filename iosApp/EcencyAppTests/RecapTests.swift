@@ -42,7 +42,7 @@ final class RecapTests: XCTestCase {
     /// (g) A flair draws its marks outside the avatar's circle: the image grows to hold them, the avatar stays centred.
     func testAFlairWidensTheImageAndDrawsMarksOnTheEdge() throws {
         let avatar = plainAvatar()
-        let flair = try XCTUnwrap(AvatarFlairs.shared.of(icon: .christmas))
+        let flair = try XCTUnwrap(AvatarFlairs.shared.on(day: CalendarDay(year: 2026, month: 12, day: 24)))
         let drawn = ShellToolbar.withFlair(avatar, flair: flair, scale: scale)
         XCTAssertGreaterThan(drawn.size.width, avatar.size.width, "room for the marks outside the avatar")
         XCTAssertEqual(drawn.size.width, drawn.size.height)
