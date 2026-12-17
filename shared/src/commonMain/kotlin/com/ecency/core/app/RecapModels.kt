@@ -18,8 +18,8 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 
 object RecapSeason {
-    /** The first year recaps were built for. */
-    const val FIRST_YEAR = 2025
+    /** The first recap year: Hive's first (it started on 20 March 2020). */
+    const val FIRST_YEAR = 2020
 
     private const val DAY = 86_400_000L
 
@@ -32,6 +32,14 @@ object RecapSeason {
 
     /** Newest first. */
     fun years(nowMillis: Long): List<Int> = (latestYear(nowMillis) downTo FIRST_YEAR).toList()
+
+    /** Newest first, from the year [created] (an ISO date: an account's `created`, a community's `created_at`). */
+    fun yearsSince(created: String, nowMillis: Long): List<Int> {
+        val all = years(nowMillis)
+        val from = created.take(4).toIntOrNull() ?: return all
+        // nothing left (a clock behind the account): the latest year still shows
+        return all.filter { it >= from }.ifEmpty { all.take(1) }
+    }
 
     fun isSeason(nowMillis: Long): Boolean {
         val (_, m, d) = utc(nowMillis)
@@ -114,6 +122,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
     fun start() {
         if (started) return
         started = true
+        scope.launch { narrowYears { env.api.hive.accounts(listOf(current.account)).firstOrNull()?.created.orEmpty() } }
         scope.launch {
             env.events.collect { event ->
                 if (event is AppEvent.SessionChanged) {
@@ -170,6 +179,22 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
 
     private fun owns(account: String) = env.session.current.username == account
 
+    /**
+     * No chips for years before the account was created; a year shown from before then (a link) moves to the latest.
+     * A creation date that cannot be read keeps every year.
+     */
+    private suspend fun narrowYears(created: suspend () -> String) {
+        val years = RecapSeason.yearsSince(readCreated(created), env.nowMillis())
+        if (years == current.years) return
+        val moved = current.year !in years
+        setState { it.copy(years = years, year = if (moved) years.first() else it.year) }
+        if (moved) {
+            visibilityJob?.cancel()
+            setState { it.copy(meta = null, recap = null, rewards = null, hidden = false, unavailable = null, savingVisibility = false, visibilityFailed = false) }
+            load()
+        }
+    }
+
     private fun load() {
         job?.cancel()
         val year = current.year
@@ -213,6 +238,16 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
     }
 }
 
+/** A creation date, or "" when it cannot be read (every year then shows). */
+private suspend fun readCreated(read: suspend () -> String): String = try {
+    read()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    // not reported: without the date every recap year shows, as before it was known
+    ""
+}
+
 /** What a new post editor of [owner] starts with (a recap post), taken once within [TTL_MILLIS]. */
 data class PostPrefill(val owner: String, val title: String, val body: String, val tags: List<String>, val createdMillis: Long) {
     companion object {
@@ -247,6 +282,14 @@ class CommunityRecapModel internal constructor(private val env: AppEnvironment, 
     fun start() {
         if (started) return
         started = true
+        scope.launch {
+            // no chips for years before the community was created
+            val years = RecapSeason.yearsSince(readCreated { env.communityApi.community(current.community)?.createdAt.orEmpty() }, env.nowMillis())
+            if (years == current.years) return@launch
+            val moved = current.year !in years
+            setState { it.copy(years = years, year = if (moved) years.first() else it.year) }
+            if (moved) load()
+        }
         load()
     }
 
