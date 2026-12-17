@@ -103,6 +103,7 @@ private object RecapColors {
     val ACCENT = Color(0xFFFFC46B)
     val BUTTON = Color(0xFF2D6DCC)
     val LINE = Color(0xFF1D3A66)
+    val STRIP = Color(0xFF5D82BD)
     val CARD = Color(0xFFFFFFFF)
     val CARD_TEXT = Color(0xFF1A2233)
     val CARD_MUTED = Color(0xFF4A5568)
@@ -602,16 +603,39 @@ private fun FigureGrid(figures: List<RecapFigure>) {
 @Composable
 fun RecapBanner(state: RecapBannerState, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val title = state.title ?: return
+    // the Advent banner's frame (#3741, web #2281): its margins, corners, insets and close button, in the recap's
+    // colours, with a strip of month bars where Advent hung its lights
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp).clip(RoundedCornerShape(16.dp))
             .background(Brush.horizontalGradient(listOf(RecapColors.NAVY, RecapColors.BLUE))).testTag("recap-banner"),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 48.dp, top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
+        Canvas(Modifier.matchParentSize()) { monthStrip() }
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 48.dp, top = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, color = Color.White, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             Text(RecapText.BANNER_TEXT, color = RecapColors.MUTED, fontSize = 13.sp, lineHeight = 18.sp)
-            RecapFilledButton(RecapText.BANNER_OPEN, "recap-banner-open", Modifier.padding(top = 4.dp), onOpen)
+            RecapFilledButton(RecapText.BANNER_OPEN, "recap-banner-open", Modifier.padding(top = 8.dp), onOpen)
         }
         BannerClose(onDismiss)
+    }
+}
+
+/** Web recap-banner.tsx SKYLINE: bar heights in percent, a year with a December high (the third from the end). */
+private val SKYLINE = listOf(35, 50, 40, 65, 45, 55, 70, 40, 60, 50, 75, 45, 55, 65, 50, 80, 60, 45, 70, 55, 85, 100, 60, 50)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.monthStrip() {
+    val inset = 12.dp.toPx()
+    val top = 8.dp.toPx()
+    val height = 16.dp.toPx()
+    val bar = 6.dp.toPx()
+    val step = (size.width - 2 * inset - bar) / (SKYLINE.size - 1)
+    SKYLINE.forEachIndexed { i, h ->
+        val barHeight = height * h / 100f
+        drawRoundRect(
+            if (i == SKYLINE.size - 3) RecapColors.ACCENT else RecapColors.STRIP,
+            topLeft = Offset(inset + i * step, top + height - barHeight),
+            size = androidx.compose.ui.geometry.Size(bar, barHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2f),
+        )
     }
 }
 
