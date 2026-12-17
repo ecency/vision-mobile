@@ -105,7 +105,12 @@ class RecapVoice(val owner: Boolean) {
     val introText: String get() = if (owner) r.introText else r.introTextVisitor
     val writingTitle: String get() = if (owner) r.writingTitle else r.writingTitleVisitor
     val topPost: String get() = if (owner) r.topPost else r.topPostVisitor
-    fun busiest(month: String, weekday: String) = if (owner) r.busiest(month, weekday) else r.busiestVisitor(month, weekday)
+    /** Without a weekday, the month alone (the sentence with an empty weekday read "landed on s."). */
+    fun busiest(month: String, weekday: String?) = when {
+        weekday == null -> r.communityBusiest(month)
+        owner -> r.busiest(month, weekday)
+        else -> r.busiestVisitor(month, weekday)
+    }
     val peopleTitle: String get() = if (owner) r.peopleTitle else r.peopleTitleVisitor
     val whereYouLived: String get() = if (owner) r.whereYouLived else r.whereYouLivedVisitor
     fun personaEyebrow(year: Int) = if (owner) r.personaEyebrow(year.toString()) else r.personaEyebrowVisitor(year.toString())
@@ -240,13 +245,13 @@ object RecapPages {
                     figures = figures(
                         r.posts to recap.posts, r.comments to recap.comments, r.waves to recap.waves,
                     ) + listOfNotNull(
-                        recap.longestStreak.takeIf { it > 1 }?.let { RecapFigure(r.longestStreak, "${n(it)} ${r.days}", accent = true) },
+                        recap.longestStreak.takeIf { it > 1 }?.let { RecapFigure(r.longestStreak, r.days(it.toInt()), accent = true) },
                     ),
                     topPostLabel = v.topPost,
                     topPost = recap.topPosts.firstOrNull()?.let {
                         RecapPostRow(recap.account, it.permlink, it.title, it.image, r.votesComments(n(it.votes), n(it.comments)), it.community)
                     },
-                    busiest = recap.busiestMonth?.let { v.busiest(RecapText.month(it), recap.busiestWeekday?.let(RecapText::weekday).orEmpty()) },
+                    busiest = recap.busiestMonth?.let { v.busiest(RecapText.month(it), recap.busiestWeekday?.let(RecapText::weekday)) },
                 )
             }
             RecapChapter.PEOPLE -> RecapPage.People(
@@ -407,9 +412,9 @@ data class CommunityRecapView(
                     RecapPostRow(it.author, it.permlink, it.title, it.image, "@${it.author} · ${r.votesComments(n(it.votes), n(it.comments))}", recap.community)
                 },
                 topAuthorsLabel = r.communityTopAuthors,
-                topAuthors = recap.topAuthors.map { RecapRow(it.account, "${n(it.posts)} ${r.communityPosts}") },
+                topAuthors = recap.topAuthors.map { RecapRow(it.account, r.authorPosts(it.posts.toInt())) },
                 mostRepliesLabel = r.communityMostReplies,
-                mostReplies = recap.mostReplies.map { RecapRow(it.account, "${n(it.comments)} ${r.communityComments}") },
+                mostReplies = recap.mostReplies.map { RecapRow(it.account, r.authorComments(it.comments.toInt())) },
             )
         }
     }

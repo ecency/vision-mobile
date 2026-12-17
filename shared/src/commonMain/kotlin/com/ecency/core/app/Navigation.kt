@@ -962,8 +962,9 @@ object ContentLinks {
             parts.size == 2 && parts[0].startsWith("@") && (parts[1] == "followers" || parts[1] == "following") ->
                 return com.ecency.core.render.blocks.SafeTarget.account(parts[0].drop(1))
                     ?.let { NavEntry.screen(AppScreen.Follows(it, following = parts[1] == "following")) }
-            // /@author/recap and /@author/recap/2025: the profile's recap tab on that year (web's recap page, #3811)
-            parts.size in 2..3 && parts[0].startsWith("@") && parts[1] == "recap" && (parts.size == 2 || YEAR.matches(parts[2])) ->
+            // /@author/recap and /@author/recap/2025: the profile's recap tab on that year (web's recap page, #3811);
+            // Ecency's own links only: on other frontends "recap" is a post's permlink
+            firstParty && parts.size in 2..3 && parts[0].startsWith("@") && parts[1] == "recap" && (parts.size == 2 || YEAR.matches(parts[2])) ->
                 return com.ecency.core.render.blocks.SafeTarget.account(parts[0].drop(1))?.let {
                     NavEntry.screen(AppScreen.Profile(it, if (parts.size == 3) "recap/${parts[2]}" else "recap"))
                 }

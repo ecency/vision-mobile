@@ -263,6 +263,21 @@ class YearRecapModelTest {
     }
 
     @Test
+    fun aMonthWithoutItsWeekdaySaysTheMonthOnly() = runTest {
+        val app = app()
+        routes = { r ->
+            if (r.url.endsWith("/private-api/recap/2026/$writer")) {
+                HttpResult(200, """{"meta":${meta()},"recap":${recapJson(writer).replace("\"busiest_weekday\":2", "\"busiest_weekday\":null").replace("\"longest_streak\":1", "\"longest_streak\":9")}}""")
+            } else {
+                null
+            }
+        }
+        val writing = recap(app, writer).current.pages.filterIsInstance<RecapPage.Writing>().single()
+        assertEquals("Busiest month: April.", writing.busiest, "no sentence ending in \"on s.\"")
+        assertEquals("9 days", writing.figures.single { it.label == "Longest streak" }.value)
+    }
+
+    @Test
     fun theStoryStopsAtBothEnds() {
         assertEquals(1, RecapStory.next(0, 3))
         assertEquals(2, RecapStory.next(2, 3))
@@ -418,7 +433,7 @@ class YearRecapModelTest {
                 r.url.endsWith("/recap/2026/community/hive-100001") -> HttpResult(404, """{"reason":"too_few_posts","posts":3}""")
                 r.url.endsWith("/recap/2025/community/hive-100001") -> HttpResult(
                     200,
-                    """{"meta":${meta(2025)},"recap":{"community":"hive-100001","year":2025,"posts":1200,"comments":0,"active_authors":310,"first_time_authors":41,"commenters":800,"busiest_month":11,"months":[1,1,1,1,1,1,1,1,1,1,1,1],"top_posts":[],"top_authors":[{"account":"recap-writer","posts":146}],"most_replies":[]}}""",
+                    """{"meta":${meta(2025)},"recap":{"community":"hive-100001","year":2025,"posts":1200,"comments":0,"active_authors":310,"first_time_authors":41,"commenters":800,"busiest_month":11,"months":[1,1,1,1,1,1,1,1,1,1,1,1],"top_posts":[],"top_authors":[{"account":"recap-writer","posts":146},{"account":"recap-fan","posts":1}],"most_replies":[{"account":"recap-fan","comments":1}]}}""",
                 )
                 else -> null
             }
@@ -434,6 +449,9 @@ class YearRecapModelTest {
         assertEquals("2025 in this community", view.title)
         assertEquals(listOf("posts", "active authors", "first-time authors", "commenters"), view.figures.map { it.label })
         assertEquals("Busiest month: November.", view.busiest)
+        // whole plural messages, never a number glued to a label
+        assertEquals(listOf("146 posts", "1 post"), view.topAuthors.map { it.detail })
+        assertEquals(listOf("1 comment"), view.mostReplies.map { it.detail })
     }
 
     @Test
