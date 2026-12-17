@@ -313,7 +313,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         started = true
         // a staged post (a recap) goes to a plain new post only, never a saved draft or a template, and is taken now
-        val prefill = if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill() else null
+        val prefill = if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill(env.session.current.username) else null
         loadJob = scope.launch {
             env.session.awaitLoaded()
             val owner = env.session.current.username

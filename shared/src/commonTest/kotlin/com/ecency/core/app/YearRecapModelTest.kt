@@ -331,7 +331,7 @@ class YearRecapModelTest {
         assertFalse(" HP" in e.body || "Points" in e.body, "no rewards in a public post")
         assertEquals(listOf("recap", "recap2026", "hive", "ecency"), e.tags)
         assertTrue(app.broadcasts().isEmpty(), "nothing is posted")
-        assertNull(app.env.takePostPrefill(), "taken once")
+        assertNull(app.env.takePostPrefill(alice), "taken once")
     }
 
     @Test
@@ -359,6 +359,14 @@ class YearRecapModelTest {
     fun theStagedPostIsTheOwnersAndOnlyForTenMinutes() = runTest {
         val app = app()
         val recapTitle = "My 2026 on Hive, with Ecency"
+        // the monotonic clock: a wall clock set back or forward does not stretch or cut it
+        recap(app, alice).publish()
+        app.monotonic += PostPrefill.TTL_MILLIS + 1
+        val late = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertFalse(late.current.title == recapTitle, "stale after ten minutes")
+        late.close()
+        // another account's editor neither gets it nor takes it away from its owner
         recap(app, alice).publish()
         app.env.session.switchTo(bob)
         testScheduler.advanceUntilIdle()
@@ -367,12 +375,9 @@ class YearRecapModelTest {
         assertFalse(bobs.current.title == recapTitle, "another account's editor never gets it")
         app.env.session.switchTo(alice)
         testScheduler.advanceUntilIdle()
-        recap(app, alice).publish()
-        // the monotonic clock: a wall clock set back or forward does not stretch or cut it
-        app.monotonic += PostPrefill.TTL_MILLIS + 1
-        val late = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        val alices = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
         testScheduler.advanceUntilIdle()
-        assertFalse(late.current.title == recapTitle, "stale after ten minutes")
+        assertEquals(recapTitle, alices.current.title, "still the owner's")
     }
 
     @Test

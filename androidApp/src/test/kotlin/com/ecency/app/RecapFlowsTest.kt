@@ -191,6 +191,15 @@ class RecapFlowsTest {
         compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
         compose.waitForIdle()
         assertEquals("one download at a time", 1, imageShares.size)
+        // leaving the profile and coming back while the card still downloads does not free it
+        compose.runOnIdle { navigator.push(AppScreen.Settings) }
+        compose.waitForIdle()
+        compose.runOnIdle { navigator.pop() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("profileList").performScrollToNode(hasTestTag("recap-share-card"))
+        compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertEquals("still one, after leaving and coming back", 1, imageShares.size)
         compose.runOnIdle { imageDone!!(true) }
         compose.onNodeWithTag("recap-share-card", useUnmergedTree = true).performClick()
         compose.waitForIdle()

@@ -367,8 +367,8 @@ class RecapBannerModel internal constructor(private val env: AppEnvironment) : S
             if (current.account != user) setState { RecapBannerState() }
             try {
                 val r = env.recapApi.account(year, user)
-                // closed meanwhile (dismiss also cancels this read), or another account now
-                if (env.session.current.username != user || env.prefs.getString(key(user)) == year.toString()) return@launch
+                // another account now (closing it cancels this read: [dismiss])
+                if (env.session.current.username != user) return@launch
                 val has = r is AccountRecapResult.Ok || (r is AccountRecapResult.Unavailable && r.reason == RecapUnavailableReason.HIDDEN)
                 setState { if (has) RecapBannerState(year, user) else RecapBannerState() }
             } catch (e: CancellationException) {
@@ -384,6 +384,7 @@ class RecapBannerModel internal constructor(private val env: AppEnvironment) : S
         val s = current
         val user = s.account ?: return
         val year = s.year ?: return
+        // a read in flight (a refresh on return) must not bring it back
         job?.cancel()
         env.prefs.putString(key(user), year.toString())
         setState { RecapBannerState() }

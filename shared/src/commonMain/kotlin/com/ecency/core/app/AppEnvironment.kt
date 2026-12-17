@@ -1014,11 +1014,12 @@ class AppEnvironment(
     }
 
     /**
-     * The staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]); taken as a new post editor starts, so one
-     * closed before its draft is read leaves nothing for the next. The editor applies it only for its owner.
+     * [owner]'s staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]); taken as a new post editor starts,
+     * so one closed before its draft is read leaves nothing for the next. Another account's editor leaves it.
      */
-    fun takePostPrefill(): PostPrefill? {
+    fun takePostPrefill(owner: String?): PostPrefill? {
         val p = postPrefill ?: return null
+        if (owner == null || p.owner != owner) return null
         postPrefill = null
         return p.takeIf { security.monotonicMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
     }

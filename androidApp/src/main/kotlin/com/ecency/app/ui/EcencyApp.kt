@@ -210,6 +210,17 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
         env.voteWeights.adoptEarlier(host.earlierVoteWeightPercent()?.toDouble())
         true
     }
+    // one image share at a time, for as long as the app shows: a second tap while a card downloads does nothing, also
+    // after leaving the screen and coming back (iOS `sharing`, #3811)
+    val oneImageShare = remember(host) {
+        val sharing = java.util.concurrent.atomic.AtomicBoolean(false)
+        object : AppHost by host {
+            override fun shareImage(url: String, done: (Boolean) -> Unit) {
+                if (!sharing.compareAndSet(false, true)) return
+                host.shareImage(url) { ok -> sharing.set(false); done(ok) }
+            }
+        }
+    }
     val settings by env.settings.state.collectAsState()
     val themeMode = settings.theme
     val dark = themeMode.isDark(isSystemInDarkTheme())
@@ -235,7 +246,7 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val width = maxWidth.value
                     remember(width) { navigator.fit(width); width }
-                    EcencyRoot(env, host, navigator, startVideo)
+                    EcencyRoot(env, oneImageShare, navigator, startVideo)
                 }
             }
         }
@@ -588,20 +599,11 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                         is AppScreen.Profile -> Guarded({ entry.get("profile") { env.profileModel(screen.author, screen.section) } }) { model ->
                             // the Recap tab's model: one per profile screen, on the year a recap link named (#3811)
                             val recap = entry.get("recap") { env.yearRecapModel(screen.author, com.ecency.core.app.ProfileTab.recapYear(screen.section)) }
-                            // one image share at a time: a second tap while the card downloads does nothing (iOS `sharing`)
-                            val imageSharing = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
                             val recapUi = remember(recap, routes) {
                                 RecapUi(
                                     open = { routes.push(it) },
                                     shareLink = host::share,
-                                    shareImage = { url ->
-                                        if (imageSharing.compareAndSet(false, true)) {
-                                            host.shareImage(url) { ok ->
-                                                imageSharing.set(false)
-                                                if (!ok) env.ui.toast(com.ecency.core.app.RecapText.SHARE_FAILED)
-                                            }
-                                        }
-                                    },
+                                    shareImage = { url -> host.shareImage(url) { ok -> if (!ok) env.ui.toast(com.ecency.core.app.RecapText.SHARE_FAILED) } },
                                     publish = { recap.publish()?.let { routes.push(it) } },
                                     setVisible = recap::setVisible,
                                 )
