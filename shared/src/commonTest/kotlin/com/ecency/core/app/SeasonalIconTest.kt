@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Issue #3656: which launcher icon shows on a day, for a phone's region and language (README "App icons"). */
@@ -219,6 +220,52 @@ class SeasonalIconTest {
         // the Settings picker works either way
         n.pick(HOLI)
         assertEquals(HOLI, n.current.current)
+    }
+
+    // ---- the signed-in avatar's flair (#3811) ----
+
+    @Test
+    fun theOwnAvatarWearsTodaysCelebrationWhileSeasonalIconsAreOn() {
+        val m = model(InMemoryPrefs())
+        m.refresh(day(2026, 12, 24))
+        assertEquals(CHRISTMAS, m.current.flair?.icon)
+        assertEquals(FlairShape.BULBS, m.current.flair?.shape)
+        m.refresh(day(2027, 6, 1))
+        assertNull(m.current.flair, "nothing to celebrate")
+        m.refresh(day(2026, 12, 24))
+        m.setSeasonal(false)
+        assertNull(m.current.flair, "seasonal icons off: no flair either")
+        m.setSeasonal(true)
+        m.pick(HOLI)
+        assertNull(m.current.flair, "an icon picked by hand turns seasonal off")
+    }
+
+    @Test
+    fun theFlairNeedsNoConsentAndGoesWithTheSettingsSwitch() {
+        val prefs = InMemoryPrefs()
+        val m = model(prefs, asksFirst = true)
+        m.refresh(day(2026, 12, 24))
+        assertEquals(CHRISTMAS, m.current.flair?.icon, "in-app: no system notice to ask about")
+        m.answerConsent(false)
+        assertEquals(DEFAULT, m.current.current)
+        assertEquals(CHRISTMAS, m.current.flair?.icon, "declining the icon notice keeps the flair")
+        assertEquals(CHRISTMAS, model(prefs, asksFirst = true).apply { refresh(day(2026, 12, 24)) }.current.flair?.icon, "saved")
+        m.setSeasonal(false)
+        assertNull(m.current.flair, "turned off in Settings")
+    }
+
+    @Test
+    fun everyCelebrationHasAFlairDrawnTheSameOnBothPlatforms() {
+        for (icon in LauncherIcon.entries) {
+            val flair = AvatarFlairs.of(icon)
+            if (icon == DEFAULT) {
+                assertNull(flair)
+                continue
+            }
+            assertNotNull(flair, "$icon")
+            assertTrue(flair.marks.size in 5..9, "$icon")
+            assertTrue(flair.marks.all { it.size in 0.12..0.3 && it.color ushr 24 == 0xFFL }, "$icon: opaque, small")
+        }
     }
 
     @Test
