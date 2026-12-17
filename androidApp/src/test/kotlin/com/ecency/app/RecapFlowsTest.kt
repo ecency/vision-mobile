@@ -1,0 +1,268 @@
+package com.ecency.app
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTouchInput
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
+import coil3.request.ImageResult
+import com.ecency.app.ui.AppHost
+import com.ecency.app.ui.EcencyApp
+import com.ecency.app.ui.EcencyTheme
+import com.ecency.app.ui.Navigator
+import com.ecency.core.api.EcencyApi
+import com.ecency.core.app.AppDispatchers
+import com.ecency.core.app.AppEnvironment
+import com.ecency.core.app.AppScreen
+import com.ecency.core.app.CalendarDay
+import com.ecency.core.app.DemoAuthServices
+import com.ecency.core.app.DemoHiveTransport
+import com.ecency.core.app.InterimPostBodyRenderer
+import com.ecency.core.app.NavState
+import com.ecency.core.app.RecapText
+import com.ecency.core.app.RecapVoice
+import com.ecency.core.hive.KeyRole
+import com.ecency.core.hive.PrivateKey
+import com.ecency.core.l10n.L
+import com.ecency.core.secure.AuthType
+import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.KeyVaultAsync
+import com.ecency.core.secure.VaultAccount
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The year recap (#3811) over the offline demo answers (DemoAuthServices, DemoHiveTransport): spike-alice signed in,
+ * on 17 December 2026, so 2026 is the latest recap year and the banner's season is on.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w400dp-h900dp")
+class RecapFlowsTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val store = TestStore()
+
+    /** 2026-12-17T12:00:00Z. */
+    private val now = 1_797_508_800_000L
+
+    private val env by lazy {
+        AppEnvironment(
+            api = EcencyApi(listOf("https://node-a.example"), DemoHiveTransport { now / 1000 }),
+            vault = KeyVaultAsync(KeyVault(store), Dispatchers.IO),
+            renderer = InterimPostBodyRenderer("https://i.ecency.com"),
+            dispatchers = AppDispatchers(Dispatchers.Main, Dispatchers.Default, Dispatchers.IO),
+            proxyBase = "https://i.ecency.com",
+            debugKeyImport = true,
+            nowMillis = { now },
+            auth = DemoAuthServices.create({ now }),
+        )
+    }
+
+    private val shared = mutableListOf<String>()
+
+    private val host = object : AppHost {
+        override fun openExternal(url: String) {}
+        override fun toast(text: String) {}
+        override fun copy(text: String) {}
+        override fun share(text: String) { shared += text }
+        override fun buildNumber() = "7"
+    }
+
+    private lateinit var navigator: Navigator
+
+    @Before
+    fun setUp() {
+        acceptTerms()
+        DemoAuthServices.demoRecapHidden.clear()
+        SingletonImageLoader.setUnsafe { ctx ->
+            ImageLoader.Builder(ctx).components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult =
+                        ErrorResult(null, chain.request, IllegalStateException("no network in tests"))
+                })
+            }.build()
+        }
+        val wif = PrivateKey.fromLogin("spike-alice", DemoHiveTransport.PASSWORD, KeyRole.POSTING).toWif()
+        val vault = KeyVault(store)
+        vault.save(VaultAccount("spike-alice", AuthType.POSTING_KEY, postingKey = wif, accessToken = "demo"))
+        vault.setCurrentUsername("spike-alice")
+    }
+
+    @After
+    fun tearDown() {
+        SingletonImageLoader.reset()
+        DemoAuthServices.demoRecapHidden.clear()
+    }
+
+    private fun launch(vararg screens: AppScreen) {
+        var state = NavState()
+        screens.forEach { state = state.push(it) }
+        navigator = Navigator(state)
+        compose.setContent { EcencyTheme(dark = false) { EcencyApp(env, host, navigator) } }
+    }
+
+    private fun idleMain() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+    private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun hasTextNode(text: String) = compose.onAllNodes(hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(tag: String) {
+        compose.await("exists($tag)") { idleMain(); exists(tag) }
+        compose.waitForIdle()
+    }
+
+    /** The recap tab's content, below the profile's summary (the list's first row). */
+    private fun openRecapTab(user: String) {
+        launch(AppScreen.Profile(user, "recap"))
+        compose.await("the recap tab of $user") {
+            idleMain()
+            exists("recap-tab-content") || run {
+                runCatching { compose.onNodeWithTag("profileList").performScrollToKey("recap") }
+                false
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun awaitPages() = compose.await("the recap's pages") { idleMain(); exists("recap-play") }
+
+    private fun position(index: Int, count: Int) = RecapText.position(index, count)
+
+    @Test
+    fun aVisitorReadsTheYearInTheThirdPersonWithoutRewardsPublishOrTheSwitch() {
+        openRecapTab("spike-bob")
+        awaitPages()
+        assertTrue("third person intro", hasTextNode(RecapVoice(owner = false).introTitle(2026, "spike-bob")))
+        assertFalse("no owner intro", hasTextNode(RecapVoice(owner = true).introTitle(2026, "spike-bob")))
+        assertFalse("no rewards chapter", hasTextNode(L.native.recap.rewardsTitle))
+        assertFalse("no Points", hasTextNode(L.native.recap.pointsActivity))
+        assertFalse("no publish", exists("recap-publish"))
+        assertFalse("no hide switch", exists("recap-visibility"))
+        assertTrue("the share link", exists("recap-share-link"))
+    }
+
+    @Test
+    fun theOwnerSeesRewardsWithBothPointsLinesAndTheSwitch() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        assertTrue("owner intro", hasTextNode(RecapVoice(owner = true).introTitle(2026, "spike-alice")))
+        assertTrue("rewards chapter", hasTextNode(L.native.recap.rewardsTitle))
+        assertTrue("Points from activity", hasTextNode(L.native.recap.pointsActivity))
+        assertTrue("Points from delegation", hasTextNode(L.native.recap.pointsDelegation))
+        assertTrue("the hide switch", exists("recap-visibility"))
+        assertTrue("publish", exists("recap-publish"))
+    }
+
+    @Test
+    fun theStoryTurnsByButtonsAndTapsStopsAtBothEndsAndCloses() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        compose.onNodeWithTag("recap-play", useUnmergedTree = true).performClick()
+        waitFor("recap-story")
+        // the owner's full year: intro, writing, people, rewards, persona, share
+        val count = 6
+        assertTrue(hasTextNode(position(0, count)))
+        compose.onNodeWithTag("recap-story-prev", useUnmergedTree = true).assertIsNotEnabled()
+        compose.onNodeWithTag("recap-story-next", useUnmergedTree = true).performClick()
+        compose.await("page 2") { hasTextNode(position(1, count)) }
+        compose.onNodeWithTag("recap-story-prev", useUnmergedTree = true).assertIsEnabled().performClick()
+        compose.await("back to page 1") { hasTextNode(position(0, count)) }
+        // a tap on the right third turns forward, on the left third back
+        compose.onNodeWithTag("recap-story-page", useUnmergedTree = true).performTouchInput { click(Offset(width * 0.92f, height * 0.5f)) }
+        compose.await("tap to page 2") { hasTextNode(position(1, count)) }
+        compose.onNodeWithTag("recap-story-page", useUnmergedTree = true).performTouchInput { click(Offset(width * 0.08f, height * 0.5f)) }
+        compose.await("tap back to page 1") { hasTextNode(position(0, count)) }
+        repeat(count - 1) { compose.onNodeWithTag("recap-story-next", useUnmergedTree = true).performClick(); compose.waitForIdle() }
+        compose.await("the last page") { hasTextNode(position(count - 1, count)) }
+        compose.onNodeWithTag("recap-story-next", useUnmergedTree = true).assertIsNotEnabled()
+        compose.onNodeWithTag("recap-story-close", useUnmergedTree = true).performClick()
+        compose.await("story closed") { idleMain(); !exists("recap-story") }
+        assertTrue(exists("recap-tab-content"))
+    }
+
+    @Test
+    fun theSwitchSendsAndShowsTheSavedValue() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        fun switchState() = compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ToggleableState) { null }
+        assertEquals(ToggleableState.On, switchState())
+        compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).performClick()
+        compose.await("hidden saved") { idleMain(); switchState() == ToggleableState.Off }
+        assertTrue("the demo API was told", 2026 in DemoAuthServices.demoRecapHidden)
+        compose.onNodeWithTag("recap-visibility", useUnmergedTree = true).performClick()
+        compose.await("shown again") { idleMain(); switchState() == ToggleableState.On }
+        assertFalse(2026 in DemoAuthServices.demoRecapHidden)
+    }
+
+    @Test
+    fun publishOpensTheEditorWithTheRecapTitle() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        compose.onNodeWithTag("recap-publish", useUnmergedTree = true).performClick()
+        compose.await("the editor") { idleMain(); navigator.state.stack.lastOrNull()?.screen is AppScreen.Editor }
+        compose.await("the recap title in the editor") { idleMain(); hasTextNode(L.native.recap.postTitle("2026")) }
+    }
+
+    @Test
+    fun theBannerShowsInTheSeasonAndDismissHidesIt() {
+        launch()
+        waitFor("recap-banner")
+        assertTrue(hasTextNode(RecapText.bannerTitle(2026)))
+        compose.onNodeWithTag("recap-banner-dismiss", useUnmergedTree = true).performClick()
+        compose.await("banner gone") { idleMain(); !exists("recap-banner") }
+    }
+
+    @Test
+    fun theBannerOpensTheOwnRecapTab() {
+        launch()
+        waitFor("recap-banner-open")
+        compose.onNodeWithTag("recap-banner-open", useUnmergedTree = true).performClick()
+        compose.await("the profile on the recap") { idleMain(); navigator.state.stack.lastOrNull()?.screen == AppScreen.Profile("spike-alice", "recap/2026") }
+    }
+
+    @Test
+    fun theFlairDrawsOnlyWhenTheresOne() {
+        env.launcherIcons.configure("DE", "de", asksFirst = false)
+        env.launcherIcons.refresh(CalendarDay(2026, 12, 17))
+        launch()
+        waitFor("headerUser")
+        assertFalse("no celebration today", exists("avatar-flair"))
+        env.launcherIcons.refresh(CalendarDay(2026, 12, 24))
+        compose.await("the Christmas flair") { idleMain(); exists("avatar-flair") }
+    }
+
+    @Test
+    fun theCommunityRecapSheetShowsTheYear() {
+        launch(AppScreen.Community("hive-125125"))
+        waitFor("community-recap")
+        compose.onNodeWithTag("community-recap", useUnmergedTree = true).performClick()
+        compose.await("the community's year") { idleMain(); hasTextNode(L.native.recap.communityTitle("2026")) }
+        // too few posts in 2025
+        compose.onNodeWithTag("recap-year-2025", useUnmergedTree = true).performClick()
+        compose.await("too few posts") { idleMain(); hasTextNode(L.native.recap.tooFewPostsTitle("2025")) }
+    }
+}
