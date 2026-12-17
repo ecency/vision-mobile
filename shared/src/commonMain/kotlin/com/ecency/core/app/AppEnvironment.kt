@@ -975,10 +975,9 @@ class AppEnvironment(
     /** Listen: a post's natural-voice audio status and its unlock with Points (RN 760b9070be). */
     val listenApi: com.ecency.core.api.ecency.ListenApi by lazy { com.ecency.core.api.ecency.ListenApi(auth.http, auth.tokenHost) }
 
-    /** The free blog of Ecency Pro (#3636): whether it exists and its claim. */
     /** Ecency's DMCA post list, read once per process (recaps leave listed posts out). */
     val dmcaPosts: com.ecency.core.api.ecency.DmcaPosts by lazy {
-        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http)
+        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http, com.ecency.core.api.ecency.DmcaPostList.URL, security.monotonicMillis)
         com.ecency.core.api.ecency.DmcaPosts {
             try {
                 list.posts()
@@ -1024,6 +1023,7 @@ class AppEnvironment(
         return p.takeIf { security.monotonicMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
     }
 
+    /** The free blog of Ecency Pro (#3636): whether it exists and its claim. */
     val hostingApi: com.ecency.core.api.ecency.HostingApi by lazy {
         com.ecency.core.api.ecency.HostingApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost))
     }

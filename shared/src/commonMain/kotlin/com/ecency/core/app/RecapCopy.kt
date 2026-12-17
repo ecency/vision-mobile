@@ -321,7 +321,8 @@ object RecapPages {
                 storyUrl = if (hidden) null else RecapLinks.card(recap.account, recap.year, story = true),
                 cardHint = if (hidden) null else r.cardHint,
                 link = RecapLinks.recap(recap.account, recap.year),
-                canPublish = owner,
+                // the post's picture is the public card, which a hidden recap has not (web shows Publish anyway)
+                canPublish = owner && !hidden,
                 showsVisibility = owner,
             )
         }

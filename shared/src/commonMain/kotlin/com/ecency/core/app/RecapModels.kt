@@ -171,7 +171,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
     fun publish(): AppScreen? {
         val s = current
         val recap = s.recap ?: return null
-        if (!s.isOwner || !owns(s.account)) return null
+        if (!s.isOwner || s.hidden || !owns(s.account)) return null
         val draft = RecapPublish.draft(recap)
         env.stagePostPrefill(s.account, draft.title, draft.body, draft.tags)
         return AppScreen.Editor(EditorArgs(EditorKind.NEW_POST))

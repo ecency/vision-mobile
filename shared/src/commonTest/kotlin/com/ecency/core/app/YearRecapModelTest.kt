@@ -220,6 +220,8 @@ class YearRecapModelTest {
         assertTrue(model.current.hidden)
         assertFalse(model.current.savingVisibility)
         assertNull((model.current.pages.last() as RecapPage.Share).cardUrl, "a hidden recap has no public card to share")
+        assertFalse((model.current.pages.last() as RecapPage.Share).canPublish, "a post of a hidden recap would show a card that is not there")
+        assertNull(model.publish(), "nor can it be staged")
 
         answer = HttpResult(500, "{}")
         model.setVisible(true)
