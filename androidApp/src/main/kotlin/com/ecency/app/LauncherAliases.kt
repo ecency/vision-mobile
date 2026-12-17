@@ -58,6 +58,12 @@ object LauncherAliases {
         env.launcherIcons.configure(locale?.country?.takeIf { it.isNotEmpty() }, locale?.language, asksFirst = false)
     }
 
+    /** Debug only (`--es iconDate 2026-12-24`): the day the seasonal pick reads instead of today (design shots of the flair, #3811). */
+    @Volatile var debugToday: CalendarDay? = null
+
+    /** Today, or the debug day when one was set. */
+    fun pickDay(): CalendarDay = debugToday ?: today()
+
     /**
      * Today in the phone's time zone, as a Gregorian date: the celebration table is Gregorian, and
      * `Calendar.getInstance()` follows the locale's calendar (Buddhist on a Thai phone, the year 2569).

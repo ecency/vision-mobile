@@ -103,6 +103,7 @@ import com.ecency.core.app.ProfileTab
 import com.ecency.core.app.TimeAgo
 import com.ecency.core.app.VoteState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.ecency.core.app.OfficialAccounts
 import com.ecency.core.app.ProfileUiCopy
@@ -206,9 +207,31 @@ fun ProfileScreen(
     actions: ProfileActions,
     /** What the Waves tab's rows need (body links, reply, voters); null shows the tab without them wired. */
     wavesUi: WavesUi? = null,
+    /** The Recap tab's model (#3811), one per profile screen, and what its pages' taps do; null shows the tab empty. */
+    recap: com.ecency.core.app.YearRecapModel? = null,
+    recapUi: RecapUi? = null,
 ) {
     val state by model.state.collectAsState()
     val colors = LocalEcencyColors.current
+    // the recap's story over everything; a tap that leaves the recap (a post, a profile, the editor) closes it first
+    var story by rememberSaveable(model.username) { mutableStateOf(false) }
+    if (story && recap != null && recapUi != null) {
+        val storyUi = remember(recapUi) {
+            RecapUi(
+                open = { story = false; recapUi.open(it) }, shareLink = recapUi.shareLink, shareImage = recapUi.shareImage,
+                publish = { story = false; recapUi.publish() }, setVisible = recapUi.setVisible,
+            )
+        }
+        RecapStoryWindow(recap, storyUi) { story = false }
+    }
+    // debug, demo runs only (`--es openScreen recapStory`): the story opens by itself once the pages are read
+    LaunchedEffect(recap) {
+        if (DebugLaunch.recapStory && recap != null) {
+            recap.state.first { it.pages.isNotEmpty() }
+            DebugLaunch.recapStory = false
+            story = true
+        }
+    }
     // #3783: the customise sheet of another account's tabs
     // saved, so the open sheet outlives a rotation, as the home feed's does
     var customising by rememberSaveable(model.username) { mutableStateOf(false) }
@@ -358,6 +381,10 @@ fun ProfileScreen(
                                 else -> Spacer(Modifier.height(72.dp))
                             }
                         }
+                    }
+                    // the account's year recaps (#3811): one row, its own height
+                    ProfileTab.RECAP -> item(key = "recap") {
+                        if (recap != null && recapUi != null) RecapTabContent(recap, recapUi, onPlay = { story = true })
                     }
                     // its own height, however tall; the filler below keeps the summary away when it is short (#3734)
                     ProfileTab.WALLET -> item(key = "wallet") {
