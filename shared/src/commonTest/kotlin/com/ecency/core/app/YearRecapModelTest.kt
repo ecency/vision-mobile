@@ -48,8 +48,21 @@ class YearRecapModelTest {
     /** Answers first, by URL; then the accounts' own recaps. */
     private var routes: (AuthHttpRequest) -> HttpResult? = { null }
 
+    /** The chain's `created` per account and `created_at` per community; any other reads as unknown. */
+    private var created: Map<String, String> = emptyMap()
+
     private fun TestScope.app(now: Long = DEC_20): TestApp {
-        val app = appWithAccounts(this)
+        val app = appWithAccounts(this, before = { req ->
+            when (req.method) {
+                "condenser_api.get_accounts" -> created.entries.firstOrNull { "\"${it.key}\"" in req.body }?.let { (name, at) ->
+                    com.ecency.core.api.FakeTransport.result(req, """[{"name":"$name","created":"$at","post_count":1,"reputation":0,"json_metadata":"","posting_json_metadata":""}]""")
+                }
+                "bridge.get_community" -> created.entries.firstOrNull { "\"${it.key}\"" in req.body }?.let { (name, at) ->
+                    com.ecency.core.api.FakeTransport.result(req, """{"id":1,"name":"$name","title":"A community","created_at":"$at","subscribers":1,"team":[]}""")
+                }
+                else -> null
+            }
+        })
         app.now = now
         val vault = KeyVault(app.store)
         listOf(bob, alice).forEach { vault.save(VaultAccount(it, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(it, com.ecency.core.hive.KeyRole.POSTING), accessToken = "access-$it")) }
@@ -86,8 +99,12 @@ class YearRecapModelTest {
         assertEquals(2025, RecapSeason.latestYear(DEC_14_END))
         assertEquals(2026, RecapSeason.latestYear(DEC_15))
         assertEquals(2026, RecapSeason.latestYear(JAN_15_LATE))
-        assertEquals(listOf(2026, 2025), RecapSeason.years(DEC_20))
-        assertEquals(listOf(2025), RecapSeason.years(OCT_6))
+        assertEquals((2026 downTo 2020).toList(), RecapSeason.years(DEC_20))
+        assertEquals((2025 downTo 2020).toList(), RecapSeason.years(OCT_6))
+        assertEquals(listOf(2026, 2025, 2024, 2023), RecapSeason.yearsSince("2023-05-06T10:00:00", DEC_20))
+        assertEquals((2026 downTo 2020).toList(), RecapSeason.yearsSince("", DEC_20), "no readable creation date: every year")
+        assertEquals((2026 downTo 2020).toList(), RecapSeason.yearsSince("2016-03-30T18:30:18", DEC_20), "Hive's first recap year is 2020")
+        assertEquals(listOf(2026), RecapSeason.yearsSince("2027-01-02T00:00:00", DEC_20), "nothing left: the latest year only")
         assertFalse(RecapSeason.isSeason(DEC_14_END))
         assertTrue(RecapSeason.isSeason(DEC_15))
         assertTrue(RecapSeason.isSeason(JAN_15_LATE))
@@ -348,7 +365,7 @@ class YearRecapModelTest {
         }
         val model = app.env.communityRecapModel("hive-100001").also { it.start() }
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf(2026, 2025), model.current.years)
+        assertEquals((2026 downTo 2020).toList(), model.current.years)
         assertEquals(RecapUnavailableReason.TOO_FEW_POSTS, model.current.unavailable)
         assertEquals("A community recap needs at least 10 posts in the year. This community had 3.", model.current.unavailableText?.second)
         model.selectYear(2025)
@@ -366,6 +383,28 @@ class YearRecapModelTest {
         assertEquals(2025, ProfileTab.recapYear("recap/2025"))
         assertEquals(0, ProfileTab.recapYear("recap"))
         assertEquals(0, ProfileTab.recapYear("wallet"))
+    }
+
+    @Test
+    fun theYearChipsStartAtTheAccountsCreation() = runTest {
+        created = mapOf(writer to "2023-05-06T10:00:00", "recap-old" to "2018-01-01T00:00:00")
+        val app = app()
+        assertEquals(listOf(2026, 2025, 2024, 2023), recap(app, writer).current.years)
+        // a link to a year before the account existed opens the latest one instead
+        val linked = recap(app, writer, 2021)
+        assertEquals(2026, linked.current.year)
+        assertEquals((2026 downTo 2020).toList(), recap(app, "recap-old").current.years)
+        assertEquals((2026 downTo 2020).toList(), recap(app, "recap-unknown").current.years, "no readable creation date: every year")
+    }
+
+    @Test
+    fun aCommunitysYearChipsStartAtItsCreation() = runTest {
+        created = mapOf("hive-100001" to "2024-02-01T00:00:00")
+        routes = { r -> if ("/community/" in r.url) HttpResult(404, """{"reason":"not_found"}""") else null }
+        val app = app()
+        val model = app.env.communityRecapModel("hive-100001").also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(2026, 2025, 2024), model.current.years)
     }
 
     @Test
