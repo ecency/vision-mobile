@@ -166,6 +166,19 @@ class RecapFlowsTest {
     }
 
     @Test
+    @Config(qualifiers = "w240dp-h900dp") // narrower than six chips: the row must wrap, not squeeze the last one
+    fun everyYearChipStaysOneLineAndWrapsToTheNextRow() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        val years = (2026 downTo 2021).map { compose.onNodeWithTag("recap-year-$it", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        val first = years.first()
+        for ((i, b) in years.withIndex()) {
+            assertEquals("chip ${2026 - i} is one line tall", first.height, b.height, 0.5f)
+            assertTrue("chip ${2026 - i} is wide enough for its year", b.width >= first.width - 0.5f)
+        }
+    }
+
+    @Test
     fun theOwnerSeesRewardsWithBothPointsLinesAndTheSwitch() {
         openRecapTab("spike-alice")
         awaitPages()

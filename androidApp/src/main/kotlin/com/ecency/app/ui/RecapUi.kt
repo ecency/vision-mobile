@@ -162,11 +162,11 @@ fun RecapTabContent(model: YearRecapModel, ui: RecapUi, onPlay: () -> Unit) {
     if (counting) RecapCountedSheet(community = false) { counting = false }
 }
 
-/** The years, newest first; the selected one filled. */
+/** The years, newest first; the selected one filled. They wrap to a second row, as on iOS (a Row squeezed the last). */
 @Composable
 private fun RecapYearChips(years: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = LocalEcencyColors.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         years.forEach { year ->
             val on = year == selected
             Text(
@@ -624,10 +624,12 @@ private val SKYLINE = listOf(35, 50, 40, 65, 45, 55, 70, 40, 60, 50, 75, 45, 55,
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.monthStrip() {
     val inset = 12.dp.toPx()
+    // the strip ends before the 48 dp close button (web's smaller close sits over the last bar)
+    val end = 56.dp.toPx()
     val top = 8.dp.toPx()
     val height = 16.dp.toPx()
     val bar = 6.dp.toPx()
-    val step = (size.width - 2 * inset - bar) / (SKYLINE.size - 1)
+    val step = (size.width - inset - end - bar) / (SKYLINE.size - 1)
     SKYLINE.forEachIndexed { i, h ->
         val barHeight = height * h / 100f
         drawRoundRect(
