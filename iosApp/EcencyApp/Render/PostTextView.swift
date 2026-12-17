@@ -110,7 +110,8 @@ struct PostTextView: UIViewRepresentable {
 
         /// Hashed by content: an `NSArray`'s own hash is its count, so every paragraph with as many inlines
         /// shared a hash and NSCache compared whole inline trees against each of them (#3812). Each inline
-        /// hashes by its Kotlin `hashCode`, which agrees with the `isEqual` the synthesized `==` uses.
+        /// hashes by its Kotlin `hashCode`, which agrees with the `isEqual` the synthesized `==` uses. Unlike list
+        /// row ids (keyed by post key, never by a hashed card), this walks one paragraph, once per cache box.
         func hash(into hasher: inout Hasher) {
             hasher.combine(inlines.count)
             for inline in inlines { hasher.combine(inline as? NSObject) }
