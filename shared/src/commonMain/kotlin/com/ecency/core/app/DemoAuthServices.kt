@@ -34,6 +34,7 @@ object DemoAuthServices {
             demoChat.http(request)?.let { return@AuthHttp it }
             DemoWallet.http(request.url, request.body)?.let { return@AuthHttp it }
             demoBlog(request.method, request.url, request.body)?.let { return@AuthHttp it }
+            demoRecap(request.url, request.body)?.let { return@AuthHttp it }
             demoPrivateApi(request.url, nowMillis(), request.body)?.let { return@AuthHttp it }
             // the email digest sheet: no subscription yet, and a subscribe that waits for its confirmation mail
             if ("/api/newsletter/" in request.url) {
@@ -126,6 +127,78 @@ object DemoAuthServices {
         if (user != null && user !in demoProMembers) return HttpResult(403, """{"error":"Ecency Pro membership required"}""")
         val created = user == null || demoBlogs.add(user)
         return HttpResult(200, """{"created":$created,"tenant":{}}""")
+    }
+
+    /** The demo years whose recap the owner hid in this run (#3811). */
+    val demoRecapHidden: MutableSet<Int> = mutableSetOf()
+
+    /**
+     * The year recap (#3811), synthetic: 2026 is a full year and 2025 a quiet one for every demo account, a community has
+     * a 2026 recap and too few posts in 2025, and the DMCA list is empty. The owner is the account the code names
+     * (`demo-access-<user>`), else the seeded current account. Nothing reaches the recap API.
+     */
+    private fun demoRecap(url: String, body: String?): HttpResult? {
+        if (url == com.ecency.core.api.ecency.DmcaPostList.URL) return HttpResult(200, """{"posts":[]}""")
+        val path = url.substringAfter("/private-api/recap/", "").takeIf { it.isNotEmpty() } ?: return null
+        val o = runCatching { Json.parseToJsonElement(body ?: "{}").jsonObject }.getOrNull()
+        val code = o?.get("code")?.jsonPrimitive?.content.orEmpty()
+        val year = o?.get("year")?.jsonPrimitive?.content?.toIntOrNull() ?: 2026
+        val owner = code.removePrefix("demo-access-").takeIf { code.startsWith("demo-access-") } ?: "spike-alice"
+        fun meta(y: Int) = """{"year":$y,"computed_at":"2026-12-17T03:20:00Z","final":${y < 2026}}"""
+        return when {
+            path == "owner" -> HttpResult(
+                200,
+                """{"meta":${meta(year)},"hidden":${year in demoRecapHidden},"recap":${demoRecapJson(owner, year).dropLast(1)},""" +
+                    """"rewards":{"author_hp":1834.2,"author_hbd":42.5,"author_hive":0,"curation_hp":612.7},"points_activity":8450.5,"points_delegation":1200}}""",
+            )
+            path == "visibility" -> {
+                val hidden = o?.get("hidden")?.jsonPrimitive?.content == "true"
+                if (hidden) demoRecapHidden += year else demoRecapHidden -= year
+                HttpResult(200, """{"hidden":$hidden}""")
+            }
+            "/community/" in path -> {
+                val y = path.substringBefore("/").toIntOrNull() ?: return HttpResult(404, """{"reason":"not_found"}""")
+                val name = path.substringAfterLast("/")
+                if (y != 2026) return HttpResult(404, """{"reason":"too_few_posts","posts":4}""")
+                HttpResult(
+                    200,
+                    """{"meta":${meta(y)},"recap":{"community":"$name","year":$y,"posts":1240,"comments":5310,"active_authors":312,""" +
+                        """"first_time_authors":41,"commenters":804,"busiest_month":11,"months":[60,72,95,101,88,97,110,121,99,130,140,127],""" +
+                        """"top_posts":[{"author":"spike-carol","permlink":"fake-post-1","title":"A synthetic walk through the market","image":null,"votes":412,"comments":38},""" +
+                        """{"author":"spike-bob","permlink":"fake-post-2","title":"Notes from a made-up trip","image":null,"votes":305,"comments":21}],""" +
+                        """"top_authors":[{"account":"spike-carol","posts":64},{"account":"spike-bob","posts":51}],""" +
+                        """"most_replies":[{"account":"spike-alice","comments":233},{"account":"spike-dave","comments":187}]}}""",
+                )
+            }
+            else -> {
+                val y = path.substringBefore("/").toIntOrNull()
+                val user = path.substringAfter("/")
+                when {
+                    y == null || y !in 2025..2026 -> HttpResult(404, """{"reason":"not_found"}""")
+                    user !in setOf("spike-alice", "spike-bob", "spike-carol") -> HttpResult(404, """{"reason":"not_eligible"}""")
+                    y in demoRecapHidden && user == "spike-alice" -> HttpResult(404, """{"reason":"hidden"}""")
+                    else -> HttpResult(200, """{"meta":${meta(y)},"recap":${demoRecapJson(user, y)}}""")
+                }
+            }
+        }
+    }
+
+    private fun demoRecapJson(user: String, year: Int): String = if (year == 2025) {
+        """{"account":"$user","year":2025,"light":true,"persona":"regular","posts":3,"comments":12,"waves":0,"words":1840,""" +
+            """"ecency_posts":3,"active_days":9,"longest_streak":1,"votes_cast":58,"new_followers":4,"quests_done":0,"first_day":"2025-03-02",""" +
+            """"member_since":"2021-06-14","busiest_month":3,"busiest_weekday":5,"months":[0,0,4,2,1,0,3,0,2,1,2,0],"previous_year_posts":null,""" +
+            """"top_percent":{},"top_posts":[{"permlink":"fake-post-1","title":"A first synthetic post","image":null,"community":null,"created":"2025-03-02T10:00:00","votes":21,"comments":4}],""" +
+            """"supporters":[],"supported":[],"communities":[]}"""
+    } else {
+        """{"account":"$user","year":2026,"light":false,"persona":"builder","posts":148,"comments":2310,"waves":412,"words":186420,""" +
+            """"ecency_posts":140,"active_days":301,"longest_streak":47,"votes_cast":8350,"new_followers":215,"quests_done":184,""" +
+            """"first_day":"2026-01-02","member_since":"2021-06-14","busiest_month":10,"busiest_weekday":2,""" +
+            """"months":[10,12,11,14,9,13,12,15,11,16,14,11],"previous_year_posts":3,"top_percent":{"posts":6,"comments":4,"waves":12,"words":3},""" +
+            """"top_posts":[{"permlink":"fake-post-1","title":"A synthetic walk through the market","image":null,"community":"hive-125125","created":"2026-08-30T04:12:36","votes":412,"comments":38}],""" +
+            """"supporters":[{"account":"spike-carol","votes":214,"replies":96},{"account":"spike-bob","votes":187,"replies":61},{"account":"spike-dave","votes":120,"replies":44}],""" +
+            """"supported":[{"account":"spike-carol","votes":160,"replies":80}],""" +
+            """"communities":[{"community":"hive-125125","posts":64,"comments":880,"authors":740,"author_rank":3,"commenter_top_percent":2},""" +
+            """{"community":"hive-174695","posts":12,"comments":95,"authors":310,"author_rank":null,"commenter_top_percent":9}]}"""
     }
 
     /** Synthetic answers of the Ecency private API calls the profile area makes (bookmarks, favourites, tags, Pro). */
