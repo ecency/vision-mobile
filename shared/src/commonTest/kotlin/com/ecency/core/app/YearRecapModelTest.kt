@@ -181,10 +181,12 @@ class YearRecapModelTest {
     }
 
     @Test
-    fun anOwnerAnswerArrivingAfterASwitchIsDropped() = runTest {
+    fun anOwnerAnswerHeldOverASwitchNeverShowsForTheNextAccount() = runTest {
         val app = app()
         val gate = CompletableDeferred<Unit>()
-        app.authBackend.gate = { r -> if (r.url.endsWith("/recap/owner")) gate.await() }
+        // a transport that still answers after the switch cancelled its caller: the cancelled read never applies it
+        // (the model's own account check is a second line, for an answer already on its way at the switch)
+        app.authBackend.gate = { r -> if (r.url.endsWith("/recap/owner")) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() } }
         val model = app.env.yearRecapModel(alice, 0).also { it.start() }
         // held well within the private API's own timeout, so the answer does arrive, late
         testScheduler.advanceTimeBy(1_000)
@@ -312,7 +314,48 @@ class YearRecapModelTest {
         assertFalse(" HP" in e.body || "Points" in e.body, "no rewards in a public post")
         assertEquals(listOf("recap", "recap2026", "hive", "ecency"), e.tags)
         assertTrue(app.broadcasts().isEmpty(), "nothing is posted")
-        assertNull(app.env.takePostPrefill(alice), "taken once")
+        assertNull(app.env.takePostPrefill(), "taken once")
+    }
+
+    @Test
+    fun onlyAPlainNewPostTakesTheStagedPostAndAtOnce() = runTest {
+        val app = app()
+        val recapTitle = "My 2026 on Hive, with Ecency"
+        recap(app, alice).publish()
+        // a saved draft or a template opened next never gets it
+        val draft = app.env.editorModel(EditorArgs(EditorKind.NEW_POST, draftId = "d1")).also { it.start() }
+        val template = app.env.editorModel(EditorArgs(EditorKind.NEW_POST, templateId = "t1")).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertFalse(draft.current.title == recapTitle, "a saved draft keeps its own content")
+        assertFalse(template.current.title == recapTitle, "a template keeps its own content")
+        // the editor Publish opened takes it as it starts, so closing it before its draft is read leaves nothing behind
+        val editor = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        assertNull(app.env.postPrefill, "taken at once")
+        editor.close()
+        testScheduler.advanceUntilIdle()
+        val next = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertFalse(next.current.title == recapTitle, "nothing left for a later post")
+    }
+
+    @Test
+    fun theStagedPostIsTheOwnersAndOnlyForTenMinutes() = runTest {
+        val app = app()
+        val recapTitle = "My 2026 on Hive, with Ecency"
+        recap(app, alice).publish()
+        app.env.session.switchTo(bob)
+        testScheduler.advanceUntilIdle()
+        val bobs = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertFalse(bobs.current.title == recapTitle, "another account's editor never gets it")
+        app.env.session.switchTo(alice)
+        testScheduler.advanceUntilIdle()
+        recap(app, alice).publish()
+        // the monotonic clock: a wall clock set back or forward does not stretch or cut it
+        app.monotonic += PostPrefill.TTL_MILLIS + 1
+        val late = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertFalse(late.current.title == recapTitle, "stale after ten minutes")
     }
 
     @Test
@@ -333,6 +376,23 @@ class YearRecapModelTest {
         app.env.session.switchTo(alice)
         testScheduler.advanceUntilIdle()
         assertNull(banner.current.year)
+    }
+
+    @Test
+    fun aBannerClosedWhileARefreshReadsStaysClosed() = runTest {
+        val app = app()
+        val banner = app.env.recapBannerModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(2026, banner.current.year)
+        val gate = CompletableDeferred<Unit>()
+        app.authBackend.gate = { r -> if (r.url.endsWith("/recap/2026/$alice")) gate.await() }
+        banner.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        banner.dismiss()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(banner.current.year, "the answer of the refresh does not bring it back")
     }
 
     @Test

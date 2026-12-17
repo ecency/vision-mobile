@@ -315,6 +315,21 @@ class ProfileModelTest {
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs))
     }
 
+    /** #3811: a list saved before the Recap tab existed gets it once, at the end; a later choice without it stands. */
+    @Test
+    fun aListSavedBeforeTheRecapTabGetsItOnce() = runTest {
+        val prefs = app().env.prefs
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies")
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES, ProfileTab.RECAP), ProfileTabs.saved(prefs))
+        assertEquals("wallet,blog,replies,recap", prefs.getString(ProfileTabs.PREFS_KEY), "added once, saved")
+        // the reader takes it off again: it stays off
+        assertNull(ProfileTabs.save(prefs, listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES), ProfileTabs.saved(prefs))
+        // a list that already has it is left as it is
+        prefs.putString(ProfileTabs.PREFS_KEY, "recap,blog,posts")
+        assertEquals(listOf(ProfileTab.RECAP, ProfileTab.BLOG, ProfileTab.POSTS), ProfileTabs.saved(prefs))
+    }
+
     @Test
     fun anotherAccountsProfileShowsTheChosenTabsAndTheOwnKeepsItsOwn() = runTest {
         val app = app()

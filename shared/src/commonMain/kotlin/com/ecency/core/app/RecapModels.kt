@@ -173,7 +173,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
         val recap = s.recap ?: return null
         if (!s.isOwner || !owns(s.account)) return null
         val draft = RecapPublish.draft(recap)
-        env.postPrefill = PostPrefill(s.account, draft.title, draft.body, draft.tags, env.nowMillis())
+        env.stagePostPrefill(s.account, draft.title, draft.body, draft.tags)
         return AppScreen.Editor(EditorArgs(EditorKind.NEW_POST))
     }
 
@@ -206,6 +206,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
             try {
                 if (owner) {
                     val o = env.recapApi.owner(year, account)
+                    // a switch cancels this read (the event collector reloads); this check covers the moment between
                     if (current.year != year || !owns(account)) return@launch
                     setState { it.copy(isOwner = true, isLoading = false, meta = o.meta, recap = o.recap, rewards = o.rewards, hidden = o.hidden, unavailable = null) }
                 } else {
@@ -248,7 +249,7 @@ private suspend fun readCreated(read: suspend () -> String): String = try {
     ""
 }
 
-/** What a new post editor of [owner] starts with (a recap post), taken once within [TTL_MILLIS]. */
+/** What a new post editor of [owner] starts with (a recap post), taken once within [TTL_MILLIS] ([createdMillis] monotonic). */
 data class PostPrefill(val owner: String, val title: String, val body: String, val tags: List<String>, val createdMillis: Long) {
     companion object {
         const val TTL_MILLIS = 10 * 60_000L
@@ -366,7 +367,8 @@ class RecapBannerModel internal constructor(private val env: AppEnvironment) : S
             if (current.account != user) setState { RecapBannerState() }
             try {
                 val r = env.recapApi.account(year, user)
-                if (env.session.current.username != user) return@launch
+                // closed meanwhile (dismiss also cancels this read), or another account now
+                if (env.session.current.username != user || env.prefs.getString(key(user)) == year.toString()) return@launch
                 val has = r is AccountRecapResult.Ok || (r is AccountRecapResult.Unavailable && r.reason == RecapUnavailableReason.HIDDEN)
                 setState { if (has) RecapBannerState(year, user) else RecapBannerState() }
             } catch (e: CancellationException) {
@@ -382,6 +384,7 @@ class RecapBannerModel internal constructor(private val env: AppEnvironment) : S
         val s = current
         val user = s.account ?: return
         val year = s.year ?: return
+        job?.cancel()
         env.prefs.putString(key(user), year.toString())
         setState { RecapBannerState() }
     }

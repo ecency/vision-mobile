@@ -1009,12 +1009,19 @@ class AppEnvironment(
     /** A post staged for the next new post editor of its owner (a recap post), in memory. Main thread. */
     var postPrefill: PostPrefill? = null
 
-    /** [owner]'s staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]). */
-    fun takePostPrefill(owner: String?): PostPrefill? {
+    /** Stages [owner]'s post for the next plain new post editor, timed on the monotonic clock. */
+    fun stagePostPrefill(owner: String, title: String, body: String, tags: List<String>) {
+        postPrefill = PostPrefill(owner, title, body, tags, security.monotonicMillis())
+    }
+
+    /**
+     * The staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]); taken as a new post editor starts, so one
+     * closed before its draft is read leaves nothing for the next. The editor applies it only for its owner.
+     */
+    fun takePostPrefill(): PostPrefill? {
         val p = postPrefill ?: return null
-        if (owner == null || p.owner != owner) return null
         postPrefill = null
-        return p.takeIf { nowMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
+        return p.takeIf { security.monotonicMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
     }
 
     val hostingApi: com.ecency.core.api.ecency.HostingApi by lazy {

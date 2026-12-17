@@ -95,11 +95,20 @@ object ProfileTabs {
     const val MIN_TABS = 3
     val TOO_FEW: String get() = L.alert.wrongFilterCount
 
+    /** Set once the Recap tab was offered to a list saved before it existed (#3811), or on any later save. */
+    const val RECAP_ADDED_KEY = "customTabs.profileTabs.recapAdded"
+
     fun saved(prefs: Prefs): List<ProfileTab> {
         val keys = prefs.getString(PREFS_KEY)?.split(',')?.map { it.trim() }.orEmpty()
         val tabs = keys.mapNotNull { k -> ProfileTab.entries.firstOrNull { it.key == k } }.distinct()
         // a value this build cannot read whole (an unknown key, too few) is not half applied
-        return if (tabs.size >= MIN_TABS && tabs.size == keys.size) tabs else ProfileTab.defaults(false)
+        if (tabs.size < MIN_TABS || tabs.size != keys.size) return ProfileTab.defaults(false)
+        // a list chosen before the Recap tab existed gets it once, at the end; taken off again, it stays off
+        if (ProfileTab.RECAP !in tabs && prefs.getString(RECAP_ADDED_KEY) == null) {
+            prefs.putString(RECAP_ADDED_KEY, "1")
+            return (tabs + ProfileTab.RECAP).also { t -> prefs.putString(PREFS_KEY, t.joinToString(",") { it.key }) }
+        }
+        return tabs
     }
 
     /** RN APPLY: null when saved, else the alert text (nothing saved). */
@@ -107,6 +116,7 @@ object ProfileTabs {
         val distinct = tabs.distinct()
         if (distinct.size < MIN_TABS) return TOO_FEW
         prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
+        prefs.putString(RECAP_ADDED_KEY, "1")
         return null
     }
 }
