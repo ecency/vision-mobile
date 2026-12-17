@@ -16,6 +16,8 @@ enum RecapPalette {
     static let accent = Color(hex: 0xFFC46B)
     static let button = Color(hex: 0x2D6DCC)
     static let rule = Color(hex: 0x1D3A66)
+    /// The banner's month bars.
+    static let strip = Color(hex: 0x5D82BD)
     static let cardText = Color(hex: 0x1A2233)
     static let cardSecondary = Color(hex: 0x4A5568)
 }
@@ -611,40 +613,59 @@ struct RecapBannerView: View {
         return AppScreenProfile(author: account, section: "\(ProfileTab.recap.key)/\(year.int32Value)")
     }
 
+    /// Web recap-banner.tsx SKYLINE: bar heights in percent of the strip, a year with a December high (the third from
+    /// the end).
+    static let skyline: [CGFloat] = [35, 50, 40, 65, 45, 55, 70, 40, 60, 50, 75, 45, 55, 65, 50, 80, 60, 45, 70, 55, 85, 100, 60, 50]
+
+    /// The strip of month bars along the banner's top: 6 pt bars between 12 pt insets, in a 16 pt band 8 pt down.
+    static func monthStrip(_ ctx: GraphicsContext, size: CGSize) {
+        let inset: CGFloat = 12, top: CGFloat = 8, band: CGFloat = 16, bar: CGFloat = 6
+        let step = (size.width - 2 * inset - bar) / CGFloat(skyline.count - 1)
+        for (i, h) in skyline.enumerated() {
+            let height = band * h / 100
+            let rect = CGRect(x: inset + CGFloat(i) * step, y: top + band - height, width: bar, height: height)
+            ctx.fill(Path(roundedRect: rect, cornerRadius: bar / 2), with: .color(i == skyline.count - 3 ? RecapPalette.accent : RecapPalette.strip))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let target = Self.target(banner.state), let title = banner.state.title {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(title).scaledFont(17, weight: .heavy).foregroundStyle(.white).accessibilityAddTraits(.isHeader)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(RecapText.shared.BANNER_TEXT).scaledFont(13).foregroundStyle(RecapPalette.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                        Button { model.dismiss() } label: {
-                            Image(appIcon: .close).scaledFont(13, weight: .bold).foregroundStyle(.white)
-                                .frame(width: 28, height: 28).background(Color.white.opacity(0.18), in: Circle())
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(RecapText.shared.BANNER_DISMISS)
-                        .accessibilityIdentifier("recap-banner-dismiss")
-                    }
+                // the Advent banner's frame (#3741, web #2281): its margins, corners, insets and close button, in the
+                // recap's colours, with a strip of month bars where Advent hung its lights
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).scaledFont(18, weight: .bold).foregroundStyle(Color.white).accessibilityAddTraits(.isHeader)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(RecapText.shared.BANNER_TEXT).scaledFont(13).foregroundStyle(RecapPalette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button { app.push(target) } label: {
-                        Text(RecapText.shared.BANNER_OPEN).scaledFont(14, weight: .bold).foregroundStyle(.white)
+                        Text(RecapText.shared.BANNER_OPEN).scaledFont(14, weight: .bold).foregroundStyle(Color.white)
                             .padding(.horizontal, 18).frame(minHeight: 40)
                             .background(RecapPalette.button, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .padding(.top, 8)
                     .accessibilityIdentifier("recap-banner-open")
                 }
-                .padding(.leading, 16).padding(.vertical, 12).padding(.trailing, 6)
-                .background(LinearGradient(colors: [RecapPalette.navy, RecapPalette.page], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 14))
-                .environment(\.colorScheme, .dark)
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 16).padding(.trailing, 48).padding(.top, 24).padding(.bottom, 16)
+                .overlay(alignment: .topTrailing) {
+                    Button { model.dismiss() } label: {
+                        Image(appIcon: .close).scaledFont(13, weight: .bold).foregroundStyle(Color.white)
+                            .frame(width: 26, height: 26).background(Color.white.opacity(0.15), in: Circle())
+                            .frame(width: 48, height: 48).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(RecapText.shared.BANNER_DISMISS)
+                    .accessibilityIdentifier("recap-banner-dismiss")
+                }
+                .background {
+                    Canvas { ctx, size in RecapBannerView.monthStrip(ctx, size: size) }
+                        .background(LinearGradient(colors: [RecapPalette.navy, RecapPalette.page], startPoint: .leading, endPoint: .trailing))
+                        .accessibilityHidden(true)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("recap-banner")
             }
