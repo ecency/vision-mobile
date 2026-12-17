@@ -301,7 +301,7 @@ class ProfileFlowsTest {
         assertEquals(listOf("https://alice.example"), opened)
         // comments tab lists comment rows
         waitBelowSummary("tab:comments")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         compose.await("runCatching { compose.onNodeWithTag(\"profileList\").performScrollToKey(\"comments:alice/r...") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("comments:alice/re-one") }.isSuccess }
         waitFor("comment:alice/re-one")
     }
@@ -445,7 +445,7 @@ class ProfileFlowsTest {
         waitFor("card:alice/blog-one")
         compose.onNodeWithTag("profileList").performScrollToKey("blog:alice/blog-12")
         waitFor("profileCompactHeader")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         repeat(4) { compose.mainClock.advanceTimeBy(500); idleMain() }
         compose.waitForIdle()
         assertTrue("the bar still shows the user", exists("profileCompactHeader"))
@@ -670,7 +670,7 @@ class ProfileFlowsTest {
         node.signIn()
         launch(AppScreen.Profile("alice"))
         waitBelowSummary("tab:comments")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         compose.await("scroll to the comment") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("comments:alice/re-one") }.isSuccess }
         waitFor("comment:alice/re-one")
         val tip = hasTestTag("tip") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("comment:alice/re-one"))
@@ -689,7 +689,7 @@ class ProfileFlowsTest {
         node.signIn()
         launch(AppScreen.Profile("alice"))
         waitBelowSummary("tab:comments")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         compose.await("scroll to the comment") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("comments:alice/re-one") }.isSuccess }
         waitFor("comment:alice/re-one")
         val inRow = androidx.compose.ui.test.hasAnyAncestor(hasTestTag("comment:alice/re-one"))
@@ -715,7 +715,7 @@ class ProfileFlowsTest {
         node.signIn()
         launch(AppScreen.Profile("alice"))
         waitBelowSummary("tab:comments")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         compose.await("scroll to the comment") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("comments:alice/re-one") }.isSuccess }
         waitFor("comment:alice/re-one")
         val inRow = androidx.compose.ui.test.hasAnyAncestor(hasTestTag("comment:alice/re-one"))
@@ -737,7 +737,7 @@ class ProfileFlowsTest {
         node.signIn()
         launch(AppScreen.Profile("alice"))
         waitBelowSummary("tab:comments")
-        compose.onNodeWithTag("tab:comments").performClick()
+        compose.onNodeWithTag("tab:comments").performScrollTo().performClick()
         compose.await("scroll to the muted comment") { idleMain(); runCatching { compose.onNodeWithTag("profileList").performScrollToKey("comments:alice/re-gray") }.isSuccess }
         waitFor("comment:alice/re-gray")
         val muted = androidx.compose.ui.test.hasAnyAncestor(hasTestTag("comment:alice/re-gray"))
@@ -784,7 +784,7 @@ class ProfileFlowsTest {
             runCatching { compose.onNodeWithTag("profileList").performScrollToNode(hasTestTag("profileWallet")) }.isSuccess
         }
         waitFor("walletLine:Savings")
-        assertEquals("wallet should be saved with the defaults", "blog,posts,waves,comments,wallet", env.prefs.getString("customTabs.profileTabs"))
+        assertEquals("wallet should be saved with the defaults (the recap tab among them, #3811)", "blog,posts,waves,comments,recap,wallet", env.prefs.getString("customTabs.profileTabs"))
         // a profile opened again (a new model) reads the choice: the fixture knows one other account
         compose.runOnUiThread { navigator.pop(); navigator.push(AppScreen.Profile("alice")) }
         compose.await("a fresh profile") { idleMain(); exists("profileSummary") }
