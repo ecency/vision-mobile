@@ -126,6 +126,10 @@ final class ProfileFeeds: ObservableObject {
 struct ProfileScreen: View {
     @StateObject private var profile: Observed<ProfileState>
     @StateObject private var feeds = ProfileFeeds()
+    /// The Recap tab's model (#3811), made when the tab first shows, closed with the screen.
+    @StateObject private var recaps = ProfileRecap()
+    /// The year a recap link named ("recap/2025"), 0 for the latest.
+    private let recapYear: Int32
     /// The summary has scrolled away under the bar (the tabs pinned): the bar shows the user.
     @State private var summaryGone = false
     @State private var summaryHeight: CGFloat = 0
@@ -145,6 +149,7 @@ struct ProfileScreen: View {
 
     init(author: String, section: String, env: AppEnvironment) {
         _profile = StateObject(wrappedValue: Observed(env.profileModel(username: author, section: section), ownsModel: true))
+        recapYear = ProfileTab.companion.recapYear(section: section)
         _walkthrough = StateObject(wrappedValue: Observed(env.walkthrough, ownsModel: false))
     }
 
@@ -293,6 +298,8 @@ struct ProfileScreen: View {
         let tab = state.tab
         if tab == .waves {
             ProfileWavesTab(model: model.waves(), username: state.username, width: width).id("waves")
+        } else if tab == .recap {
+            ProfileRecapTab(recap: recaps.recap(env: app.env, username: state.username, year: recapYear)).id("recap")
         } else if tab == .wallet {
             if state.isOwn {
                 PlaceholderTab(title: ProfileUiCopy.shared.WALLET, text: ProfileUiCopy.shared.YOUR_WALLET_IS_ON, action: ProfileUiCopy.shared.OPEN_WALLET) { app.selectTab(.wallet) }

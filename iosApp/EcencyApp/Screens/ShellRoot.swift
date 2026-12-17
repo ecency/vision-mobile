@@ -10,9 +10,13 @@ struct TabsRoot: View {
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var session: Observed<SessionState>
     @ObservedObject var badges: Observed<Badges>
+    /// Today's seasonal flair round the avatar (#3811).
+    @ObservedObject var icons: Observed<LauncherIconState>
     @Environment(\.appTheme) private var theme
     @Environment(\.displayScale) private var displayScale
-    /// The account's avatar as a round image for the toolbar (ShellToolbar).
+    /// The account's avatar as a round image (ShellToolbar.round), before any flair.
+    @State private var plainAvatar: UIImage?
+    /// What the toolbar shows: the round avatar with today's flair drawn into it (ShellToolbar.withFlair).
     @State private var avatar: UIImage?
 
     var body: some View {
@@ -23,11 +27,18 @@ struct TabsRoot: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ShellToolbar(tab: app.nav.tab, avatar: avatar) }
         .task(id: "\(session.state.username ?? "")@\(displayScale)") {
+            plainAvatar = nil
             avatar = nil
             guard let username = session.state.username else { return }
             let url = PostCard.companion.avatarUrl(account: username, proxyBase: app.env.proxyBase, size: "small")
             guard let loaded = await ImageLoader.shared.load(url, maxPixel: ShellToolbar.avatarSize * displayScale) else { return }
-            avatar = ShellToolbar.round(loaded.image, scale: displayScale)
+            let round = ShellToolbar.round(loaded.image, scale: displayScale)
+            plainAvatar = round
+            avatar = ShellToolbar.withFlair(round, flair: icons.state.flair, scale: displayScale)
+        }
+        // the flair comes and goes with the day and the seasonal setting: drawn again into the same avatar
+        .onChange(of: icons.state.flair) { _, flair in
+            avatar = plainAvatar.map { ShellToolbar.withFlair($0, flair: flair, scale: displayScale) }
         }
         // custom headers above hide the bar: keep the edge swipe back for every pushed screen (Motion.swift)
         .background(SwipeBackEnabler().frame(width: 0, height: 0).accessibilityHidden(true))
@@ -105,7 +116,8 @@ struct TabsRoot: View {
 /// height for content); then QR, search and perks (signed in), the same on every tab. Every item has a title and a symbol for iPhone Duo's vertical bar.
 struct ShellToolbar: ToolbarContent {
     let tab: AppTab
-    /// Round, at its final size (`round`), or nil until it loaded: the account symbol meanwhile.
+    /// Round, at its final size (`round`), with today's flair round it (`withFlair`), or nil until it loaded: the
+    /// account symbol meanwhile.
     let avatar: UIImage?
     static let avatarSize: CGFloat = 30
     @EnvironmentObject private var app: AppContainer
