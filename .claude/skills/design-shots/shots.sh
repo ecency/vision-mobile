@@ -208,6 +208,8 @@ shoot_android() {
     adb shell cmd uimode night "$want" >/dev/null 2>&1 || true
     now="$(adb shell cmd uimode night 2>/dev/null | tr -d '\r' | awk '{print $NF}')" || true
     [[ "$now" == "$want" ]] || { echo "Android: night mode $want refused (still ${now:-unknown})" >&2; return 1; }
+    # a theme switch restarts the system UI; a launch during it times out on a loaded machine
+    sleep 6
     adb shell am force-stop "$ANDROID_ID"
     local started
     # adb shell returns the remote exit status; am also reports some failures only in its output
