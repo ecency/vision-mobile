@@ -975,6 +975,55 @@ class AppEnvironment(
     /** Listen: a post's natural-voice audio status and its unlock with Points (RN 760b9070be). */
     val listenApi: com.ecency.core.api.ecency.ListenApi by lazy { com.ecency.core.api.ecency.ListenApi(auth.http, auth.tokenHost) }
 
+    /** Ecency's DMCA post list, read once per process (recaps leave listed posts out). */
+    val dmcaPosts: com.ecency.core.api.ecency.DmcaPosts by lazy {
+        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http, com.ecency.core.api.ecency.DmcaPostList.URL, security.monotonicMillis)
+        com.ecency.core.api.ecency.DmcaPosts {
+            try {
+                list.posts()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "dmca.posts")
+                throw e
+            }
+        }
+    }
+
+    /** The year recap routes of the private API (#3811). */
+    val recapApi: com.ecency.core.api.ecency.RecapApi by lazy {
+        com.ecency.core.api.ecency.RecapApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost, dmcaPosts)
+    }
+
+    /** [account]'s recap, opened on [year] (the latest when it is not a recap year). */
+    fun yearRecapModel(account: String, year: Int): YearRecapModel = YearRecapModel(this, account, year)
+
+    /** [account]'s recap of the latest year (Swift sees no default arguments). */
+    fun yearRecapModel(account: String): YearRecapModel = YearRecapModel(this, account, 0)
+
+    fun communityRecapModel(community: String): CommunityRecapModel = CommunityRecapModel(this, community)
+
+    fun recapBannerModel(): RecapBannerModel = RecapBannerModel(this)
+
+    /** A post staged for the next new post editor of its owner (a recap post), in memory. Main thread. */
+    var postPrefill: PostPrefill? = null
+
+    /** Stages [owner]'s post for the next plain new post editor, timed on the monotonic clock. */
+    fun stagePostPrefill(owner: String, title: String, body: String, tags: List<String>) {
+        postPrefill = PostPrefill(owner, title, body, tags, security.monotonicMillis())
+    }
+
+    /**
+     * [owner]'s staged post, once, while it is fresh ([PostPrefill.TTL_MILLIS]); taken as a new post editor starts,
+     * so one closed before its draft is read leaves nothing for the next. Another account's editor leaves it.
+     */
+    fun takePostPrefill(owner: String?): PostPrefill? {
+        val p = postPrefill ?: return null
+        if (owner == null || p.owner != owner) return null
+        postPrefill = null
+        return p.takeIf { security.monotonicMillis() - it.createdMillis in 0..PostPrefill.TTL_MILLIS }
+    }
+
     /** The free blog of Ecency Pro (#3636): whether it exists and its claim. */
     val hostingApi: com.ecency.core.api.ecency.HostingApi by lazy {
         com.ecency.core.api.ecency.HostingApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost))

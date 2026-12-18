@@ -253,6 +253,24 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { storage.read(account, slot)?.let { LocalDraft.decode(it) ?: error("unreadable draft") } }
     }
 
+    /**
+     * The stored draft changed by [change] (null: left as it is) in one step under the write lock, so a save of newer
+     * text can come before or after it, never between its read and its write. Refused like [save].
+     */
+    suspend fun update(account: String, slot: String, change: (LocalDraft) -> LocalDraft?): Boolean = withContext(dispatchers.io) {
+        gate.withLock {
+            !hasLeft(account) && runCatching {
+                val next = storage.read(account, slot)?.let(LocalDraft::decode)?.let(change) ?: return@runCatching
+                storage.write(account, slot, next.encode())
+            }.isSuccess
+        }
+    }
+
+    /** As [read], the stored value as it is: failure only when the storage refused (what it holds may be no draft). */
+    suspend fun readRaw(account: String, slot: String): Result<String?> = withContext(dispatchers.io) {
+        runCatching { storage.read(account, slot) }
+    }
+
     /** A value that is not a draft (an unfinished paid request), under the same rules as [load]. */
     suspend fun loadRaw(account: String, slot: String): String? = withContext(dispatchers.io) {
         runCatching { storage.read(account, slot) }.getOrNull()
@@ -327,6 +345,13 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
         /** The id-less new post (RN DEFAULT_USER_DRAFT_ID + username). */
         const val NEW_POST = "new"
+
+        /**
+         * A new post started from staged content (the year recap's post, [AppEnvironment.stagePostPrefill]): a slot of
+         * its own, so the unfinished post in [NEW_POST] is neither opened under it nor written over (web hands such
+         * content over apart from the composer's draft too, use-publish-handoff.ts).
+         */
+        const val STAGED = "staged"
 
         fun draft(id: String) = "id:$id"
 

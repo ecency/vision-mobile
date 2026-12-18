@@ -145,6 +145,8 @@ fun AppHeader(
     avatarUrl: String,
     onAvatar: () -> Unit,
     onButton: (TabHeaderButton) -> Unit,
+    /** The seasonal flair around the signed-in avatar (#3811); null draws none. */
+    flair: com.ecency.core.app.AvatarFlair? = null,
 ) {
     val colors = LocalEcencyColors.current
     Row(Modifier.fillMaxWidth().background(colors.background).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +159,11 @@ fun AppHeader(
                 .testTag("account"),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            if (username != null) Avatar(avatarUrl, 32.dp, Modifier.padding(end = 12.dp))
+            if (username != null) Box(Modifier.padding(end = 12.dp), contentAlignment = Alignment.Center) {
+                Avatar(avatarUrl, 32.dp)
+                // drawn over the avatar's edge and past it; the avatar keeps its size and place
+                if (flair != null) AvatarFlairMarks(flair, 32.dp)
+            }
             else Box(Modifier.padding(end = 12.dp).size(32.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
                 Glyph(AppIcon.PERSON, colors.icon, 24.dp)
             }

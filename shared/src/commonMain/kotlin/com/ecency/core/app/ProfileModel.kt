@@ -33,6 +33,9 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
     COMMENTS("comments", { L.search.comments }),
     REPLIES("replies", { L.profile.replies }),
     WALLET("wallet", { L.profile.wallet }),
+
+    /** The account's year recaps (#3811, web /@user/recap); not an RN tab. */
+    RECAP("recap", { L.native.recap.profileTab }),
     ;
 
     val label: String get() = labelText()
@@ -44,16 +47,23 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
             POSTS -> AccountPostsSort.POSTS
             COMMENTS -> AccountPostsSort.COMMENTS
             REPLIES -> AccountPostsSort.REPLIES
-            WAVES, WALLET -> null
+            WAVES, WALLET, RECAP -> null
         }
+
+    /** The recap tab draws the account's year recaps, not a list. */
+    val isRecap: Boolean get() = this == RECAP
 
     /** Comments and replies render as comment rows, not post cards (RN CommentsTabContent). */
     val isComments: Boolean get() = this == COMMENTS || this == REPLIES
 
     companion object {
-        /** RN DEFAULT_OWN_PROFILE_FILTERS / DEFAULT_PROFILE_FILTERS. */
+        /** RN DEFAULT_OWN_PROFILE_FILTERS / DEFAULT_PROFILE_FILTERS, then the recap (#3811). */
         fun defaults(own: Boolean): List<ProfileTab> =
-            if (own) listOf(BLOG, POSTS, WAVES, REPLIES) else listOf(BLOG, POSTS, WAVES, COMMENTS)
+            if (own) listOf(BLOG, POSTS, WAVES, REPLIES, RECAP) else listOf(BLOG, POSTS, WAVES, COMMENTS, RECAP)
+
+        /** The year a recap link names ("recap/2025"), or 0 for the latest. */
+        fun recapYear(section: String): Int =
+            if (section.substringBefore('/') == RECAP.key) section.substringAfter('/', "").toIntOrNull() ?: 0 else 0
 
         /**
          * RN _renderTabs with a deep link filter: a tab already there is selected; another known tab replaces
@@ -62,10 +72,13 @@ enum class ProfileTab(val key: String, private val labelText: () -> String) {
          */
         fun forSection(own: Boolean, section: String, chosen: List<ProfileTab> = defaults(false)): Pair<List<ProfileTab>, Int> {
             val tabs = if (own) defaults(true) else chosen
-            val key = if (section == "points") "wallet" else section
+            // a recap link names its year after the tab ("recap/2025", [recapYear])
+            val key = if (section == "points") "wallet" else section.substringBefore('/')
             val tab = entries.firstOrNull { it.key == key } ?: return tabs to 0
             val index = tabs.indexOf(tab)
             if (index >= 0) return tabs to index
+            // the recap stays last: the link's tab takes the place of the last RN tab before it
+            if (tabs.size > 1 && tabs.last() == RECAP) return (tabs.dropLast(2) + tab + RECAP) to tabs.size - 2
             return (tabs.dropLast(1) + tab) to tabs.size - 1
         }
     }
@@ -82,17 +95,32 @@ object ProfileTabs {
     const val MIN_TABS = 3
     val TOO_FEW: String get() = L.alert.wrongFilterCount
 
+    /** Set once the Recap tab was offered to a list saved before it existed (#3811), or on any later save. */
+    const val RECAP_ADDED_KEY = "customTabs.profileTabs.recapAdded"
+
     fun saved(prefs: Prefs): List<ProfileTab> {
         val keys = prefs.getString(PREFS_KEY)?.split(',')?.map { it.trim() }.orEmpty()
         val tabs = keys.mapNotNull { k -> ProfileTab.entries.firstOrNull { it.key == k } }.distinct()
         // a value this build cannot read whole (an unknown key, too few) is not half applied
-        return if (tabs.size >= MIN_TABS && tabs.size == keys.size) tabs else ProfileTab.defaults(false)
+        if (tabs.size < MIN_TABS || tabs.size != keys.size) return ProfileTab.defaults(false)
+        // a list chosen before the Recap tab existed gets it once, at the end; taken off again, it stays off
+        // the list before the marker: killed between the two, the offer is made again rather than lost
+        if (ProfileTab.RECAP !in tabs && prefs.getString(RECAP_ADDED_KEY) == null) {
+            val offered = tabs + ProfileTab.RECAP
+            prefs.putString(PREFS_KEY, offered.joinToString(",") { it.key })
+            prefs.putString(RECAP_ADDED_KEY, "1")
+            return offered
+        }
+        return tabs
     }
 
     /** RN APPLY: null when saved, else the alert text (nothing saved). */
     fun save(prefs: Prefs, tabs: List<ProfileTab>): String? {
         val distinct = tabs.distinct()
         if (distinct.size < MIN_TABS) return TOO_FEW
+        // the marker before the list: killed between the two, the old list stays, and a list saved without the Recap
+        // tab never gets it put back by [saved]
+        prefs.putString(RECAP_ADDED_KEY, "1")
         prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
         return null
     }

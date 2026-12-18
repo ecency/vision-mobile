@@ -29,7 +29,7 @@ fun appWithAccounts(
     postingApps: List<String> = emptyList(),
     separateIo: Boolean = false,
     /** Answers before the fixture's chain (a test changes an account's keys); null passes the request on. */
-    before: (com.ecency.core.api.Sent) -> HttpResult? = { null },
+    before: suspend (com.ecency.core.api.Sent) -> HttpResult? = { null },
 ) =
     TestApp(scope, separateIo = separateIo) { req ->
         before(req)?.let { return@TestApp it }

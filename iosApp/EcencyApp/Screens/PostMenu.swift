@@ -118,7 +118,7 @@ extension AppContainer {
         case let e as PostMenuEffectReply:
             // RN's menu "reply" opens the editor (the action bar and comment reply buttons open the quick reply)
             let root = request.root ?? e.post.key
-            push(AppScreenEditor(args: EditorArgs(kind: .reply, author: e.post.author, permlink: e.post.permlink, draftId: "", templateId: "", community: "", tags: [], rootAuthor: root.author, rootPermlink: root.permlink)))
+            push(AppScreenEditor(args: EditorArgs(kind: .reply, author: e.post.author, permlink: e.post.permlink, draftId: "", templateId: "", community: "", tags: [], rootAuthor: root.author, rootPermlink: root.permlink, staged: false)))
         case let e as PostMenuEffectCrossPost:
             showAfterSheet(.crossPost(PostRef(post: e.post)))
         case let e as PostMenuEffectTranslate:
@@ -327,16 +327,21 @@ struct MenuReplySheet: View {
 /// runs: a sheet presented on the closing one is dropped by iOS without a word (owner report 11-08), so a controller
 /// being dismissed is skipped and a running transition is waited for.
 enum SystemShare {
-    @MainActor static func present(_ text: String, attempt: Int = 0) {
+    @MainActor static func present(_ text: String) { present(items: [text]) }
+
+    /// [items] as the activity items: text, a URL or an image (the recap's share cards). [when] is asked right before
+    /// the sheet goes up, also after a wait for a transition: false drops it (the page that asked left meanwhile).
+    @MainActor static func present(items: [Any], attempt: Int = 0, when: @escaping @MainActor () -> Bool = { true }) {
+        guard when() else { return }
         guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return }
         var top = root
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
         if attempt < 3, let transition = top.transitionCoordinator ?? top.presentedViewController?.transitionCoordinator {
-            transition.animate(alongsideTransition: nil) { _ in present(text, attempt: attempt + 1) }
+            transition.animate(alongsideTransition: nil) { _ in present(items: items, attempt: attempt + 1, when: when) }
             return
         }
-        let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         controller.popoverPresentationController?.sourceView = top.view
         top.present(controller, animated: true)
     }

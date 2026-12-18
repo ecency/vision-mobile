@@ -86,6 +86,12 @@ object LocaleFormat {
     /** A calendar date as it is (no time zone): [month] 1 to 12. */
     fun calendarDate(year: Int, month: Int, day: Int, pattern: LocaleFormatter.Pattern): String = current.calendarDate(year, month, day, pattern)
 
+    /** [month] 1 to 12 named on its own in the app language ("Busiest month: April"). */
+    fun monthName(month: Int): String = current.monthName(month)
+
+    /** [weekday] 0 (Sunday) to 6 named on its own in the app language. */
+    fun weekdayName(weekday: Int): String = current.weekdayName(weekday)
+
     fun relative(count: Long, unit: TimeUnit, future: Boolean): String = current.relative(count, unit, future)
 
     fun now(): String = current.now()
@@ -313,6 +319,12 @@ class LocaleFormatter private constructor(val languageId: String, private val d:
     fun calendarDate(year: Int, month: Int, day: Int, pattern: Pattern): String =
         render(d.patterns[pattern.ordinal], daysFromCivil(year.toLong(), month, day), 0, 0)
 
+    /** [month] 1 to 12 named on its own (CLDR standalone wide: "April", ru "апрель"). */
+    fun monthName(month: Int): String = d.monthsStandaloneWide[month - 1]
+
+    /** [weekday] 0 (Sunday) to 6 named on its own (CLDR standalone wide: "Wednesday"). */
+    fun weekdayName(weekday: Int): String = d.weekdaysStandaloneWide[weekday]
+
     private fun render(pattern: String, days: Long, hour: Int, minute: Int): String {
         val (y, mo, dd) = civil(days)
         val weekday = (days + 4).mod(7L).toInt() // 1970-01-01 was a Thursday; 0 is Sunday
@@ -439,6 +451,9 @@ internal class LocaleData(
     val monthsStandalone: List<String>,
     val weekdays: List<String>,
     val weekdaysStandalone: List<String>,
+    /** Standalone wide names (LLLL, cccc): a month or weekday named on its own. */
+    val monthsStandaloneWide: List<String>,
+    val weekdaysStandaloneWide: List<String>,
     val ampm: List<String>,
     val now: String,
     val past: Map<String, Map<String, String>>,
@@ -465,6 +480,7 @@ internal class LocaleData(
                 patterns = LocaleFormatter.Pattern.entries.map { dates.getValue(it.skeleton).jsonPrimitive.content },
                 monthsShort = list("MMM"), monthsWide = list("MMMM"), monthsStandalone = list("LLL"),
                 weekdays = list("EEE"), weekdaysStandalone = list("ccc"), ampm = list("ampm"),
+                monthsStandaloneWide = list("LLLL"), weekdaysStandaloneWide = list("cccc"),
                 now = s("now"),
                 past = table(o.getValue("past").jsonObject), future = table(o.getValue("future").jsonObject),
                 wide = table(o.getValue("wide").jsonObject), narrow = table(o.getValue("narrow").jsonObject),

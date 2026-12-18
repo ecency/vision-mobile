@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.ecency.core.app.LauncherIcon
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -100,6 +101,28 @@ class LauncherAliasesTest {
         idle()
         assertEquals(listOf(LauncherIcon.DEFAULT), LauncherAliases.enabled(context))
         scenario.close()
+    }
+
+    /** The avatar's flair (#3811) is today's when the app comes back, not the day it went to the background. */
+    @Test
+    fun theAvatarFlairFollowsTheDayWhenTheAppComesBack() {
+        LauncherAliases.debugToday = com.ecency.core.app.CalendarDay(2026, 12, 19)
+        try {
+            val scenario = ActivityScenario.launch(MainActivity::class.java)
+            idle()
+            env.launcherIcons.configure("DE", "de", asksFirst = false)
+            env.launcherIcons.refresh(LauncherAliases.pickDay())
+            assertNull("no decoration on the 19th", env.launcherIcons.current.flair)
+            scenario.moveToState(Lifecycle.State.CREATED)
+            idle()
+            LauncherAliases.debugToday = com.ecency.core.app.CalendarDay(2026, 12, 20)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            idle()
+            assertNotNull("the lights from the 20th", env.launcherIcons.current.flair)
+            scenario.close()
+        } finally {
+            LauncherAliases.debugToday = null
+        }
     }
 
     @Test

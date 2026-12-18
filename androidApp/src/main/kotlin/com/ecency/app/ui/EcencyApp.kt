@@ -182,6 +182,12 @@ interface AppHost {
     fun share(text: String) {}
 
     /**
+     * The system share sheet with the image at [url] (a recap's card, #3811), downloaded first; [done] gets false when
+     * it could not be read, so the screen can say so.
+     */
+    fun shareImage(url: String, done: (Boolean) -> Unit) = done(false)
+
+    /**
      * RN imageViewer "download": the image at [url] into the gallery's "Ecency" album; [done] gets null on success,
      * else the message to show. Asks for the storage permission first where Android needs it (before 10).
      */
@@ -203,6 +209,17 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
         env.settings.adoptPlatformTheme(host.legacyThemeName())
         env.voteWeights.adoptEarlier(host.earlierVoteWeightPercent()?.toDouble())
         true
+    }
+    // one image share at a time, for as long as the app shows: a second tap while a card downloads does nothing, also
+    // after leaving the screen and coming back (iOS `sharing`, #3811)
+    val oneImageShare = remember(host) {
+        val sharing = java.util.concurrent.atomic.AtomicBoolean(false)
+        object : AppHost by host {
+            override fun shareImage(url: String, done: (Boolean) -> Unit) {
+                if (!sharing.compareAndSet(false, true)) return
+                host.shareImage(url) { ok -> sharing.set(false); done(ok) }
+            }
+        }
     }
     val settings by env.settings.state.collectAsState()
     val themeMode = settings.theme
@@ -229,7 +246,7 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val width = maxWidth.value
                     remember(width) { navigator.fit(width); width }
-                    EcencyRoot(env, host, navigator, startVideo)
+                    EcencyRoot(env, oneImageShare, navigator, startVideo)
                 }
             }
         }
@@ -580,7 +597,18 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                         }
                         // ---- profile, social graph and bookmarks (ProfileScreens.kt) ----
                         is AppScreen.Profile -> Guarded({ entry.get("profile") { env.profileModel(screen.author, screen.section) } }) { model ->
-                            ProfileScreen(env, model, entry.get("list") { LazyListState() }, env.votes.state, now, feedActions, routes.profileActions, wavesUi)
+                            // the Recap tab's model: one per profile screen, on the year a recap link named (#3811)
+                            val recap = entry.get("recap") { env.yearRecapModel(screen.author, com.ecency.core.app.ProfileTab.recapYear(screen.section)) }
+                            val recapUi = remember(recap, routes) {
+                                RecapUi(
+                                    open = { routes.push(it) },
+                                    shareLink = host::share,
+                                    shareImage = { url -> host.shareImage(url) { ok -> if (!ok) env.ui.toast(com.ecency.core.app.RecapText.SHARE_FAILED) } },
+                                    publish = { recap.publish()?.let { routes.push(it) } },
+                                    setVisible = recap::setVisible,
+                                )
+                            }
+                            ProfileScreen(env, model, entry.get("list") { LazyListState() }, env.votes.state, now, feedActions, routes.profileActions, wavesUi, recap, recapUi)
                         }
                         is AppScreen.Follows -> Guarded({ entry.get("follows") { env.followsModel(screen.username, screen.following, screen.count) } }) { model ->
                             FollowsScreen(env, model, entry.get("list") { LazyListState() }, onBack = { navigator.pop() }, onUser = { navigator.push(AppScreen.Profile(it)) })
@@ -950,6 +978,8 @@ private fun TabsRoot(
     val account by produceState<com.ecency.core.api.model.Account?>(null, username) {
         value = username?.let { runCatching { env.api.accounts.getAccount(it) }.getOrNull() }
     }
+    // the seasonal flair around the own avatar, from today's launcher icon pick (#3811)
+    val icons by env.launcherIcons.state.collectAsState()
     // the bottom bar takes the navigation bar's inset on a phone; beside the rail the list keeps clear of it itself
     Column(Modifier.fillMaxSize().statusBarsPadding().then(if (wide) Modifier.navigationBarsPadding() else Modifier)) {
         AppHeader(
@@ -966,6 +996,7 @@ private fun TabsRoot(
                 }
             },
             onButton = { push(AppScreen.of(it.route)) },
+            flair = icons.flair,
         )
         // Material fade through between tabs (a crossfade under reduce motion, Motion.kt)
         val motion = LocalMotion.current
@@ -990,8 +1021,23 @@ private fun TabsRoot(
                         // RN feedScreen: the WavesOnboardingChecklist above the feed for signed-in readers (it shows
                         // nothing for established accounts)
                         if (username != null) FeedWavesCard(env, username, onCheckIn = { push(AppScreen.of(RouteName.PERKS)) })
+                        // the year recap's offer in its season (#3811), one model for the tabs; it heads each filter's
+                        // feed and scrolls away with the posts (fixed above them, at large text it left them no room)
+                        val recapBanner: (@Composable () -> Unit)? = if (username != null) {
+                            val banner = root.get("recapBanner") { env.recapBannerModel() }
+                            val bannerState by banner.state.collectAsState()
+                            OnShow(banner) { banner.start(); banner.refresh() }
+                            if (bannerState.account == username) {
+                                val year = bannerState.year
+                                ({ RecapBanner(bannerState, onOpen = { push(AppScreen.Profile(username, "recap/$year")) }, onDismiss = banner::dismiss) })
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
                         FilterHomeFeeds(
-                            env, root, username, now, actions, onLogin = { push(AppScreen.Login) },
+                            env, root, username, now, actions, onLogin = { push(AppScreen.Login) }, recapBanner = recapBanner,
                             onTarget = { target ->
                                 when (target) {
                                     is com.ecency.core.app.AnnouncementTarget.InApp -> navigator.open(target.entry, username != null)

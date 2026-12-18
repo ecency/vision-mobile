@@ -25,6 +25,9 @@ sealed interface Route {
     /** An account's blog. */
     data class Profile(val author: String) : Route
 
+    /** A screen of the app an Ecency page link stands for (a year recap: the profile's Recap tab, #3811). */
+    data class Screen(val screen: AppScreen) : Route
+
     /** A tag or community feed ([title] is "#tag" or the community name). */
     data class Feed(val source: FeedSource, val title: String) : Route
 
@@ -83,6 +86,8 @@ object LinkRouter {
         val checked = SafeTarget.external(url) as? LinkTarget.External ?: return unsafe("link")
         val u = SafeTarget.httpUrl(checked.url) ?: return unsafe("link")
         val scheme = u.substringBefore("://").lowercase()
+        // an Ecency recap page in a body (the renderer leaves it an outside link): the profile's Recap tab, #3811
+        ContentLinks.recapScreen(u)?.let { return Route.Screen(it) }
         return if (scheme == "http" || scheme == "https") Route.ExternalBrowser(u) else unsafe("link")
     }
 

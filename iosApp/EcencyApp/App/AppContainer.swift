@@ -239,6 +239,9 @@ final class AppContainer: ObservableObject {
     /// The app icon setting and today's seasonal icon (README "App icons"); the root shows its one question.
     let launcherIcons: Observed<LauncherIconState>
     let launcherIconSwitcher: LauncherIconSwitcher
+    /// One image share at a time for the app (the year recap's cards, #3811); [imageShareBusy] follows it for the views.
+    let imageShares = ImageShareGate()
+    @Published private(set) var imageShareBusy = false
     /// The app language for the SwiftUI root (AppLanguage.swift), driven by the settings.
     let language: AppLanguage
     private var settingsChanges: AnyCancellable?
@@ -492,6 +495,7 @@ final class AppContainer: ObservableObject {
             }
         sessionChanges = session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         themeMode = settings.state.theme
+        imageShares.$busy.removeDuplicates().assign(to: &$imageShareBusy)
         settingsChanges = settings.$state.sink { [weak self] s in
             guard let self, self.themeMode != s.theme else { return }
             self.themeMode = s.theme
@@ -556,6 +560,28 @@ final class AppContainer: ObservableObject {
         case "reblogs": nav = nav.push(screen: AppScreenReblogs(author: "spike-alice", permlink: "fake-post-1"))
         case "editHistory": nav = nav.push(screen: AppScreenEditHistory(author: "spike-alice", permlink: "fake-post-1"))
         case "quickProfile": sheet = .quickProfile("spike-alice")
+        // ---- year recap (#3811; screenshots, UI tests; debug and fake data only) ----
+        // recap: the signed-in account's profile on its Recap tab (recap:<user> another account's); recapStory: the same
+        // with the story open; communityRecap: a community with its recap sheet open
+        case let recap? where recap == "recap" || recap == "recapStory" || recap.hasPrefix("recap:"):
+            #if DEBUG
+            if options.fakeData {
+                RecapDebug.openStory = recap == "recapStory"
+                RecapDebug.pinTabs = true
+                Task { @MainActor [weak self] in
+                    while self?.env.session.current.isLoading == true { try? await Task.sleep(nanoseconds: 200_000_000) }
+                    guard let self, let user = recap.hasPrefix("recap:") ? String(recap.dropFirst("recap:".count)) : env.session.current.username else { return }
+                    nav = nav.push(screen: AppScreenProfile(author: user, section: ProfileTab.recap.key))
+                }
+            }
+            #endif
+        case "communityRecap":
+            #if DEBUG
+            if options.fakeData {
+                RecapDebug.openCommunity = true
+                nav = nav.push(screen: AppScreenCommunity(name: "hive-125125", filter: ""))
+            }
+            #endif
         case "customise": sheet = .customiseFilters
         case "tag": nav = nav.push(screen: AppScreenFeed(source: FeedSourceRanked(sort: .trending, tag: "photography"), title: "#photography"))
         case "menu": openMenu(key: PostKey(author: "spike-alice", permlink: "fake-post-1"))
@@ -881,7 +907,7 @@ final class AppContainer: ObservableObject {
                     dispatchers: AppDispatchers.companion.platform(),
                     proxyBase: ImageProxy.companion.DEFAULT_BASE,
                     debugKeyImport: true,
-                    nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) },
+                    nowMillis: demoClock(),
                     security: options.lockTimeoutSeconds.map {
                         SecurityConfig(pinIterations: PinLock.companion.DEFAULT_ITERATIONS, lockTimeoutMillis: Int64($0) * 1000,
                                        monotonicMillis: SecurityConfig.companion.DEFAULT.monotonicMillis)
@@ -923,9 +949,23 @@ final class AppContainer: ObservableObject {
     #if DEBUG
     /// The demo token endpoint and relay, with Ecency's REST answered offline too (FakeRestHttp).
     private static func fakeAuth() -> AuthServices {
-        let demo = DemoAuthServices.shared.create(nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) }, waitMillis: 300_000)
+        let demo = DemoAuthServices.shared.create(nowMillis: demoClock(), waitMillis: 300_000)
         return AuthServices(http: FakeRestHttp(fallback: demo.http), sockets: demo.sockets, hiveSigner: demo.hiveSigner,
                             tokenHost: demo.tokenHost, hiveAuthHost: demo.hiveAuthHost)
+    }
+
+    /// The fake-data clock. `-demoNow 2026-12-20` moves it to noon UTC of that day and lets it run from there (the year
+    /// recap's season and banner in UI tests, whatever day the suite runs); without it, the phone's clock.
+    private static func demoClock() -> () -> KotlinLong {
+        let real = { Date().timeIntervalSince1970 * 1000 }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let parts = (UserDefaults.standard.string(forKey: "demoNow") ?? "").split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, let day = utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)) else {
+            return { KotlinLong(value: Int64(real())) }
+        }
+        let offset = day.timeIntervalSince1970 * 1000 - real()
+        return { KotlinLong(value: Int64(real() + offset)) }
     }
 
     /// Two fake accounts signed in with the fake transport's throwaway keys (spike-alice current).
@@ -1123,6 +1163,7 @@ final class AppContainer: ObservableObject {
     func apply(_ decision: NavDecision) {
         switch decision {
         case let .push(destination): open(destination)
+        case let .entry(entry): open(entry: entry)
         case let .browser(url): sheet = .browser(url)
         case let .video(url): sheet = .video(url)
         // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)

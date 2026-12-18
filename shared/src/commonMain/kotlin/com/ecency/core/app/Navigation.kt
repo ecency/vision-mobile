@@ -525,6 +525,7 @@ data class NavEntry(val tab: AppTab?, val screens: List<AppScreen>) {
             is Route.Post -> screen(AppScreen.Post(route.author, route.permlink))
             is Route.Profile -> screen(AppScreen.Profile(route.author))
             is Route.Feed -> screen(feedScreen(route.source, route.title))
+            is Route.Screen -> screen(route.screen)
             is Route.ExternalBrowser, is Route.VideoPlayer, is Route.AppLink, is Route.Unsupported, is Route.InPage -> null
         }
     }
@@ -746,7 +747,7 @@ data class NavState(
             is AppScreen.Drafts -> join("drafts", screen.tab.toString())
             AppScreen.AiImageGenerator -> join("aiimage")
             is AppScreen.Editor -> screen.args.let { a ->
-                join("editor", a.kind.name, a.author, a.permlink, a.draftId, a.templateId, a.community, a.tags.joinToString(","), a.rootAuthor, a.rootPermlink)
+                join("editor", a.kind.name, a.author, a.permlink, a.draftId, a.templateId, a.community, a.tags.joinToString(","), a.rootAuthor, a.rootPermlink, if (a.staged) "staged" else "")
             }
             AppScreen.Communities -> join("communities")
             is AppScreen.Community -> join("community", screen.name, screen.filter)
@@ -804,7 +805,8 @@ data class NavState(
                 "drafts" -> AppScreen.Drafts(f[1].toInt())
                 "aiimage" -> AppScreen.AiImageGenerator
                 "editor" -> AppScreen.Editor(
-                    EditorArgs(EditorKind.valueOf(f[1]), f[2], f[3], f[4], f[5], f[6], f[7].split(',').filter { it.isNotEmpty() }, f[8], f[9]),
+                    // a line saved before the staged field has none: a plain editor
+                    EditorArgs(EditorKind.valueOf(f[1]), f[2], f[3], f[4], f[5], f[6], f[7].split(',').filter { it.isNotEmpty() }, f[8], f[9], staged = f.getOrElse(10) { "" } == "staged"),
                 )
                 "communities" -> AppScreen.Communities
                 "community" -> AppScreen.Community(f[1], f[2])
@@ -877,6 +879,9 @@ object ContentLinks {
     /** A Hive permlink as ecency.com links carry it. */
     private val PERMLINK = Regex("^[a-z0-9-]{1,256}$")
 
+    /** A recap year in a link (/@author/recap/2025). */
+    private val YEAR = Regex("^20[0-9]{2}$")
+
     /** A Mattermost channel id, as ecency.com/chats/<id> carries it: 26 lowercase letters and digits. */
     private val CHANNEL_ID = Regex("^[a-z0-9]{26}$")
 
@@ -919,7 +924,24 @@ object ContentLinks {
         return page.takeIf { it.tab == null }
     }
 
+    /**
+     * The profile's Recap tab an Ecency recap page stands for (/@author/recap, /@author/recap/2025; #3811, web's recap
+     * page), on ecency.com or alpha: null for any other link. On other frontends "recap" is a post's permlink.
+     */
+    fun recapScreen(url: String): AppScreen.Profile? {
+        val safe = com.ecency.core.render.blocks.SafeTarget.httpUrl(url) ?: return null
+        if (!safe.startsWith("https://", ignoreCase = true)) return null
+        val rest = safe.substringAfter("://", "")
+        val host = rest.substringBefore('/').substringBefore(':').lowercase()
+        if (host !in FIRST_PARTY_HOSTS) return null
+        val parts = rest.substringAfter('/', "").substringBefore('?').substringBefore('#').split('/').filter { it.isNotEmpty() }
+        if (parts.size !in 2..3 || !parts[0].startsWith("@") || parts[1] != "recap" || (parts.size == 3 && !YEAR.matches(parts[2]))) return null
+        return com.ecency.core.render.blocks.SafeTarget.account(parts[0].drop(1))
+            ?.let { AppScreen.Profile(it, if (parts.size == 3) "recap/${parts[2]}" else "recap") }
+    }
+
     fun entry(url: String): NavEntry? {
+        recapScreen(url)?.let { return NavEntry.screen(it) }
         val safe = com.ecency.core.render.blocks.SafeTarget.httpUrl(url) ?: return null
         val rest = safe.substringAfter("://", "")
         val host = rest.substringBefore('/').substringBefore(':').lowercase()

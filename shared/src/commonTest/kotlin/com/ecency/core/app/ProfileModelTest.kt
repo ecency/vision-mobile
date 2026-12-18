@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -169,7 +170,7 @@ class ProfileModelTest {
         assertTrue(s.isPro, "Pro is case-insensitive")
         assertFalse(s.isOwn)
         assertTrue(s.showsActions)
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), s.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP), s.tabs)
         assertEquals("ADD TO FAVOURITES", s.menuLabel(ProfileMenuItem.FAVORITE))
         // the favourite check carries the observer's code and the target
         val check = app.authBackend.sent.single { it.url.endsWith("favorites-check") }
@@ -188,7 +189,7 @@ class ProfileModelTest {
         assertTrue(model.current.isOwn)
         assertFalse(model.current.showsActions)
         assertEquals(emptyList(), model.current.menu)
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.REPLIES), model.current.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.REPLIES, ProfileTab.RECAP), model.current.tabs)
         assertFalse("bridge.get_relationship_between_accounts" in app.transport.methods())
         assertTrue(app.authBackend.sent.none { it.url.endsWith("favorites-check") })
         // no profile in posting metadata: the username stands in
@@ -213,7 +214,7 @@ class ProfileModelTest {
         app.env.session.start()
         testScheduler.advanceUntilIdle()
         assertTrue(own.current.isOwn)
-        assertEquals(ProfileTab.REPLIES, own.current.tabs.last())
+        assertEquals(listOf(ProfileTab.REPLIES, ProfileTab.RECAP), own.current.tabs.takeLast(2))
         assertTrue(other.current.showsActions)
         assertTrue(other.current.isFollowing)
         own.close()
@@ -303,7 +304,7 @@ class ProfileModelTest {
     @Test
     fun profileTabsKeepTheChoiceOfAtLeastThreeInItsOrder() = runTest {
         val prefs = app().env.prefs
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS), ProfileTabs.saved(prefs))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP), ProfileTabs.saved(prefs))
         assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.WALLET)))
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs), "a refused choice keeps the saved one")
         assertEquals(ProfileTabs.TOO_FEW, ProfileTabs.save(prefs, listOf(ProfileTab.BLOG, ProfileTab.BLOG, ProfileTab.WALLET)), "a tab counts once")
@@ -313,6 +314,46 @@ class ProfileModelTest {
         // what cannot be read falls back to the defaults
         prefs.putString("customTabs.profileTabs", "wallet,nonsense,blog")
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(prefs))
+    }
+
+    /** #3811: a list saved before the Recap tab existed gets it once, at the end; a later choice without it stands. */
+    @Test
+    fun aListSavedBeforeTheRecapTabGetsItOnce() = runTest {
+        val prefs = app().env.prefs
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies")
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES, ProfileTab.RECAP), ProfileTabs.saved(prefs))
+        assertEquals("wallet,blog,replies,recap", prefs.getString(ProfileTabs.PREFS_KEY), "added once, saved")
+        // the reader takes it off again: it stays off
+        assertNull(ProfileTabs.save(prefs, listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES)))
+        assertEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.REPLIES), ProfileTabs.saved(prefs))
+        // a list that already has it is left as it is
+        prefs.putString(ProfileTabs.PREFS_KEY, "recap,blog,posts")
+        assertEquals(listOf(ProfileTab.RECAP, ProfileTab.BLOG, ProfileTab.POSTS), ProfileTabs.saved(prefs))
+    }
+
+    /** Prefs whose writes stop after [allowed] (the app killed between two writes). */
+    private class Dying(private val inner: Prefs, private val allowed: Int) : Prefs by inner {
+        private var writes = 0
+
+        override fun putString(key: String, value: String?) {
+            if (++writes > allowed) throw IllegalStateException("killed")
+            inner.putString(key, value)
+        }
+    }
+
+    @Test
+    fun theRecapTabSurvivesTheAppKilledBetweenTwoWrites() = runTest {
+        val prefs = app().env.prefs
+        // killed while the tab is offered: offered again at the next launch
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies")
+        runCatching { ProfileTabs.saved(Dying(prefs, 1)) }
+        assertTrue(ProfileTab.RECAP in ProfileTabs.saved(prefs), "the offer was not lost")
+        // killed while a list without it is saved (before any offer): the save is kept whole or lost whole, never
+        // kept with the tab put back on
+        prefs.putString(ProfileTabs.RECAP_ADDED_KEY, null)
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies,recap")
+        runCatching { ProfileTabs.save(Dying(prefs, 1), listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)) }
+        assertNotEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.RECAP), ProfileTabs.saved(prefs), "a removal is never undone")
     }
 
     @Test
@@ -490,7 +531,7 @@ class ProfileModelTest {
         with(ProfileFixtures) { signIn(app) }
         val model = app.env.profileModel("alice", "wallet")
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET), model.current.tabs)
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP), model.current.tabs)
         assertEquals(ProfileTab.defaults(false), ProfileTabs.saved(app.env.prefs), "the link's tab is not the reader's choice")
         assertNull(model.customiseTabs(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.COMMENTS)))
         app.env.session.signOut()
@@ -512,9 +553,9 @@ class ProfileModelTest {
     @Test
     fun deepLinkSectionSelectsOrReplacesTheLastTab() {
         assertEquals(ProfileTab.defaults(false) to 3, ProfileTab.forSection(false, "comments"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET) to 3, ProfileTab.forSection(false, "wallet"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET) to 3, ProfileTab.forSection(true, "points"))
-        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS) to 3, ProfileTab.forSection(true, "comments"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP) to 3, ProfileTab.forSection(false, "wallet"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.WALLET, ProfileTab.RECAP) to 3, ProfileTab.forSection(true, "points"))
+        assertEquals(listOf(ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.WAVES, ProfileTab.COMMENTS, ProfileTab.RECAP) to 3, ProfileTab.forSection(true, "comments"))
         assertEquals(ProfileTab.defaults(true) to 1, ProfileTab.forSection(true, "posts"))
         assertEquals(ProfileTab.defaults(true) to 0, ProfileTab.forSection(true, "nonsense"))
     }

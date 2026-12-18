@@ -291,6 +291,9 @@ struct CommunityScreen: View {
     @State private var scrollTop = 0
     @State private var manage = false
     @State private var managePick: CommunityManageAction?
+    /// The community's year recap sheet (#3811), and what a tap in it opens once it has closed.
+    @State private var recapOpen = false
+    @State private var recapPick: AppScreen?
     /// RN CollapsibleCard "Details": open or closed by its title only; it scrolls away with the feed (#3734).
     @State private var detailsOpen = true
     /// The card has scrolled away (the tabs pinned): another tab starts with the tabs still pinned.
@@ -342,8 +345,26 @@ struct CommunityScreen: View {
             }
             .fittedDetents()
         }
+        .themedSheet(isPresented: $recapOpen, onDismiss: {
+            if let screen = recapPick {
+                recapPick = nil
+                app.push(screen)
+            }
+        }) {
+            CommunityRecapSheet(env: app.env, community: state.name) { screen in
+                recapPick = screen
+                recapOpen = false
+            }
+        }
         .onAppear {
             community.start()
+            #if DEBUG
+            // debug, fake data only (`-openScreen communityRecap`): the recap sheet opens by itself, for the design shots
+            if app.options.fakeData, RecapDebug.openCommunity {
+                RecapDebug.openCommunity = false
+                recapOpen = true
+            }
+            #endif
         }
     }
 
@@ -377,6 +398,9 @@ struct CommunityScreen: View {
                             if state.loggedIn {
                                 PillButton(label: CommunityCopy.shared.NEWSLETTER, filled: false) { app.env.digest.show(type: "community", target: state.name, firstPublish: false) }
                             }
+                            // the community's year recap (web community-recap.tsx)
+                            PillButton(label: RecapText.shared.TAB, filled: false) { recapOpen = true }
+                                .accessibilityIdentifier("community-recap-open")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

@@ -15,6 +15,8 @@ enum Destination: Hashable {
 /// What the UI does for a tap, decided from the shared `LinkRouter` result. Pure, so it is unit tested.
 enum NavDecision: Equatable {
     case push(Destination)
+    /// A screen an Ecency page link stands for (a year recap: the profile on its Recap tab, #3811).
+    case entry(NavEntry)
     /// SFSafariViewController; http and https only.
     case browser(URL)
     /// The video sheet, restricted to this embed URL's host.
@@ -32,6 +34,8 @@ enum NavDecision: Equatable {
             return .push(.post(author: r.author, permlink: r.permlink))
         case let r as RouteProfile:
             return .push(.profile(author: r.author))
+        case let r as RouteScreen:
+            return NavEntry.companion.from(route: r).map { .entry($0) } ?? .unsupported(LinkCopy.shared.UNSUPPORTED_VERSION)
         case let r as RouteFeed:
             guard let ranked = r.source as? FeedSourceRanked else { return .unsupported(L.Native.Ios.Navigation.feedUnavailable) }
             return .push(.feed(tag: ranked.tag, sort: ranked.sort.apiValue, title: r.title))

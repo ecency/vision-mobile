@@ -15,6 +15,14 @@ final class NavigationDecisionTests: XCTestCase {
                        .push(.feed(tag: "hive-125125", sort: "trending", title: "hive-125125")))
     }
 
+    /// A recap page tapped in a body (the renderer leaves it an outside link) opens the Recap tab, on Ecency only (#3811).
+    func testARecapLinkInABodyOpensTheRecapTab() {
+        XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://ecency.com/@alice/recap/2026")),
+                       .entry(NavEntry.companion.screen(screen: AppScreenProfile(author: "alice", section: "recap/2026"))))
+        XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://peakd.com/@alice/recap/2026")),
+                       .browser(URL(string: "https://peakd.com/@alice/recap/2026")!))
+    }
+
     func testAnInPostJumpPushesNothingAndAnotherPostsFragmentOpensThatPost() {
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "deutsch", post: nil)), .nothing)
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "sec", post: LinkTargetPost(author: "bob", permlink: "other"))),

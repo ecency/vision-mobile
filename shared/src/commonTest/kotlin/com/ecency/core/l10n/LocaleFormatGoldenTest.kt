@@ -210,6 +210,20 @@ class LocaleFormatGoldenTest {
         assertEquals("1 व", age(1, TimeUnit.YEAR))
     }
 
+    /** A month or weekday named on its own ("Busiest month: April"), in the standalone wide form. */
+    @Test
+    fun monthAndWeekdayNamesStandAlone() {
+        with(LocaleFormatter.of("en-US")) {
+            assertEquals("April", monthName(4))
+            assertEquals("Wednesday", weekdayName(3))
+            assertEquals("Sunday", weekdayName(0))
+        }
+        with(LocaleFormatter.of("ru-RU")) {
+            assertEquals("апрель", monthName(4)) // not the genitive "апреля" of a date
+            assertEquals("среда", weekdayName(3))
+        }
+    }
+
     @Test
     fun pluralMessagesWriteTheNumberInTheAppLanguageAndPickTheMessagesOwnCategory() {
         val ru = IcuMessage.parse("{n, plural, one {# голос} few {# голоса} many {# голосов} other {# голоса}}")

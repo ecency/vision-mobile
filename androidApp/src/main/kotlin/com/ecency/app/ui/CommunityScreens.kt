@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -368,6 +369,9 @@ fun CommunityScreen(
     LaunchedEffect(model) { model.start() }
     val tab = entry.get("tab") { mutableIntStateOf(initialTab.ordinal) }
     var manage by remember { mutableStateOf(false) }
+    // the community's year recap (#3811), a sheet; debug demo runs open it by themselves (`--es openScreen communityRecap`)
+    var recapOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (DebugLaunch.communityRecap) { DebugLaunch.communityRecap = false; recapOpen = true } }
     TopBar(state.headerTitle, onBack = nav.pop) {
         if (state.isModerator) {
             Box(Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { manage = true }.padding(12.dp).testTag("manage")) {
@@ -398,6 +402,7 @@ fun CommunityScreen(
                         onNewPost = { nav.push(model.newPostScreen) },
                         // RN community header: the community's digest sheet
                         onNewsletter = { env.digest.show("community", state.name) },
+                        onRecap = { recapOpen = true },
                         onRetry = model::retry,
                     )
                 },
@@ -409,6 +414,10 @@ fun CommunityScreen(
                 scrollTopModifier = Modifier.navigationBarsPadding(),
             )
         }
+    }
+    if (recapOpen) {
+        val recap = entry.get("recap") { env.communityRecapModel(model.name) }
+        CommunityRecapSheet(recap, onOpen = { recapOpen = false; nav.push(it) }, onDismiss = { recapOpen = false })
     }
     if (manage) {
         CommunityManageSheet(onPick = { manage = false; nav.push(model.screenFor(it)) }, onDismiss = { manage = false })
@@ -425,6 +434,7 @@ private fun CommunityDetails(
     onJoin: () -> Unit,
     onNewPost: () -> Unit,
     onNewsletter: () -> Unit,
+    onRecap: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val colors = LocalEcencyColors.current
@@ -453,6 +463,7 @@ private fun CommunityDetails(
                         if (state.loggedIn) JoinButton(state.subscribed, state.pending, onJoin)
                         PillButton(CommunityCopy.NEW_POST, filled = true, onClick = onNewPost, modifier = Modifier.testTag("newPost"))
                         if (state.loggedIn) PillButton(CommunityCopy.NEWSLETTER, filled = false, onClick = onNewsletter, modifier = Modifier.testTag("newsletter"))
+                        PillButton(com.ecency.core.app.RecapText.TAB, filled = false, onClick = onRecap, modifier = Modifier.testTag("community-recap"))
                     }
                 }
             }

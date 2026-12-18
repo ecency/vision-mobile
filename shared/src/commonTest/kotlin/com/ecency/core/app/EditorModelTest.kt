@@ -276,6 +276,32 @@ class EditorModelTest {
     // ---- new post ----
 
     @Test
+    fun aStagedPostStartsCleanAndNeverTouchesTheUnfinishedNewPost() = runTest {
+        val w = World(this)
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", tags = listOf("mine"), updated = 1))
+        // the year recap's post (web: a hand-off of its own, never the composer's draft)
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap", "hive"))
+        val m = w.newPost(this)
+        assertEquals("My 2026 on Hive", m.current.title)
+        assertEquals("the recap body", m.current.body, "the unfinished post's words stay out of it")
+        assertEquals(listOf("recap", "hive"), m.current.tags)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        val kept = w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)
+        assertEquals("my own words", kept?.body, "typing in the recap post never writes over it")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.ops().size, "the recap post went out")
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "and the unfinished post is still there")
+        // the next plain new post opens it again
+        val plain = w.newPost(this)
+        assertEquals("Half written", plain.current.title)
+        // and a paid request (an AI tool, dictation) of one is never restored in the other
+        assertEquals(LocalDrafts.STAGED, m.paidScope)
+        assertEquals(LocalDrafts.NEW_POST, plain.paidScope)
+    }
+
+    @Test
     fun aNewPostGoesOutAsCommentAndCommentOptionsAndClearsTheLocalDraft() = runTest {
         val w = World(this)
         val m = w.newPost(this)
@@ -1108,6 +1134,494 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(sent, w.app.broadcasts().size)
         assertEquals(EditorDone.Published(user, "my-first-post", null), again.current.done)
+    }
+
+    @Test
+    fun aStagedPostWhosePublishMayHaveGoneOutIsReopenedNotSentTwice() = runTest {
+        val w = World(this)
+        // Publish is tapped with the account loaded
+        w.app.env.session.awaitLoaded()
+        w.app.env.stagePostPrefill(user, "My first post", "the recap body", listOf("ecency", "test"))
+        val m = w.newPost(this)
+        assertEquals("the recap body", m.current.body)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        // Publish on the recap again: the post that may be out already, not a fresh one under a new permlink
+        w.app.env.stagePostPrefill(user, "My first post", "the recap body", listOf("ecency", "test"))
+        val again = w.newPost(this)
+        assertEquals("the recap body, edited", again.current.body)
+        val sent = w.app.broadcasts().size
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        again.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again")
+        assertEquals(EditorDone.Published(user, "my-first-post", null), again.current.done)
+    }
+
+    @Test
+    fun aStagedPostComesBackAfterProcessDeathNotTheUnfinishedOne() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        // Publish opens a staged editor (YearRecapModel.publish), saved with the navigation as such
+        val args = EditorArgs(EditorKind.NEW_POST, staged = true)
+        val screen = NavState.decodeScreen(NavState.encodeScreen(AppScreen.Editor(args)))
+        assertEquals(AppScreen.Editor(args), screen, "staged survives the saved navigation")
+        val m = w.newPost(this, args)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // a new process: the restored editor, with nothing staged any more
+        val restored = w.newPost(this, args)
+        assertEquals("My 2026 on Hive", restored.current.title)
+        assertEquals("the recap body, edited", restored.current.body, "the recap post, not the unfinished one")
+    }
+
+    @Test
+    fun aStagedPublishOlderThanADayIsNotReopened() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.stagePostPrefill(user, "My first post", "last year's text", listOf("ecency", "test"))
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, staged = true))
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        w.app.now += PendingPublish.MAX_AGE_MILLIS + 1
+        w.app.env.stagePostPrefill(user, "My first post", "this year's text", listOf("ecency", "test"))
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, staged = true))
+        assertEquals("this year's text", again.current.body, "a day on, the new staged post")
+    }
+
+    @Test
+    fun aStagedPostSavedAsADraftIsOfferedAfterProcessDeath() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        val args = EditorArgs(EditorKind.NEW_POST, staged = true)
+        val m = w.newPost(this, args)
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("d1", m.current.draftId)
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // a new process: the restored editor's route has no draft id, and its own slot went with the save
+        val restored = w.newPost(this, args)
+        assertEquals("", restored.current.body, "never the unfinished post")
+        assertTrue(restored.current.recentDraftAvailable, "the saved recap post is offered, as for a plain new post")
+        restored.loadRecentDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("the recap body", restored.current.body)
+    }
+
+    @Test
+    fun aDraftSaveKeepsTheRecordOfAPublishThatMayHaveGoneOut() = runTest {
+        // the process dies right after the save that made the draft, the one that updated it, or the one leaving made;
+        // the server's copy may also be newer than the device's (its clock, or a phone clock behind it)
+        for (way in listOf("save", "update", "leave")) for (serverNewer in listOf(false, true)) {
+            val w = World(this)
+            val m = w.newPost(this)
+            w.fill(m, this)
+            w.broadcastAnswer = { req ->
+                w.land(req)
+                throw IllegalStateException("timeout")
+            }
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            // the reader saves it as a draft instead
+            when (way) {
+                "save" -> m.saveDraft()
+                "update" -> repeat(2) {
+                    m.saveDraft()
+                    testScheduler.advanceUntilIdle()
+                }
+                else -> m.leave()
+            }
+            testScheduler.advanceUntilIdle()
+            assertEquals("d1", w.drafts.single()["_id"]!!.jsonPrimitive.content, way)
+            assertEquals(way == "update", w.api.any { it.first == "drafts-update" }, way)
+            if (serverNewer) w.drafts[0] = JsonObject(w.drafts[0] + ("modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z")))
+            // a new process (the old editor never closed): the draft opened from Drafts and published finds the post
+            // on chain, never sends it twice
+            val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+            val sent = w.app.broadcasts().size
+            w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+            again.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again ($way, server newer: $serverNewer)")
+            assertEquals(EditorDone.Published(user, "my-first-post", "d1"), again.current.done)
+            m.close()
+            again.close()
+        }
+    }
+
+    @Test
+    fun theOfferedDraftHasItsPublishRecordBeforeItsTextShows() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125 test ")
+        testScheduler.advanceUntilIdle()
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        w.drafts[0] = JsonObject(w.drafts[0] + ("modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z")))
+        // the next new post offers that draft; its community is read after its text shows
+        val again = w.newPost(this)
+        assertTrue(again.current.recentDraftAvailable)
+        val gate = CompletableDeferred<Unit>()
+        w.communityGate = gate
+        again.loadRecentDraft()
+        testScheduler.runCurrent()
+        assertEquals("Hello world", again.current.body)
+        val sent = w.app.broadcasts().size
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        again.submit()
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again")
+    }
+
+    @Test
+    fun deletingADraftFromTheListDropsItsDeviceCopy() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.drafts += Json.parseToJsonElement("""{"_id":"d2","title":"Two","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        val pending = PendingPublish("one", listOf("h"), TestApp.NOW)
+        listOf("d1", "d2").forEach { w.app.env.localDrafts.save(user, LocalDrafts.draft(it), LocalDraft(title = it, body = "kept", updated = TestApp.NOW, draftId = it, pending = pending)) }
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.deleteDraft("d1")
+        testScheduler.advanceUntilIdle()
+        assertFalse(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.draft("d1"))), "no copy of a gone draft left on the device")
+        m.toggleSelected("d2")
+        m.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.isEmpty(), "nor of one deleted with the selection")
+    }
+
+    @Test
+    fun aCopyKeptForItsPublishRecordNeverHidesNewerServerEdits() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        // typing while the save that made the draft ran: the device copy is ahead of the server
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-add")) gate.await() }
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("Hello world, more", TextSelection(17))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        // the next save catches the server up; its answer comes a while later
+        val answer = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) answer.await() }
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        val written = LocalDraft.decode(w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])!!
+        assertTrue(written.aheadOfServer)
+        w.app.now += 60_000
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.isDraftSaved)
+        val kept = LocalDraft.decode(w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])!!
+        assertFalse(kept.aheadOfServer)
+        assertEquals(written.copy(aheadOfServer = false), kept, "only the flag changes: not its time, options or record")
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // edited on the web afterwards
+        w.drafts[0] = JsonObject(
+            w.drafts[0] + mapOf(
+                "body" to kotlinx.serialization.json.JsonPrimitive("edited on the web"),
+                "modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z"),
+            ),
+        )
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertEquals("edited on the web", again.current.body, "the server's newer text, not the copy kept for its record")
+    }
+
+    @Test
+    fun theOfferedDraftsUnreadableDeviceCopyIsNeverReplaced() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.localDrafts.save(user, LocalDrafts.draft("d1"), LocalDraft(title = "One", body = "device text", updated = TestApp.NOW, draftId = "d1", aheadOfServer = true, pending = PendingPublish("one", listOf("h"), TestApp.NOW)))
+        val before = w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))]
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this)
+        assertTrue(m.current.recentDraftAvailable)
+        m.loadRecentDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("", m.current.body, "no server text over a copy that may hold the record")
+        assertTrue(m.current.recentDraftAvailable, "offered again")
+        assertEquals(before, w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])
+        unreadable = false
+        m.loadRecentDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("device text", m.current.body)
+    }
+
+    @Test
+    fun typingWhileTheOfferedDraftFailsToReadIsNeverReplacedByIt() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this)
+        assertTrue(m.current.recentDraftAvailable)
+        m.loadRecentDraft()
+        // the editor is that draft's only once its device copy is read: an autosave during the read writes no copy of it
+        assertNull(m.current.draftId, "not linked before the read")
+        // typed before the read answered
+        m.setBody("my own words", TextSelection(12))
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.recentDraftAvailable, "no offer over typed text")
+        assertEquals("my own words", m.current.body)
+        assertNull(m.current.draftId, "the typed text is not the unopened draft")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.api.none { it.first == "drafts-update" }, "nothing sent over the unopened draft")
+        assertFalse(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.draft("d1"))), "nor written into its device copy")
+    }
+
+    /** Draft storage over [w]'s whose reads of [slot] fail while [unreadable] says so (the storage refused). */
+    private fun refusing(w: World, slot: String, unreadable: () -> Boolean) {
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot2: String): String? {
+                if (unreadable() && slot2 == slot) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot2)
+            }
+        }
+    }
+
+    @Test
+    fun typingWhileTheOfferedDraftIsReadKeepsTheTypedText() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        val m = w.newPost(this)
+        assertTrue(m.current.recentDraftAvailable)
+        m.loadRecentDraft()
+        // typed before the read answered: the draft no longer goes into this editor
+        m.setBody("my own words", TextSelection(12))
+        testScheduler.advanceUntilIdle()
+        assertEquals("my own words", m.current.body, "the typed text stays")
+        assertNull(m.current.draftId, "and is no edit of that draft")
+        // a tag half typed, or words typed and deleted again, are edits too
+        m.close()
+        for (edit in listOf<(EditorModel) -> Unit>({ it.setTagInput("pho") }, { it.setBody("x", TextSelection(1)); it.setBody("", TextSelection(0)) })) {
+            val fresh = World(this)
+            fresh.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+            val other = fresh.newPost(this)
+            assertTrue(other.current.recentDraftAvailable)
+            other.loadRecentDraft()
+            edit(other)
+            testScheduler.advanceUntilIdle()
+            assertNull(other.current.draftId, "no draft over an editor edited during the read")
+            assertEquals("", other.current.title)
+            other.close()
+        }
+    }
+
+    @Test
+    fun aNewPostsDeviceCopyThatCannotBeReadIsALoadError() = runTest {
+        val w = World(this)
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Mine", body = "device text", updated = TestApp.NOW, pending = PendingPublish("mine", listOf("h"), TestApp.NOW)))
+        val before = w.storage.values[LocalDrafts.key(user, LocalDrafts.NEW_POST)]
+        var unreadable = true
+        refusing(w, LocalDrafts.NEW_POST) { unreadable }
+        val m = w.newPost(this)
+        assertTrue(m.current.showsLoadError, "its publish record may be in it: no empty editor over it")
+        assertFalse(m.current.recentDraftAvailable)
+        assertEquals(before, w.storage.values[LocalDrafts.key(user, LocalDrafts.NEW_POST)])
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("device text", m.current.body)
+    }
+
+    @Test
+    fun aReplysDeviceCopyThatCannotBeReadIsALoadError() = runTest {
+        val w = World(this)
+        w.posts["alice/root"] = entry("alice", "root", "Root", "root body")
+        val slot = LocalDrafts.reply("alice", "root")
+        w.app.env.localDrafts.save(user, slot, LocalDraft(body = "my reply", updated = TestApp.NOW, pending = PendingPublish("re-root", listOf("h"), TestApp.NOW)))
+        val before = w.storage.values[LocalDrafts.key(user, slot)]
+        var unreadable = true
+        refusing(w, slot) { unreadable }
+        val m = w.newPost(this, EditorArgs(EditorKind.REPLY, "alice", "root"))
+        assertTrue(m.current.showsLoadError, "no empty reply over a copy that may hold the record")
+        assertEquals(before, w.storage.values[LocalDrafts.key(user, slot)])
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my reply", m.current.body)
+    }
+
+    @Test
+    fun aRestoredStagedEditorsRetryNeverTakesARecapStagedForAnother() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.localDrafts.save(user, LocalDrafts.STAGED, LocalDraft(title = "Last year", body = "my recap post", updated = 1))
+        var unreadable = true
+        refusing(w, LocalDrafts.STAGED) { unreadable }
+        // restored after process death: nothing staged when it started
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, staged = true))
+        assertTrue(m.current.showsLoadError)
+        // meanwhile Publish on a recap stages text for the editor it opens
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the new recap", listOf("recap"))
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my recap post", m.current.body, "the restored editor's own post")
+        assertNotNull(w.app.env.takePostPrefill(user), "the staged text stays for the editor it was staged for")
+    }
+
+    @Test
+    fun aDraftsDeviceCopyThatCannotBeReadIsNoMissingOne() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.localDrafts.save(user, LocalDrafts.draft("d1"), LocalDraft(title = "One", body = "device text", updated = TestApp.NOW, draftId = "d1", pending = PendingPublish("one", listOf("h"), TestApp.NOW)))
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertTrue(m.current.showsLoadError, "its publish record may be in it: no server text over it")
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("device text", m.current.body)
+    }
+
+    @Test
+    fun aDraftsDeviceCopyHoldingNoDraftOpensTheServerDraft() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.storage.write(user, LocalDrafts.draft("d1"), "{not a draft")
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertFalse(m.current.showsLoadError)
+        assertEquals("server text", m.current.body)
+    }
+
+    @Test
+    fun aPublishRecordOlderThanADayNoLongerKeepsDeviceCopies() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        w.app.now += PendingPublish.MAX_AGE_MILLIS + 1
+        repeat(2) {
+            m.saveDraft()
+            testScheduler.advanceUntilIdle()
+        }
+        assertTrue(m.current.isDraftSaved)
+        assertTrue(w.storage.values.isEmpty(), "a day on, the saved draft keeps no device copy")
+        m.close()
+    }
+
+    @Test
+    fun aStagedSlotHoldingNoDraftIsReplacedByTheStagedText() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.storage.write(user, LocalDrafts.STAGED, "{not a draft")
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        val m = w.newPost(this)
+        assertFalse(m.current.showsLoadError, "no Retry that fails the same way for good")
+        assertEquals("the recap body", m.current.body)
+    }
+
+    @Test
+    fun aStagedSlotThatCannotBeReadIsNeverWrittenOver() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        val pending = PendingPublish("my-2026-on-hive", listOf("h"), w.app.env.nowMillis())
+        w.app.env.localDrafts.save(user, LocalDrafts.STAGED, LocalDraft(title = "My 2026 on Hive", body = "edited and sent", updated = 1, pending = pending))
+        val before = w.storage.values[LocalDrafts.key(user, LocalDrafts.STAGED)]
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.STAGED) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        val m = w.newPost(this)
+        assertTrue(m.current.showsLoadError, "a read that failed is no empty slot")
+        assertEquals("", m.current.body, "the recap text is not put over it")
+        testScheduler.advanceUntilIdle()
+        assertEquals(before, w.storage.values[LocalDrafts.key(user, LocalDrafts.STAGED)], "the post that may be out stays")
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("edited and sent", m.current.body, "Retry opens the post that may be out")
+    }
+
+    @Test
+    fun retryAfterAnUnreadableStagedSlotStillHasTheStagedText() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.STAGED) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        val m = w.newPost(this)
+        assertTrue(m.current.showsLoadError)
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("the recap body", m.current.body, "the staged text was taken once, and kept for Retry")
     }
 
     // ---- account ownership ----

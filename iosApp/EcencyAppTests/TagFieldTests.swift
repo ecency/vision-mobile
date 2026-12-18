@@ -25,7 +25,7 @@ final class TagFieldTests: XCTestCase {
             legacy: nil,
             auth: AuthServices.companion.offline()
         )
-        model = env.editorModel(args: EditorArgs(kind: .theNewPost, author: "", permlink: "", draftId: "", templateId: "", community: "", tags: [], rootAuthor: "", rootPermlink: ""))
+        model = env.editorModel(args: EditorArgs(kind: .theNewPost, author: "", permlink: "", draftId: "", templateId: "", community: "", tags: [], rootAuthor: "", rootPermlink: "", staged: false))
         coordinator = TagField.Coordinator(model: model)
     }
 

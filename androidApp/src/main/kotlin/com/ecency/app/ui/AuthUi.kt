@@ -102,6 +102,12 @@ object DebugLaunch {
 
     /** `--ez openDigest true`: the email digest offer of a first post, once the demo account is signed in. */
     @Volatile var openDigest = false
+
+    /** `--es openScreen recapStory`: the own recap tab opens with its story (design shots, #3811). */
+    @Volatile var recapStory = false
+
+    /** `--es openScreen communityRecap`: the community opens with its recap sheet (design shots, #3811). */
+    @Volatile var communityRecap = false
 }
 
 /**

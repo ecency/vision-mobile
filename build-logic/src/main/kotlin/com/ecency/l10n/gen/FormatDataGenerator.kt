@@ -48,7 +48,7 @@ internal object FormatDataGenerator {
         val grouping = (d["grouping"] as? List<Any?>)?.map { (it as? Number)?.toInt() ?: 0 } ?: fail("no 'grouping'")
         if (grouping.size != 3 || grouping.any { it < 1 }) fail("grouping must be three positive sizes")
         list("percent", 2)
-        list("MMM", 12); list("MMMM", 12); list("LLL", 12); list("EEE", 7); list("ccc", 7); list("ampm", 2)
+        list("MMM", 12); list("MMMM", 12); list("LLL", 12); list("LLLL", 12); list("EEE", 7); list("ccc", 7); list("cccc", 7); list("ampm", 2)
         val compact = d["compact"] as? Map<String, Any?> ?: fail("no 'compact'")
         for (power in 3..14) {
             val byCat = compact[power.toString()] as? Map<String, Any?> ?: fail("no compact patterns for 10^$power")

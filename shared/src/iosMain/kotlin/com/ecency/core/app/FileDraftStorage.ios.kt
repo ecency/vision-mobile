@@ -13,6 +13,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
+import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.stringWithContentsOfFile
 import platform.Foundation.writeToFile
 import platform.posix.memcpy
@@ -43,11 +44,19 @@ class FileDraftStorage(private val directory: String) : DraftStorage {
         NSURL.fileURLWithPath(directory).setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
     }
 
-    /** Null only for a draft that is not there; a file that is there but cannot be read fails (as Android's does). */
+    /**
+     * Null only for a draft that is not there; a file that is there but cannot be read fails (as Android's does). A file
+     * read whose bytes are no UTF-8 text (a corrupt file) is no draft (""), as Android's read of it decodes to none:
+     * failing it would make every Retry of the editor fail the same way.
+     */
     override fun read(account: String, slot: String): String? {
         val path = path(account, slot)
         return NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
-            ?: if (NSFileManager.defaultManager.fileExistsAtPath(path)) throw IllegalStateException("could not read the draft") else null
+            ?: when {
+                !NSFileManager.defaultManager.fileExistsAtPath(path) -> null
+                NSData.dataWithContentsOfFile(path) != null -> ""
+                else -> throw IllegalStateException("could not read the draft")
+            }
     }
 
     override fun write(account: String, slot: String, value: String?) {

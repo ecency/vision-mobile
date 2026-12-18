@@ -344,6 +344,9 @@ class MainActivity : FragmentActivity() {
         openedOther = false
         EcencyGraph.foreground = true
         EcencyGraph.frontActivity = java.lang.ref.WeakReference(this)
+        // back in front, maybe on another day: the avatar's flair is today's (#3811); the launcher icon itself still
+        // changes only in onStop
+        EcencyGraph.started()?.launcherIcons?.refresh(LauncherAliases.pickDay())
     }
 
     override fun onResume() {
@@ -358,7 +361,7 @@ class MainActivity : FragmentActivity() {
         // the launcher icon changes only once the app is out of sight (README "App icons"), never for a rotation
         if (!isChangingConfigurations && !openedOther) {
             EcencyGraph.started()?.launcherIcons?.let {
-                it.refresh(LauncherAliases.today())
+                it.refresh(LauncherAliases.pickDay())
                 LauncherAliases.apply(this, it.current.current)
             }
         }
@@ -487,7 +490,10 @@ class MainActivity : FragmentActivity() {
         env.appVersion = BuildConfig.VERSION_NAME
         // the seasonal app icon follows the phone's region and language (README "App icons")
         LauncherAliases.configure(env)
-        env.launcherIcons.refresh(LauncherAliases.today())
+        // `--es iconDate 2026-12-24` (debug only): the seasonal pick of that day, for the avatar flair's design shots
+        if (BuildConfig.DEBUG) intent.getStringExtra("iconDate")?.split('-')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 3 }
+            ?.let { (y, m, d) -> LauncherAliases.debugToday = com.ecency.core.app.CalendarDay(y, m, d) }
+        env.launcherIcons.refresh(LauncherAliases.pickDay())
         if (BuildConfig.DEBUG && intent.getBooleanExtra("acceptTerms", false)) env.welcome.accept(consent = true)
         // debug demo runs never load the hosted signup challenge
         if (BuildConfig.DEBUG && EcencyGraph.demoAuth) {
@@ -556,6 +562,26 @@ class MainActivity : FragmentActivity() {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(android.content.Intent.EXTRA_TEXT, text)
                 runCatching { startActivity(android.content.Intent.createChooser(send, null)) }
+            }
+
+            // a recap's card (#3811): the PNG through the app's file provider, readable by the app the reader picks
+            override fun shareImage(url: String, done: (Boolean) -> Unit) {
+                lifecycleScope.launch {
+                    val uri = try {
+                        SharedImages.download(this@MainActivity, url)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        com.ecency.core.app.ErrorReports.quiet(e, "recap.shareImage")
+                        null
+                    }
+                    if (uri == null) return@launch done(false)
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    send.clipData = ClipData.newRawUri(null, uri)
+                    done(runCatching { startActivity(android.content.Intent.createChooser(send, null)) }.isSuccess)
+                }
             }
 
             // RN appLang: the language picked in settings, else the device's
@@ -680,6 +706,20 @@ class MainActivity : FragmentActivity() {
                 navigator.push(com.ecency.core.app.AppScreen.Profile(p[1], p.getOrElse(2) { "" }))
             }
             openScreen?.startsWith("follows:") == true -> navigator.push(com.ecency.core.app.AppScreen.Follows(openScreen.substringAfter(':'), false))
+            // year recap screenshots (#3811): `--es openScreen recap|recap:<user>|recapStory|communityRecap` (demo runs:
+            // spike-alice's own)
+            openScreen == "recap" || openScreen == "recapStory" || openScreen?.startsWith("recap:") == true -> {
+                com.ecency.app.ui.DebugLaunch.recapStory = openScreen == "recapStory"
+                lifecycleScope.launch {
+                    val user = openScreen.orEmpty().substringAfter("recap:", "").ifEmpty { null }
+                        ?: env.session.state.first { !it.isLoading }.username ?: "spike-alice"
+                    navigator.push(com.ecency.core.app.AppScreen.Profile(user, "recap"))
+                }
+            }
+            openScreen == "communityRecap" -> {
+                com.ecency.app.ui.DebugLaunch.communityRecap = true
+                navigator.push(com.ecency.core.app.AppScreen.Community("hive-125125"))
+            }
         }
         if (BuildConfig.DEBUG && savedInstanceState == null && intent.getStringExtra("demoSigning") == "upgrade") demoUpgrade(env)
         if (openScreen == "accounts") com.ecency.app.ui.DebugLaunch.openAccounts = true
@@ -825,7 +865,8 @@ class MainActivity : FragmentActivity() {
         listOf("spike-bob", "spike-alice").forEach { user ->
             // the posting key the demo node lists for the account (a public throwaway password, controls nothing)
             val wif = com.ecency.core.hive.PrivateKey.fromLogin(user, com.ecency.core.app.DemoHiveTransport.PASSWORD, com.ecency.core.hive.KeyRole.POSTING).toWif()
-            vault.save(com.ecency.core.secure.VaultAccount(user, com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = wif, accessToken = "demo"))
+            // a code per account, as iOS seeds it: the demo recap answers the account it names (DemoAuthServices)
+            vault.save(com.ecency.core.secure.VaultAccount(user, com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = wif, accessToken = "demo-access-$user"))
         }
         vault.setCurrentUsername("spike-alice")
     }
