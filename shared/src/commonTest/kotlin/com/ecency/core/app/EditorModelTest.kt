@@ -1270,6 +1270,60 @@ class EditorModelTest {
     }
 
     @Test
+    fun theOfferedDraftHasItsPublishRecordBeforeItsTextShows() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTitle("My first post")
+        m.setBody("Hello world", TextSelection(11))
+        m.setTagInput("hive-125125 test ")
+        testScheduler.advanceUntilIdle()
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        w.drafts[0] = JsonObject(w.drafts[0] + ("modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z")))
+        // the next new post offers that draft; its community is read after its text shows
+        val again = w.newPost(this)
+        assertTrue(again.current.recentDraftAvailable)
+        val gate = CompletableDeferred<Unit>()
+        w.communityGate = gate
+        again.loadRecentDraft()
+        testScheduler.runCurrent()
+        assertEquals("Hello world", again.current.body)
+        val sent = w.app.broadcasts().size
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        again.submit()
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again")
+    }
+
+    @Test
+    fun deletingADraftFromTheListDropsItsDeviceCopy() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.drafts += Json.parseToJsonElement("""{"_id":"d2","title":"Two","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        val pending = PendingPublish("one", listOf("h"), TestApp.NOW)
+        listOf("d1", "d2").forEach { w.app.env.localDrafts.save(user, LocalDrafts.draft(it), LocalDraft(title = it, body = "kept", updated = TestApp.NOW, draftId = it, pending = pending)) }
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.deleteDraft("d1")
+        testScheduler.advanceUntilIdle()
+        assertFalse(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.draft("d1"))), "no copy of a gone draft left on the device")
+        m.toggleSelected("d2")
+        m.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.isEmpty(), "nor of one deleted with the selection")
+    }
+
+    @Test
     fun aPublishRecordOlderThanADayNoLongerKeepsDeviceCopies() = runTest {
         val w = World(this)
         val m = w.newPost(this)

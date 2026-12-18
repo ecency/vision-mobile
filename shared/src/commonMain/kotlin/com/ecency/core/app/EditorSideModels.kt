@@ -231,6 +231,8 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
     /** After the UI's confirm ("Are you sure you want to remove?"). */
     fun deleteDraft(id: String) = act(id) { user ->
         env.editorApi.deleteDraft(user, id)
+        // its device copy too (one kept for a publish that may have gone out has no draft left to open it)
+        env.localDrafts.delete(user, LocalDrafts.draft(id))
         all = all.filter { it.id != id }
         setState { publishDrafts(it).copy(selectedDrafts = it.selectedDrafts - id) }
     }
@@ -268,7 +270,10 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
             for (id in ids) {
                 try {
                     if (schedules) env.editorApi.deleteSchedule(user, id) else env.editorApi.deleteDraft(user, id)
-                    if (!schedules) all = all.filter { it.id != id }
+                    if (!schedules) {
+                        env.localDrafts.delete(user, LocalDrafts.draft(id))
+                        all = all.filter { it.id != id }
+                    }
                     setState { s -> if (schedules) s.copy(schedules = s.schedules.filter { it.id != id }) else publishDrafts(s) }
                 } catch (e: CancellationException) {
                     throw e

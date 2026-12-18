@@ -528,8 +528,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      * nothing about it (a phone clock behind the server's). The pending check compares what the chain holds.
      */
     private suspend fun applyRemoteKeepingPending(draft: RemoteDraft, owner: String, local: LocalDraft?) {
-        applyRemote(draft, owner)
-        pending = local?.pending?.takeIf { it.isFresh(env.nowMillis()) }
+        applyRemote(draft, owner, keepPending = local?.pending?.takeIf { it.isFresh(env.nowMillis()) })
     }
 
     /**
@@ -556,11 +555,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     }
 
     /** RN _getStorageDraft + _loadMeta (and _applyTemplateDraft): a server draft into the editor. */
-    private suspend fun applyRemote(draft: RemoteDraft, owner: String, asTemplate: Boolean = false) {
+    private suspend fun applyRemote(draft: RemoteDraft, owner: String, asTemplate: Boolean = false, keepPending: PendingPublish? = null) {
         val meta = runCatching { Json.parseToJsonElement(draft.metaJson) }.getOrNull().obj()
         draftMeta = meta
-        // a server draft is other content than whatever was sent from this editor before
-        pending = null
+        // a server draft is other content than whatever was sent from this editor before, unless its device copy kept
+        // that record ([applyRemoteKeepingPending]); set before the text shows and anything here waits
+        pending = keepPending
         val (body, _) = EditorFormats.sweepPlaceholders(draft.body, null)
         // RN drops the author from the stored list; an empty list is the saved default, not a choice
         val routes = meta?.get("beneficiaries").arr()?.let(LocalDraft::routes).orEmpty().filter { it.account != owner && it.weight in 1..EditorMeta.MAX_TOTAL_WEIGHT }.distinctBy { it.account }
