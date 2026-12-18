@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -328,6 +329,31 @@ class ProfileModelTest {
         // a list that already has it is left as it is
         prefs.putString(ProfileTabs.PREFS_KEY, "recap,blog,posts")
         assertEquals(listOf(ProfileTab.RECAP, ProfileTab.BLOG, ProfileTab.POSTS), ProfileTabs.saved(prefs))
+    }
+
+    /** Prefs whose writes stop after [allowed] (the app killed between two writes). */
+    private class Dying(private val inner: Prefs, private val allowed: Int) : Prefs by inner {
+        private var writes = 0
+
+        override fun putString(key: String, value: String?) {
+            if (++writes > allowed) throw IllegalStateException("killed")
+            inner.putString(key, value)
+        }
+    }
+
+    @Test
+    fun theRecapTabSurvivesTheAppKilledBetweenTwoWrites() = runTest {
+        val prefs = app().env.prefs
+        // killed while the tab is offered: offered again at the next launch
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies")
+        runCatching { ProfileTabs.saved(Dying(prefs, 1)) }
+        assertTrue(ProfileTab.RECAP in ProfileTabs.saved(prefs), "the offer was not lost")
+        // killed while a list without it is saved (before any offer): the save is kept whole or lost whole, never
+        // kept with the tab put back on
+        prefs.putString(ProfileTabs.RECAP_ADDED_KEY, null)
+        prefs.putString(ProfileTabs.PREFS_KEY, "wallet,blog,replies,recap")
+        runCatching { ProfileTabs.save(Dying(prefs, 1), listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS)) }
+        assertNotEquals(listOf(ProfileTab.WALLET, ProfileTab.BLOG, ProfileTab.POSTS, ProfileTab.RECAP), ProfileTabs.saved(prefs), "a removal is never undone")
     }
 
     @Test

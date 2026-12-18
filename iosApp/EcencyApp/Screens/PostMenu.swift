@@ -118,7 +118,7 @@ extension AppContainer {
         case let e as PostMenuEffectReply:
             // RN's menu "reply" opens the editor (the action bar and comment reply buttons open the quick reply)
             let root = request.root ?? e.post.key
-            push(AppScreenEditor(args: EditorArgs(kind: .reply, author: e.post.author, permlink: e.post.permlink, draftId: "", templateId: "", community: "", tags: [], rootAuthor: root.author, rootPermlink: root.permlink)))
+            push(AppScreenEditor(args: EditorArgs(kind: .reply, author: e.post.author, permlink: e.post.permlink, draftId: "", templateId: "", community: "", tags: [], rootAuthor: root.author, rootPermlink: root.permlink, staged: false)))
         case let e as PostMenuEffectCrossPost:
             showAfterSheet(.crossPost(PostRef(post: e.post)))
         case let e as PostMenuEffectTranslate:

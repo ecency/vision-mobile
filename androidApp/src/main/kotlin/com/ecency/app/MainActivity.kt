@@ -344,6 +344,9 @@ class MainActivity : FragmentActivity() {
         openedOther = false
         EcencyGraph.foreground = true
         EcencyGraph.frontActivity = java.lang.ref.WeakReference(this)
+        // back in front, maybe on another day: the avatar's flair is today's (#3811); the launcher icon itself still
+        // changes only in onStop
+        EcencyGraph.started()?.launcherIcons?.refresh(LauncherAliases.pickDay())
     }
 
     override fun onResume() {
@@ -862,7 +865,8 @@ class MainActivity : FragmentActivity() {
         listOf("spike-bob", "spike-alice").forEach { user ->
             // the posting key the demo node lists for the account (a public throwaway password, controls nothing)
             val wif = com.ecency.core.hive.PrivateKey.fromLogin(user, com.ecency.core.app.DemoHiveTransport.PASSWORD, com.ecency.core.hive.KeyRole.POSTING).toWif()
-            vault.save(com.ecency.core.secure.VaultAccount(user, com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = wif, accessToken = "demo"))
+            // a code per account, as iOS seeds it: the demo recap answers the account it names (DemoAuthServices)
+            vault.save(com.ecency.core.secure.VaultAccount(user, com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = wif, accessToken = "demo-access-$user"))
         }
         vault.setCurrentUsername("spike-alice")
     }

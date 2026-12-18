@@ -328,6 +328,13 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         /** The id-less new post (RN DEFAULT_USER_DRAFT_ID + username). */
         const val NEW_POST = "new"
 
+        /**
+         * A new post started from staged content (the year recap's post, [AppEnvironment.stagePostPrefill]): a slot of
+         * its own, so the unfinished post in [NEW_POST] is neither opened under it nor written over (web hands such
+         * content over apart from the composer's draft too, use-publish-handoff.ts).
+         */
+        const val STAGED = "staged"
+
         fun draft(id: String) = "id:$id"
 
         fun reply(parentAuthor: String, parentPermlink: String) = "reply:$parentAuthor/$parentPermlink"

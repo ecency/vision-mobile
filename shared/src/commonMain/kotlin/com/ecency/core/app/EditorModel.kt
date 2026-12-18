@@ -214,6 +214,11 @@ data class EditorArgs(
     /** The discussion a reply shows in (the parent itself when empty). */
     val rootAuthor: String = "",
     val rootPermlink: String = "",
+    /**
+     * A new post started from staged content (the year recap's Publish, [AppEnvironment.stagePostPrefill]): its own
+     * draft slot ([LocalDrafts.STAGED]), also after process death, when the staged content was taken long ago.
+     */
+    val staged: Boolean = false,
 )
 
 /**
@@ -279,7 +284,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      */
     override val paidScope: String
         get() = when (args.kind) {
-            EditorKind.NEW_POST -> if (args.draftId.isNotEmpty()) LocalDrafts.draft(args.draftId) else LocalDrafts.NEW_POST
+            // a staged post's own scope, as its own slot: a request of one is never restored in the other
+            EditorKind.NEW_POST -> if (args.draftId.isNotEmpty()) LocalDrafts.draft(args.draftId) else newSlot
             EditorKind.REPLY -> LocalDrafts.reply(args.author, args.permlink)
             EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> LocalDrafts.edit(args.author, args.permlink)
         }
@@ -295,9 +301,21 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private var originalTitle = ""
     private var originalBody = ""
 
+    /** Started from staged content ([LocalDrafts.STAGED]): set as [start] takes it, never changed after. */
+    private var staged = false
+
+    /** A staged editor that opened its slot's unconfirmed publish instead of the staged content ([loadNewPost]). */
+    private var stagedReopened = false
+
+    /** [start] took staged content now (false: a staged editor restored after process death, nothing staged any more). */
+    private var took = false
+
+    /** The id-less new post's slot: the unfinished post's, or the staged post's own. */
+    private val newSlot: String get() = if (staged) LocalDrafts.STAGED else LocalDrafts.NEW_POST
+
     private val slot: String
         get() = when (args.kind) {
-            EditorKind.NEW_POST -> current.draftId?.let(LocalDrafts::draft) ?: LocalDrafts.NEW_POST
+            EditorKind.NEW_POST -> current.draftId?.let(LocalDrafts::draft) ?: newSlot
             EditorKind.REPLY -> LocalDrafts.reply(args.author, args.permlink)
             EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> LocalDrafts.edit(args.author, args.permlink)
         }
@@ -314,6 +332,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         started = true
         // a staged post (a recap) goes to a plain new post only, never a saved draft or a template, and is taken now
         val prefill = if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill(env.session.current.username) else null
+        // set here, before anything can read the slot or [paidScope]: a clean editor of its own, the unfinished new
+        // post stays as it is for the next plain one
+        staged = args.staged || prefill != null
+        took = prefill != null
         loadJob = scope.launch {
             env.session.awaitLoaded()
             val owner = env.session.current.username
@@ -326,7 +348,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 when (args.kind) {
                     EditorKind.NEW_POST -> {
                         loadNewPost(owner)
-                        prefill?.takeIf { it.owner == owner }?.let(::applyPrefill)
+                        if (!stagedReopened) prefill?.takeIf { it.owner == owner }?.let(::applyPrefill)
                     }
                     EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> loadEdit(owner)
                     EditorKind.REPLY -> loadReply(owner)
@@ -429,6 +451,18 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 markChanged()
             } else {
                 env.ui.toast(L.alert.fail)
+            }
+            return
+        }
+        // staged content starts clean: no unfinished post restored, no recent draft offered. Unless its own slot holds a
+        // publish that may have gone out: that post opens again, so a retry finds it instead of sending it twice
+        // A staged editor restored after process death (nothing staged now) opens its slot as it was left.
+        if (staged) {
+            val own = env.localDrafts.load(owner, LocalDrafts.STAGED)?.takeIf { it.hasContent }
+            val unconfirmed = own?.pending?.isFresh(env.nowMillis()) == true
+            if (own != null && (!took || unconfirmed)) {
+                applyLocal(own)
+                stagedReopened = true
             }
             return
         }
@@ -1365,7 +1399,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     aheadOfServer = fromModel && !same
                     // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's)
                     // goes; a move the device refused keeps the old copy, which the next save in step removes
-                    val oldSlot = if (id != null) LocalDrafts.draft(id) else LocalDrafts.NEW_POST
+                    val oldSlot = if (id != null) LocalDrafts.draft(id) else newSlot
                     val moved = !fromModel || same || run { saveLocal(); !current.localSaveFailed }
                     if (moved) env.localDrafts.delete(owner, oldSlot) else staleSlot = oldSlot
                 }
@@ -1477,7 +1511,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 }
                 published = true
                 env.localDrafts.delete(owner, slot)
-                if (s.kind == EditorKind.NEW_POST) env.localDrafts.delete(owner, LocalDrafts.NEW_POST)
+                if (s.kind == EditorKind.NEW_POST) env.localDrafts.delete(owner, newSlot)
                 setState { it.copy(isSending = false, done = done) }
             } catch (e: CancellationException) {
                 setState { it.copy(isSending = false) }

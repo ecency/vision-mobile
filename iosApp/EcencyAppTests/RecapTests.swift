@@ -77,4 +77,30 @@ final class RecapTests: XCTestCase {
         XCTAssertEqual(screen.section, "recap/2026")
         XCTAssertNil(RecapBannerView.target(RecapBannerState(year: nil, account: nil)))
     }
+
+    /// One image share at a time across the tab and the story, and none presented after its page left (#3811).
+    func testOneImageShareAtATimeAndNoneAfterItsPageLeft() async {
+        let gate = ImageShareGate()
+        var presented = 0
+        var release: CheckedContinuation<Void, Never>?
+        let slow: () async -> UIImage? = {
+            await withCheckedContinuation { release = $0 }
+            return UIImage()
+        }
+        let share = gate.start(load: slow, present: { _ in presented += 1 }, failed: {})
+        XCTAssertNotNil(share)
+        await Task.yield()
+        XCTAssertNil(gate.start(load: { UIImage() }, present: { _ in presented += 1 }, failed: {}), "a second tap while it downloads")
+        XCTAssertTrue(gate.busy)
+        // another share page leaving (one that started nothing running) leaves this share alone
+        gate.cancel(UUID())
+        XCTAssertTrue(gate.busy, "not the other page's share")
+        // the reader closes the story before the card arrives
+        gate.cancel(share!)
+        XCTAssertFalse(gate.busy, "free again at once")
+        release?.resume()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(presented, 0, "no share sheet over the next screen")
+    }
 }
+

@@ -104,9 +104,12 @@ object ProfileTabs {
         // a value this build cannot read whole (an unknown key, too few) is not half applied
         if (tabs.size < MIN_TABS || tabs.size != keys.size) return ProfileTab.defaults(false)
         // a list chosen before the Recap tab existed gets it once, at the end; taken off again, it stays off
+        // the list before the marker: killed between the two, the offer is made again rather than lost
         if (ProfileTab.RECAP !in tabs && prefs.getString(RECAP_ADDED_KEY) == null) {
+            val offered = tabs + ProfileTab.RECAP
+            prefs.putString(PREFS_KEY, offered.joinToString(",") { it.key })
             prefs.putString(RECAP_ADDED_KEY, "1")
-            return (tabs + ProfileTab.RECAP).also { t -> prefs.putString(PREFS_KEY, t.joinToString(",") { it.key }) }
+            return offered
         }
         return tabs
     }
@@ -115,8 +118,10 @@ object ProfileTabs {
     fun save(prefs: Prefs, tabs: List<ProfileTab>): String? {
         val distinct = tabs.distinct()
         if (distinct.size < MIN_TABS) return TOO_FEW
-        prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
+        // the marker before the list: killed between the two, the old list stays, and a list saved without the Recap
+        // tab never gets it put back by [saved]
         prefs.putString(RECAP_ADDED_KEY, "1")
+        prefs.putString(PREFS_KEY, distinct.joinToString(",") { it.key })
         return null
     }
 }

@@ -1,5 +1,6 @@
 package com.ecency.core.api.ecency
 
+import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.api.rpc.HttpResult
@@ -26,5 +27,12 @@ class DmcaPostListTest {
         assertEquals(setOf("@a/b"), list.posts())
         assertEquals(setOf("@a/b"), list.posts())
         assertEquals(2, sent.size, "read again after the minute, then kept")
+    }
+
+    @Test
+    fun anAnswerNestedPastTheSafeDepthIsAFailedRead() = runTest {
+        // SafeJson: never parsed, so it can never overflow a stack (iOS background threads have 512 KB)
+        answer = HttpResult(200, """{"posts":[""" + "[".repeat(300) + "]".repeat(300) + "]}")
+        assertFailsWith<EcencyHttpException> { list.posts() }
     }
 }

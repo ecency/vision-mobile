@@ -432,12 +432,14 @@ struct RecapPageView: View {
         Text(text).scaledFont(14, weight: .bold).foregroundStyle(RecapPalette.eyebrow).padding(.top, 4)
     }
 
-    @ViewBuilder private func hero(_ hero: String?, line: String) -> some View {
+    @ViewBuilder private func hero(_ hero: String?, line: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let hero {
                 Text(hero).scaledFont(56, weight: .black).foregroundStyle(.white).minimumScaleFactor(0.5).lineLimit(1)
             }
-            Text(line).scaledFont(15).foregroundStyle(RecapPalette.muted).fixedSize(horizontal: false, vertical: true)
+            if let line {
+                Text(line).scaledFont(15).foregroundStyle(RecapPalette.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -508,6 +510,45 @@ struct RecapFigures: View {
     }
 }
 
+/// One image share at a time, app-wide (README "Year recap"): the Recap tab and its story share it, and a page that
+/// leaves cancels its share, so a slow download never puts a share sheet over another screen.
+@MainActor
+final class ImageShareGate: ObservableObject {
+    @Published private(set) var busy = false
+    private var task: Task<Void, Never>?
+    private var running: UUID?
+
+    /// Starts a share unless one is on its way (nil then): [load] the image, then [present] it, or [failed]. The token
+    /// cancels this share only ([cancel]).
+    @discardableResult
+    func start(load: @escaping () async -> UIImage?, present: @escaping (UIImage) -> Void, failed: @escaping () -> Void) -> UUID? {
+        guard !busy else { return nil }
+        busy = true
+        let token = UUID()
+        running = token
+        task = Task { @MainActor [weak self] in
+            let image = await load()
+            // cancelled ([cancel]): the page is gone, and the gate was freed then
+            guard !Task.isCancelled else { return }
+            self?.busy = false
+            self?.task = nil
+            self?.running = nil
+            if let image { present(image) } else { failed() }
+        }
+        return token
+    }
+
+    /// The page that started [token]'s share left: nothing is presented, and the next share may start. Another
+    /// page's share is left alone.
+    func cancel(_ token: UUID) {
+        guard token == running else { return }
+        task?.cancel()
+        task = nil
+        running = nil
+        busy = false
+    }
+}
+
 /// The share page: the card, share and publish buttons, and the owner's "Show on my profile" switch.
 struct RecapShareView: View {
     let page: RecapPage.Share
@@ -516,7 +557,8 @@ struct RecapShareView: View {
     let open: (AppScreen) -> Void
     @EnvironmentObject private var app: AppContainer
     @Environment(\.displayScale) private var displayScale
-    @State private var sharing = false
+    /// The share this page started ([ImageShareGate]), dropped when the page leaves.
+    @State private var share: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -567,6 +609,8 @@ struct RecapShareView: View {
                 .environment(\.colorScheme, .light)
             }
         }
+        // the page left (the story closed or turned, another year, another screen): its share is dropped
+        .onDisappear { if let share { app.imageShares.cancel(share) } }
     }
 
     private func button(_ title: String, id: String, action: @escaping () -> Void) -> some View {
@@ -577,22 +621,19 @@ struct RecapShareView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(sharing && id != "recap-publish" && id != "recap-share-link")
+        .disabled(app.imageShareBusy && id != "recap-publish" && id != "recap-share-link")
         .accessibilityIdentifier(id)
     }
 
-    /// The card's PNG to the system share sheet as an image; a failed download says so as a toast.
+    /// The card's PNG to the system share sheet as an image; a failed download says so as a toast. One at a time
+    /// for the app ([ImageShareGate]), and none after this page left (the story closed, another year, another screen).
     private func shareImage(_ url: String) {
-        sharing = true
-        Task { @MainActor in
-            let loaded = await ImageLoader.shared.load(url, maxPixel: 2048)
-            sharing = false
-            if let image = loaded?.image {
-                SystemShare.present(items: [image])
-            } else {
-                _ = app.env.ui.toast(text: RecapText.shared.SHARE_FAILED)
-            }
-        }
+        let ui = app.env.ui
+        share = app.imageShares.start(
+            load: { await ImageLoader.shared.load(url, maxPixel: 2048)?.image },
+            present: { SystemShare.present(items: [$0]) },
+            failed: { _ = ui.toast(text: RecapText.shared.SHARE_FAILED) },
+        )
     }
 }
 
@@ -725,7 +766,7 @@ struct CommunityRecapSheet: View {
             if let busiest = v.busiest { Text(busiest).scaledFont(15).foregroundStyle(RecapPalette.muted) }
             if !v.topPosts.isEmpty {
                 section(v.topPostsLabel)
-                ForEach(Array(v.topPosts.enumerated()), id: \.offset) { _, row in
+                ForEach(v.topPosts, id: \.key) { row in
                     Button { open(AppScreenPost(author: row.author, permlink: row.permlink)) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.title).scaledFont(15, weight: .bold).foregroundStyle(RecapPalette.cardText).multilineTextAlignment(.leading)

@@ -18,7 +18,10 @@ import kotlin.math.roundToLong
 data class RecapFigure(val label: String, val value: String, val accent: Boolean)
 
 /** A post a recap points to. */
-data class RecapPostRow(val author: String, val permlink: String, val title: String, val image: String?, val detail: String, val community: String?)
+data class RecapPostRow(val author: String, val permlink: String, val title: String, val image: String?, val detail: String, val community: String?) {
+    /** The post's identity for a list row (iOS `ForEach`), never its position or the data class's hash. */
+    val key: String get() = "$author/$permlink"
+}
 
 /** A person or a community row with its line of figures. */
 data class RecapRow(val name: String, val detail: String)
@@ -38,7 +41,8 @@ sealed class RecapPage {
         val eyebrow: String,
         /** The words, as the hero figure; null when none were written. */
         val hero: String?,
-        val heroLine: String,
+        /** Null with no [hero]: the line belongs to the figure. */
+        val heroLine: String?,
         /** "About a 972-page book.", from two pages on. */
         val bookLine: String?,
         val figures: List<RecapFigure>,
@@ -60,7 +64,7 @@ sealed class RecapPage {
     }
 
     /** Owner only: never built without the owner's own rewards. */
-    data class Rewards(val eyebrow: String, val hero: String?, val heroLine: String, val figures: List<RecapFigure>, val note: String) : RecapPage() {
+    data class Rewards(val eyebrow: String, val hero: String?, val heroLine: String?, val figures: List<RecapFigure>, val note: String) : RecapPage() {
         override val chapter get() = RecapChapter.REWARDS
     }
 
@@ -214,6 +218,9 @@ object RecapText {
     fun weekday(weekday: Int): String = LocaleFormat.weekdayName((weekday + 1) % 7)
 
     fun count(value: Long): String = LocaleFormat.integer(value)
+
+    /** A count for an ICU plural (its `#`), which takes an Int: a count past that range stays positive (a plural's "other"). */
+    fun plural(value: Long): Int = value.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 }
 
 /** Builds the pages (web recap-screens.tsx). */
@@ -227,12 +234,13 @@ object RecapPages {
         val v = RecapVoice(owner)
         val r = L.native.recap
         val n = RecapText::count
+        val p = RecapText::plural
         return when (chapter) {
             RecapChapter.INTRO -> RecapPage.Intro(
                 v.eyebrow(recap.year), v.introTitle(recap.year, recap.account), v.introText,
                 listOfNotNull(
                     recap.memberSince?.take(4)?.toIntOrNull()?.let { r.memberSince(it.toString()) },
-                    recap.activeDays.takeIf { it > 0 }?.let { r.activeDays(it.toInt()) },
+                    recap.activeDays.takeIf { it > 0 }?.let { r.activeDays(RecapText.plural(it)) },
                 ),
             )
             RecapChapter.WRITING -> {
@@ -240,30 +248,30 @@ object RecapPages {
                 RecapPage.Writing(
                     eyebrow = v.writingTitle,
                     hero = recap.words.takeIf { it > 0 }?.let(n),
-                    heroLine = r.wordsLine,
+                    heroLine = r.wordsLine.takeIf { recap.words > 0 },
                     bookLine = if (recap.words > 0 && pages >= 2) r.bookLine(n(pages)) else null,
                     figures = figures(
                         r.posts to recap.posts, r.comments to recap.comments, r.waves to recap.waves,
                     ) + listOfNotNull(
-                        recap.longestStreak.takeIf { it > 1 }?.let { RecapFigure(r.longestStreak, r.days(it.toInt()), accent = true) },
+                        recap.longestStreak.takeIf { it > 1 }?.let { RecapFigure(r.longestStreak, r.days(RecapText.plural(it)), accent = true) },
                     ),
                     topPostLabel = v.topPost,
                     topPost = recap.topPosts.firstOrNull()?.let {
-                        RecapPostRow(recap.account, it.permlink, it.title, it.image, r.votesComments(n(it.votes), n(it.comments)), it.community)
+                        RecapPostRow(recap.account, it.permlink, it.title, it.image, r.votesComments(p(it.votes), p(it.comments)), it.community)
                     },
                     busiest = recap.busiestMonth?.let { v.busiest(RecapText.month(it), recap.busiestWeekday?.let(RecapText::weekday)) },
                 )
             }
             RecapChapter.PEOPLE -> RecapPage.People(
                 eyebrow = v.peopleTitle,
-                line = if (recap.newFollowers > 0) r.peopleLine(n(recap.newFollowers)) else r.peopleLineNoFollowers,
-                people = recap.supporters.map { RecapRow(it.account, r.votesReplies(n(it.votes), n(it.replies))) },
+                line = if (recap.newFollowers > 0) r.peopleLine(p(recap.newFollowers)) else r.peopleLineNoFollowers,
+                people = recap.supporters.map { RecapRow(it.account, r.votesReplies(p(it.votes), p(it.replies))) },
                 placesLabel = v.whereYouLived,
                 places = recap.communities.map { c ->
                     val detail = when {
                         c.authorRank != null && c.authorRank > 0 -> r.authorRank(n(c.authorRank), n(c.authors))
                         c.commenterTopPercent != null && c.commenterTopPercent > 0 -> r.topCommenter(n(c.commenterTopPercent))
-                        else -> r.postsComments(n(c.posts), n(c.comments))
+                        else -> r.postsComments(p(c.posts), p(c.comments))
                     }
                     RecapRow(c.community, detail)
                 },
@@ -271,14 +279,19 @@ object RecapPages {
             RecapChapter.REWARDS -> {
                 // owner only: a visitor's recap has no place that could show money
                 val money = rewards?.takeIf { owner } ?: return null
+                // amounts as shown, rounded: none reads 0 (web writes "0 HIVE" and "0 HP")
                 val hp = money.authorHp.roundToLong()
+                val hbd = money.authorHbd.roundToLong()
+                val hive = money.authorHive.roundToLong()
                 RecapPage.Rewards(
                     eyebrow = r.rewardsTitle,
-                    hero = if (money.authorHp > 0) "${n(hp)} HP" else null,
-                    heroLine = if (money.authorHbd > 0 || money.authorHive > 0) {
-                        r.authorRewardsPlus(n(money.authorHbd.roundToLong()), n(money.authorHive.roundToLong()))
-                    } else {
-                        r.authorRewards
+                    hero = if (hp > 0) "${n(hp)} HP" else null,
+                    // the line belongs to the figure: without it, none (web shows both or neither)
+                    heroLine = if (hp <= 0) null else when {
+                        hbd > 0 && hive > 0 -> r.authorRewardsPlus(n(hbd), n(hive))
+                        hbd > 0 -> r.authorRewardsPlusHbd(n(hbd))
+                        hive > 0 -> r.authorRewardsPlusHive(n(hive))
+                        else -> r.authorRewards
                     },
                     figures = listOfNotNull(
                         money.curationHp.roundToLong().takeIf { it > 0 }?.let { RecapFigure(r.curationRewards, "${n(it)} HP", accent = false) },
@@ -311,7 +324,7 @@ object RecapPages {
                 ),
                 highlightLabel = v.lightHighlight,
                 topPost = recap.topPosts.firstOrNull()?.let {
-                    RecapPostRow(recap.account, it.permlink, it.title, it.image, r.votesComments(n(it.votes), n(it.comments)), it.community)
+                    RecapPostRow(recap.account, it.permlink, it.title, it.image, r.votesComments(p(it.votes), p(it.comments)), it.community)
                 },
                 next = if (owner) r.lightNext((recap.year + 1).toString()) else null,
             )
@@ -353,16 +366,20 @@ object RecapPublish {
     fun draft(recap: AccountRecap): RecapDraft {
         val r = L.native.recap
         val n = RecapText::count
+        val p = RecapText::plural
         val year = recap.year
         val lines = buildList {
             fun add(value: Long, text: () -> String) { if (value > 0) add("- ${text()}") }
-            add(recap.words) { r.postWords(n(recap.words), n(RecapPages.bookPages(recap.words))) }
-            add(recap.posts) { r.postPosts(n(recap.posts)) }
-            add(recap.comments) { r.postComments(n(recap.comments)) }
-            add(recap.waves) { r.postWaves(n(recap.waves)) }
-            add(recap.activeDays) { r.postActiveDays(n(recap.activeDays)) }
+            // counts in the singular for one, and no book under two pages, as the story's book line (web writes "1
+            // posts" and "a 0-page book")
+            val pages = RecapPages.bookPages(recap.words)
+            add(recap.words) { if (pages >= 2) r.postWords(p(recap.words), n(pages)) else r.postWordsOnly(p(recap.words)) }
+            add(recap.posts) { r.postPosts(p(recap.posts)) }
+            add(recap.comments) { r.postComments(p(recap.comments)) }
+            add(recap.waves) { r.postWaves(p(recap.waves)) }
+            add(recap.activeDays) { r.postActiveDays(p(recap.activeDays)) }
             add(if (recap.longestStreak > 1) recap.longestStreak else 0) { r.postStreak(n(recap.longestStreak)) }
-            add(recap.newFollowers) { r.postFollowers(n(recap.newFollowers)) }
+            add(recap.newFollowers) { r.postFollowers(p(recap.newFollowers)) }
         }
         val top = recap.topPosts.firstOrNull()
         val body = buildList {
@@ -401,6 +418,7 @@ data class CommunityRecapView(
         fun of(recap: CommunityRecap): CommunityRecapView {
             val r = L.native.recap
             val n = RecapText::count
+        val p = RecapText::plural
             return CommunityRecapView(
                 title = r.communityTitle(recap.year.toString()),
                 figures = listOf(
@@ -410,12 +428,12 @@ data class CommunityRecapView(
                 busiest = recap.busiestMonth?.let { r.communityBusiest(RecapText.month(it)) },
                 topPostsLabel = r.communityTopPosts,
                 topPosts = recap.topPosts.map {
-                    RecapPostRow(it.author, it.permlink, it.title, it.image, "@${it.author} · ${r.votesComments(n(it.votes), n(it.comments))}", recap.community)
+                    RecapPostRow(it.author, it.permlink, it.title, it.image, "@${it.author} · ${r.votesComments(p(it.votes), p(it.comments))}", recap.community)
                 },
                 topAuthorsLabel = r.communityTopAuthors,
-                topAuthors = recap.topAuthors.map { RecapRow(it.account, r.authorPosts(it.posts.toInt())) },
+                topAuthors = recap.topAuthors.map { RecapRow(it.account, r.authorPosts(RecapText.plural(it.posts))) },
                 mostRepliesLabel = r.communityMostReplies,
-                mostReplies = recap.mostReplies.map { RecapRow(it.account, r.authorComments(it.comments.toInt())) },
+                mostReplies = recap.mostReplies.map { RecapRow(it.account, r.authorComments(RecapText.plural(it.comments))) },
             )
         }
     }

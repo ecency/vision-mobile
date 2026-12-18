@@ -51,13 +51,16 @@ class YearRecapModelTest {
     /** The chain's `created` per account and `created_at` per community; any other reads as unknown. */
     private var created: Map<String, String> = emptyMap()
 
+    /** Holds the community's creation-date read until completed. */
+    private var communityGate: CompletableDeferred<Unit>? = null
+
     private fun TestScope.app(now: Long = DEC_20): TestApp {
         val app = appWithAccounts(this, before = { req ->
             when (req.method) {
                 "condenser_api.get_accounts" -> created.entries.firstOrNull { "\"${it.key}\"" in req.body }?.let { (name, at) ->
                     com.ecency.core.api.FakeTransport.result(req, """[{"name":"$name","created":"$at","post_count":1,"reputation":0,"json_metadata":"","posting_json_metadata":""}]""")
                 }
-                "bridge.get_community" -> created.entries.firstOrNull { "\"${it.key}\"" in req.body }?.let { (name, at) ->
+                "bridge.get_community" -> communityGate?.await().let { created.entries }.firstOrNull { "\"${it.key}\"" in req.body }?.let { (name, at) ->
                     com.ecency.core.api.FakeTransport.result(req, """{"id":1,"name":"$name","title":"A community","created_at":"$at","subscribers":1,"team":[]}""")
                 }
                 else -> null
@@ -212,6 +215,9 @@ class YearRecapModelTest {
         model.setVisible(false)
         assertTrue(model.current.savingVisibility)
         assertFalse(model.current.hidden, "flips only when the API confirms")
+        // the server may have hidden it already: no post of a card that may be gone
+        assertFalse((model.current.pages.last() as RecapPage.Share).canPublish, "no Publish while the save is on its way")
+        assertNull(model.publish(), "nor staged then")
         testScheduler.advanceUntilIdle()
         val body = Json.parseToJsonElement(app.recapCalls().last().body!!).jsonObject
         assertEquals("2026", body["year"]!!.jsonPrimitive.content)
@@ -262,6 +268,47 @@ class YearRecapModelTest {
         assertEquals("243,086", writing.hero)
         assertEquals("About a 972-page book.", writing.bookLine)
         assertEquals("Busiest month: April. Most of their writing landed on Wednesdays.", writing.busiest)
+    }
+
+    /** A year of ones: every count reads in the singular, no amount reads 0, and no book of 0 pages. */
+    private fun onesJson(account: String, hp: Double) = recapJson(
+        account,
+        extra = ""","rewards":{"author_hp":$hp,"author_hbd":42.5,"author_hive":0.2,"curation_hp":0},"points_activity":0,"points_delegation":0""",
+    )
+        .replace("\"posts\":325", "\"posts\":1").replace("\"comments\":12445", "\"comments\":1").replace("\"waves\":0", "\"waves\":1")
+        .replace("\"words\":243086", "\"words\":120").replace("\"active_days\":348", "\"active_days\":1").replace("\"new_followers\":425", "\"new_followers\":1")
+        .replace("\"votes\":1100,\"comments\":21", "\"votes\":1,\"comments\":1").replace("\"votes\":312,\"replies\":316", "\"votes\":1,\"replies\":1")
+        .replace("\"posts\":146,\"comments\":1695,\"authors\":999,\"author_rank\":4", "\"posts\":1,\"comments\":1")
+
+    @Test
+    fun onesReadInTheSingularAndNoAmountReadsZero() = runTest {
+        val app = app()
+        var hp = 1234.5
+        routes = { r -> if (r.url.endsWith("/private-api/recap/owner")) HttpResult(200, """{"meta":${meta()},"hidden":false,"recap":${onesJson(alice, hp)}}""") else null }
+        val model = recap(app, alice)
+        val pages = model.current.pages
+        val writing = pages.filterIsInstance<RecapPage.Writing>().single()
+        assertEquals("1 vote · 1 comment", writing.topPost?.detail)
+        val people = pages.filterIsInstance<RecapPage.People>().single()
+        assertEquals("1 new follower. These people showed up most.", people.line)
+        assertEquals("1 vote · 1 reply", people.people.single().detail)
+        assertEquals("1 post · 1 comment", people.places.single().detail)
+        val rewards = pages.filterIsInstance<RecapPage.Rewards>().single()
+        assertEquals("from your posts, plus 43 HBD.", rewards.heroLine, "no \"and 0 HIVE\"")
+        model.publish()
+        val editor = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        val lines = editor.current.body.lines().filter { it.startsWith("- ") }
+        assertEquals(listOf("- 120 words", "- 1 post", "- 1 comment", "- 1 Wave", "- 1 active day", "- 1 new follower"), lines, "no 0-page book")
+        // under half an HP is no hero of 0 HP
+        hp = 0.4
+        model.selectYear(2025)
+        model.selectYear(2026)
+        testScheduler.advanceUntilIdle()
+        val small = model.current.pages.filterIsInstance<RecapPage.Rewards>().single()
+        assertNull(small.hero)
+        // and no line under a figure that is not there ("from your posts, plus 43 HBD." alone); web leaves out both
+        assertNull(small.heroLine)
     }
 
     @Test
@@ -320,7 +367,7 @@ class YearRecapModelTest {
         val app = app()
         val model = recap(app, alice)
         val screen = model.publish()
-        assertEquals(AppScreen.Editor(EditorArgs(EditorKind.NEW_POST)), screen)
+        assertEquals(AppScreen.Editor(EditorArgs(EditorKind.NEW_POST, staged = true)), screen)
         val editor = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
         testScheduler.advanceUntilIdle()
         val e = editor.current
@@ -450,6 +497,21 @@ class YearRecapModelTest {
     }
 
     @Test
+    fun aReadThatOutlastsTheSeasonShowsNoBanner() = runTest {
+        val app = app(now = JAN_15_LATE)
+        val gate = CompletableDeferred<Unit>()
+        app.authBackend.gate = { r -> if (r.url.endsWith("/recap/2026/$alice")) gate.await() }
+        val banner = app.env.recapBannerModel().also { it.start() }
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        // asked on the season's last evening, answered after midnight
+        app.now = JAN_16
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(banner.current.year, "the season ended while it read")
+    }
+
+    @Test
     fun aCommunityRecapPicksItsYearAndSaysWhenThereWereTooFewPosts() = runTest {
         val app = app()
         routes = { r ->
@@ -507,6 +569,36 @@ class YearRecapModelTest {
         val model = app.env.communityRecapModel("hive-100001").also { it.start() }
         testScheduler.advanceUntilIdle()
         assertEquals(listOf(2026, 2025, 2024), model.current.years)
+    }
+
+    @Test
+    fun aYearMovedByTheCreationDateNeverShowsTheEarlierYearsFigures() = runTest {
+        created = mapOf("hive-125125" to "2024-02-01T00:00:00")
+        val lookup = CompletableDeferred<Unit>().also { communityGate = it }
+        routes = { r ->
+            Regex("""/recap/(\d{4})/community/hive-125125$""").find(r.url)?.groupValues?.get(1)?.let { y ->
+                HttpResult(200, """{"meta":${meta(y.toInt())},"recap":{"community":"hive-125125","year":$y,"posts":1200,"comments":5,"active_authors":310,"first_time_authors":41,"commenters":800,"busiest_month":11,"months":[1,1,1,1,1,1,1,1,1,1,1,1],"top_posts":[],"top_authors":[],"most_replies":[]}}""")
+            }
+        }
+        val app = app()
+        val model = app.env.communityRecapModel("hive-125125").also { it.start() }
+        // a year from before the community, picked while its creation date is read, has its figures shown
+        model.selectYear(2021)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(2021, model.current.year)
+        assertNotNull(model.current.view, app.recapCalls().map { it.url }.toString())
+        // the creation date moves it to the latest year: 2021's figures go at once, not when 2026 answers
+        val latest = CompletableDeferred<Unit>()
+        app.authBackend.gate = { r -> if (r.url.endsWith("/2026/community/hive-125125")) latest.await() }
+        lookup.complete(Unit)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(2026, model.current.year)
+        assertNull(model.current.view, "no 2021 figures under the 2026 chip")
+        latest.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNotNull(model.current.view)
     }
 
     @Test

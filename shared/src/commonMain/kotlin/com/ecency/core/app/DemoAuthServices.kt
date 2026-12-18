@@ -109,8 +109,9 @@ object DemoAuthServices {
 
     /**
      * The Pro blog (#3636): the hosting lookup (none until claimed) and the claim, which makes it. A demo access token
-     * names its account (`demo-access-<user>`); a seeded account's (`demo`) names none, so the claim answers without
-     * an address and the app shows the claimant's own.
+     * names its account (`demo-access-<user>`, as both apps seed them): only a Pro member's claim is made. A code
+     * without that prefix (a test's `demo`) names none, so the claim answers without an address and the app shows the
+     * claimant's own.
      */
     private fun demoBlog(method: String, url: String, body: String?): HttpResult? {
         if (method == "GET" && "/v1/tenants/" in url) {
@@ -129,8 +130,8 @@ object DemoAuthServices {
         return HttpResult(200, """{"created":$created,"tenant":{}}""")
     }
 
-    /** The demo years whose recap the owner hid in this run (#3811). */
-    val demoRecapHidden: MutableSet<Int> = mutableSetOf()
+    /** The demo recaps their owners hid in this run (#3811), as `account/year`: one account's never hides another's. */
+    val demoRecapHidden: MutableSet<String> = mutableSetOf()
 
     /**
      * The year recap (#3811), synthetic: 2026 is a full year and 2025 a quiet one for every demo account, a community has
@@ -148,12 +149,12 @@ object DemoAuthServices {
         return when {
             path == "owner" -> HttpResult(
                 200,
-                """{"meta":${meta(year)},"hidden":${year in demoRecapHidden},"recap":${demoRecapJson(owner, year).dropLast(1)},""" +
+                """{"meta":${meta(year)},"hidden":${"$owner/$year" in demoRecapHidden},"recap":${demoRecapJson(owner, year).dropLast(1)},""" +
                     """"rewards":{"author_hp":1834.2,"author_hbd":42.5,"author_hive":0,"curation_hp":612.7},"points_activity":8450.5,"points_delegation":1200}}""",
             )
             path == "visibility" -> {
                 val hidden = o?.get("hidden")?.jsonPrimitive?.content == "true"
-                if (hidden) demoRecapHidden += year else demoRecapHidden -= year
+                if (hidden) demoRecapHidden += "$owner/$year" else demoRecapHidden -= "$owner/$year"
                 HttpResult(200, """{"hidden":$hidden}""")
             }
             "/community/" in path -> {
@@ -176,7 +177,7 @@ object DemoAuthServices {
                 when {
                     y == null || y !in 2025..2026 -> HttpResult(404, """{"reason":"not_found"}""")
                     user !in setOf("spike-alice", "spike-bob", "spike-carol") -> HttpResult(404, """{"reason":"not_eligible"}""")
-                    y in demoRecapHidden && user == "spike-alice" -> HttpResult(404, """{"reason":"hidden"}""")
+                    "$user/$y" in demoRecapHidden -> HttpResult(404, """{"reason":"hidden"}""")
                     else -> HttpResult(200, """{"meta":${meta(y)},"recap":${demoRecapJson(user, y)}}""")
                 }
             }

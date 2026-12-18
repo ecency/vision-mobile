@@ -94,7 +94,10 @@ data class YearRecapState(
     val pages: List<RecapPage>
         get() {
             val r = recap ?: return emptyList()
-            return chapters.mapNotNull { RecapPages.build(it, r, rewards, isOwner, hidden) }
+            return chapters.mapNotNull { RecapPages.build(it, r, rewards, isOwner, hidden) }.map {
+                // a hide on its way may already be saved: no post whose picture may be gone (its card)
+                if (it is RecapPage.Share && savingVisibility) it.copy(canPublish = false) else it
+            }
         }
 
     val voice: RecapVoice get() = RecapVoice(isOwner)
@@ -171,10 +174,10 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
     fun publish(): AppScreen? {
         val s = current
         val recap = s.recap ?: return null
-        if (!s.isOwner || s.hidden || !owns(s.account)) return null
+        if (!s.isOwner || s.hidden || s.savingVisibility || !owns(s.account)) return null
         val draft = RecapPublish.draft(recap)
         env.stagePostPrefill(s.account, draft.title, draft.body, draft.tags)
-        return AppScreen.Editor(EditorArgs(EditorKind.NEW_POST))
+        return AppScreen.Editor(EditorArgs(EditorKind.NEW_POST, staged = true))
     }
 
     private fun owns(account: String) = env.session.current.username == account
@@ -288,7 +291,8 @@ class CommunityRecapModel internal constructor(private val env: AppEnvironment, 
             val years = RecapSeason.yearsSince(readCreated { env.communityApi.community(current.community)?.createdAt.orEmpty() }, env.nowMillis())
             if (years == current.years) return@launch
             val moved = current.year !in years
-            setState { it.copy(years = years, year = if (moved) years.first() else it.year) }
+            // a moved year drops the earlier year's figures at once, as a picked one does ([selectYear])
+            setState { if (moved) it.copy(years = years, year = years.first(), view = null, unavailable = null, posts = null) else it.copy(years = years) }
             if (moved) load()
         }
         load()
@@ -369,6 +373,12 @@ class RecapBannerModel internal constructor(private val env: AppEnvironment) : S
                 val r = env.recapApi.account(year, user)
                 // another account now (closing it cancels this read: [dismiss])
                 if (env.session.current.username != user) return@launch
+                // the season may have ended while it read (asked just before midnight UTC of its last day)
+                val later = env.nowMillis()
+                if (!RecapSeason.isSeason(later) || RecapSeason.latestYear(later) != year) {
+                    setState { RecapBannerState() }
+                    return@launch
+                }
                 val has = r is AccountRecapResult.Ok || (r is AccountRecapResult.Unavailable && r.reason == RecapUnavailableReason.HIDDEN)
                 setState { if (has) RecapBannerState(year, user) else RecapBannerState() }
             } catch (e: CancellationException) {

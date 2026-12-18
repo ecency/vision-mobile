@@ -34,6 +34,18 @@ class ContentLinksHiveFrontendsTest {
         // only Ecency has recap pages: elsewhere "recap" is a post's permlink
         assertEquals(listOf<AppScreen>(AppScreen.Post("alice", "recap")), screens("https://peakd.com/@alice/recap"))
         assertEquals(listOf<AppScreen>(AppScreen.Post("alice", "recap")), screens("https://hive.blog/@alice/recap"))
+        // alpha's recap pages too (iOS takes alpha's universal links); alpha's other pages stay with the browser
+        assertEquals(listOf<AppScreen>(AppScreen.Profile("alice", "recap/2025")), screens("https://alpha.ecency.com/@alice/recap/2025"))
+        assertNull(ContentLinks.entry("https://alpha.ecency.com/@alice/a-post"))
+        // tapped in a post body, where the renderer makes it an outside link: the recap tab, not the browser
+        assertEquals(
+            Route.Screen(AppScreen.Profile("alice", "recap/2026")),
+            LinkRouter.route(com.ecency.core.render.blocks.LinkTarget.External("https://ecency.com/@alice/recap/2026")),
+        )
+        assertEquals(
+            Route.ExternalBrowser("https://peakd.com/@alice/recap/2026"),
+            LinkRouter.route(com.ecency.core.render.blocks.LinkTarget.External("https://peakd.com/@alice/recap/2026")),
+        )
         assertEquals(listOf<AppScreen>(AppScreen.TagResult("photography", "trending")), screens("https://peakd.com/trending/photography"))
         assertEquals(listOf<AppScreen>(AppScreen.Community("hive-123456", "created")), screens("https://hive.blog/created/hive-123456"))
     }

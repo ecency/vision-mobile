@@ -220,8 +220,11 @@ shoot_android() {
     sleep "$wait"
     if [[ "$scroll" == 1 ]]; then
       # one swipe up through the middle of the screen (no element coordinates), then a moment to settle
-      local size w h; size="$(adb shell wm size | tr -d '\r' | awk '{print $NF}')"; w="${size%x*}"; h="${size#*x}"
-      adb shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 400 && sleep 2
+      # `wm size` prints an "Override size" line after the physical one when a display size is set: the last line wins
+      local size w h; size="$(adb shell wm size | tr -d '\r' | awk '{print $NF}' | tail -n 1)"; w="${size%x*}"; h="${size#*x}"
+      if [[ ! "$w" =~ ^[0-9]+$ || ! "$h" =~ ^[0-9]+$ ]]; then echo "Android: cannot read the screen size: $size" >&2; return 1; fi
+      adb shell input swipe $((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 400 || { echo "Android: the swipe failed" >&2; return 1; }
+      sleep 2
     fi
     adb exec-out screencap -p > "$tmp" || { echo "Android: screencap failed" >&2; return 1; }
     keep "$file" || { echo "Android: no screenshot written for $theme" >&2; return 1; }

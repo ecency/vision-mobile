@@ -239,6 +239,9 @@ final class AppContainer: ObservableObject {
     /// The app icon setting and today's seasonal icon (README "App icons"); the root shows its one question.
     let launcherIcons: Observed<LauncherIconState>
     let launcherIconSwitcher: LauncherIconSwitcher
+    /// One image share at a time for the app (the year recap's cards, #3811); [imageShareBusy] follows it for the views.
+    let imageShares = ImageShareGate()
+    @Published private(set) var imageShareBusy = false
     /// The app language for the SwiftUI root (AppLanguage.swift), driven by the settings.
     let language: AppLanguage
     private var settingsChanges: AnyCancellable?
@@ -492,6 +495,7 @@ final class AppContainer: ObservableObject {
             }
         sessionChanges = session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         themeMode = settings.state.theme
+        imageShares.$busy.removeDuplicates().assign(to: &$imageShareBusy)
         settingsChanges = settings.$state.sink { [weak self] s in
             guard let self, self.themeMode != s.theme else { return }
             self.themeMode = s.theme
@@ -1159,6 +1163,7 @@ final class AppContainer: ObservableObject {
     func apply(_ decision: NavDecision) {
         switch decision {
         case let .push(destination): open(destination)
+        case let .entry(entry): open(entry: entry)
         case let .browser(url): sheet = .browser(url)
         case let .video(url): sheet = .video(url)
         // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)

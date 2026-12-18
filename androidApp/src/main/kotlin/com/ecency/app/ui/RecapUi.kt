@@ -324,12 +324,12 @@ private fun Eyebrow(text: String) =
 private fun Title(text: String) = Text(text, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp)
 
 @Composable
-private fun Hero(hero: String?, line: String, accent: Boolean = false) {
+private fun Hero(hero: String?, line: String?, accent: Boolean = false) {
     Column {
         hero?.let {
             Text(it, color = if (accent) RecapColors.ACCENT else Color.White, fontSize = 52.sp, fontWeight = FontWeight.Black, lineHeight = 56.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(line, color = RecapColors.MUTED, fontSize = 15.sp)
+        line?.let { Text(it, color = RecapColors.MUTED, fontSize = 15.sp) }
     }
 }
 
@@ -504,8 +504,11 @@ fun RecapStoryWindow(model: YearRecapModel, ui: RecapUi, onClose: () -> Unit) {
                         .nestedScroll(pullToClose)
                         .testTag("recap-story-page"),
                 ) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        androidx.compose.runtime.key(i) { RecapPageCard(pages[i], state, ui) }
+                    // the scroll is the page's own: the next chapter opens at its heading, not where the last one was left
+                    androidx.compose.runtime.key(i) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            RecapPageCard(pages[i], state, ui)
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -276,6 +276,32 @@ class EditorModelTest {
     // ---- new post ----
 
     @Test
+    fun aStagedPostStartsCleanAndNeverTouchesTheUnfinishedNewPost() = runTest {
+        val w = World(this)
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", tags = listOf("mine"), updated = 1))
+        // the year recap's post (web: a hand-off of its own, never the composer's draft)
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap", "hive"))
+        val m = w.newPost(this)
+        assertEquals("My 2026 on Hive", m.current.title)
+        assertEquals("the recap body", m.current.body, "the unfinished post's words stay out of it")
+        assertEquals(listOf("recap", "hive"), m.current.tags)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        val kept = w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)
+        assertEquals("my own words", kept?.body, "typing in the recap post never writes over it")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.ops().size, "the recap post went out")
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "and the unfinished post is still there")
+        // the next plain new post opens it again
+        val plain = w.newPost(this)
+        assertEquals("Half written", plain.current.title)
+        // and a paid request (an AI tool, dictation) of one is never restored in the other
+        assertEquals(LocalDrafts.STAGED, m.paidScope)
+        assertEquals(LocalDrafts.NEW_POST, plain.paidScope)
+    }
+
+    @Test
     fun aNewPostGoesOutAsCommentAndCommentOptionsAndClearsTheLocalDraft() = runTest {
         val w = World(this)
         val m = w.newPost(this)
@@ -1108,6 +1134,76 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(sent, w.app.broadcasts().size)
         assertEquals(EditorDone.Published(user, "my-first-post", null), again.current.done)
+    }
+
+    @Test
+    fun aStagedPostWhosePublishMayHaveGoneOutIsReopenedNotSentTwice() = runTest {
+        val w = World(this)
+        // Publish is tapped with the account loaded
+        w.app.env.session.awaitLoaded()
+        w.app.env.stagePostPrefill(user, "My first post", "the recap body", listOf("ecency", "test"))
+        val m = w.newPost(this)
+        assertEquals("the recap body", m.current.body)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        // Publish on the recap again: the post that may be out already, not a fresh one under a new permlink
+        w.app.env.stagePostPrefill(user, "My first post", "the recap body", listOf("ecency", "test"))
+        val again = w.newPost(this)
+        assertEquals("the recap body, edited", again.current.body)
+        val sent = w.app.broadcasts().size
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        again.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again")
+        assertEquals(EditorDone.Published(user, "my-first-post", null), again.current.done)
+    }
+
+    @Test
+    fun aStagedPostComesBackAfterProcessDeathNotTheUnfinishedOne() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        // Publish opens a staged editor (YearRecapModel.publish), saved with the navigation as such
+        val args = EditorArgs(EditorKind.NEW_POST, staged = true)
+        val screen = NavState.decodeScreen(NavState.encodeScreen(AppScreen.Editor(args)))
+        assertEquals(AppScreen.Editor(args), screen, "staged survives the saved navigation")
+        val m = w.newPost(this, args)
+        m.setBody("the recap body, edited", TextSelection(22))
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // a new process: the restored editor, with nothing staged any more
+        val restored = w.newPost(this, args)
+        assertEquals("My 2026 on Hive", restored.current.title)
+        assertEquals("the recap body, edited", restored.current.body, "the recap post, not the unfinished one")
+    }
+
+    @Test
+    fun aStagedPublishOlderThanADayIsNotReopened() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.app.env.stagePostPrefill(user, "My first post", "last year's text", listOf("ecency", "test"))
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, staged = true))
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        w.app.now += PendingPublish.MAX_AGE_MILLIS + 1
+        w.app.env.stagePostPrefill(user, "My first post", "this year's text", listOf("ecency", "test"))
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, staged = true))
+        assertEquals("this year's text", again.current.body, "a day on, the new staged post")
     }
 
     // ---- account ownership ----

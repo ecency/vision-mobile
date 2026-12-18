@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -186,6 +187,8 @@ class RecapFlowsTest {
             assertEquals("chip ${2026 - i} is one line tall", first.height, b.height, 0.5f)
             assertTrue("chip ${2026 - i} is wide enough for its year", b.width >= first.width - 0.5f)
         }
+        // equal chips squeezed into one row would pass the checks above (Robolectric's text metrics cannot tell a cut year)
+        assertTrue("the chips wrap to a second row", years.map { it.top }.distinct().size > 1)
     }
 
     @Test
@@ -225,6 +228,28 @@ class RecapFlowsTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h300dp")
+    fun eachStoryChapterOpensAtItsTop() {
+        openRecapTab("spike-alice")
+        awaitPages()
+        compose.onNodeWithTag("recap-play", useUnmergedTree = true).performClick()
+        waitFor("recap-story")
+        compose.onNodeWithTag("recap-story-next", useUnmergedTree = true).performClick()
+        waitFor("recap-page:WRITING")
+        // read down a long chapter on a short window, then turn the page
+        repeat(3) { compose.onNodeWithTag("recap-story-page", useUnmergedTree = true).performTouchInput { swipeUp(startY = bottom - 4f, endY = top + 4f, durationMillis = 400) } }
+        compose.waitForIdle()
+        val page = compose.onNodeWithTag("recap-story-page", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        // positions, not bounds: bounds are clipped to what shows
+        val writing = compose.onNode(hasTestTag("recap-page:WRITING") and hasAnyAncestor(hasTestTag("recap-story-page")), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        assertTrue("scrolled down ($writing, page at ${page.top})", writing < page.top)
+        compose.onNodeWithTag("recap-story-next", useUnmergedTree = true).performClick()
+        waitFor("recap-page:PEOPLE")
+        val top = compose.onNode(hasTestTag("recap-page:PEOPLE") and hasAnyAncestor(hasTestTag("recap-story-page")), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        assertTrue("the next chapter starts at its heading ($top, page at ${page.top})", top >= page.top)
+    }
+
+    @Test
     fun theStoryTurnsByButtonsAndTapsStopsAtBothEndsAndCloses() {
         openRecapTab("spike-alice")
         awaitPages()
@@ -259,10 +284,10 @@ class RecapFlowsTest {
         assertEquals(ToggleableState.On, switchState())
         compose.awaitScrolledTo("recap-visibility").performClick()
         compose.await("hidden saved") { idleMain(); switchState() == ToggleableState.Off }
-        assertTrue("the demo API was told", 2026 in DemoAuthServices.demoRecapHidden)
+        assertTrue("the demo API was told", "spike-alice/2026" in DemoAuthServices.demoRecapHidden)
         compose.awaitScrolledTo("recap-visibility").performClick()
         compose.await("shown again") { idleMain(); switchState() == ToggleableState.On }
-        assertFalse(2026 in DemoAuthServices.demoRecapHidden)
+        assertFalse("spike-alice/2026" in DemoAuthServices.demoRecapHidden)
     }
 
     @Test

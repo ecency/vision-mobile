@@ -79,6 +79,14 @@ class RecapApiTest {
     }
 
     @Test
+    fun anAnswerNestedPastTheSafeDepthIsRefusedUnread() = runTest {
+        val v = RECAP_VECTORS.first { it.name == "account_ok" }
+        val deep = v.body!!.dropLast(1) + ""","extra":""" + "[".repeat(300) + "]".repeat(300) + "}"
+        val error = runCatching { api(Recorder(200, deep)).account(2026, "recap-writer") }.exceptionOrNull()
+        assertTrue(error is EcencyHttpException, "refused before parsing (SafeJson), not read: $error")
+    }
+
+    @Test
     fun aDmcaListThatCannotBeReadLeavesTopPostsAsTheyAre() = runTest {
         val v = RECAP_VECTORS.first { it.name == "account_ok" }
         val http = Recorder(v.status, v.body)

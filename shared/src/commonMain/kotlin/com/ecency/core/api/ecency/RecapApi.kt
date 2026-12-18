@@ -5,12 +5,13 @@ import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.EcencyTimeoutException
 import com.ecency.core.api.failure
 import com.ecency.core.api.guarded
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -20,7 +21,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
-import kotlin.coroutines.cancellation.CancellationException
 
 /*
  * The year recap ("your year on Hive, with Ecency"), a port of `@ecency/sdk`'s `modules/recap` (types.ts, parse.ts,
@@ -296,7 +296,8 @@ class RecapApi(
         /** "@Name " -> "name", as the SDK sends it. */
         fun normalize(name: String): String = name.removePrefix("@").trim().lowercase()
 
-        private fun parse(body: String): JsonElement? = runCatching { Json.parseToJsonElement(body) }.getOrNull()
+        /** Never parsed past [SafeJson]'s depth: such an answer reads as none. */
+        private fun parse(body: String): JsonElement? = SafeJson.parseOrNull(body)
 
         /** JavaScript's encodeURIComponent: everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` as UTF-8 percent escapes. */
         internal fun encode(s: String): String = buildString {
