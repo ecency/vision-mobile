@@ -519,9 +519,9 @@ final class ImageShareGate: ObservableObject {
     private var running: UUID?
 
     /// Starts a share unless one is on its way (nil then): [load] the image, then [present] it, or [failed]. The token
-    /// cancels this share only ([cancel]).
+    /// cancels this share only ([cancel]), also while its presentation waits for a transition.
     @discardableResult
-    func start(load: @escaping () async -> UIImage?, present: @escaping (UIImage) -> Void, failed: @escaping () -> Void) -> UUID? {
+    func start(load: @escaping () async -> UIImage?, present: @escaping (UIImage, _ stillWanted: @escaping @MainActor () -> Bool) -> Void, failed: @escaping () -> Void) -> UUID? {
         guard !busy else { return nil }
         busy = true
         let token = UUID()
@@ -530,10 +530,16 @@ final class ImageShareGate: ObservableObject {
             let image = await load()
             // cancelled ([cancel]): the page is gone, and the gate was freed then
             guard !Task.isCancelled else { return }
-            self?.busy = false
-            self?.task = nil
-            self?.running = nil
-            if let image { present(image) } else { failed() }
+            guard let self else { return }
+            self.busy = false
+            self.task = nil
+            guard let image else {
+                self.running = nil
+                return failed()
+            }
+            // the token stays this share's until its sheet is up: a presentation that waits for a transition
+            // (SystemShare) asks [stillWanted] first, false once its page left ([cancel]) or a later share started
+            present(image) { [weak self] in self?.running == token }
         }
         return token
     }
@@ -557,6 +563,7 @@ struct RecapShareView: View {
     let open: (AppScreen) -> Void
     @EnvironmentObject private var app: AppContainer
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.isPaneTop) private var isPaneTop
     /// The share this page started ([ImageShareGate]), dropped when the page leaves.
     @State private var share: UUID?
 
@@ -611,6 +618,9 @@ struct RecapShareView: View {
         }
         // the page left (the story closed or turned, another year, another screen): its share is dropped
         .onDisappear { if let share { app.imageShares.cancel(share) } }
+        // iPhone Duo: a pane keeps the screens under its top one mounted (hidden), so a screen opened over the recap
+        // never makes it disappear; its share is dropped all the same
+        .onChange(of: isPaneTop) { _, top in if !top, let share { app.imageShares.cancel(share) } }
     }
 
     private func button(_ title: String, id: String, action: @escaping () -> Void) -> some View {
@@ -631,7 +641,7 @@ struct RecapShareView: View {
         let ui = app.env.ui
         share = app.imageShares.start(
             load: { await ImageLoader.shared.load(url, maxPixel: 2048)?.image },
-            present: { SystemShare.present(items: [$0]) },
+            present: { image, stillWanted in SystemShare.present(items: [image], when: stillWanted) },
             failed: { _ = ui.toast(text: RecapText.shared.SHARE_FAILED) },
         )
     }

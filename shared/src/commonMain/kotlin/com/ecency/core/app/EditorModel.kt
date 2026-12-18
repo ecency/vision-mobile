@@ -310,6 +310,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** [start] took staged content now (false: a staged editor restored after process death, nothing staged any more). */
     private var took = false
 
+    /** The staged content [start] took, kept for "Retry" after its slot could not be read (it is taken only once). */
+    private var prefillTaken: PostPrefill? = null
+
     /** The id-less new post's slot: the unfinished post's, or the staged post's own. */
     private val newSlot: String get() = if (staged) LocalDrafts.STAGED else LocalDrafts.NEW_POST
 
@@ -331,7 +334,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         started = true
         // a staged post (a recap) goes to a plain new post only, never a saved draft or a template, and is taken now
-        val prefill = if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill(env.session.current.username) else null
+        val prefill = prefillTaken
+            ?: if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill(env.session.current.username) else null
+        prefillTaken = prefill
         // set here, before anything can read the slot or [paidScope]: a clean editor of its own, the unfinished new
         // post stays as it is for the next plain one
         staged = args.staged || prefill != null
@@ -458,11 +463,20 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // publish that may have gone out: that post opens again, so a retry finds it instead of sending it twice
         // A staged editor restored after process death (nothing staged now) opens its slot as it was left.
         if (staged) {
-            val own = env.localDrafts.load(owner, LocalDrafts.STAGED)?.takeIf { it.hasContent }
+            // a read that failed is no empty slot: the load error with Retry, never the staged text (and its autosave)
+            // over a publish that may have gone out
+            val own = env.localDrafts.read(owner, LocalDrafts.STAGED).getOrElse { e ->
+                setState { it.copy(draftLoadFailed = true) }
+                throw e
+            }?.takeIf { it.hasContent }
             val unconfirmed = own?.pending?.isFresh(env.nowMillis()) == true
             if (own != null && (!took || unconfirmed)) {
                 applyLocal(own)
                 stagedReopened = true
+            } else if (!took) {
+                // restored with its slot gone (it was saved as a draft, and the route has no draft id): the latest draft
+                // is offered, as for a plain new post
+                offerRecentDraft(owner)
             }
             return
         }
@@ -474,7 +488,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val tags = (listOfNotNull(args.community.takeIf { it.isNotEmpty() }) + args.tags).distinct()
         setState { it.copy(tags = tags) }
         tags.firstOrNull()?.takeIf(EditorTags::isCommunity)?.let { loadCommunity(it, owner) }
-        // RN _fetchDraftsForComparison: offer the most recent remote draft (never a template)
+        offerRecentDraft(owner)
+    }
+
+    /** RN _fetchDraftsForComparison: offer the most recent remote draft (never a template) to the empty editor. */
+    private fun offerRecentDraft(owner: String) {
         scope.launch {
             val drafts = try {
                 env.editorApi.allDrafts(owner).filterNot { it.isTemplate }
@@ -1381,9 +1399,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false) }
                     if (same) {
                         aheadOfServer = false
-                        env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
-                        staleSlot?.let { env.localDrafts.delete(owner, it) }
-                        staleSlot = null
+                        // a publish that may have gone out keeps its record (the device copy) until it is settled, so
+                        // the draft opened again finds that post instead of sending it twice
+                        if (pending == null) {
+                            env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
+                            staleSlot?.let { env.localDrafts.delete(owner, it) }
+                            staleSlot = null
+                        }
                     } else {
                         // the device copy is ahead of the server: marked, so it wins when the draft opens again
                         aheadOfServer = true
@@ -1400,7 +1422,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     // the newer text moves to the new draft's local slot before the id-less copy (or the gone draft's)
                     // goes; a move the device refused keeps the old copy, which the next save in step removes
                     val oldSlot = if (id != null) LocalDrafts.draft(id) else newSlot
-                    val moved = !fromModel || same || run { saveLocal(); !current.localSaveFailed }
+                    // a publish that may have gone out moves with it (its record is in the device copy), never dropped
+                    val moved = if (pending != null) fromModel && run { saveLocal(); !current.localSaveFailed } else !fromModel || same || run { saveLocal(); !current.localSaveFailed }
                     if (moved) env.localDrafts.delete(owner, oldSlot) else staleSlot = oldSlot
                 }
             }

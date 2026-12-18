@@ -81,16 +81,18 @@ final class RecapTests: XCTestCase {
     /// One image share at a time across the tab and the story, and none presented after its page left (#3811).
     func testOneImageShareAtATimeAndNoneAfterItsPageLeft() async {
         let gate = ImageShareGate()
-        var presented = 0
         var release: CheckedContinuation<Void, Never>?
+        let loading = expectation(description: "the card download started")
         let slow: () async -> UIImage? = {
-            await withCheckedContinuation { release = $0 }
+            await withCheckedContinuation { release = $0; loading.fulfill() }
             return UIImage()
         }
-        let share = gate.start(load: slow, present: { _ in presented += 1 }, failed: {})
+        let never = expectation(description: "a share sheet over the next screen")
+        never.isInverted = true
+        let share = gate.start(load: slow, present: { _, _ in never.fulfill() }, failed: {})
         XCTAssertNotNil(share)
-        await Task.yield()
-        XCTAssertNil(gate.start(load: { UIImage() }, present: { _ in presented += 1 }, failed: {}), "a second tap while it downloads")
+        await fulfillment(of: [loading], timeout: 5)
+        XCTAssertNil(gate.start(load: { UIImage() }, present: { _, _ in never.fulfill() }, failed: {}), "a second tap while it downloads")
         XCTAssertTrue(gate.busy)
         // another share page leaving (one that started nothing running) leaves this share alone
         gate.cancel(UUID())
@@ -99,8 +101,30 @@ final class RecapTests: XCTestCase {
         gate.cancel(share!)
         XCTAssertFalse(gate.busy, "free again at once")
         release?.resume()
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(presented, 0, "no share sheet over the next screen")
+        await fulfillment(of: [never], timeout: 1)
+    }
+
+    /// A card that arrives during a transition is presented after it (SystemShare waits): until then the page that
+    /// asked can still call it off, and a share started later supersedes it (#3811).
+    func testAShareWaitingForATransitionIsStillCalledOffByItsPage() async {
+        let gate = ImageShareGate()
+        var wanted: (() -> Bool)?
+        let arrived = expectation(description: "the card arrived")
+        let share = gate.start(load: { UIImage() }, present: { _, stillWanted in wanted = stillWanted; arrived.fulfill() }, failed: {})
+        await fulfillment(of: [arrived], timeout: 5)
+        XCTAssertFalse(gate.busy, "the next share may start")
+        XCTAssertEqual(wanted?(), true, "presented when the transition ends")
+        gate.cancel(share!)
+        XCTAssertEqual(wanted?(), false, "its page left during the transition: no sheet")
+
+        var first: (() -> Bool)?
+        let again = expectation(description: "the second card arrived")
+        _ = gate.start(load: { UIImage() }, present: { _, stillWanted in first = stillWanted; again.fulfill() }, failed: {})
+        await fulfillment(of: [again], timeout: 5)
+        let later = expectation(description: "a later share")
+        _ = gate.start(load: { UIImage() }, present: { _, _ in later.fulfill() }, failed: {})
+        XCTAssertEqual(first?(), false, "a later share supersedes the waiting one")
+        await fulfillment(of: [later], timeout: 5)
     }
 }
 
