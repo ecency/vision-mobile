@@ -253,6 +253,11 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { storage.read(account, slot)?.let { LocalDraft.decode(it) ?: error("unreadable draft") } }
     }
 
+    /** As [read], the stored value as it is: failure only when the storage refused (what it holds may be no draft). */
+    suspend fun readRaw(account: String, slot: String): Result<String?> = withContext(dispatchers.io) {
+        runCatching { storage.read(account, slot) }
+    }
+
     /** A value that is not a draft (an unfinished paid request), under the same rules as [load]. */
     suspend fun loadRaw(account: String, slot: String): String? = withContext(dispatchers.io) {
         runCatching { storage.read(account, slot) }.getOrNull()

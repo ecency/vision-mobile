@@ -1230,8 +1230,9 @@ class EditorModelTest {
 
     @Test
     fun aDraftSaveKeepsTheRecordOfAPublishThatMayHaveGoneOut() = runTest {
-        // the process dies right after the save that made the draft, or after the one that updated it
-        for (saves in 1..2) {
+        // the process dies right after the save that made the draft, the one that updated it, or the one leaving made;
+        // the server's copy may also be newer than the device's (its clock, or a phone clock behind it)
+        for (way in listOf("save", "update", "leave")) for (serverNewer in listOf(false, true)) {
             val w = World(this)
             val m = w.newPost(this)
             w.fill(m, this)
@@ -1242,12 +1243,18 @@ class EditorModelTest {
             m.submit()
             testScheduler.advanceUntilIdle()
             // the reader saves it as a draft instead
-            repeat(saves) {
-                m.saveDraft()
-                testScheduler.advanceUntilIdle()
+            when (way) {
+                "save" -> m.saveDraft()
+                "update" -> repeat(2) {
+                    m.saveDraft()
+                    testScheduler.advanceUntilIdle()
+                }
+                else -> m.leave()
             }
-            assertEquals("d1", m.current.draftId)
-            assertEquals(saves == 2, w.api.any { it.first == "drafts-update" })
+            testScheduler.advanceUntilIdle()
+            assertEquals("d1", w.drafts.single()["_id"]!!.jsonPrimitive.content, way)
+            assertEquals(way == "update", w.api.any { it.first == "drafts-update" }, way)
+            if (serverNewer) w.drafts[0] = JsonObject(w.drafts[0] + ("modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z")))
             // a new process (the old editor never closed): the draft opened from Drafts and published finds the post
             // on chain, never sends it twice
             val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
@@ -1255,11 +1262,43 @@ class EditorModelTest {
             w.broadcastAnswer = { FakeTransport.result(it, "{}") }
             again.submit()
             testScheduler.advanceUntilIdle()
-            assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again (saves: $saves)")
+            assertEquals(sent, w.app.broadcasts().size, "found on chain, not sent again ($way, server newer: $serverNewer)")
             assertEquals(EditorDone.Published(user, "my-first-post", "d1"), again.current.done)
             m.close()
             again.close()
         }
+    }
+
+    @Test
+    fun aPublishRecordOlderThanADayNoLongerKeepsDeviceCopies() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        w.app.now += PendingPublish.MAX_AGE_MILLIS + 1
+        repeat(2) {
+            m.saveDraft()
+            testScheduler.advanceUntilIdle()
+        }
+        assertTrue(m.current.isDraftSaved)
+        assertTrue(w.storage.values.isEmpty(), "a day on, the saved draft keeps no device copy")
+        m.close()
+    }
+
+    @Test
+    fun aStagedSlotHoldingNoDraftIsReplacedByTheStagedText() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        w.storage.write(user, LocalDrafts.STAGED, "{not a draft")
+        w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap body", listOf("recap"))
+        val m = w.newPost(this)
+        assertFalse(m.current.showsLoadError, "no Retry that fails the same way for good")
+        assertEquals("the recap body", m.current.body)
     }
 
     @Test

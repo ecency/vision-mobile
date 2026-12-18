@@ -108,7 +108,7 @@ final class RecapTests: XCTestCase {
     /// asked can still call it off, and a share started later supersedes it (#3811).
     func testAShareWaitingForATransitionIsStillCalledOffByItsPage() async {
         let gate = ImageShareGate()
-        var wanted: (() -> Bool)?
+        var wanted: (@MainActor () -> Bool)?
         let arrived = expectation(description: "the card arrived")
         let share = gate.start(load: { UIImage() }, present: { _, stillWanted in wanted = stillWanted; arrived.fulfill() }, failed: {})
         await fulfillment(of: [arrived], timeout: 5)
@@ -117,7 +117,7 @@ final class RecapTests: XCTestCase {
         gate.cancel(share!)
         XCTAssertEqual(wanted?(), false, "its page left during the transition: no sheet")
 
-        var first: (() -> Bool)?
+        var first: (@MainActor () -> Bool)?
         let again = expectation(description: "the second card arrived")
         _ = gate.start(load: { UIImage() }, present: { _, stillWanted in first = stillWanted; again.fulfill() }, failed: {})
         await fulfillment(of: [again], timeout: 5)
