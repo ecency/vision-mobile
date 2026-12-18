@@ -321,6 +321,8 @@ class RecapFlowsTest {
         // closed for this year at launch, so the posts of the second filter are on screen before there is a banner
         env.prefs.putString(com.ecency.core.app.RecapBannerModel.key("spike-alice"), "2026")
         launch()
+        // the filter pills compose after launch: on a busy machine they are not there yet
+        waitFor("tab:TRENDING")
         compose.onNodeWithTag("tab:TRENDING", useUnmergedTree = true).performClick()
         compose.await("trending cards") { idleMain(); compose.onAllNodes(hasTestTagPrefix("card:"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertFalse(exists("recap-banner"))
