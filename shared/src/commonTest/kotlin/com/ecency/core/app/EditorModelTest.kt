@@ -1410,11 +1410,18 @@ class EditorModelTest {
         val m = w.newPost(this)
         assertTrue(m.current.recentDraftAvailable)
         m.loadRecentDraft()
+        // the editor is that draft's only once its device copy is read: an autosave during the read writes no copy of it
+        assertNull(m.current.draftId, "not linked before the read")
         // typed before the read answered
         m.setBody("my own words", TextSelection(12))
         testScheduler.advanceUntilIdle()
         assertFalse(m.current.recentDraftAvailable, "no offer over typed text")
         assertEquals("my own words", m.current.body)
+        assertNull(m.current.draftId, "the typed text is not the unopened draft")
+        m.leave()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.api.none { it.first == "drafts-update" }, "nothing sent over the unopened draft")
+        assertFalse(w.storage.values.containsKey(LocalDrafts.key(user, LocalDrafts.draft("d1"))), "nor written into its device copy")
     }
 
     @Test

@@ -519,16 +519,19 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val owner = current.owner ?: return
         if (!current.recentDraftAvailable) return
         pending = null
-        setState { it.copy(recentDraftAvailable = false, draftId = draft.id) }
+        setState { it.copy(recentDraftAvailable = false) }
         scope.launch {
             // a device copy the storage could not read may hold a publish record: never the server text over it; the
             // draft stays offered (one that holds no draft counts as none)
             val local = env.localDrafts.readRaw(owner, LocalDrafts.draft(draft.id)).getOrElse {
-                // offered again only to the editor still empty (typing meanwhile keeps what was typed)
-                setState { s -> if (s.title.isEmpty() && s.body.isEmpty() && s.tags.isEmpty()) s.copy(recentDraftAvailable = true, draftId = null) else s }
+                // not that draft's editor (text typed meanwhile is no edit of it, and saves as a new one); offered again
+                // only to the editor still empty
+                setState { s -> s.copy(recentDraftAvailable = s.title.isEmpty() && s.body.isEmpty() && s.tags.isEmpty()) }
                 env.ui.toast(L.alert.fail)
                 return@launch
             }?.let(LocalDraft::decode)
+            // that draft's editor from here on (not before: an autosave during the read wrote no copy of it)
+            setState { it.copy(draftId = draft.id) }
             val remoteMillis = EditorMeta.isoMillis(draft.modified) ?: EditorMeta.isoMillis(draft.modified + "Z") ?: 0
             if (local != null && localWins(local, remoteMillis)) applyLocal(local) else applyRemoteKeepingPending(draft, owner, local)
         }
