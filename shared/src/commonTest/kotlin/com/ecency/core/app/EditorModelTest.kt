@@ -1344,10 +1344,20 @@ class EditorModelTest {
         testScheduler.runCurrent()
         gate.complete(Unit)
         testScheduler.advanceUntilIdle()
-        // the next save catches the server up
+        // the next save catches the server up; its answer comes a while later
+        val answer = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-update")) answer.await() }
         m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        val written = LocalDraft.decode(w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])!!
+        assertTrue(written.aheadOfServer)
+        w.app.now += 60_000
+        answer.complete(Unit)
         testScheduler.advanceUntilIdle()
         assertTrue(m.current.isDraftSaved)
+        val kept = LocalDraft.decode(w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])!!
+        assertFalse(kept.aheadOfServer)
+        assertEquals(written.copy(aheadOfServer = false), kept, "only the flag changes: not its time, options or record")
         m.close()
         testScheduler.advanceUntilIdle()
         // edited on the web afterwards
@@ -1359,6 +1369,52 @@ class EditorModelTest {
         )
         val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
         assertEquals("edited on the web", again.current.body, "the server's newer text, not the copy kept for its record")
+    }
+
+    @Test
+    fun theOfferedDraftsUnreadableDeviceCopyIsNeverReplaced() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.localDrafts.save(user, LocalDrafts.draft("d1"), LocalDraft(title = "One", body = "device text", updated = TestApp.NOW, draftId = "d1", aheadOfServer = true, pending = PendingPublish("one", listOf("h"), TestApp.NOW)))
+        val before = w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))]
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this)
+        assertTrue(m.current.recentDraftAvailable)
+        m.loadRecentDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("", m.current.body, "no server text over a copy that may hold the record")
+        assertTrue(m.current.recentDraftAvailable, "offered again")
+        assertEquals(before, w.storage.values[LocalDrafts.key(user, LocalDrafts.draft("d1"))])
+        unreadable = false
+        m.loadRecentDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals("device text", m.current.body)
+    }
+
+    @Test
+    fun typingWhileTheOfferedDraftFailsToReadIsNeverReplacedByIt() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this)
+        assertTrue(m.current.recentDraftAvailable)
+        m.loadRecentDraft()
+        // typed before the read answered
+        m.setBody("my own words", TextSelection(12))
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.recentDraftAvailable, "no offer over typed text")
+        assertEquals("my own words", m.current.body)
     }
 
     @Test

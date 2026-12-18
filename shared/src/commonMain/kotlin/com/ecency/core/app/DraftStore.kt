@@ -253,6 +253,19 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { storage.read(account, slot)?.let { LocalDraft.decode(it) ?: error("unreadable draft") } }
     }
 
+    /**
+     * The stored draft changed by [change] (null: left as it is) in one step under the write lock, so a save of newer
+     * text can come before or after it, never between its read and its write. Refused like [save].
+     */
+    suspend fun update(account: String, slot: String, change: (LocalDraft) -> LocalDraft?): Boolean = withContext(dispatchers.io) {
+        gate.withLock {
+            !hasLeft(account) && runCatching {
+                val next = storage.read(account, slot)?.let(LocalDraft::decode)?.let(change) ?: return@runCatching
+                storage.write(account, slot, next.encode())
+            }.isSuccess
+        }
+    }
+
     /** As [read], the stored value as it is: failure only when the storage refused (what it holds may be no draft). */
     suspend fun readRaw(account: String, slot: String): Result<String?> = withContext(dispatchers.io) {
         runCatching { storage.read(account, slot) }

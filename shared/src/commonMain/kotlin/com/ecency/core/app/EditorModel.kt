@@ -521,7 +521,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         pending = null
         setState { it.copy(recentDraftAvailable = false, draftId = draft.id) }
         scope.launch {
-            val local = env.localDrafts.load(owner, LocalDrafts.draft(draft.id))
+            // a device copy the storage could not read may hold a publish record: never the server text over it; the
+            // draft stays offered (one that holds no draft counts as none)
+            val local = env.localDrafts.readRaw(owner, LocalDrafts.draft(draft.id)).getOrElse {
+                // offered again only to the editor still empty (typing meanwhile keeps what was typed)
+                setState { s -> if (s.title.isEmpty() && s.body.isEmpty() && s.tags.isEmpty()) s.copy(recentDraftAvailable = true, draftId = null) else s }
+                env.ui.toast(L.alert.fail)
+                return@launch
+            }?.let(LocalDraft::decode)
             val remoteMillis = EditorMeta.isoMillis(draft.modified) ?: EditorMeta.isoMillis(draft.modified + "Z") ?: 0
             if (local != null && localWins(local, remoteMillis)) applyLocal(local) else applyRemoteKeepingPending(draft, owner, local)
         }
@@ -1426,8 +1433,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                             staleSlot = null
                         } else {
                             // the kept copy is no longer ahead of the server: so marked, or it would hide edits made
-                            // to the draft elsewhere later
-                            env.localDrafts.save(owner, LocalDrafts.draft(id!!), localDraft(s))
+                            // to the draft elsewhere later. Only the flag: its time, options and record stay as stored
+                            // (an autosave meanwhile included)
+                            env.localDrafts.update(owner, LocalDrafts.draft(id!!)) { it.takeIf(LocalDraft::aheadOfServer)?.copy(aheadOfServer = false) }
                         }
                     } else {
                         // the device copy is ahead of the server: marked, so it wins when the draft opens again
