@@ -109,6 +109,8 @@ fun FilterHomeFeeds(
     actions: FeedActions,
     onLogin: () -> Unit,
     onTarget: (com.ecency.core.app.AnnouncementTarget) -> Unit = {},
+    /** The year recap's banner (#3811), heading every filter's feed; null when there is none. */
+    recapBanner: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalEcencyColors.current
     val feedx = LocalFeedx.current
@@ -151,11 +153,18 @@ fun FilterHomeFeeds(
                 MessageBlock(ReadingUiCopy.LOGIN_TO_SEE, Modifier.padding(top = 48.dp), UiCopy.LOGIN, onLogin)
             } else {
                 Guarded({ entry.get("feed:${filter.key}:$username") { env.feedModel(source, withPromoted = true) } }) { feed ->
-                    // RN postsTabContent: on the main feed's first tab, the proposal card (signed in) then the spotlight
-                    val header: (@Composable () -> Unit)? = if (selected.intValue == 0) ({
+                    // the recap banner on every filter; RN postsTabContent: on the main feed's first tab, the proposal
+                    // card (signed in) then the spotlight. Signed in, every filter keeps its header row (FeedHeaderRow,
+                    // 1 px when empty): a banner that comes after the posts grows in it at the top, where a row added
+                    // then would go above the card the list stays on, out of sight
+                    val first = selected.intValue == 0
+                    val header: (@Composable () -> Unit)? = if (first || username != null) ({
                         Column {
-                            if (username != null) ProposalCard(env)
-                            SpotlightCardView(env, onTarget)
+                            recapBanner?.invoke()
+                            if (first) {
+                                if (username != null) ProposalCard(env)
+                                SpotlightCardView(env, onTarget)
+                            }
                         }
                     }) else null
                     FeedList(feed, entry.get("list:${filter.key}:$username") { LazyListState() }, env.votes.state, now, actions, header = header)

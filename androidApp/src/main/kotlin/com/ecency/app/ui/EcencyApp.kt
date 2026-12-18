@@ -1021,18 +1021,23 @@ private fun TabsRoot(
                         // RN feedScreen: the WavesOnboardingChecklist above the feed for signed-in readers (it shows
                         // nothing for established accounts)
                         if (username != null) FeedWavesCard(env, username, onCheckIn = { push(AppScreen.of(RouteName.PERKS)) })
-                        // the year recap's offer in its season (#3811), one model for the tabs
-                        if (username != null) {
+                        // the year recap's offer in its season (#3811), one model for the tabs; it heads each filter's
+                        // feed and scrolls away with the posts (fixed above them, at large text it left them no room)
+                        val recapBanner: (@Composable () -> Unit)? = if (username != null) {
                             val banner = root.get("recapBanner") { env.recapBannerModel() }
                             val bannerState by banner.state.collectAsState()
                             OnShow(banner) { banner.start(); banner.refresh() }
                             if (bannerState.account == username) {
                                 val year = bannerState.year
-                                RecapBanner(bannerState, onOpen = { push(AppScreen.Profile(username, "recap/$year")) }, onDismiss = banner::dismiss)
+                                ({ RecapBanner(bannerState, onOpen = { push(AppScreen.Profile(username, "recap/$year")) }, onDismiss = banner::dismiss) })
+                            } else {
+                                null
                             }
+                        } else {
+                            null
                         }
                         FilterHomeFeeds(
-                            env, root, username, now, actions, onLogin = { push(AppScreen.Login) },
+                            env, root, username, now, actions, onLogin = { push(AppScreen.Login) }, recapBanner = recapBanner,
                             onTarget = { target ->
                                 when (target) {
                                     is com.ecency.core.app.AnnouncementTarget.InApp -> navigator.open(target.entry, username != null)

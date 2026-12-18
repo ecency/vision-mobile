@@ -120,6 +120,33 @@ final class RecapUITests: XCTestCase {
         XCTAssertTrue(banner.waitForNonExistence(timeout: 10), "closed for this year")
     }
 
+    /// The banner heads every filter's feed, not only the first one's.
+    func testTheBannerHeadsAnotherFiltersFeedToo() {
+        let app = launch(["-homeFilter", "trending"])
+        XCTAssertTrue(app.buttons["filter-TRENDING"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["filter-TRENDING"].isSelected)
+        XCTAssertTrue(element(app, "recap-banner").waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    /// At the largest text the banner is taller than half the screen: it heads the feed and scrolls away with it,
+    /// so the posts below it can still be reached (fixed above the feed it left the list no height at all).
+    func testAtTheLargestTextTheBannerScrollsAwayAndThePostsShow() {
+        let app = launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(element(app, "recap-banner").waitForExistence(timeout: 30), app.debugDescription)
+        // swipes on the list itself: the Getting started card above it takes the middle of the screen at this size
+        let list = app.scrollViews.matching(identifier: "feed-list").firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertGreaterThan(list.frame.height, 100, "the feed keeps room under the banner")
+        let card = app.buttons.matching(identifier: "post-card").firstMatch
+        // a press and drag from the list's middle: its bottom lies under the floating tab bar (a press there opens
+        // another tab), and a short swipe over the banner can land as a tap on its button
+        for _ in 0..<12 where !(card.exists && card.isHittable) {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.0)))
+        }
+        XCTAssertTrue(card.exists && card.isHittable, "a post shows under the banner")
+    }
+
     /// The community's recap sheet: the year's figures and top posts, and the quiet year's "too few posts".
     func testTheCommunityRecapSheetShowsTheYear() {
         let app = launch(["-openScreen", "communityRecap"])

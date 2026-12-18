@@ -600,14 +600,14 @@ struct RecapShareView: View {
 
 /// "Your year is ready" above the feed (web recap-banner.tsx), for the signed-in account in the season.
 struct RecapBannerView: View {
-    @StateObject private var banner: Observed<RecapBannerState>
+    /// Owned by Home (HomeView), which needs to know whether the banner shows before it adds a header row.
+    @ObservedObject var banner: Observed<RecapBannerState>
     @EnvironmentObject private var app: AppContainer
 
-    init(env: AppEnvironment) {
-        _banner = StateObject(wrappedValue: Observed(env.recapBannerModel(), ownsModel: true))
-    }
-
     private var model: RecapBannerModel { banner.model as! RecapBannerModel }
+
+    /// Whether there is a banner to draw.
+    static func shows(_ state: RecapBannerState) -> Bool { target(state) != nil && state.title != nil }
 
     /// The account's profile on the recap tab of the offered year.
     static func target(_ state: RecapBannerState) -> AppScreen? {
@@ -673,8 +673,6 @@ struct RecapBannerView: View {
                 .accessibilityIdentifier("recap-banner")
             }
         }
-        .onAppear { model.start() }
-        .onReturnToForeground { model.refresh() }
     }
 }
 

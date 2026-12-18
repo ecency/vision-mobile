@@ -7,6 +7,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -129,6 +131,10 @@ class RecapFlowsTest {
     }
 
     private fun idleMain() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+    private fun hasTestTagPrefix(prefix: String) = androidx.compose.ui.test.SemanticsMatcher("tag starts with $prefix") {
+        it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }?.startsWith(prefix) == true
+    }
 
     private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
@@ -275,6 +281,31 @@ class RecapFlowsTest {
         assertTrue(hasTextNode(RecapText.bannerTitle(2026)))
         compose.onNodeWithTag("recap-banner-dismiss", useUnmergedTree = true).performClick()
         compose.await("banner gone") { idleMain(); !exists("recap-banner") }
+    }
+
+    @Test
+    fun theBannerHeadsTheFeedAndScrollsAwayWithIt() {
+        launch()
+        waitFor("recap-banner")
+        // inside the feed list, not fixed above it: at large text a fixed banner left the posts no room
+        compose.onNode(hasTestTag("recap-banner") and hasAnyAncestor(hasTestTag("feed")), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aBannerArrivingOverAnotherFiltersPostsShowsAtTheTop() {
+        // closed for this year at launch, so the posts of the second filter are on screen before there is a banner
+        env.prefs.putString(com.ecency.core.app.RecapBannerModel.key("spike-alice"), "2026")
+        launch()
+        compose.onNodeWithTag("tab:TRENDING", useUnmergedTree = true).performClick()
+        compose.await("trending cards") { idleMain(); compose.onAllNodes(hasTestTagPrefix("card:"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(exists("recap-banner"))
+        // offered again (the close kept on another device was undone), seen on the way back to the app
+        env.prefs.putString(com.ecency.core.app.RecapBannerModel.key("spike-alice"), null)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        // at the top of the list, not inserted above the card the list stayed on
+        compose.await("the banner on screen") { idleMain(); exists("recap-banner") }
+        compose.onNodeWithTag("recap-banner", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

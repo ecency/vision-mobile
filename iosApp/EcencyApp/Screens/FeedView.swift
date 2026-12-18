@@ -252,6 +252,9 @@ struct HomeView: View {
     /// Whether the proposal card shows: a hidden one (voted, dismissed) left an empty header row on the first tab,
     /// and the lazy list under it drew no rows at all, so that tab never showed its posts.
     @StateObject private var proposalCard: Observed<ProposalCardState>
+    /// The year recap's banner (#3811): it heads the feed on every filter, so it scrolls away with the posts (fixed
+    /// above them, at the largest text it left the list no height at all).
+    @StateObject private var recapBanner: Observed<RecapBannerState>
     private var feeds: HomeFeeds { app.homeFeeds }
     @AppStorage("homeFilter") private var selectedKey = ""
     /// Bumped when the customise sheet saved, so the pills re-read the tabs.
@@ -263,7 +266,10 @@ struct HomeView: View {
         _walkthrough = StateObject(wrappedValue: Observed(env.walkthrough, ownsModel: false))
         _spotlight = StateObject(wrappedValue: Observed(env.spotlight, ownsModel: false))
         _proposalCard = StateObject(wrappedValue: Observed(env.proposalVote, ownsModel: false))
+        _recapBanner = StateObject(wrappedValue: Observed(env.recapBannerModel(), ownsModel: true))
     }
+
+    private var recapBannerModel: RecapBannerModel { recapBanner.model as! RecapBannerModel }
 
     var body: some View {
         let tabs = FeedTabs.shared.tabs(prefs: app.env.prefs, loggedIn: session.state.isLoggedIn)
@@ -271,8 +277,6 @@ struct HomeView: View {
         let signedOut = !session.state.isLoggedIn
         let selected = tabs.first { $0.key == selectedKey } ?? tabs.first ?? .trending
         VStack(spacing: 0) {
-            // the year recap's banner in its season, for the signed-in reader who has one (#3811, web recap-banner.tsx)
-            RecapBannerView(env: app.env)
             // RN feedScreen: the WavesOnboardingChecklist above the feed for signed-in readers
             if let username = session.state.username { FeedWavesCard(username: username) }
             FilterPills(titles: tabs.map(\.title), selected: tabs.firstIndex(of: selected) ?? 0,
@@ -290,8 +294,12 @@ struct HomeView: View {
                 let first = tabs.first == selected
                 let proposal = first && session.state.isLoggedIn && proposalCard.state.visible
                 let spotlit = first && spotlight.state.card != nil
+                // the year recap's banner in its season, for the signed-in reader who has one, on every filter (#3811,
+                // web recap-banner.tsx)
+                let recap = RecapBannerView.shows(recapBanner.state)
                 // no header row at all when there is nothing to head the list with
-                FeedListView(feed: feed, header: proposal || spotlit ? AnyView(VStack(spacing: 0) {
+                FeedListView(feed: feed, header: proposal || spotlit || recap ? AnyView(VStack(spacing: 0) {
+                    if recap { RecapBannerView(banner: recapBanner) }
                     if proposal { ProposalCardView(env: app.env) }
                     if spotlit { SpotlightCardView(env: app.env) }
                 }) : nil, scrollToTop: scrollTop)
@@ -301,7 +309,8 @@ struct HomeView: View {
             }
         }
         .background(theme.background)
-        .onAppear { app.env.spotlight.start() }
+        .onAppear { app.env.spotlight.start(); recapBannerModel.start() }
+        .onReturnToForeground { recapBannerModel.refresh() }
     }
 }
 
