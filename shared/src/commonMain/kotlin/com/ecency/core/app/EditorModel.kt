@@ -313,6 +313,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** The staged content [start] took, kept for "Retry" after its slot could not be read (it is taken only once). */
     private var prefillTaken: PostPrefill? = null
 
+    /** [start] asked for staged content: Retry asks no more, so it never takes what was staged for another editor. */
+    private var prefillAsked = false
+
     /** The id-less new post's slot: the unfinished post's, or the staged post's own. */
     private val newSlot: String get() = if (staged) LocalDrafts.STAGED else LocalDrafts.NEW_POST
 
@@ -334,8 +337,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         started = true
         // a staged post (a recap) goes to a plain new post only, never a saved draft or a template, and is taken now
-        val prefill = prefillTaken
-            ?: if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) env.takePostPrefill(env.session.current.username) else null
+        val prefill = if (prefillAsked) {
+            prefillTaken
+        } else if (args.kind == EditorKind.NEW_POST && args.draftId.isEmpty() && args.templateId.isEmpty()) {
+            env.takePostPrefill(env.session.current.username)
+        } else {
+            null
+        }
+        prefillAsked = true
         prefillTaken = prefill
         // set here, before anything can read the slot or [paidScope]: a clean editor of its own, the unfinished new
         // post stays as it is for the next plain one
@@ -417,15 +426,23 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     // ---- loading ----
 
+    /**
+     * A device copy as [loadNewPost] and [loadReply] open it: one the storage could not read may hold a publish record,
+     * so it is the load error with Retry ([draftLoadFailed]: nothing saved over it), never an empty editor that
+     * autosaves over it; one that holds no draft (a corrupt file) counts as none, or Retry would fail for good.
+     */
+    private suspend fun readOrFail(owner: String, slot: String): LocalDraft? =
+        env.localDrafts.readRaw(owner, slot).getOrElse { e ->
+            setState { it.copy(draftLoadFailed = true) }
+            throw e
+        }?.let(LocalDraft::decode)
+
     private suspend fun loadNewPost(owner: String) {
         if (args.draftId.isNotEmpty()) {
             setState { it.copy(draftId = args.draftId) }
             // a device copy the storage could not read may hold a publish record: the load error with Retry, never the
             // server text over it; one that holds no draft (a corrupt file) counts as none, or Retry would fail for good
-            val local = env.localDrafts.readRaw(owner, LocalDrafts.draft(args.draftId)).getOrElse { e ->
-                setState { it.copy(draftLoadFailed = true) }
-                throw e
-            }?.let(LocalDraft::decode)
+            val local = readOrFail(owner, LocalDrafts.draft(args.draftId))
             val remote = try {
                 env.editorApi.draftById(owner, args.draftId)
             } catch (e: CancellationException) {
@@ -471,10 +488,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             // a read the storage refused is no empty slot: the load error with Retry, never the staged text (and its
             // autosave) over a publish that may have gone out. What is stored but no draft holds no record either: the
             // staged text replaces it, or Retry would fail the same way for good.
-            val own = env.localDrafts.readRaw(owner, LocalDrafts.STAGED).getOrElse { e ->
-                setState { it.copy(draftLoadFailed = true) }
-                throw e
-            }?.let(LocalDraft::decode)?.takeIf { it.hasContent }
+            val own = readOrFail(owner, LocalDrafts.STAGED)?.takeIf { it.hasContent }
             val unconfirmed = own?.pending?.isFresh(env.nowMillis()) == true
             if (own != null && (!took || unconfirmed)) {
                 applyLocal(own)
@@ -486,7 +500,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             }
             return
         }
-        val local = env.localDrafts.load(owner, LocalDrafts.NEW_POST)
+        val local = readOrFail(owner, LocalDrafts.NEW_POST)
         if (local != null && local.updated > 0 && local.hasContent) {
             applyLocal(local)
             return
@@ -520,16 +534,20 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         if (!current.recentDraftAvailable) return
         pending = null
         setState { it.copy(recentDraftAvailable = false) }
+        val editsBefore = edits
         scope.launch {
             // a device copy the storage could not read may hold a publish record: never the server text over it; the
             // draft stays offered (one that holds no draft counts as none)
             val local = env.localDrafts.readRaw(owner, LocalDrafts.draft(draft.id)).getOrElse {
-                // not that draft's editor (text typed meanwhile is no edit of it, and saves as a new one); offered again
-                // only to the editor still empty
-                setState { s -> s.copy(recentDraftAvailable = s.title.isEmpty() && s.body.isEmpty() && s.tags.isEmpty()) }
+                // not that draft's editor (an edit meanwhile is no edit of it, and saves as a new one); offered again
+                // only to the editor not edited meanwhile
+                setState { s -> s.copy(recentDraftAvailable = edits == editsBefore) }
                 env.ui.toast(L.alert.fail)
                 return@launch
             }?.let(LocalDraft::decode)
+            // edited meanwhile (a word, a half typed tag, text typed and deleted): that stays, as a post of its own, and
+            // the draft goes into no editor over it
+            if (edits != editsBefore) return@launch
             // that draft's editor from here on (not before: an autosave during the read wrote no copy of it)
             setState { it.copy(draftId = draft.id) }
             val remoteMillis = EditorMeta.isoMillis(draft.modified) ?: EditorMeta.isoMillis(draft.modified + "Z") ?: 0
@@ -659,7 +677,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
         post = p
         val summary = withContext(dispatchers.render) { RenderHelper(env.proxyBase).postBodySummary(p.body, 150) }
-        val local = env.localDrafts.load(owner, slot)
+        val local = readOrFail(owner, slot)
         pending = local?.pending
         // the reply editor's account tile switched accounts: the text carries over, unless this account has its own draft
         val handed = carried?.takeIf { local?.body.isNullOrEmpty() }
@@ -855,7 +873,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** A tap on the banner: RN opens the offer a failed broadcast raises (top up with Points, or boost). */
     fun showRcOffer() = env.rcOffer.raise()
 
+    /** Edits so far ([markChanged]): a read that began before one of them applies nothing over it ([loadRecentDraft]). */
+    private var edits = 0
+
     private fun markChanged() {
+        edits++
         scheduleRcCheck()
         dirty = true
         saveJob?.cancel()
@@ -1238,10 +1260,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         if (published || s.loading || s.draftLoadFailed) return
         dirty = false
         savingLocal = true
+        val key = slot
+        val draft = localDraft(s)
         val ok = try {
-            env.localDrafts.save(owner, slot, localDraft(s))
+            env.localDrafts.save(owner, key, draft)
         } finally {
             savingLocal = false
+        }
+        // a save that answered in step cleared the flag while this older copy waited for the write lock: cleared on the
+        // device too, or that copy would hide later edits made to the draft elsewhere
+        if (ok && draft.aheadOfServer && !aheadOfServer) {
+            env.localDrafts.update(owner, key) { it.takeIf(LocalDraft::aheadOfServer)?.copy(aheadOfServer = false) }
         }
         if (ok && args.kind == EditorKind.REPLY) env.replyDraftWrittenElsewhere(PostKey(args.author, args.permlink))
         // a save refused because the account left the device (logout, wipe) is the teardown at work, not a failure to report

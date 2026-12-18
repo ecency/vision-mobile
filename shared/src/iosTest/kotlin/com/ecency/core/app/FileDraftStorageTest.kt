@@ -2,6 +2,10 @@ package com.ecency.core.app
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSISOLatin1StringEncoding
+import platform.Foundation.NSString
+import platform.Foundation.create
+import platform.Foundation.writeToFile
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
 import kotlin.test.Test
@@ -36,5 +40,17 @@ class FileDraftStorageTest {
         files.removeItemAtPath(path, error = null)
         files.createDirectoryAtPath(path, withIntermediateDirectories = false, attributes = null, error = null)
         assertFailsWith<IllegalStateException> { storage.read("alice", "reply:bob/post") }
+    }
+
+    @Test
+    fun aFileThatIsNoTextReadsAsNoDraftNotAsAFailedRead() {
+        storage.write("alice", "staged", "{\"body\":\"hi\"}")
+        // the file there, but its bytes are no UTF-8 text (a corrupt file): no draft, which the editor replaces, never
+        // a read that fails the same way on every Retry
+        val files = NSFileManager.defaultManager
+        val file = files.subpathsAtPath(directory)!!.map { it as String }.single { it.endsWith(".json") }
+        NSString.create(string = "caf\u00e9").writeToFile("$directory/$file", atomically = true, encoding = NSISOLatin1StringEncoding, error = null)
+        assertEquals("", storage.read("alice", "staged"))
+        assertNull(LocalDraft.decode(""))
     }
 }
