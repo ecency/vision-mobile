@@ -420,7 +420,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private suspend fun loadNewPost(owner: String) {
         if (args.draftId.isNotEmpty()) {
             setState { it.copy(draftId = args.draftId) }
-            val local = env.localDrafts.load(owner, LocalDrafts.draft(args.draftId))
+            // a device copy the storage could not read may hold a publish record: the load error with Retry, never the
+            // server text over it; one that holds no draft (a corrupt file) counts as none, or Retry would fail for good
+            val local = env.localDrafts.readRaw(owner, LocalDrafts.draft(args.draftId)).getOrElse { e ->
+                setState { it.copy(draftLoadFailed = true) }
+                throw e
+            }?.let(LocalDraft::decode)
             val remote = try {
                 env.editorApi.draftById(owner, args.draftId)
             } catch (e: CancellationException) {
@@ -1419,6 +1424,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                             env.localDrafts.delete(owner, LocalDrafts.draft(id!!))
                             staleSlot?.let { env.localDrafts.delete(owner, it) }
                             staleSlot = null
+                        } else {
+                            // the kept copy is no longer ahead of the server: so marked, or it would hide edits made
+                            // to the draft elsewhere later
+                            env.localDrafts.save(owner, LocalDrafts.draft(id!!), localDraft(s))
                         }
                     } else {
                         // the device copy is ahead of the server: marked, so it wins when the draft opens again

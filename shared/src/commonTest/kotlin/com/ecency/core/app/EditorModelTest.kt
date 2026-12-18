@@ -1324,6 +1324,74 @@ class EditorModelTest {
     }
 
     @Test
+    fun aCopyKeptForItsPublishRecordNeverHidesNewerServerEdits() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        w.broadcastAnswer = { req ->
+            w.land(req)
+            throw IllegalStateException("timeout")
+        }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        // typing while the save that made the draft ran: the device copy is ahead of the server
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts-add")) gate.await() }
+        m.saveDraft()
+        repeat(5) { testScheduler.runCurrent() }
+        m.setBody("Hello world, more", TextSelection(17))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        // the next save catches the server up
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.isDraftSaved)
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // edited on the web afterwards
+        w.drafts[0] = JsonObject(
+            w.drafts[0] + mapOf(
+                "body" to kotlinx.serialization.json.JsonPrimitive("edited on the web"),
+                "modified" to kotlinx.serialization.json.JsonPrimitive("2099-01-01T00:00:00.000Z"),
+            ),
+        )
+        val again = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertEquals("edited on the web", again.current.body, "the server's newer text, not the copy kept for its record")
+    }
+
+    @Test
+    fun aDraftsDeviceCopyThatCannotBeReadIsNoMissingOne() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.app.env.localDrafts.save(user, LocalDrafts.draft("d1"), LocalDraft(title = "One", body = "device text", updated = TestApp.NOW, draftId = "d1", pending = PendingPublish("one", listOf("h"), TestApp.NOW)))
+        var unreadable = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? {
+                if (unreadable && slot == LocalDrafts.draft("d1")) throw IllegalStateException("storage busy")
+                return w.storage.read(account, slot)
+            }
+        }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertTrue(m.current.showsLoadError, "its publish record may be in it: no server text over it")
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("device text", m.current.body)
+    }
+
+    @Test
+    fun aDraftsDeviceCopyHoldingNoDraftOpensTheServerDraft() = runTest {
+        val w = World(this)
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"server text","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+        w.storage.write(user, LocalDrafts.draft("d1"), "{not a draft")
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        assertFalse(m.current.showsLoadError)
+        assertEquals("server text", m.current.body)
+    }
+
+    @Test
     fun aPublishRecordOlderThanADayNoLongerKeepsDeviceCopies() = runTest {
         val w = World(this)
         val m = w.newPost(this)
