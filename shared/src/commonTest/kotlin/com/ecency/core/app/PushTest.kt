@@ -80,17 +80,41 @@ class FakePushPlatform : PushPlatform {
     val topicCalls = mutableListOf<String>()
     var topicsWork = true
 
-    override fun subscribe(topic: String, done: (Boolean) -> Unit) {
-        topicCalls += "+$topic"
-        if (topicsWork) token?.let { topics.getOrPut(it) { mutableSetOf() } += topic }
-        done(topicsWork)
+    /** Runs before the next topic call answers (a logout that starts while a sync is on its way). */
+    var beforeTopicAnswer: (() -> Unit)? = null
+
+    /** Topic calls never answer (Play services queued them offline); [answerLate] carries them out later. */
+    var topicsHang = false
+
+    /** Topic calls answer only when [answerHeld] runs. */
+    var holdTopics = false
+    private val held = mutableListOf<() -> Unit>()
+    private val late = mutableListOf<() -> Unit>()
+
+    private fun topicCall(call: String, done: (Boolean) -> Unit, apply: (String) -> Unit) {
+        topicCalls += call
+        beforeTopicAnswer?.also { beforeTopicAnswer = null }?.invoke()
+        val answer = {
+            if (topicsWork) token?.let(apply)
+            done(topicsWork)
+        }
+        when {
+            topicsHang -> late += { if (topicsWork) token?.let(apply) }
+            holdTopics -> held += answer
+            else -> answer()
+        }
     }
 
-    override fun unsubscribe(topic: String, done: (Boolean) -> Unit) {
-        topicCalls += "-$topic"
-        if (topicsWork) token?.let { topics[it]?.remove(topic) }
-        done(topicsWork)
-    }
+    /** Answers the calls held so far; returns how many. */
+    fun answerHeld(): Int = held.toList().also { held.clear() }.onEach { it() }.size
+
+    fun answerLate() = late.toList().also { late.clear() }.forEach { it() }
+
+    override fun subscribe(topic: String, done: (Boolean) -> Unit) =
+        topicCall("+$topic", done) { topics.getOrPut(it) { mutableSetOf() } += topic }
+
+    override fun unsubscribe(topic: String, done: (Boolean) -> Unit) =
+        topicCall("-$topic", done) { topics[it]?.remove(topic) }
 
     fun topicsOfToken(): Set<String> = token?.let { topics[it] }.orEmpty()
 }
@@ -401,6 +425,42 @@ class PushTest {
     }
 
     @Test
+    fun aLogoutThatStartsDuringASyncStopsItsNextTopicCall() = runTest {
+        val p = versioned(this)
+        // a release is remembered while the first join is on its way (Codex review)
+        p.platform.beforeTopicAnswer = { p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed") }
+        p.platform.deleteWorks = false
+        p.start()
+        assertEquals(1, p.platform.topicCalls.size, "no further join for the token about to go: ${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinThatTimedOutIsLeftWhenNotificationsAreTurnedOff() = runTest {
+        val p = versioned(this)
+        p.platform.topicsHang = true
+        p.start() // both joins time out
+        p.platform.answerLate() // Play services carried them out later
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        p.platform.topicsHang = false
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun syncsNeverOverlapSoTheLastSwitchWins() = runTest {
+        val p = versioned(this)
+        p.platform.holdTopics = true
+        // no idle(): the clock stays, so the held join waits for its answer and never times out
+        p.f.start()
+        p.push.start(); p.f.step()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "the first join waits for its answer")
+        p.push.setEnabled(false); p.f.step()
+        while (p.platform.answerHeld() > 0) p.f.step()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+        assertNull(p.env.prefs.getString("push.topics"))
+    }
+
+    @Test
     fun aWipeRotatesTheTokenAndTheNewOneJoinsTheTopics() = runTest {
         val p = versioned(this)
         p.start()
@@ -453,9 +513,18 @@ class PushTest {
         p.push.received(emptyMap(), null, null); p.f.idle()
         p.push.received(emptyMap(), " ", ""); p.f.idle()
         assertNull(p.env.ui.current.banner)
-        // an unknown Ecency type is no broadcast
+        // a typed push without a banner type is no broadcast
         p.push.received(mapOf("type" to "vote", "source" to bob, "id" to "v-1"), "t", "b"); p.f.idle()
         assertNull(p.env.ui.current.banner)
+    }
+
+    @Test
+    fun noBroadcastBannerWithNotificationsOffInTheApp() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.setEnabled(false); p.f.idle()
+        p.push.received(emptyMap(), "Ecency", "Update"); p.f.idle()
+        assertNull(p.env.ui.current.banner, "the app target still reaches installs that turned notifications off")
     }
 
     @Test

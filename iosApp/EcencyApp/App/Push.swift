@@ -218,10 +218,10 @@ enum PushBridge {
         if let env { env.push.opened(data: data) } else { pendingOpen = data }
     }
 
-    /// A push arrived while the app is in front.
+    /// A push arrived while the app is in front. One without an Ecency `type` (a Firebase console message, #3815)
+    /// goes on with no data: the shared model shows its own text as a broadcast.
     static func received(_ userInfo: [AnyHashable: Any], title: String?, body: String?) {
-        guard let data = data(userInfo) else { return }
-        env?.push.received(data: data, title: title, body: body)
+        env?.push.received(data: data(userInfo) ?? [:], title: title, body: body)
     }
 
     static func tokenRefreshed() { env?.push.onTokenRefreshed() }

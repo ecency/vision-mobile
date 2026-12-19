@@ -160,6 +160,18 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(app.nav.top as? AppScreenPost, AppScreenPost(author: "spike-bob", permlink: "fake-post-2"))
     }
 
+    /// #3815: a Firebase console message has no Ecency `type`; in front it is the shared model's broadcast banner.
+    func testAForegroundConsoleBroadcastShowsItsOwnText() throws {
+        try make()
+        waitUntil { self.app.badges.state.notifications == 3 }
+        PushBridge.received(["aps": ["alert": ["title": "Ecency 4.0.4"]], "gcm.message_id": "1"], title: "Ecency 4.0.4", body: "Update for the recap")
+        waitUntil { self.app.ui.state.banner != nil }
+        let banner = try XCTUnwrap(app.ui.state.banner)
+        XCTAssertEqual(banner.title, "Ecency 4.0.4")
+        XCTAssertEqual(banner.body, "Update for the recap")
+        XCTAssertNil(banner.entry)
+    }
+
     func testSignedOutNothingIsLoadedAndTheLeaderboardWorks() throws {
         try make(signedIn: false)
         waitUntil { !self.app.session.state.isLoading }

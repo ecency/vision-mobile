@@ -495,34 +495,43 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
 
     /**
      * Puts the token in the topics of [PushTopics] for this version, or in none with the master switch off. Only
-     * once notifications are allowed and a token exists, and never while a release is running or unfinished: that
-     * token is about to go, and the release's rotation calls this again for the new one. Calls that worked are
-     * remembered with the token they were for ([KEY_TOPICS]): topics belong to a token, so a new token starts
-     * from none. A failed call is tried again on the next start, reconnect or foreground.
+     * once notifications are allowed and a token exists, and no call while a release is unfinished (checked before
+     * each call): that token is about to go, and the release's rotation calls this again for the new one. Calls that
+     * worked are remembered with the token they were for ([KEY_TOPICS]): topics belong to a token, so a new token
+     * starts from none. A refused call is tried again on the next start, reconnect or foreground. A join that never
+     * answered counts as joined: Play services carries out a call it queued offline later, so switching off must
+     * still leave that topic (leaving a topic the token is not in does no harm). One sync at a time.
      */
     private fun syncTopics() {
         if (!platform.isConfigured) return
         scope.launch {
             topicLock.withLock {
-                if (releases.value > 0 || pending() != null) return@withLock
+                if (pending() != null) return@withLock
                 if (!permission(request = false)) return@withLock
                 val token = token() ?: return@withLock
                 val wanted = if (current.settings.enabled) PushTopics.of(env.appVersion).toSet() else emptySet()
                 val saved = env.prefs.getString(KEY_TOPICS)?.takeIf { it.substringBefore('\n') == token }
                 var have = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
-                for (topic in have - wanted) if (topicCall(topic, join = false)) have = have - topic
-                for (topic in wanted - have) if (topicCall(topic, join = true)) have = have + topic
+                for (topic in have - wanted) {
+                    if (pending() != null) break
+                    if (topicCall(topic, join = false) == true) have = have - topic
+                }
+                for (topic in wanted - have) {
+                    if (pending() != null) break
+                    if (topicCall(topic, join = true) != false) have = have + topic
+                }
                 env.prefs.putString(KEY_TOPICS, if (have.isEmpty()) null else token + "\n" + have.sorted().joinToString(","))
             }
         }
     }
 
-    private suspend fun topicCall(topic: String, join: Boolean): Boolean = withTimeoutOrNull(PLATFORM_TIMEOUT_MILLIS) {
+    /** True when it worked, false when refused, null when it never answered. */
+    private suspend fun topicCall(topic: String, join: Boolean): Boolean? = withTimeoutOrNull(PLATFORM_TIMEOUT_MILLIS) {
         suspendCancellableCoroutine { c ->
             val done = { ok: Boolean -> if (c.isActive) c.resume(ok) }
             if (join) platform.subscribe(topic, done) else platform.unsubscribe(topic, done)
         }
-    } ?: false
+    }
 
     // ---- releases that could not finish ----
 
@@ -619,10 +628,11 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
 
     /**
      * A push with no Ecency type: a broadcast from the Firebase console (a version topic, #3815). Its own text as
-     * the in-app banner, signed in or out (it names no account), never behind the lock; no destination.
+     * the in-app banner, signed in or out (it names no account), never behind the lock or with notifications off in
+     * the app (the console's app target still reaches such an install); no destination.
      */
     private fun broadcast(payload: PushPayload) {
-        if (env.appLock.current.hidesContent) return
+        if (!current.settings.enabled || env.appLock.current.hidesContent) return
         if (payload.title.isBlank() && payload.body.isBlank()) return
         env.ui.banner(payload.title, payload.body, null, "")
     }
