@@ -161,6 +161,12 @@ sealed class AccountRecapResult {
     data class Unavailable(val reason: RecapUnavailableReason, val posts: Long?) : AccountRecapResult()
 }
 
+/** The owner's own recap, or the API's reason that [year] has none (the same 404 the public route answers). */
+sealed class OwnerRecapResult {
+    data class Ok(val recap: OwnerRecap) : OwnerRecapResult()
+    data class Unavailable(val reason: RecapUnavailableReason, val posts: Long?) : OwnerRecapResult()
+}
+
 sealed class CommunityRecapResult {
     data class Ok(val meta: RecapMeta, val recap: CommunityRecap) : CommunityRecapResult()
 
@@ -220,15 +226,19 @@ class RecapApi(
 
     /** [account]'s own recap of [year], with rewards, the Points split and whether it is hidden, read with [account]'s session. */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun owner(year: Int, account: String): OwnerRecap = guarded {
+    suspend fun owner(year: Int, account: String): OwnerRecapResult = guarded {
         val name = normalize(account)
-        val data = postOwner("recap/owner", name, buildJsonObject { put("year", year) }).asObject()
+        val answer = privateApi.post("recap/owner", name, buildJsonObject { put("year", year) })
+        // the owner's hidden recap is a 200 with the switch: "hidden" here would leave them unable to show it again
+        unavailable(answer)?.takeIf { it.first != RecapUnavailableReason.HIDDEN }?.let { (reason, posts) -> return@guarded OwnerRecapResult.Unavailable(reason, posts) }
+        if (answer.status !in 200..299) throw answer.failure("Recap request failed (${answer.status})")
+        val data = parse(answer.body).asObject()
         val meta = RecapParse.meta(data?.get("meta"), year)
         val recap = RecapParse.account(data?.get("recap"), name, year)?.let { withoutListed(it, name) }
         val rewards = RecapParse.rewards(data?.get("recap"))
         val hidden = data?.get("hidden").asBoolean()
         if (meta == null || recap == null || rewards == null || hidden == null) throw EcencyHttpException(200, "Unexpected recap answer")
-        OwnerRecap(meta, recap, rewards, hidden)
+        OwnerRecapResult.Ok(OwnerRecap(meta, recap, rewards, hidden))
     }
 
     /** Hides or shows [account]'s recap of [year] to visitors; the saved value as the API answers it. */

@@ -334,6 +334,29 @@ class ForegroundRefreshTest {
         }
     }
 
+    /** Sentry 4.x: wallet.load network errors and timeouts came mostly from the poll running in the background. */
+    @Test
+    fun theWalletPollsOnlyInFront() = runTest {
+        val w = WalletWorld(this)
+        val wallet = w.env.wallet
+        try {
+        wallet.start()
+        wallet.visible(true)
+        testScheduler.runCurrent()
+        val reads = w.portfolioReads()
+        w.env.appLock.onBackground()
+        testScheduler.advanceTimeBy(WalletModel.POLL_MILLIS * 3 + 1)
+        testScheduler.runCurrent()
+        assertEquals(reads, w.portfolioReads(), "no poll while the app is in the background")
+        w.env.appLock.onForeground()
+        testScheduler.advanceTimeBy(WalletModel.POLL_MILLIS + 1)
+        testScheduler.runCurrent()
+        assertTrue(w.portfolioReads() > reads, "polling goes on in front")
+        } finally {
+            wallet.close()
+        }
+    }
+
     @Test
     fun theWalletOffScreenRefreshesWhenItIsShownAgain() = runTest {
         val w = WalletWorld(this)

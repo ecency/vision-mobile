@@ -114,6 +114,37 @@ class YearRecapModelTest {
         assertFalse(RecapSeason.isSeason(JAN_16))
     }
 
+    /** The API's own answer for a year with no recap is a 404 naming a reason, on the owner's route too (Sentry, 4.0.3). */
+    @Test
+    fun theOwnersYearWithNoRecapIsNoRecapNotALoadError() = runTest {
+        val app = app()
+        routes = { r -> if (r.url.endsWith("/private-api/recap/owner")) HttpResult(404, """{"reason":"not_found"}""") else null }
+        val model = recap(app, alice, 2021)
+        val s = model.current
+        assertTrue(s.isOwner)
+        assertNull(s.error, "no Retry and no error report for a year without a recap")
+        assertEquals(RecapUnavailableReason.NOT_FOUND, s.unavailable)
+        assertNotNull(s.unavailableText)
+
+        // the account reasons the API gives (too_few_posts is a community's)
+        routes = { r -> if (r.url.endsWith("/private-api/recap/owner")) HttpResult(404, """{"reason":"not_eligible"}""") else null }
+        val early = recap(app, alice, 2026)
+        assertEquals(RecapUnavailableReason.NOT_ELIGIBLE, early.current.unavailable)
+        assertEquals("No 2026 recap here yet.", early.current.unavailableText?.first)
+
+        // the owner reads a hidden recap with a 200 and the switch; a "hidden" 404 here would lock them out of it
+        routes = { r -> if (r.url.endsWith("/private-api/recap/owner")) HttpResult(404, """{"reason":"hidden"}""") else null }
+        val hidden = recap(app, alice, 2024)
+        assertNull(hidden.current.unavailable)
+        assertNotNull(hidden.current.error)
+
+        // a 404 that names no reason is still a failure
+        routes = { r -> if (r.url.endsWith("/private-api/recap/owner")) HttpResult(404, "Not Found") else null }
+        val broken = recap(app, alice, 2023)
+        assertNotNull(broken.current.error)
+        assertNull(broken.current.unavailable)
+    }
+
     @Test
     fun aVisitorSeesThePublicRecapInTheThirdPersonWithoutMoney() = runTest {
         val app = app()

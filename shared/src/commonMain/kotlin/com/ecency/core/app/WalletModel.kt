@@ -131,7 +131,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
             poll = scope.launch {
                 while (true) {
                     delay(POLL_MILLIS)
-                    if (job?.isActive != true) load(refresh = true)
+                    // never while the app is away: a screen left on before a lock or a switch kept polling for hours,
+                    // every failure an error report; in front a failure still shows (balances never go stale silently)
+                    if (job?.isActive != true && !env.freshness.inBackground) load(refresh = true)
                 }
             }
         }
