@@ -54,7 +54,10 @@ class RecapApiTest {
                     "account" -> api(http).account(args[0].jsonPrimitive.int, args[1].jsonPrimitive.content).golden()
                     "community" -> api(http).community(args[0].jsonPrimitive.int, args[1].jsonPrimitive.content).golden()
                     // the SDK takes the code; the native client takes the account and its session gives the code
-                    "owner" -> api(http).owner(args[1].jsonPrimitive.int, args[2].jsonPrimitive.content).golden()
+                    "owner" -> when (val r = api(http).owner(args[1].jsonPrimitive.int, args[2].jsonPrimitive.content)) {
+                        is OwnerRecapResult.Ok -> r.recap.golden()
+                        is OwnerRecapResult.Unavailable -> unavailable(r.reason, r.posts)
+                    }
                     "visibility" -> buildJsonObject { put("hidden", api(http).setHidden(args[1].jsonPrimitive.int, args[2].jsonPrimitive.content.toBoolean(), "recap-writer")) }
                     else -> fail("unknown kind ${v.kind}")
                 }

@@ -1065,6 +1065,46 @@ class PurchasesTest {
         model.close()
     }
 
+    /**
+     * Sentry 4.0.x (~45 a day, 31 installs): Play billing unavailable on the phone (no Google account, an old Play) is
+     * the phone's, not the app's. The app's own background steps leave a breadcrumb only; a purchase the user asked
+     * for is still reported (above, stage request).
+     */
+    @Test
+    fun billingUnavailableInTheBackgroundStepsIsABreadcrumbOnly() {
+        val reporter = RecordingReporter()
+        val errors = IapErrors({ reporter }, { "play_store" }, { 0L })
+        for (stage in listOf(IapStage.PRODUCTS, IapStage.RECOVER)) {
+            errors.report(StoreError(StoreError.BILLING_UNAVAILABLE, "No Google account found.", null, 3), stage)
+            errors.reset()
+        }
+        assertEquals(emptyList(), reporter.iap())
+        assertEquals(2, reporter.crumbs.count { it.first == "billing unavailable" })
+        // a connection that failed (init) may be a purchase the user asked for: still reported, as the request
+        for (stage in listOf(IapStage.INIT, IapStage.REQUEST)) {
+            errors.report(StoreError(StoreError.BILLING_UNAVAILABLE, "unavailable", null, 3), stage)
+            errors.reset()
+        }
+        assertEquals(listOf("init", "request"), reporter.iap().map { it.tags["iap.stage"] })
+    }
+
+    /** A purchase the user asked for connects first: billing unavailable there is still an event (review). */
+    @Test
+    fun billingUnavailableOnABuyIsStillReported() = runTest {
+        val r = rig(start = false)
+        r.store.connectError = StoreError(StoreError.BILLING_UNAVAILABLE, "unavailable", null, 3)
+        r.env.purchases.start()
+        val model = screen(r, StoreScreenKind.POINTS)
+        testScheduler.advanceUntilIdle()
+        // only what the purchase itself reports
+        r.reporter.reports.clear()
+        r.app.now += 10_000
+        model.buy("999points")
+        testScheduler.advanceUntilIdle()
+        assertTrue(r.reporter.iap().any { it.tags["iap.code"] == "billing-unavailable" && it.tags["iap.product"] == "999points" && it.tags["iap.stage"] == "init" }, "${r.reporter.iap()}")
+        model.close()
+    }
+
     @Test
     fun aPurchaseLinkConfirmsItsProductForTheLinkedAccount() = runTest {
         val r = rig()

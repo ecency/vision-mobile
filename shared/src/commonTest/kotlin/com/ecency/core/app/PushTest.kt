@@ -55,7 +55,17 @@ class FakePushPlatform : PushPlatform {
         done(granted)
     }
 
-    override fun token(done: (String?) -> Unit) = done(token)
+    /** Calls for a token while notifications were not allowed (Android's platform never asks Firebase then). */
+    var tokenAsksWithoutPermission = 0
+
+    /** Runs before the next token answer (a logout that starts while a token read waits). */
+    var beforeTokenAnswer: (() -> Unit)? = null
+
+    override fun token(done: (String?) -> Unit) {
+        if (decided && !granted) tokenAsksWithoutPermission++
+        beforeTokenAnswer?.also { beforeTokenAnswer = null }?.invoke()
+        done(token)
+    }
 
     /** The platform never calls back (a stalled Play services call). */
     var deleteHangs = false
@@ -72,6 +82,63 @@ class FakePushPlatform : PushPlatform {
     override fun clearDelivered() {
         cleared++
     }
+
+    /** Topics the current token is in, as FCM keeps them: a new token is in none. */
+    val topics = mutableMapOf<String, MutableSet<String>>()
+
+    /** Topic calls the shared model made while notifications were not allowed (the platforms refuse them). */
+    var topicCallsWithoutPermission = 0
+
+    /** "+topic" or "-topic" per call, in order. */
+    val topicCalls = mutableListOf<String>()
+    var topicsWork = true
+
+    /** Runs before the next topic call answers (a logout that starts while a sync is on its way). */
+    var beforeTopicAnswer: (() -> Unit)? = null
+
+    /** Runs right after the next topic call answered. */
+    var afterTopicAnswer: (() -> Unit)? = null
+
+    /** Topic calls never answer (Play services queued them offline); [answerLate] carries them out later. */
+    var topicsHang = false
+
+    /** Topic calls answer only when [answerHeld] runs. */
+    var holdTopics = false
+    private val held = mutableListOf<() -> Unit>()
+    private val late = mutableListOf<() -> Unit>()
+
+    private fun topicCall(call: String, done: (Boolean) -> Unit, apply: (String) -> Unit) {
+        // as both platforms: no topic call without permission (Firebase would mint a token for it)
+        if (!granted) {
+            topicCallsWithoutPermission++
+            return done(false)
+        }
+        topicCalls += call
+        beforeTopicAnswer?.also { beforeTopicAnswer = null }?.invoke()
+        val answer = {
+            if (topicsWork) token?.let(apply)
+            afterTopicAnswer?.also { afterTopicAnswer = null }?.invoke()
+            done(topicsWork)
+        }
+        when {
+            topicsHang -> late += { if (topicsWork) token?.let(apply) }
+            holdTopics -> held += answer
+            else -> answer()
+        }
+    }
+
+    /** Answers the calls held so far; returns how many. */
+    fun answerHeld(): Int = held.toList().also { held.clear() }.onEach { it() }.size
+
+    fun answerLate() = late.toList().also { late.clear() }.forEach { it() }
+
+    override fun subscribe(topic: String, done: (Boolean) -> Unit) =
+        topicCall("+$topic", done) { topics.getOrPut(it) { mutableSetOf() } += topic }
+
+    override fun unsubscribe(topic: String, done: (Boolean) -> Unit) =
+        topicCall("-$topic", done) { topics[it]?.remove(topic) }
+
+    fun topicsOfToken(): Set<String> = token?.let { topics[it] }.orEmpty()
 }
 
 class PushTest {
@@ -258,6 +325,353 @@ class PushTest {
         p.push.onForeground(); p.f.idle()
         assertEquals(1, p.registrations().size)
         assertEquals(true, p.push.current.available)
+    }
+
+    // ---- version topics (#3815) ----
+
+    private fun Prefs.copyTo(other: Prefs) = keys().forEach { other.putString(it, getString(it)) }
+
+    private fun versioned(scope: TestScope, version: String = "4.0.3", users: List<String> = listOf(NotificationFixture.ALICE)) =
+        Push(scope, users).also { it.env.appVersion = version }
+
+    @Test
+    fun anAllowedInstallJoinsItsMajorAndExactVersionTopicsOnce() = runTest {
+        val p = versioned(this)
+        p.start()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        assertEquals(2, p.platform.topicCalls.size)
+        // later triggers with nothing to change make no call
+        p.push.onForeground(); p.f.idle()
+        p.env.connectivity.setOnline(false); p.f.idle()
+        p.env.connectivity.setOnline(true); p.f.idle()
+        assertEquals(2, p.platform.topicCalls.size, "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aNewStartWithTheSameTokenAndVersionMakesNoTopicCall() = runTest {
+        val first = versioned(this)
+        first.start()
+        val again = versioned(this)
+        first.env.prefs.copyTo(again.env.prefs)
+        again.start()
+        assertTrue(again.platform.topicCalls.isEmpty(), "${again.platform.topicCalls}")
+    }
+
+    @Test
+    fun anUpdateLeavesTheOldExactTopicAndJoinsTheNewOne() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.topicCalls.clear()
+        val updated = versioned(this, "4.0.4")
+        p.env.prefs.copyTo(updated.env.prefs)
+        updated.platform.topics.putAll(p.platform.topics)
+        updated.start()
+        assertEquals(setOf("+v4.0.4", "-v4.0.3"), updated.platform.topicCalls.toSet())
+        assertEquals(setOf("v4", "v4.0.4"), updated.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aNewTokenJoinsTheTopicsAgain() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.token = "device-9"
+        p.push.onTokenRefreshed(); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun theMasterSwitchLeavesAndJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken())
+        p.push.setEnabled(true); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun noTopicCallWithoutConsentConfigurationOrToken() = runTest {
+        val denied = versioned(this).also { it.platform.promptAnswer = false }
+        denied.start()
+        assertTrue(denied.platform.topicCalls.isEmpty())
+        val unconfigured = versioned(this).also { it.platform.isConfigured = false }
+        unconfigured.start()
+        assertTrue(unconfigured.platform.topicCalls.isEmpty())
+        val tokenless = versioned(this).also { it.platform.token = null }
+        tokenless.start()
+        assertTrue(tokenless.platform.topicCalls.isEmpty())
+    }
+
+    @Test
+    fun aSignedOutInstallStillJoinsTheTopics() = runTest {
+        val p = versioned(this, users = emptyList())
+        p.start()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aFailedTopicCallIsTriedAgainOnTheNextForeground() = runTest {
+        val p = versioned(this)
+        p.platform.topicsWork = false
+        p.start()
+        assertEquals(emptySet(), p.platform.topicsOfToken())
+        p.platform.topicsWork = true
+        p.push.onForeground(); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun onlyAPlainVersionGetsAnExactTopic() {
+        assertEquals(listOf("v4", "v4.0.3"), PushTopics.of("4.0.3"))
+        assertEquals(listOf("v4"), PushTopics.of("4.1.0-beta"))
+        assertEquals(listOf("v12", "v12.10.0"), PushTopics.of("12.10.0"))
+        // a major number with any other suffix keeps its major topic (CodeRabbit)
+        assertEquals(listOf("v4"), PushTopics.of("4-beta"))
+        assertEquals(listOf("v4"), PushTopics.of("4+build.7"))
+        assertEquals(listOf("v4"), PushTopics.of("4"))
+        assertEquals(emptyList(), PushTopics.of("dev"))
+        assertEquals(emptyList(), PushTopics.of(""))
+        // FCM topic names: [a-zA-Z0-9-_.~%]+
+        PushTopics.of("4.0.3").forEach { assertTrue(Regex("^[a-zA-Z0-9._~%-]+$").matches(it)) }
+    }
+
+    @Test
+    fun noTopicCallWhileALogoutIsUnfinishedAndTheRotatedTokenJoins() = runTest {
+        val p = versioned(this)
+        p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed")
+        p.platform.deleteWorks = false
+        p.start()
+        assertTrue(p.push.hasPendingRelease)
+        assertTrue(p.platform.topicCalls.isEmpty(), "the token about to go joins nothing: ${p.platform.topicCalls}")
+        p.platform.deleteWorks = true
+        p.push.onForeground(); p.f.idle()
+        assertFalse(p.push.hasPendingRelease)
+        assertEquals("device-2", p.platform.token)
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aLogoutThatStartsDuringASyncStopsItsNextTopicCall() = runTest {
+        val p = versioned(this)
+        // a release is remembered while the first join is on its way (Codex review)
+        p.platform.beforeTopicAnswer = { p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed") }
+        p.platform.deleteWorks = false
+        p.start()
+        assertEquals(1, p.platform.topicCalls.size, "no further join for the token about to go: ${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinThatTimedOutIsLeftWhenNotificationsAreTurnedOff() = runTest {
+        val p = versioned(this)
+        p.platform.topicsHang = true
+        p.start() // both joins time out
+        p.platform.answerLate() // Play services carried them out later
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        p.platform.topicsHang = false
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aLeaveThatTimedOutIsRepeatedAsAJoinWhenNotificationsComeBackOn() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.topicsHang = true
+        p.push.setEnabled(false); p.f.idle() // both leaves time out, queued by Play services
+        p.push.setEnabled(true); p.f.idle() // the joins must be asked again, queued after the leaves
+        p.platform.answerLate() // Play services carries out the queue in order
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun eachTopicIsSavedAsUnsureBeforeItsCall() = runTest {
+        val p = versioned(this)
+        var savedDuringCall: String? = null
+        p.platform.beforeTopicAnswer = { savedDuringCall = p.env.prefs.getString("push.topics") }
+        p.start()
+        // the app killed during that call still knows the join may have happened
+        assertEquals("device-1\n?v4", savedDuringCall)
+        assertEquals("device-1\nv4,v4.0.3", p.env.prefs.getString("push.topics"))
+        // a leave too: switched off, the first leave is on its way
+        p.platform.beforeTopicAnswer = { savedDuringCall = p.env.prefs.getString("push.topics") }
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals("device-1\nv4.0.3,?v4", savedDuringCall)
+        assertNull(p.env.prefs.getString("push.topics"))
+    }
+
+    @Test
+    fun aTokenThatChangesDuringASyncStopsItAndTheNewOneEndsInTheRightTopics() = runTest {
+        val p = versioned(this)
+        // Firebase rotates the token right after the first join answered
+        p.platform.afterTopicAnswer = { p.platform.token = "device-9" }
+        p.start()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "no call for the old token's sync on the new token")
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+        p.push.setEnabled(true); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun withoutPermissionNoTopicCallAndTheFirstSyncAfterItLeaves() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.granted = false // revoked in the system settings
+        p.platform.topicCalls.clear()
+        p.push.setEnabled(false); p.f.idle()
+        p.push.onForeground(); p.f.idle()
+        assertTrue(p.platform.topicCalls.isEmpty(), "${p.platform.topicCalls}")
+        assertEquals(0, p.platform.tokenAsksWithoutPermission, "a topic sync never asks for a token without permission")
+        assertEquals(0, p.platform.topicCallsWithoutPermission)
+        assertEquals("device-1\nv4,v4.0.3", p.env.prefs.getString("push.topics"), "what was joined is still known")
+        p.platform.granted = true
+        p.push.onForeground(); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "the switch is off: left once allowed again")
+    }
+
+    @Test
+    fun switchingOffDuringALogoutThatKeepsTheTokenStillLeavesTheTopics() = runTest {
+        val p = versioned(this, users = listOf(NotificationFixture.ALICE, NotificationFixture.BOB))
+        p.start()
+        val held = CompletableDeferred<Unit>()
+        p.f.app.authBackend.gate = { request ->
+            if (request.url.endsWith("/register-device") && "\"allows_notify\":0" in request.body.orEmpty()) held.await()
+        }
+        p.env.session.logout(alice)
+        testScheduler.advanceTimeBy(1_000)
+        p.push.setEnabled(false); testScheduler.advanceTimeBy(1_000) // while alice's row is being disabled
+        held.complete(Unit)
+        p.f.idle()
+        assertFalse(p.push.hasPendingRelease)
+        assertEquals("device-1", p.platform.token, "bob stays: the token stays")
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinThatLandedOnANewTokenIsLeftThere() = runTest {
+        val p = versioned(this)
+        // the token changes while the first join is on its way: it lands on the new token, answered as done
+        p.platform.beforeTopicAnswer = { p.platform.token = "device-9" }
+        p.start()
+        assertEquals(setOf("v4"), p.platform.topicsOfToken())
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinQueuedBeforeANewTokenIsLeftOnTheNewToken() = runTest {
+        val p = versioned(this)
+        p.platform.topicsHang = true
+        p.start() // both joins queued by Play services (offline)
+        p.platform.token = "device-9" // Firebase replaced the token meanwhile
+        p.platform.answerLate() // the queued joins run with the token current then
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        p.platform.topicsHang = false
+        // the first sync with the new token is the switch turned off
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun syncsNeverOverlapSoTheLastSwitchWins() = runTest {
+        val p = versioned(this)
+        p.platform.holdTopics = true
+        // no idle(): the clock stays, so the held join waits for its answer and never times out
+        p.f.start()
+        p.push.start(); p.f.step()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "the first join waits for its answer")
+        p.push.setEnabled(false); p.f.step()
+        while (p.platform.answerHeld() > 0) p.f.step()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+        assertNull(p.env.prefs.getString("push.topics"))
+    }
+
+    @Test
+    fun aLogoutThatStartsWhileTheTokenIsReadStopsTheNextTopicCall() = runTest {
+        val p = versioned(this)
+        // after the first join, the check before the next call reads the token; a logout starts meanwhile
+        p.platform.afterTopicAnswer = {
+            p.platform.beforeTokenAnswer = { p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed") }
+        }
+        p.platform.deleteWorks = false
+        p.start()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "no call for the token about to go (CodeRabbit)")
+    }
+
+    @Test
+    fun aWipeRotatesTheTokenAndTheNewOneJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.env.resetAfterWipe()
+        p.f.idle()
+        assertEquals("device-2", p.platform.token)
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun theNewTokenAfterTheLastLogoutJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.env.session.logout(alice)
+        p.f.idle()
+        assertEquals("device-2", p.platform.token, "the last logout deletes the token")
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    // ---- broadcasts (#3815) ----
+
+    @Test
+    fun aBroadcastInFrontShowsItsTextWithNoDestination() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.received(emptyMap(), "Ecency 4.0.4", "Update for the new recap"); p.f.idle()
+        val banner = p.env.ui.current.banner
+        assertNotNull(banner)
+        assertEquals("Ecency 4.0.4", banner.title)
+        assertEquals("Update for the new recap", banner.body)
+        assertNull(banner.entry)
+        assertEquals("", banner.avatarUser)
+
+        val out = Push(this, users = emptyList())
+        out.start()
+        out.push.received(emptyMap(), "Ecency 4.0.4", "Update"); out.f.idle()
+        assertEquals("Ecency 4.0.4", out.env.ui.current.banner?.title, "signed out sees a broadcast too")
+        assertTrue(out.backend.calls.isEmpty())
+    }
+
+    @Test
+    fun noBroadcastBannerWhileLockedOrWithoutText() = runTest {
+        val locked = Push(this, pin = "1234")
+        locked.start()
+        locked.push.received(emptyMap(), "Ecency", "Update"); locked.f.idle()
+        assertNull(locked.env.ui.current.banner)
+
+        val p = Push(this)
+        p.start()
+        p.push.received(emptyMap(), null, null); p.f.idle()
+        p.push.received(emptyMap(), " ", ""); p.f.idle()
+        assertNull(p.env.ui.current.banner)
+        // a typed push without a banner type is no broadcast
+        p.push.received(mapOf("type" to "vote", "source" to bob, "id" to "v-1"), "t", "b"); p.f.idle()
+        assertNull(p.env.ui.current.banner)
+    }
+
+    @Test
+    fun noBroadcastBannerWithNotificationsOffInTheApp() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.setEnabled(false); p.f.idle()
+        p.push.received(emptyMap(), "Ecency", "Update"); p.f.idle()
+        assertNull(p.env.ui.current.banner, "the app target still reaches installs that turned notifications off")
+    }
+
+    @Test
+    fun aTappedBroadcastOnlyOpensTheApp() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.opened(emptyMap()); p.f.idle()
+        assertNull(p.push.current.open)
+        assertTrue(p.backend.of("notifications/mark").isEmpty())
     }
 
     // ---- logout ----

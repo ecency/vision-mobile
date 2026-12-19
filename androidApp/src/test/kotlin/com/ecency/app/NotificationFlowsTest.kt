@@ -553,6 +553,8 @@ class NotificationFlowsTest {
         override fun token(done: (String?) -> Unit) = done("device-1")
         override fun deleteToken(done: (Boolean) -> Unit) = done(true)
         override fun clearDelivered() {}
+        override fun subscribe(topic: String, done: (Boolean) -> Unit) = done(true)
+        override fun unsubscribe(topic: String, done: (Boolean) -> Unit) = done(true)
     }
 
     @Test

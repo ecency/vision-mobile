@@ -174,9 +174,15 @@ class AccountManager(
     @Throws(Exception::class)
     suspend fun loginWithKeyOutcome(usernameInput: String, secret: String): KeyLoginOutcome {
         val username = KeyLogin.normalizeUsername(usernameInput)
-        if (!KeyVault.isValidUsername(username)) throw AuthException.InvalidUsername()
-        val authorities = chain.authorities(username) ?: throw AuthException.UnknownAccount(username)
-        val result = KeyLogin.classify(username, secret, authorities)
+        // the input's shape goes with a refusal of what was entered (the report says why, never what)
+        fun refused(e: AuthException) = e.also { it.input = LoginInputShape.of(usernameInput, secret) }
+        if (!KeyVault.isValidUsername(username)) throw refused(AuthException.InvalidUsername())
+        val authorities = chain.authorities(username) ?: throw refused(AuthException.UnknownAccount(username))
+        val result = try {
+            KeyLogin.classify(username, secret, authorities)
+        } catch (e: AuthException) {
+            throw refused(e)
+        }
         val now = nowMillis()
         val session = tokens.exchange(HiveSignerMessages.code(username, result.signingKey(), now), now)
         val summary = store(

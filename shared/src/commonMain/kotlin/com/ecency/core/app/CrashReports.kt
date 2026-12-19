@@ -195,6 +195,12 @@ class IapErrors internal constructor(private val reporter: () -> CrashReporter, 
             reporter().breadcrumb("iap", "user cancelled purchase", mapOf("stage" to stage.tag, "productId" to productId.orEmpty()))
             return IapReport.CANCELLED
         }
+        if (error.isBillingUnavailable && stage in BACKGROUND_STAGES) {
+            // the phone's, not the app's (no Google account, an old Play), in a step the app runs by itself: a
+            // breadcrumb only (Sentry 4.0.x); a purchase the user asked for is still reported
+            reporter().breadcrumb("iap", "billing unavailable", mapOf("stage" to stage.tag))
+            return IapReport.REPORTED
+        }
         if (error.isConnectionDropped) {
             // transient and not ours: a breadcrumb for the next real issue, no event of its own (the user still hears of it)
             reporter().breadcrumb("iap", "store connection dropped", mapOf("stage" to stage.tag, "productId" to productId.orEmpty()))
@@ -241,5 +247,11 @@ class IapErrors internal constructor(private val reporter: () -> CrashReporter, 
 
     companion object {
         const val DUPLICATE_WINDOW_MILLIS = 5_000L
+
+        /**
+         * The steps the app runs by itself: loading the products and restoring purchases. Not the connection (init): a
+         * purchase the user asked for connects first and reports its failure there.
+         */
+        private val BACKGROUND_STAGES = setOf(IapStage.PRODUCTS, IapStage.RECOVER)
     }
 }

@@ -80,6 +80,36 @@ class AccountManagerTest {
         assertEquals("access-1", rig.manager.code("spike-user"))
     }
 
+    /** Sentry: most failed sign ins never succeed later; their input's shape says why, without the input. */
+    @Test
+    fun aFailedSignInKnowsTheShapeOfItsInput() = runTest {
+        val rig = Rig(this)
+        suspend fun shape(user: String, secret: String) = try {
+            rig.manager.loginWithKey(user, secret)
+            null
+        } catch (e: AuthException) {
+            e.input
+        }
+        assertEquals(LoginInputShape("email", "other"), shape("someone@mail.example", "hunter2hunter2"))
+        assertEquals(LoginInputShape("space", "other"), shape("spike user", "hunter2hunter2"))
+        assertEquals(LoginInputShape("short", "other"), shape("x", "hunter2hunter2"))
+        assertEquals(LoginInputShape("long", "other"), shape("a-very-long-username-here", "hunter2hunter2"))
+        assertEquals(LoginInputShape("digit_start", "other"), shape("1spike", "hunter2hunter2"))
+        assertEquals(LoginInputShape("other_chars", "other"), shape("spike_user", "hunter2hunter2"))
+        assertEquals(LoginInputShape("bad_start", "other"), shape(".spike", "hunter2hunter2"))
+        assertEquals(LoginInputShape("bad_start", "other"), shape("-spike", "hunter2hunter2"))
+        assertEquals(LoginInputShape("valid", "other"), shape("nobody-here", "hunter2hunter2"))
+        assertEquals(LoginInputShape("valid", "words"), shape("spike-user", "twelve words of a phrase"))
+        assertEquals(LoginInputShape("valid", "master"), shape("spike-user", "P5" + "K".repeat(50)))
+        assertEquals(LoginInputShape("valid", "public_key"), shape("spike-user", "STM" + "8".repeat(50)))
+        // copy noise inside a mistyped key keeps its shape (a pasted line break, a space)
+        assertEquals(LoginInputShape("valid", "wif"), shape("spike-user", "5" + "K".repeat(20) + " \n" + "K".repeat(30)))
+        assertEquals(LoginInputShape("valid", "master"), shape("spike-user", "P5" + "K".repeat(25) + " " + "K".repeat(25)))
+        // nothing of the input is in it
+        val input = shape("secret-name@mail.example", "hunter2hunter2").toString()
+        assertFalse("secret-name" in input || "hunter2" in input)
+    }
+
     @Test
     fun keyLoginFailuresStoreNothing() = runTest {
         val rig = Rig(this)

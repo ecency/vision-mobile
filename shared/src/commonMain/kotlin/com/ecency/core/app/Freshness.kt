@@ -39,6 +39,9 @@ class Freshness internal constructor(private val now: () -> Long) {
         return stamp <= since && isLong(now() - since)
     }
 
+    /** The app is away right now (reported by the app lock, both apps). */
+    val inBackground: Boolean get() = backgroundedAt != null
+
     internal fun onBackground() {
         if (backgroundedAt == null) backgroundedAt = now()
     }

@@ -119,4 +119,33 @@ final class PushTests: XCTestCase {
         gate.wait(timeout: 5) { answers.append($0) }
         XCTAssertEqual(answers, [true, true])
     }
+
+    /// CodeRabbit (#3816): a topic call that timed out in the shared model must not reach Firebase after a newer one.
+    func testAStaleTopicCallNeverReachesFirebase() {
+        var gate = TopicCallGate()
+        let first = gate.begin()
+        XCTAssertTrue(gate.isCurrent(first))
+        let second = gate.begin()
+        XCTAssertFalse(gate.isCurrent(first), "the older call answered late")
+        XCTAssertTrue(gate.isCurrent(second))
+
+        // through the platform: the older call's permission answer arrives after the newer call began
+        let platform = IOSPushPlatform()
+        var held: ((Bool) -> Void)?
+        var ran: [String] = []
+        var answers: [String: Bool] = [:]
+        let newer = expectation(description: "newer call answered")
+        let older = expectation(description: "older call answered")
+        platform.runTopicCall(readPermission: { held = $0 }, call: { finish in ran.append("old"); finish(true) }) {
+            answers["old"] = $0.boolValue; older.fulfill()
+        }
+        platform.runTopicCall(readPermission: { $0(true) }, call: { finish in ran.append("new"); finish(true) }) {
+            answers["new"] = $0.boolValue; newer.fulfill()
+        }
+        wait(for: [newer], timeout: 5)
+        held?(true)
+        wait(for: [older], timeout: 5)
+        XCTAssertEqual(ran, ["new"], "the stale call never reached Firebase")
+        XCTAssertEqual(answers, ["new": true, "old": false])
+    }
 }

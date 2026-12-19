@@ -208,7 +208,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         val canPinBlog = user != null && user == post.author && !isComment
         val pinnedBlogDeferred = async {
             if (!canPinBlog) false
-            else post.stats.isPinnedBlog ?: (quiet { env.api.accounts.getAccount(user!!) }?.let { pinnedOf(it.name) } == post.permlink)
+            // both reads inside quiet: the pinned permlink is read fresh, and a failure there crashed the sheet's read
+            else post.stats.isPinnedBlog ?: (quiet { env.api.accounts.getAccount(user!!)?.let { pinnedOf(it.name) } } == post.permlink)
         }
         val canPinReply = post.depth == 1 && user != null && user == post.parentAuthor
         val pinnedReplyDeferred = async {

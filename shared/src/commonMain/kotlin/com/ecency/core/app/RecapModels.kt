@@ -2,6 +2,7 @@ package com.ecency.core.app
 
 import com.ecency.core.api.ecency.AccountRecap
 import com.ecency.core.api.ecency.AccountRecapResult
+import com.ecency.core.api.ecency.OwnerRecapResult
 import com.ecency.core.api.ecency.CommunityRecapResult
 import com.ecency.core.api.ecency.RecapApi
 import com.ecency.core.api.ecency.RecapMeta
@@ -208,10 +209,16 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
             val owner = owns(account)
             try {
                 if (owner) {
-                    val o = env.recapApi.owner(year, account)
+                    val r = env.recapApi.owner(year, account)
                     // a switch cancels this read (the event collector reloads); this check covers the moment between
                     if (current.year != year || !owns(account)) return@launch
-                    setState { it.copy(isOwner = true, isLoading = false, meta = o.meta, recap = o.recap, rewards = o.rewards, hidden = o.hidden, unavailable = null) }
+                    setState {
+                        when (r) {
+                            is OwnerRecapResult.Ok -> r.recap.let { o -> it.copy(isOwner = true, isLoading = false, meta = o.meta, recap = o.recap, rewards = o.rewards, hidden = o.hidden, unavailable = null) }
+                            // a year with no recap of the owner's (not found, not eligible: no post, comment or wave that year): no Retry, no report
+                            is OwnerRecapResult.Unavailable -> it.copy(isOwner = true, isLoading = false, meta = null, recap = null, rewards = null, hidden = false, unavailable = r.reason)
+                        }
+                    }
                 } else {
                     val r = env.recapApi.account(year, account)
                     if (current.year != year || owns(account)) return@launch
