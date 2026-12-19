@@ -4,6 +4,7 @@ import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.rpc.AllNodesFailedException
 import com.ecency.core.auth.AuthException
+import com.ecency.core.auth.LoginInputShape
 import com.ecency.core.l10n.L
 import com.ecency.core.secure.SecureStoreException
 import kotlin.coroutines.cancellation.CancellationException
@@ -136,7 +137,7 @@ class ErrorReportsTest {
     fun aKeychainClosedUntilThePhoneUnlocksIsAWarningWithNoCode() {
         // iOS can start the app before the first unlock (a prewarmed launch): the store refuses every access until
         // the phone unlocks, then the app opens it again
-        val error = AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "session.start")
+        val error = AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "accounts.switch")
         assertEquals(null, error.code)
         val r = reporter.reports.single()
         assertEquals("warning", r.level)
@@ -154,9 +155,49 @@ class ErrorReportsTest {
         assertEquals(emptyList(), reporter.reports)
         ErrorReports.quiet(locked, "notifications.refresh")
         ErrorReports.quiet(SecureStoreException.Unavailable(-25308), "push.accounts")
-        AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "session.start")
-        assertEquals(listOf("notifications.refresh", "push.accounts", "session.start"), reporter.reports.map { it.tags["where"] })
+        AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "accounts.switch")
+        assertEquals(listOf("notifications.refresh", "push.accounts", "accounts.switch"), reporter.reports.map { it.tags["where"] })
         assertEquals(listOf("warning", "warning", "warning"), reporter.reports.map { it.level })
+    }
+
+    /**
+     * Sentry 4.0.x: one iPhone launched in the background while locked sent both of these on every launch (~520 a
+     * week); the app starts the session and the lock again once the phone unlocks (StorageRecovery), so they send
+     * nothing. The store was open for a refusal without untilUnlock: that one stays an error.
+     */
+    @Test
+    fun theLaunchsSessionAndLockStartsSendNothingWhileThePhoneIsLocked() {
+        val locked = SecureStoreException.Unavailable(-25308, untilUnlock = true)
+        val shown = AppError.from(locked, "session.start")
+        AppError.from(locked, "appLock.start")
+        assertEquals(emptyList(), reporter.reports)
+        // a trace for a later real error, should the start not run again
+        assertEquals(2, reporter.crumbs.count { it.first == "closed until unlock" })
+        assertTrue(shown.message.isNotEmpty())
+        AppError.from(SecureStoreException.Unavailable(-25308), "session.start")
+        assertEquals(listOf("error"), reporter.reports.map { it.level })
+    }
+
+    /** Sentry 4.0.x: a HiveAuth session the app knows has ended is the user's to renew, not a failure of the app. */
+    @Test
+    fun aHiveAuthSessionThatEndedIsAWarning() {
+        val error = AppError.from(AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED), "wallet.send")
+        assertEquals(null, error.code)
+        assertEquals("warning", reporter.reports.single().level)
+        // no HiveAuth key stored at all is the app's to explain (an import or a vault write lost it): an error
+        now += 10 * 60_000
+        AppError.from(AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED, AuthException.HiveAuth.NO_KEY), "wallet.send")
+        assertEquals("error", reporter.reports.last().level)
+    }
+
+    /** A failed sign in tells why by its input's shape, never the input (the report has no username or secret). */
+    @Test
+    fun aFailedSignInCarriesTheShapeOfItsInput() {
+        val e = AuthException.InvalidUsername().also { it.input = LoginInputShape("email", "master") }
+        AppError.from(e, "session.signIn")
+        val r = reporter.reports.single()
+        assertEquals("email", r.tags["login.username"])
+        assertEquals("master", r.tags["login.secret"])
     }
 
     @Test
@@ -177,9 +218,9 @@ class ErrorReportsTest {
 
     @Test
     fun aLockedLaunchWarningNeverThrottlesALaterStorageErrorAtTheSamePlace() {
-        AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "session.start")
+        AppError.from(SecureStoreException.Unavailable(-25308, untilUnlock = true), "accounts.switch")
         now += 1_000
-        val error = AppError.from(SecureStoreException.Unavailable(-1), "session.start")
+        val error = AppError.from(SecureStoreException.Unavailable(-1), "accounts.switch")
         assertEquals(listOf("warning", "error"), reporter.reports.map { it.level })
         assertNotEquals(reporter.reports[0].fingerprint, reporter.reports[1].fingerprint)
         assertEquals(error.code, reporter.reports[1].tags["error_code"])

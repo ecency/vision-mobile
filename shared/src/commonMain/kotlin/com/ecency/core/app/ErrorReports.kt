@@ -97,7 +97,12 @@ object ErrorReports {
         val root = rootOf(e)
         // counted apart from this report's throttle (#3727)
         if (mapped.kind == ErrorKind.RESOURCE_CREDITS) RcShortfall.rejected(root, where)
+        // a start the app runs again once the phone unlocked: nothing while the store is closed (as [quiet])
         if (skips(e, root, mapped.kind)) {
+            null
+        } else if (where in RUN_AGAIN_ON_UNLOCK && isDeviceLocked(root)) {
+            // a trace for a later real error, should the start not run again
+            sink.load()?.reporter()?.breadcrumb("storage", "closed until unlock", mapOf("where" to where))
             null
         } else {
             val expected = expected(e, root, mapped.kind)
@@ -173,10 +178,12 @@ object ErrorReports {
         (root as? com.ecency.core.secure.SecureStoreException.Unavailable)?.untilUnlock == true
 
     /**
-     * Quiet reads the app runs again once the store opened (ECENCY-MOBILE-3NR, 3NS, 3QZ): the RN import's lists with the
-     * lock's start (StorageRecovery on iOS), the push accounts and the send journal at the next foreground.
+     * Reads the app runs again once the store opened (ECENCY-MOBILE-3NR, 3NS, 3QZ): the RN import's lists with the
+     * lock's start (StorageRecovery on iOS), the push accounts and the send journal at the next foreground, and the
+     * launch's own session and lock starts (StorageRecovery; one iPhone launched in the background while locked sent
+     * both on every launch, Sentry 4.0.x).
      */
-    private val RUN_AGAIN_ON_UNLOCK = setOf("sendJournal.read", "legacy.readNames", "push.accounts")
+    private val RUN_AGAIN_ON_UNLOCK = setOf("sendJournal.read", "legacy.readNames", "push.accounts", "session.start", "appLock.start")
 
     /** The chat server refused in its own words ("@user is not on Ecency chat yet."): an answer, not a bug of the app. */
     private fun isChatRefusal(root: Throwable): Boolean =
@@ -203,7 +210,9 @@ object ErrorReports {
         is AuthException.MemoKeyOnly, is AuthException.KeyBelowThreshold, is AuthException.OwnerKeyOnly,
         is AuthException.KeySharedWithOwner, is AuthException.NotSignedIn, is AuthException.MissingKey,
         is AuthException.InvalidLink, is AuthException.SessionExpired -> true
-        is AuthException.HiveAuth -> e.reason == AuthException.HiveAuth.Reason.REJECTED || e.reason == AuthException.HiveAuth.Reason.EXPIRED
+        // SESSION_EXPIRED: the app knows the session ended and asks for a new one (Sentry 4.0.x)
+        is AuthException.HiveAuth -> e.reason == AuthException.HiveAuth.Reason.REJECTED || e.reason == AuthException.HiveAuth.Reason.EXPIRED ||
+            (e.reason == AuthException.HiveAuth.Reason.SESSION_EXPIRED && e.detail != AuthException.HiveAuth.NO_KEY)
         is AuthException.HiveSignerApi -> AppError.isExpiredHiveSignerLogin(e)
         else -> false
     }
@@ -283,6 +292,8 @@ object ErrorReports {
                     if (quiet) put("quiet", "true")
                     if (expected) put("expected", "true")
                     if (code != null) put("error_code", code)
+                    // a failed sign in: the shape of its input, never the input
+                    (e as? AuthException)?.input?.let { put("login.username", it.username); it.secret?.let { s -> put("login.secret", s) } }
                 },
                 fingerprint = fingerprint,
                 contextName = "handled",

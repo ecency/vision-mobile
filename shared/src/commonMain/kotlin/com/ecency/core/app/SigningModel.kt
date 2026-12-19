@@ -325,7 +325,7 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
     override suspend fun broadcastWithHiveAuth(username: String, ops: JsonArray, authority: KeyRole): String? {
         val account = env.accounts.vaultAccount(username) ?: throw AuthException.NotSignedIn()
         val key = account.hiveAuthKey?.takeIf { it.isNotEmpty() }
-            ?: throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED)
+            ?: throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED, AuthException.HiveAuth.NO_KEY)
         val session = HiveAuthSession(username, key, account.hiveAuthToken, account.hiveAuthExpiry)
         // never weaker than the authority the router resolved; HiveAuth has no owner key type
         val keyType = OperationAuthority.hiveAuthKeyType(ops).let { if (it == KeyRole.POSTING && authority == KeyRole.ACTIVE) KeyRole.ACTIVE else it }

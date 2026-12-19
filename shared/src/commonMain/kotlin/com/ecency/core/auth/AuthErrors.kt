@@ -9,6 +9,10 @@ import com.ecency.core.hive.KeyRole
  * thrown errors. Messages never contain a secret.
  */
 sealed class AuthException(message: String, cause: Throwable? = null) : EcencyException(message, cause) {
+    /** A failed sign in: the shape of what was entered, never the text ([LoginInputShape]); null elsewhere. */
+    var input: LoginInputShape? = null
+        internal set
+
     /** The username is not a valid Hive account name. */
     class InvalidUsername : AuthException("invalid Hive username")
 
@@ -85,6 +89,11 @@ sealed class AuthException(message: String, cause: Throwable? = null) : EcencyEx
     /** HiveAuth: the wallet rejected, the request expired, or the relay reported an error. */
     class HiveAuth(val reason: Reason, val detail: String? = null, cause: Throwable? = null) :
         AuthException("HiveAuth ${reason.name.lowercase()}${detail?.let { ": $it" } ?: ""}", cause) {
+        companion object {
+            /** [Reason.SESSION_EXPIRED]'s detail when no HiveAuth key is stored at all (not a session that ended). */
+            const val NO_KEY = "no stored key"
+        }
+
         enum class Reason {
             REJECTED, EXPIRED, ERROR, NOT_CONNECTED, SESSION_EXPIRED, INVALID_RESPONSE,
 
