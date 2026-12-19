@@ -93,6 +93,25 @@ final class IOSPushPlatform: NSObject, PushPlatform {
         #endif
     }
 
+    /// Version topics (#3815): the shared model calls these only once notifications are allowed and a token exists.
+    func subscribe(topic: String, done: @escaping (KotlinBoolean) -> Void) {
+        #if canImport(FirebaseMessaging)
+        guard isConfigured else { return done(false) }
+        Messaging.messaging().subscribe(toTopic: topic) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+        #else
+        done(false)
+        #endif
+    }
+
+    func unsubscribe(topic: String, done: @escaping (KotlinBoolean) -> Void) {
+        #if canImport(FirebaseMessaging)
+        guard isConfigured else { return done(false) }
+        Messaging.messaging().unsubscribe(fromTopic: topic) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+        #else
+        done(false)
+        #endif
+    }
+
     func clearDelivered() {
         let center = UNUserNotificationCenter.current()
         center.removeAllDeliveredNotifications()

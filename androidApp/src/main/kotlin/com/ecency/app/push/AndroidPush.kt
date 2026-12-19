@@ -113,6 +113,21 @@ class FirebasePushPlatform(context: Context) : PushPlatform {
         runCatching { app.getSystemService(NotificationManager::class.java)?.cancelAll() }
     }
 
+    // version topics (#3815): the shared model calls these only once notifications are allowed and a token exists
+    override fun subscribe(topic: String, done: (Boolean) -> Unit) = topicCall(done) { it.subscribeToTopic(topic) }
+
+    override fun unsubscribe(topic: String, done: (Boolean) -> Unit) = topicCall(done) { it.unsubscribeFromTopic(topic) }
+
+    private fun topicCall(done: (Boolean) -> Unit, call: (FirebaseMessaging) -> com.google.android.gms.tasks.Task<Void>) {
+        if (!isConfigured || !granted()) return done(false)
+        try {
+            call(FirebaseMessaging.getInstance()).addOnCompleteListener { task -> done(task.isSuccessful) }
+        } catch (e: Exception) {
+            // not reported: a failed call is tried again at the next start, reconnect or foreground
+            done(false)
+        }
+    }
+
     private companion object {
         const val ASKED = "permissionAsked"
     }

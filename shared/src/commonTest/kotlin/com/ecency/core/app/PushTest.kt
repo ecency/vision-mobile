@@ -72,6 +72,27 @@ class FakePushPlatform : PushPlatform {
     override fun clearDelivered() {
         cleared++
     }
+
+    /** Topics the current token is in, as FCM keeps them: a new token is in none. */
+    val topics = mutableMapOf<String, MutableSet<String>>()
+
+    /** "+topic" or "-topic" per call, in order. */
+    val topicCalls = mutableListOf<String>()
+    var topicsWork = true
+
+    override fun subscribe(topic: String, done: (Boolean) -> Unit) {
+        topicCalls += "+$topic"
+        if (topicsWork) token?.let { topics.getOrPut(it) { mutableSetOf() } += topic }
+        done(topicsWork)
+    }
+
+    override fun unsubscribe(topic: String, done: (Boolean) -> Unit) {
+        topicCalls += "-$topic"
+        if (topicsWork) token?.let { topics[it]?.remove(topic) }
+        done(topicsWork)
+    }
+
+    fun topicsOfToken(): Set<String> = token?.let { topics[it] }.orEmpty()
 }
 
 class PushTest {
@@ -258,6 +279,192 @@ class PushTest {
         p.push.onForeground(); p.f.idle()
         assertEquals(1, p.registrations().size)
         assertEquals(true, p.push.current.available)
+    }
+
+    // ---- version topics (#3815) ----
+
+    private fun Prefs.copyTo(other: Prefs) = keys().forEach { other.putString(it, getString(it)) }
+
+    private fun versioned(scope: TestScope, version: String = "4.0.3", users: List<String> = listOf(NotificationFixture.ALICE)) =
+        Push(scope, users).also { it.env.appVersion = version }
+
+    @Test
+    fun anAllowedInstallJoinsItsMajorAndExactVersionTopicsOnce() = runTest {
+        val p = versioned(this)
+        p.start()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        assertEquals(2, p.platform.topicCalls.size)
+        // later triggers with nothing to change make no call
+        p.push.onForeground(); p.f.idle()
+        p.env.connectivity.setOnline(false); p.f.idle()
+        p.env.connectivity.setOnline(true); p.f.idle()
+        assertEquals(2, p.platform.topicCalls.size, "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aNewStartWithTheSameTokenAndVersionMakesNoTopicCall() = runTest {
+        val first = versioned(this)
+        first.start()
+        val again = versioned(this)
+        first.env.prefs.copyTo(again.env.prefs)
+        again.start()
+        assertTrue(again.platform.topicCalls.isEmpty(), "${again.platform.topicCalls}")
+    }
+
+    @Test
+    fun anUpdateLeavesTheOldExactTopicAndJoinsTheNewOne() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.topicCalls.clear()
+        val updated = versioned(this, "4.0.4")
+        p.env.prefs.copyTo(updated.env.prefs)
+        updated.platform.topics.putAll(p.platform.topics)
+        updated.start()
+        assertEquals(setOf("+v4.0.4", "-v4.0.3"), updated.platform.topicCalls.toSet())
+        assertEquals(setOf("v4", "v4.0.4"), updated.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aNewTokenJoinsTheTopicsAgain() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.token = "device-9"
+        p.push.onTokenRefreshed(); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun theMasterSwitchLeavesAndJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken())
+        p.push.setEnabled(true); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun noTopicCallWithoutConsentConfigurationOrToken() = runTest {
+        val denied = versioned(this).also { it.platform.promptAnswer = false }
+        denied.start()
+        assertTrue(denied.platform.topicCalls.isEmpty())
+        val unconfigured = versioned(this).also { it.platform.isConfigured = false }
+        unconfigured.start()
+        assertTrue(unconfigured.platform.topicCalls.isEmpty())
+        val tokenless = versioned(this).also { it.platform.token = null }
+        tokenless.start()
+        assertTrue(tokenless.platform.topicCalls.isEmpty())
+    }
+
+    @Test
+    fun aSignedOutInstallStillJoinsTheTopics() = runTest {
+        val p = versioned(this, users = emptyList())
+        p.start()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aFailedTopicCallIsTriedAgainOnTheNextForeground() = runTest {
+        val p = versioned(this)
+        p.platform.topicsWork = false
+        p.start()
+        assertEquals(emptySet(), p.platform.topicsOfToken())
+        p.platform.topicsWork = true
+        p.push.onForeground(); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun onlyAPlainVersionGetsAnExactTopic() {
+        assertEquals(listOf("v4", "v4.0.3"), PushTopics.of("4.0.3"))
+        assertEquals(listOf("v4"), PushTopics.of("4.1.0-beta"))
+        assertEquals(listOf("v12", "v12.10.0"), PushTopics.of("12.10.0"))
+        assertEquals(emptyList(), PushTopics.of("dev"))
+        assertEquals(emptyList(), PushTopics.of(""))
+        // FCM topic names: [a-zA-Z0-9-_.~%]+
+        PushTopics.of("4.0.3").forEach { assertTrue(Regex("^[a-zA-Z0-9._~%-]+$").matches(it)) }
+    }
+
+    @Test
+    fun noTopicCallWhileALogoutIsUnfinishedAndTheRotatedTokenJoins() = runTest {
+        val p = versioned(this)
+        p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed")
+        p.platform.deleteWorks = false
+        p.start()
+        assertTrue(p.push.hasPendingRelease)
+        assertTrue(p.platform.topicCalls.isEmpty(), "the token about to go joins nothing: ${p.platform.topicCalls}")
+        p.platform.deleteWorks = true
+        p.push.onForeground(); p.f.idle()
+        assertFalse(p.push.hasPendingRelease)
+        assertEquals("device-2", p.platform.token)
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun aWipeRotatesTheTokenAndTheNewOneJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.env.resetAfterWipe()
+        p.f.idle()
+        assertEquals("device-2", p.platform.token)
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun theNewTokenAfterTheLastLogoutJoinsTheTopics() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.env.session.logout(alice)
+        p.f.idle()
+        assertEquals("device-2", p.platform.token, "the last logout deletes the token")
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    // ---- broadcasts (#3815) ----
+
+    @Test
+    fun aBroadcastInFrontShowsItsTextWithNoDestination() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.received(emptyMap(), "Ecency 4.0.4", "Update for the new recap"); p.f.idle()
+        val banner = p.env.ui.current.banner
+        assertNotNull(banner)
+        assertEquals("Ecency 4.0.4", banner.title)
+        assertEquals("Update for the new recap", banner.body)
+        assertNull(banner.entry)
+        assertEquals("", banner.avatarUser)
+
+        val out = Push(this, users = emptyList())
+        out.start()
+        out.push.received(emptyMap(), "Ecency 4.0.4", "Update"); out.f.idle()
+        assertEquals("Ecency 4.0.4", out.env.ui.current.banner?.title, "signed out sees a broadcast too")
+        assertTrue(out.backend.calls.isEmpty())
+    }
+
+    @Test
+    fun noBroadcastBannerWhileLockedOrWithoutText() = runTest {
+        val locked = Push(this, pin = "1234")
+        locked.start()
+        locked.push.received(emptyMap(), "Ecency", "Update"); locked.f.idle()
+        assertNull(locked.env.ui.current.banner)
+
+        val p = Push(this)
+        p.start()
+        p.push.received(emptyMap(), null, null); p.f.idle()
+        p.push.received(emptyMap(), " ", ""); p.f.idle()
+        assertNull(p.env.ui.current.banner)
+        // an unknown Ecency type is no broadcast
+        p.push.received(mapOf("type" to "vote", "source" to bob, "id" to "v-1"), "t", "b"); p.f.idle()
+        assertNull(p.env.ui.current.banner)
+    }
+
+    @Test
+    fun aTappedBroadcastOnlyOpensTheApp() = runTest {
+        val p = Push(this)
+        p.start()
+        p.push.opened(emptyMap()); p.f.idle()
+        assertNull(p.push.current.open)
+        assertTrue(p.backend.of("notifications/mark").isEmpty())
     }
 
     // ---- logout ----

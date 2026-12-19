@@ -47,6 +47,12 @@ interface PushPlatform {
     /** RN at start: the app icon badge to 0 and delivered notifications out of the tray. */
     fun clearDelivered()
 
+    /** Puts the current token in the Firebase topic [topic] ([PushTopics]); [done] says whether it worked. */
+    fun subscribe(topic: String, done: (Boolean) -> Unit)
+
+    /** Takes the current token out of [topic]. */
+    fun unsubscribe(topic: String, done: (Boolean) -> Unit)
+
     object None : PushPlatform {
         override val system: String get() = "none"
         override val isConfigured: Boolean get() = false
@@ -54,6 +60,25 @@ interface PushPlatform {
         override fun token(done: (String?) -> Unit) = done(null)
         override fun deleteToken(done: (Boolean) -> Unit) = done(false)
         override fun clearDelivered() {}
+        override fun subscribe(topic: String, done: (Boolean) -> Unit) = done(false)
+        override fun unsubscribe(topic: String, done: (Boolean) -> Unit) = done(false)
+    }
+}
+
+/** Firebase topics an install is in, so the console can send to one major version or one release (#3815). */
+object PushTopics {
+    private val PLAIN = Regex("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$")
+    private val MAJOR = Regex("^(\\d{1,4})(\\..*)?$")
+
+    /**
+     * `v<major>` for every version that starts with a major number, and `v<major>.<minor>.<patch>` for a plain
+     * X.Y.Z (so `4.0.3` is in `v4` and `v4.0.3`, `4.1.0-beta` only in `v4`). FCM topic names allow
+     * `[a-zA-Z0-9-_.~%]`.
+     */
+    fun of(version: String): List<String> {
+        val major = MAJOR.find(version)?.groupValues?.get(1)?.toIntOrNull() ?: return emptyList()
+        val exact = if (PLAIN.matches(version)) version.split('.').joinToString(".") { it.toInt().toString() } else null
+        return listOfNotNull("v$major", exact?.let { "v$it" })
     }
 }
 
@@ -157,6 +182,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
 
     private fun sendLock(username: String) = sendLocks.getOrPut(username) { kotlinx.coroutines.sync.Mutex() }
     private val releaseLock = Mutex()
+    private val topicLock = Mutex()
     private val departing = mutableSetOf<String>()
 
     /** Accounts whose last registration the server refused (401, 403), with the access token it refused. */
@@ -203,6 +229,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
             env.connectivity.state.collect { c ->
                 if (c.online && !online) {
                     retryPending()
+                    syncTopics()
                     if (olderThan(DEDUPE_MILLIS)) registerAll()
                 }
                 online = c.online
@@ -247,6 +274,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
         foreground = true
         if (!started) return
         retryPending()
+        syncTopics()
         scope.launch {
             if (state.value.available == false && platform.isConfigured) {
                 // allowed in the system settings meanwhile?
@@ -268,6 +296,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
     /** Registers the token for every signed-in account (RN `_registerDeviceForNotifications`). */
     private fun registerAll() {
         if (!platform.isConfigured) return
+        syncTopics()
         lastRegistration = env.nowMillis()
         scope.launch {
             signedIn().forEach { if (it !in departing) register(it) }
@@ -458,8 +487,42 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
         // a failed delete leaves the release pending
         if (!deleteToken()) return
         clearPending()
-        if (remaining.isNotEmpty()) registerAll()
+        // the new token is in no topic yet, accounts left or not
+        if (remaining.isNotEmpty()) registerAll() else syncTopics()
     }
+
+    // ---- version topics (#3815) ----
+
+    /**
+     * Puts the token in the topics of [PushTopics] for this version, or in none with the master switch off. Only
+     * once notifications are allowed and a token exists, and never while a release is running or unfinished: that
+     * token is about to go, and the release's rotation calls this again for the new one. Calls that worked are
+     * remembered with the token they were for ([KEY_TOPICS]): topics belong to a token, so a new token starts
+     * from none. A failed call is tried again on the next start, reconnect or foreground.
+     */
+    private fun syncTopics() {
+        if (!platform.isConfigured) return
+        scope.launch {
+            topicLock.withLock {
+                if (releases.value > 0 || pending() != null) return@withLock
+                if (!permission(request = false)) return@withLock
+                val token = token() ?: return@withLock
+                val wanted = if (current.settings.enabled) PushTopics.of(env.appVersion).toSet() else emptySet()
+                val saved = env.prefs.getString(KEY_TOPICS)?.takeIf { it.substringBefore('\n') == token }
+                var have = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+                for (topic in have - wanted) if (topicCall(topic, join = false)) have = have - topic
+                for (topic in wanted - have) if (topicCall(topic, join = true)) have = have + topic
+                env.prefs.putString(KEY_TOPICS, if (have.isEmpty()) null else token + "\n" + have.sorted().joinToString(","))
+            }
+        }
+    }
+
+    private suspend fun topicCall(topic: String, join: Boolean): Boolean = withTimeoutOrNull(PLATFORM_TIMEOUT_MILLIS) {
+        suspendCancellableCoroutine { c ->
+            val done = { ok: Boolean -> if (c.isActive) c.resume(ok) }
+            if (join) platform.subscribe(topic, done) else platform.unsubscribe(topic, done)
+        }
+    } ?: false
 
     // ---- releases that could not finish ----
 
@@ -549,7 +612,20 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
     // ---- received and tapped ----
 
     /** A push arrived while the app is open (FCM `onMessage`): [data] plus the notification's own title and body. */
-    fun received(data: Map<String, String>, title: String?, body: String?) = handle(PushPayload.of(data, title, body), PushRouting.FOREGROUND_TYPES)
+    fun received(data: Map<String, String>, title: String?, body: String?) {
+        val payload = PushPayload.of(data, title, body)
+        if (payload.type.isEmpty()) broadcast(payload) else handle(payload, PushRouting.FOREGROUND_TYPES)
+    }
+
+    /**
+     * A push with no Ecency type: a broadcast from the Firebase console (a version topic, #3815). Its own text as
+     * the in-app banner, signed in or out (it names no account), never behind the lock; no destination.
+     */
+    private fun broadcast(payload: PushPayload) {
+        if (env.appLock.current.hidesContent) return
+        if (payload.title.isBlank() && payload.body.isBlank()) return
+        env.ui.banner(payload.title, payload.body, null, "")
+    }
 
     private fun handle(payload: PushPayload, countTypes: Set<String>) {
         // nothing private while signed out or behind the lock; the count is read again after the unlock anyway
@@ -619,6 +695,9 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
 
     companion object {
         internal const val KEY_PENDING = "push.pendingRelease"
+
+        /** The token the version topics were joined with and those topics: `<token>\n<topic>,<topic>`. */
+        internal const val KEY_TOPICS = "push.topics"
 
         /** The pending entry of a wipe: every account is gone. */
         private const val WIPED = "*"
