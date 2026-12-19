@@ -4,7 +4,7 @@ package com.ecency.core
 expect fun platformName(): String
 
 object EcencyCore {
-    const val VERSION = "4.0.3"
+    const val VERSION = "4.0.4"
 
     fun greeting(): String = "Ecency core $VERSION on ${platformName()}"
 }
