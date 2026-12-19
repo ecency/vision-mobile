@@ -532,7 +532,8 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
                 }
                 // before each call: no call once a logout started, and none for this token once Firebase replaced it
                 // (the refresh syncs the new one)
-                suspend fun stillOn() = pending() == null && token() == token
+                // the token first: reading it may wait, and a logout that starts meanwhile is seen after it
+                suspend fun stillOn() = token() == token && pending() == null
                 for (topic in (have + unsure) - wanted) {
                     if (!stillOn()) break
                     val was = topic in have

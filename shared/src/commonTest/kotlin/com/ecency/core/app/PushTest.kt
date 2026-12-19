@@ -58,8 +58,12 @@ class FakePushPlatform : PushPlatform {
     /** Calls for a token while notifications were not allowed (Android's platform never asks Firebase then). */
     var tokenAsksWithoutPermission = 0
 
+    /** Runs before the next token answer (a logout that starts while a token read waits). */
+    var beforeTokenAnswer: (() -> Unit)? = null
+
     override fun token(done: (String?) -> Unit) {
         if (decided && !granted) tokenAsksWithoutPermission++
+        beforeTokenAnswer?.also { beforeTokenAnswer = null }?.invoke()
         done(token)
     }
 
@@ -576,6 +580,18 @@ class PushTest {
         while (p.platform.answerHeld() > 0) p.f.step()
         assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
         assertNull(p.env.prefs.getString("push.topics"))
+    }
+
+    @Test
+    fun aLogoutThatStartsWhileTheTokenIsReadStopsTheNextTopicCall() = runTest {
+        val p = versioned(this)
+        // after the first join, the check before the next call reads the token; a logout starts meanwhile
+        p.platform.afterTopicAnswer = {
+            p.platform.beforeTokenAnswer = { p.env.prefs.putString("push.pendingRelease", "device-1\nspike-zed") }
+        }
+        p.platform.deleteWorks = false
+        p.start()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "no call for the token about to go (CodeRabbit)")
     }
 
     @Test
