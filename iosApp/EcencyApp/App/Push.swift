@@ -12,7 +12,23 @@ import FirebaseMessaging
 /// Firebase is only part of builds that were given a `GoogleService-Info.plist` (see README, "Notifications and
 /// push"): without it the Firebase package is not linked, `canImport` is false and push is inactive. On the
 /// simulator push is inactive too, as in RN (no APNs token there).
+/// Version topic calls (#3815): the shared model waits for each (at most 20 s) before it asks the next. A call whose
+/// permission read answers after a newer call began is stale: it never reaches Firebase, so it cannot undo the newer one.
+struct TopicCallGate {
+    private(set) var latest = 0
+
+    mutating func begin() -> Int {
+        latest += 1
+        return latest
+    }
+
+    func isCurrent(_ call: Int) -> Bool { call == latest }
+}
+
 final class IOSPushPlatform: NSObject, PushPlatform {
+    /// Main thread only.
+    private var topicGate = TopicCallGate()
+
     var system: String { "fcm-ios" }
 
     var isConfigured: Bool { PushBridge.firebaseReady }
@@ -114,14 +130,33 @@ final class IOSPushPlatform: NSObject, PushPlatform {
     #if canImport(FirebaseMessaging)
     private func whenAllowed(_ done: @escaping (KotlinBoolean) -> Void, call: @escaping (@escaping (Bool) -> Void) -> Void) {
         guard isConfigured else { return done(false) }
-        let finish: (Bool) -> Void = { ok in DispatchQueue.main.async { done(KotlinBoolean(bool: ok)) } }
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return finish(false) }
-            // Messaging on the main thread, as token() does
-            DispatchQueue.main.async { call(finish) }
-        }
+        runTopicCall(readPermission: Self.notificationsAllowed, call: call, done: done)
     }
     #endif
+
+    /// One topic call: only while notifications are allowed, and only while no newer call began (the shared model asks
+    /// the next one once this one timed out), so a late permission answer never lets a stale call reach Firebase. Main
+    /// thread; [call] runs on the main thread.
+    func runTopicCall(readPermission: @escaping (@escaping (Bool) -> Void) -> Void, call: @escaping (@escaping (Bool) -> Void) -> Void,
+                      done: @escaping (KotlinBoolean) -> Void) {
+        let id = topicGate.begin()
+        let finish: (Bool) -> Void = { ok in DispatchQueue.main.async { done(KotlinBoolean(bool: ok)) } }
+        readPermission { allowed in
+            guard allowed else { return finish(false) }
+            // Messaging on the main thread, as token() does; a call a newer one replaced stops here
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.topicGate.isCurrent(id) else { return finish(false) }
+                call(finish)
+            }
+        }
+    }
+
+    /// Whether notifications are allowed now (any queue).
+    static func notificationsAllowed(_ done: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            done([.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus))
+        }
+    }
 
     func clearDelivered() {
         let center = UNUserNotificationCenter.current()

@@ -425,6 +425,10 @@ class PushTest {
         assertEquals(listOf("v4", "v4.0.3"), PushTopics.of("4.0.3"))
         assertEquals(listOf("v4"), PushTopics.of("4.1.0-beta"))
         assertEquals(listOf("v12", "v12.10.0"), PushTopics.of("12.10.0"))
+        // a major number with any other suffix keeps its major topic (CodeRabbit)
+        assertEquals(listOf("v4"), PushTopics.of("4-beta"))
+        assertEquals(listOf("v4"), PushTopics.of("4+build.7"))
+        assertEquals(listOf("v4"), PushTopics.of("4"))
         assertEquals(emptyList(), PushTopics.of("dev"))
         assertEquals(emptyList(), PushTopics.of(""))
         // FCM topic names: [a-zA-Z0-9-_.~%]+

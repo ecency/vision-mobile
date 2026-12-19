@@ -1095,10 +1095,13 @@ class PurchasesTest {
         r.store.connectError = StoreError(StoreError.BILLING_UNAVAILABLE, "unavailable", null, 3)
         r.env.purchases.start()
         val model = screen(r, StoreScreenKind.POINTS)
-        r.app.now += 10_000
-        model.buy(PurchaseSkus.BOOST)
         testScheduler.advanceUntilIdle()
-        assertTrue(r.reporter.iap().any { it.tags["iap.code"] == "billing-unavailable" && it.tags["iap.stage"] == "init" })
+        // only what the purchase itself reports
+        r.reporter.reports.clear()
+        r.app.now += 10_000
+        model.buy("999points")
+        testScheduler.advanceUntilIdle()
+        assertTrue(r.reporter.iap().any { it.tags["iap.code"] == "billing-unavailable" && it.tags["iap.product"] == "999points" && it.tags["iap.stage"] == "init" }, "${r.reporter.iap()}")
         model.close()
     }
 

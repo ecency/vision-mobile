@@ -68,12 +68,12 @@ interface PushPlatform {
 /** Firebase topics an install is in, so the console can send to one major version or one release (#3815). */
 object PushTopics {
     private val PLAIN = Regex("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$")
-    private val MAJOR = Regex("^(\\d{1,4})(\\..*)?$")
+    private val MAJOR = Regex("^(\\d{1,4})(\\D.*)?$")
 
     /**
      * `v<major>` for every version that starts with a major number, and `v<major>.<minor>.<patch>` for a plain
      * X.Y.Z (so `4.0.3` is in `v4` and `v4.0.3`, `4.1.0-beta` only in `v4`). FCM topic names allow
-     * `[a-zA-Z0-9-_.~%]`.
+     * `[a-zA-Z0-9-_.~%]`. Any suffix after the major number (`4-beta`, `4+build`) keeps the major topic.
      */
     fun of(version: String): List<String> {
         val major = MAJOR.find(version)?.groupValues?.get(1)?.toIntOrNull() ?: return emptyList()
