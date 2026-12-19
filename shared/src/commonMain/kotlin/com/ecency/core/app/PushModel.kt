@@ -498,9 +498,10 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
      * once notifications are allowed and a token exists, and no call while a release is unfinished (checked before
      * each call): that token is about to go, and the release's rotation calls this again for the new one. Calls that
      * worked are remembered with the token they were for ([KEY_TOPICS]): topics belong to a token, so a new token
-     * starts from none. A refused call is tried again on the next start, reconnect or foreground. A join that never
-     * answered counts as joined: Play services carries out a call it queued offline later, so switching off must
-     * still leave that topic (leaving a topic the token is not in does no harm). One sync at a time.
+     * starts from none. A refused call is tried again on the next start, reconnect or foreground. A call that never
+     * answered leaves its topic unsure: Play services carries out a call it queued offline later, in order, so the
+     * next sync asks again for what is wanted now (a join after a lost leave, a leave after a lost join; leaving a
+     * topic the token is not in does no harm). One sync at a time.
      */
     private fun syncTopics() {
         if (!platform.isConfigured) return
@@ -511,16 +512,28 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
                 val token = token() ?: return@withLock
                 val wanted = if (current.settings.enabled) PushTopics.of(env.appVersion).toSet() else emptySet()
                 val saved = env.prefs.getString(KEY_TOPICS)?.takeIf { it.substringBefore('\n') == token }
-                var have = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
-                for (topic in have - wanted) {
+                val entries = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+                // joined for sure, and those whose last call never answered (written with a leading '?')
+                var have = entries.filterNot { it.startsWith('?') }.toSet()
+                var unsure = entries.filter { it.startsWith('?') }.map { it.drop(1) }.toSet()
+                for (topic in (have + unsure) - wanted) {
                     if (pending() != null) break
-                    if (topicCall(topic, join = false) == true) have = have - topic
+                    when (topicCall(topic, join = false)) {
+                        true -> { have = have - topic; unsure = unsure - topic }
+                        null -> { have = have - topic; unsure = unsure + topic }
+                        false -> {}
+                    }
                 }
                 for (topic in wanted - have) {
                     if (pending() != null) break
-                    if (topicCall(topic, join = true) != false) have = have + topic
+                    when (topicCall(topic, join = true)) {
+                        true -> { have = have + topic; unsure = unsure - topic }
+                        null -> unsure = unsure + topic
+                        false -> {}
+                    }
                 }
-                env.prefs.putString(KEY_TOPICS, if (have.isEmpty()) null else token + "\n" + have.sorted().joinToString(","))
+                val kept = have.sorted() + unsure.sorted().map { "?$it" }
+                env.prefs.putString(KEY_TOPICS, if (kept.isEmpty()) null else token + "\n" + kept.joinToString(","))
             }
         }
     }
@@ -706,7 +719,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
     companion object {
         internal const val KEY_PENDING = "push.pendingRelease"
 
-        /** The token the version topics were joined with and those topics: `<token>\n<topic>,<topic>`. */
+        /** The token the version topics were joined with and those topics: `<token>\n<topic>,<topic>`, `?<topic>` unsure. */
         internal const val KEY_TOPICS = "push.topics"
 
         /** The pending entry of a wipe: every account is gone. */

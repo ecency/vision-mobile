@@ -447,6 +447,17 @@ class PushTest {
     }
 
     @Test
+    fun aLeaveThatTimedOutIsRepeatedAsAJoinWhenNotificationsComeBackOn() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.topicsHang = true
+        p.push.setEnabled(false); p.f.idle() // both leaves time out, queued by Play services
+        p.push.setEnabled(true); p.f.idle() // the joins must be asked again, queued after the leaves
+        p.platform.answerLate() // Play services carries out the queue in order
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
     fun syncsNeverOverlapSoTheLastSwitchWins() = runTest {
         val p = versioned(this)
         p.platform.holdTopics = true
