@@ -93,11 +93,11 @@ final class IOSPushPlatform: NSObject, PushPlatform {
         #endif
     }
 
-    /// Version topics (#3815): the shared model calls these only once notifications are allowed and a token exists.
+    /// Version topics (#3815): only while notifications are allowed, read again for each call (they may have been
+    /// revoked during a sync, and a topic call without a token would make Firebase mint one).
     func subscribe(topic: String, done: @escaping (KotlinBoolean) -> Void) {
         #if canImport(FirebaseMessaging)
-        guard isConfigured else { return done(false) }
-        Messaging.messaging().subscribe(toTopic: topic) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+        whenAllowed(done) { finish in Messaging.messaging().subscribe(toTopic: topic) { finish($0 == nil) } }
         #else
         done(false)
         #endif
@@ -105,12 +105,23 @@ final class IOSPushPlatform: NSObject, PushPlatform {
 
     func unsubscribe(topic: String, done: @escaping (KotlinBoolean) -> Void) {
         #if canImport(FirebaseMessaging)
-        guard isConfigured else { return done(false) }
-        Messaging.messaging().unsubscribe(fromTopic: topic) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+        whenAllowed(done) { finish in Messaging.messaging().unsubscribe(fromTopic: topic) { finish($0 == nil) } }
         #else
         done(false)
         #endif
     }
+
+    #if canImport(FirebaseMessaging)
+    private func whenAllowed(_ done: @escaping (KotlinBoolean) -> Void, call: @escaping (@escaping (Bool) -> Void) -> Void) {
+        guard isConfigured else { return done(false) }
+        let finish: (Bool) -> Void = { ok in DispatchQueue.main.async { done(KotlinBoolean(bool: ok)) } }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return finish(false) }
+            // Messaging on the main thread, as token() does
+            DispatchQueue.main.async { call(finish) }
+        }
+    }
+    #endif
 
     func clearDelivered() {
         let center = UNUserNotificationCenter.current()

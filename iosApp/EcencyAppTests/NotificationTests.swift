@@ -163,6 +163,8 @@ final class NotificationTests: XCTestCase {
     /// #3815: a Firebase console message has no Ecency `type`; in front it is the shared model's broadcast banner.
     func testAForegroundConsoleBroadcastShowsItsOwnText() throws {
         try make()
+        // a broadcast never shows with notifications off in the app: whatever an earlier run left, they are on here
+        env.push.setEnabled(enabled: true)
         waitUntil { self.app.badges.state.notifications == 3 }
         PushBridge.received(["aps": ["alert": ["title": "Ecency 4.0.4"]], "gcm.message_id": "1"], title: "Ecency 4.0.4", body: "Update for the recap")
         waitUntil { self.app.ui.state.banner != nil }

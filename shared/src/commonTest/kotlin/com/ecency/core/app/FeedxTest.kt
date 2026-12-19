@@ -150,7 +150,7 @@ class FeedxTest {
         when (req.method) {
             "condenser_api.get_reblogged_by" -> FakeTransport.result(req, Json.encodeToString(reblogged))
             "bridge.get_community" -> FakeTransport.result(req, """{"name":"hive-100001","title":"Test","team":$team}""")
-            "condenser_api.get_accounts" -> FakeTransport.result(req, """[{"name":"${TestApp.USER}","posting_json_metadata":${Json.encodeToString(nodeMetadata)},"json_metadata":${Json.encodeToString(nodeLegacyMetadata)}}]""")
+            "condenser_api.get_accounts" -> if (accountsDown) HttpResult(503, "down") else FakeTransport.result(req, """[{"name":"${TestApp.USER}","posting_json_metadata":${Json.encodeToString(nodeMetadata)},"json_metadata":${Json.encodeToString(nodeLegacyMetadata)}}]""")
             "bridge.get_post" -> FakeTransport.result(req, entry("spike-voter", "root", metadata = """{"pinned_reply":"bob/re-1"}"""))
             "condenser_api.broadcast_transaction" -> FakeTransport.result(req, "null")
             "bridge.get_ranked_posts" -> FakeTransport.result(req, "[${entry(TestApp.USER, "one")},${entry("bob", "two")}]")
@@ -165,6 +165,7 @@ class FeedxTest {
     private var nodeMetadata = """{"profile":{"pinned":"mine"}}"""
     private var nodeLegacyMetadata = ""
     private var hivemindDown = false
+    private var accountsDown = false
     private var ignored = listOf<String>()
 
     @Test
@@ -181,6 +182,22 @@ class FeedxTest {
         // signed out, the account actions open the login screen
         assertEquals(PostMenuEffect.Login, app.env.postActions.select(PostMenuItem.BOOKMARKS, post(entry("alice", "one"))))
         assertEquals(PostMenuEffect.Login, app.env.postActions.select(PostMenuItem.REBLOG, post(entry("alice", "one"))))
+    }
+
+    /**
+     * Sentry (Android 4.0.x, uncaught): the menu on an own post with the account still cached and the network just
+     * gone. The pinned permlink is read fresh and failed outside the menu's `quiet`, so the sheet's read crashed the
+     * app instead of counting as "not pinned".
+     */
+    @Test
+    fun theOwnPostMenuOpensWhenThePinnedReadFails() = runTest {
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val mine = post(entry(TestApp.USER, "top"))
+        assertTrue(PostMenuItem.PIN_BLOG in app.env.postActions.menu(mine, PostMenuContext()), "the account is now cached")
+        accountsDown = true
+        val items = app.env.postActions.menu(mine, PostMenuContext())
+        assertTrue(PostMenuItem.PIN_BLOG in items, "a failed lookup counts as not pinned")
     }
 
     /** Tester report: an own reply or wave can be edited (RN's comment footer "Edit comment"); others' cannot. */

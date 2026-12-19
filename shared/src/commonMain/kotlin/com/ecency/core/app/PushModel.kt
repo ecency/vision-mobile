@@ -482,6 +482,8 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
         val remaining = signedIn()
         if (remaining.isNotEmpty() && allDisabled) {
             donePending(accounts.map { it.username }.toSet())
+            // a sync skipped while this release ran (the switch turned off meanwhile) runs now, the token kept
+            syncTopics()
             return
         }
         // a failed delete leaves the release pending
@@ -495,12 +497,13 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
 
     /**
      * Puts the token in the topics of [PushTopics] for this version, or in none with the master switch off. Only
-     * once notifications are allowed and a token exists, and no call while a release is unfinished (checked before
-     * each call): that token is about to go, and the release's rotation calls this again for the new one. Calls that
-     * worked are remembered with the token they were for ([KEY_TOPICS]): topics belong to a token, so a new token
-     * starts from none. A refused call is tried again on the next start, reconnect or foreground. A call that never
-     * answered leaves its topic unsure: Play services carries out a call it queued offline later, in order, so the
-     * next sync asks again for what is wanted now (a join after a lost leave, a leave after a lost join; leaving a
+     * while notifications are allowed and a token exists (a topic call without a token would make Firebase mint
+     * one). No call while a release is unfinished, nor once Firebase replaced the token (checked before each call):
+     * the release's rotation and the refresh call this again for the new one. Each topic is saved as unsure before
+     * its call and settled after it, with the token it was for ([KEY_TOPICS]), so an app killed during a call still
+     * knows what may be joined. A refused call is tried again on the next start, reconnect or foreground. A topic
+     * call runs with whatever token Firebase has when it is carried out (Play services queues calls offline and
+     * runs them later, in order), so after a token change every saved topic is unsure and asked again (leaving a
      * topic the token is not in does no harm). One sync at a time.
      */
     private fun syncTopics() {
@@ -508,32 +511,51 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
         scope.launch {
             topicLock.withLock {
                 if (pending() != null) return@withLock
+                val saved = env.prefs.getString(KEY_TOPICS)
+                // no call at all without permission: a topic call needs a token, and Firebase mints one for it (a saved
+                // token may not be this install's either: preferences move with a device transfer or a restore). The
+                // system shows nothing then, and the first sync once it is allowed again leaves or joins.
                 if (!permission(request = false)) return@withLock
+                val savedToken = saved?.substringBefore('\n')
                 val token = token() ?: return@withLock
                 val wanted = if (current.settings.enabled) PushTopics.of(env.appVersion).toSet() else emptySet()
-                val saved = env.prefs.getString(KEY_TOPICS)?.takeIf { it.substringBefore('\n') == token }
-                val entries = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+                val savedEntries = saved?.substringAfter('\n', "")?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
+                // a topic call runs with whatever token Firebase has when it is carried out (one queued offline, one
+                // made as the token changed): after a change every saved topic is unsure, so this sync asks again
+                val entries = if (savedToken == token) savedEntries else savedEntries.map { if (it.startsWith('?')) it else "?$it" }
                 // joined for sure, and those whose last call never answered (written with a leading '?')
                 var have = entries.filterNot { it.startsWith('?') }.toSet()
                 var unsure = entries.filter { it.startsWith('?') }.map { it.drop(1) }.toSet()
+                fun save() {
+                    val kept = have.sorted() + unsure.sorted().map { "?$it" }
+                    env.prefs.putString(KEY_TOPICS, if (kept.isEmpty()) null else token + "\n" + kept.joinToString(","))
+                }
+                // before each call: no call once a logout started, and none for this token once Firebase replaced it
+                // (the refresh syncs the new one)
+                suspend fun stillOn() = pending() == null && token() == token
                 for (topic in (have + unsure) - wanted) {
-                    if (pending() != null) break
+                    if (!stillOn()) break
+                    val was = topic in have
+                    // saved as unsure before the call: an app killed during it still knows the topic may be joined
+                    have = have - topic; unsure = unsure + topic; save()
                     when (topicCall(topic, join = false)) {
-                        true -> { have = have - topic; unsure = unsure - topic }
-                        null -> { have = have - topic; unsure = unsure + topic }
-                        false -> {}
+                        true -> unsure = unsure - topic
+                        null -> {}
+                        false -> if (was) { have = have + topic; unsure = unsure - topic }
                     }
+                    save()
                 }
                 for (topic in wanted - have) {
-                    if (pending() != null) break
+                    if (!stillOn()) break
+                    val was = topic in unsure
+                    unsure = unsure + topic; save()
                     when (topicCall(topic, join = true)) {
                         true -> { have = have + topic; unsure = unsure - topic }
-                        null -> unsure = unsure + topic
-                        false -> {}
+                        null -> {}
+                        false -> if (!was) unsure = unsure - topic
                     }
+                    save()
                 }
-                val kept = have.sorted() + unsure.sorted().map { "?$it" }
-                env.prefs.putString(KEY_TOPICS, if (kept.isEmpty()) null else token + "\n" + kept.joinToString(","))
             }
         }
     }

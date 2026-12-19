@@ -55,7 +55,13 @@ class FakePushPlatform : PushPlatform {
         done(granted)
     }
 
-    override fun token(done: (String?) -> Unit) = done(token)
+    /** Calls for a token while notifications were not allowed (Android's platform never asks Firebase then). */
+    var tokenAsksWithoutPermission = 0
+
+    override fun token(done: (String?) -> Unit) {
+        if (decided && !granted) tokenAsksWithoutPermission++
+        done(token)
+    }
 
     /** The platform never calls back (a stalled Play services call). */
     var deleteHangs = false
@@ -76,12 +82,18 @@ class FakePushPlatform : PushPlatform {
     /** Topics the current token is in, as FCM keeps them: a new token is in none. */
     val topics = mutableMapOf<String, MutableSet<String>>()
 
+    /** Topic calls the shared model made while notifications were not allowed (the platforms refuse them). */
+    var topicCallsWithoutPermission = 0
+
     /** "+topic" or "-topic" per call, in order. */
     val topicCalls = mutableListOf<String>()
     var topicsWork = true
 
     /** Runs before the next topic call answers (a logout that starts while a sync is on its way). */
     var beforeTopicAnswer: (() -> Unit)? = null
+
+    /** Runs right after the next topic call answered. */
+    var afterTopicAnswer: (() -> Unit)? = null
 
     /** Topic calls never answer (Play services queued them offline); [answerLate] carries them out later. */
     var topicsHang = false
@@ -92,10 +104,16 @@ class FakePushPlatform : PushPlatform {
     private val late = mutableListOf<() -> Unit>()
 
     private fun topicCall(call: String, done: (Boolean) -> Unit, apply: (String) -> Unit) {
+        // as both platforms: no topic call without permission (Firebase would mint a token for it)
+        if (!granted) {
+            topicCallsWithoutPermission++
+            return done(false)
+        }
         topicCalls += call
         beforeTopicAnswer?.also { beforeTopicAnswer = null }?.invoke()
         val answer = {
             if (topicsWork) token?.let(apply)
+            afterTopicAnswer?.also { afterTopicAnswer = null }?.invoke()
             done(topicsWork)
         }
         when {
@@ -455,6 +473,95 @@ class PushTest {
         p.push.setEnabled(true); p.f.idle() // the joins must be asked again, queued after the leaves
         p.platform.answerLate() // Play services carries out the queue in order
         assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun eachTopicIsSavedAsUnsureBeforeItsCall() = runTest {
+        val p = versioned(this)
+        var savedDuringCall: String? = null
+        p.platform.beforeTopicAnswer = { savedDuringCall = p.env.prefs.getString("push.topics") }
+        p.start()
+        // the app killed during that call still knows the join may have happened
+        assertEquals("device-1\n?v4", savedDuringCall)
+        assertEquals("device-1\nv4,v4.0.3", p.env.prefs.getString("push.topics"))
+        // a leave too: switched off, the first leave is on its way
+        p.platform.beforeTopicAnswer = { savedDuringCall = p.env.prefs.getString("push.topics") }
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals("device-1\nv4.0.3,?v4", savedDuringCall)
+        assertNull(p.env.prefs.getString("push.topics"))
+    }
+
+    @Test
+    fun aTokenThatChangesDuringASyncStopsItAndTheNewOneEndsInTheRightTopics() = runTest {
+        val p = versioned(this)
+        // Firebase rotates the token right after the first join answered
+        p.platform.afterTopicAnswer = { p.platform.token = "device-9" }
+        p.start()
+        assertEquals(listOf("+v4"), p.platform.topicCalls, "no call for the old token's sync on the new token")
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+        p.push.setEnabled(true); p.f.idle()
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+    }
+
+    @Test
+    fun withoutPermissionNoTopicCallAndTheFirstSyncAfterItLeaves() = runTest {
+        val p = versioned(this)
+        p.start()
+        p.platform.granted = false // revoked in the system settings
+        p.platform.topicCalls.clear()
+        p.push.setEnabled(false); p.f.idle()
+        p.push.onForeground(); p.f.idle()
+        assertTrue(p.platform.topicCalls.isEmpty(), "${p.platform.topicCalls}")
+        assertEquals(0, p.platform.tokenAsksWithoutPermission, "a topic sync never asks for a token without permission")
+        assertEquals(0, p.platform.topicCallsWithoutPermission)
+        assertEquals("device-1\nv4,v4.0.3", p.env.prefs.getString("push.topics"), "what was joined is still known")
+        p.platform.granted = true
+        p.push.onForeground(); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "the switch is off: left once allowed again")
+    }
+
+    @Test
+    fun switchingOffDuringALogoutThatKeepsTheTokenStillLeavesTheTopics() = runTest {
+        val p = versioned(this, users = listOf(NotificationFixture.ALICE, NotificationFixture.BOB))
+        p.start()
+        val held = CompletableDeferred<Unit>()
+        p.f.app.authBackend.gate = { request ->
+            if (request.url.endsWith("/register-device") && "\"allows_notify\":0" in request.body.orEmpty()) held.await()
+        }
+        p.env.session.logout(alice)
+        testScheduler.advanceTimeBy(1_000)
+        p.push.setEnabled(false); testScheduler.advanceTimeBy(1_000) // while alice's row is being disabled
+        held.complete(Unit)
+        p.f.idle()
+        assertFalse(p.push.hasPendingRelease)
+        assertEquals("device-1", p.platform.token, "bob stays: the token stays")
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinThatLandedOnANewTokenIsLeftThere() = runTest {
+        val p = versioned(this)
+        // the token changes while the first join is on its way: it lands on the new token, answered as done
+        p.platform.beforeTopicAnswer = { p.platform.token = "device-9" }
+        p.start()
+        assertEquals(setOf("v4"), p.platform.topicsOfToken())
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
+    }
+
+    @Test
+    fun aJoinQueuedBeforeANewTokenIsLeftOnTheNewToken() = runTest {
+        val p = versioned(this)
+        p.platform.topicsHang = true
+        p.start() // both joins queued by Play services (offline)
+        p.platform.token = "device-9" // Firebase replaced the token meanwhile
+        p.platform.answerLate() // the queued joins run with the token current then
+        assertEquals(setOf("v4", "v4.0.3"), p.platform.topicsOfToken())
+        p.platform.topicsHang = false
+        // the first sync with the new token is the switch turned off
+        p.push.setEnabled(false); p.f.idle()
+        assertEquals(emptySet(), p.platform.topicsOfToken(), "${p.platform.topicCalls}")
     }
 
     @Test
