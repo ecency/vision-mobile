@@ -116,6 +116,20 @@ class DemoHiveTransportTest {
         assertEquals("spike-alice", api.hive.post("spike-bob", "re-spike-alice-fake-post-1", "spike-alice")?.parentAuthor)
     }
 
+    /** As the chain: delegations in name order from the name asked, at most the limit (the delegation form reads one by name). */
+    @Test
+    fun theDemoDelegationsStartFromTheNameAskedAndKeepTheLimit() = runTest {
+        suspend fun names(from: String, limit: Int) = api.client.call(
+            "condenser_api.get_vesting_delegations",
+            kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("spike-alice")); add(kotlinx.serialization.json.JsonPrimitive(from)); add(kotlinx.serialization.json.JsonPrimitive(limit)) },
+        ).toString().let { Regex("\"delegatee\":\"([^\"]+)\"").findAll(it).map { m -> m.groupValues[1] }.toList() }
+        assertEquals(listOf("spike-carol"), names("spike-carol", 1))
+        assertEquals(listOf("spike-bob"), names("spike-bob", 1))
+        assertEquals(listOf("spike-carol"), names("spike-bz", 1))
+        assertEquals(listOf("spike-bob", "spike-carol"), names("", 1000))
+        assertEquals(emptyList(), names("spike-dan", 1))
+    }
+
     @Test
     fun theDemoTransactionIsInABlockWithTheDemoTransfer() = runTest {
         // what a HiveAuth send looks up once the wallet answered: where the transaction is, then its operations

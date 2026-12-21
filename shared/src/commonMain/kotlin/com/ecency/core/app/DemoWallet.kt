@@ -33,6 +33,12 @@ object DemoWallet {
      * The one transaction the demo chain holds: in an irreversible block, with the demo transfer of
      * [DemoAuthServices.transferOps] (spike-alice to spike-bob), so a demo HiveAuth send that names it confirms.
      */
+    /** The demo account's delegations by delegatee, in name order. */
+    private val DELEGATIONS = listOf(
+        "spike-bob" to """{"id":1,"delegator":"spike-alice","delegatee":"spike-bob","vesting_shares":"200000.000000 VESTS","min_delegation_time":"2026-01-15T10:00:00"}""",
+        "spike-carol" to """{"id":2,"delegator":"spike-alice","delegatee":"spike-carol","vesting_shares":"50000.000000 VESTS","min_delegation_time":"2026-03-02T10:00:00"}""",
+    )
+
     const val DEMO_TX_ID = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
 
     const val DGP = """{"head_block_number":100000000,"head_block_id":"05f5e10011111111111111111111111111111111","time":"2026-10-06T12:00:00","total_vesting_fund_hive":"200000000.000 HIVE","total_vesting_shares":"400000000000.000000 VESTS","vote_power_reserve_rate":1}"""
@@ -67,7 +73,14 @@ object DemoWallet {
         "condenser_api.get_open_orders" -> json("""[{"id":3,"created":"2026-10-05T09:00:00","expiration":"2026-11-01T09:00:00","seller":"spike-alice","orderid":912345678,"for_sale":10000,"sell_price":{"base":"10.000 HIVE","quote":"2.500 HBD"}}]""")
         "condenser_api.find_recurrent_transfers" -> json("""[{"id":4,"trigger_date":"2026-10-08T00:00:00","from":"spike-alice","to":"spike-bob","amount":"5.000 HIVE","memo":"Weekly","recurrence":168,"consecutive_failures":0,"remaining_executions":8}]""")
         "condenser_api.get_withdraw_routes" -> json("""[{"id":1,"from_account":"spike-alice","to_account":"spike-carol","percent":2500,"auto_vest":true}]""")
-        "condenser_api.get_vesting_delegations" -> json("""[{"id":1,"delegator":"spike-alice","delegatee":"spike-bob","vesting_shares":"200000.000000 VESTS","min_delegation_time":"2026-01-15T10:00:00"},{"id":2,"delegator":"spike-alice","delegatee":"spike-carol","vesting_shares":"50000.000000 VESTS","min_delegation_time":"2026-03-02T10:00:00"}]""")
+        // as the chain: in delegatee order from the name asked, at most the limit (the delegation form reads one by name)
+        "condenser_api.get_vesting_delegations" -> {
+            val args = params as? JsonArray
+            val from = (args?.getOrNull(1) as? JsonPrimitive)?.content.orEmpty()
+            val limit = (args?.getOrNull(2) as? JsonPrimitive)?.content?.toIntOrNull() ?: 1000
+            val rows = DELEGATIONS.filter { (name, _) -> name >= from }.take(limit)
+            json(rows.joinToString(",", "[", "]") { (_, row) -> row })
+        }
         "database_api.find_vesting_delegation_expirations" -> json("""{"delegations":[{"id":9,"delegator":"spike-alice","vesting_shares":{"amount":"10000000000","precision":6,"nai":"@@000000037"},"expiration":"2026-10-08T12:00:00"}]}""")
         "condenser_api.get_order_book" -> json(
             """{"bids":[{"created":"x","hbd":25000,"hive":100000,"real_price":"0.25000000"},{"created":"x","hbd":48000,"hive":200000,"real_price":"0.24000000"}],""" +
