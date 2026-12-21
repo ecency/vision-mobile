@@ -334,6 +334,21 @@ class WalletActionsTest {
         assertIs<StakePrompt.Review>(m.current.prompt)
     }
 
+    /** 0 removes: never the MAX figure, even when the max shows as 0.000 HP (1 VESTS free at 500 HP a million). */
+    @Test
+    fun zeroSendsZeroWhenTheMaxRoundsToZero() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { null }
+        w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"1.000000 VESTS","delegated_vesting_shares":"0.000000 VESTS","next_vesting_withdrawal":"1969-12-31T23:59:59"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(0.0, m.current.maxHp)
+        m.setHp("0")
+        m.review()
+        assertEquals("0.000000", assertIs<StakePrompt.Review>(m.current.prompt).vests)
+    }
+
     /**
      * The minimum the alert shows passes when typed back: the minimums and the form's rate come from separate reads, so
      * a rate a hair above makes 1.000 HP convert to one micro VESTS under 2,000 VESTS; the alert then says 1.001.

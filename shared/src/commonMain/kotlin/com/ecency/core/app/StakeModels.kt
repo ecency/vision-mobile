@@ -271,7 +271,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         }
         val hp = StakeMath.hp(s.hp) ?: return
         // at the max the whole delegatable amount goes: never a rounded VESTS figure above what the account has
-        val vests = if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
+        // 0 removes: never the MAX figure, which a max that shows as 0.000 HP would pick
+        val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
         if (s.belowMinimum(vests)) {
             setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
             return
