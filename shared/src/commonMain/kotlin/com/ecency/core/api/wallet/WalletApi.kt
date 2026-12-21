@@ -118,6 +118,27 @@ class WalletApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun hivePerMVests(): Double = chainGlobals().hivePerMVests
 
+    /**
+     * hived's delegate_vesting_shares minimums since HF20 (issue #3817): the median account creation fee / 3 for a
+     * delegation, / 30 for a change, each turned into VESTS at the chain's vesting share price and floored, as hived's
+     * `asset * price` does. Null when the fee or the price cannot be read (the chain then decides).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun delegationMinimums(): DelegationMinimums? = guarded {
+        val feeMilli = units(client.call("condenser_api.get_chain_properties").obj()?.str("account_creation_fee"), 3)
+        val p = client.call("condenser_api.get_dynamic_global_properties").obj()
+        val fundMilli = units(p?.str("total_vesting_fund_hive"), 3)
+        val sharesMicro = units(p?.str("total_vesting_shares"), 6)
+        if (feeMilli == null || fundMilli == null || sharesMicro == null || feeMilli <= 0 || fundMilli <= 0 || sharesMicro <= 0) return@guarded null
+        // hived's `asset * price` in integers: HIVE thousandths x VESTS micros / fund thousandths, floored; split so the
+        // product stays inside a Long (the shares in micros times the fee would not)
+        val whole = sharesMicro / fundMilli
+        // past a Long the figure would be wrong: no minimums then (the chain decides), never a guess
+        if (feeMilli > Long.MAX_VALUE / fundMilli || (whole > 0 && feeMilli > (Long.MAX_VALUE / 2) / whole)) return@guarded null
+        fun vests(milli: Long) = milli * whole + milli * (sharesMicro % fundMilli) / fundMilli
+        DelegationMinimums(vests(feeMilli / 3), vests(feeMilli / 30))
+    }
+
     /** One `get_dynamic_global_properties` read: [ChainGlobals.hivePerMVests] and the head block's time. */
     @Throws(EcencyException::class, CancellationException::class)
     internal suspend fun chainGlobals(): ChainGlobals = guarded {
@@ -213,6 +234,8 @@ class WalletApi(
             val rows = client.call(
                 "condenser_api.get_vesting_delegations",
                 buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive(from)); add(JsonPrimitive(pageSize)) },
+                // an answer that is no list is a failed read, not "no delegations"
+                validate = { it is JsonArray },
             ).arr().orEmpty().mapNotNull { e ->
                 val o = e.obj() ?: return@mapNotNull null
                 Delegation(o.str("delegatee") ?: return@mapNotNull null, o.str("vesting_shares").orEmpty(), o.str("min_delegation_time"))
@@ -223,6 +246,26 @@ class WalletApi(
             from = rows.last().account
         }
         all.values.toList()
+    }
+
+    /**
+     * [delegator]'s delegation to [delegatee], or null for none: `condenser_api.get_vesting_delegations` from that name,
+     * one row (the chain lists them in name order, so the first row is that name's or the next one's). One read
+     * whatever the number of delegations, where [outgoingDelegations] stops after its pages (issue #3817).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun delegationTo(delegator: String, delegatee: String): Delegation? = guarded {
+        val first = client.call(
+            "condenser_api.get_vesting_delegations",
+            buildJsonArray { add(JsonPrimitive(delegator)); add(JsonPrimitive(delegatee)); add(JsonPrimitive(1)) },
+            validate = { it is JsonArray },
+        ).arr().orEmpty().firstOrNull() ?: return@guarded null
+        // a row that cannot be read is no answer: never "none", never a delegation of 0
+        val o = first.obj() ?: error("unreadable delegation row")
+        val name = o.str("delegatee") ?: error("delegation row without a delegatee")
+        if (name != delegatee) return@guarded null
+        val shares = o.str("vesting_shares")?.takeIf { VESTS_AMOUNT.matches(it) } ?: error("delegation row without a VESTS amount")
+        Delegation(delegatee, shares, o.str("min_delegation_time"))
     }
 
     /** `database_api.find_vesting_delegation_expirations {account}`: undelegated VESTS in their cooldown. */
@@ -448,3 +491,18 @@ class WalletApi(
 
 /** What the wallet reads from `get_dynamic_global_properties`: [headTimeMillis] is the chain's own clock (null when unreadable). */
 internal data class ChainGlobals(val hivePerMVests: Double, val headTimeMillis: Long?)
+
+/** A VESTS amount as the chain writes it ("800.000000 VESTS"). */
+private val VESTS_AMOUNT = Regex("^[0-9]+\\.[0-9]{6} VESTS$")
+
+/** The whole units of an asset text with exactly [precision] decimals ("1040.000 HIVE" to 1040000), or null. */
+private fun units(asset: String?, precision: Int): Long? {
+    val number = asset?.trim()?.substringBefore(' ') ?: return null
+    val whole = number.substringBefore('.')
+    val frac = number.substringAfter('.', "")
+    if (whole.isEmpty() || frac.length != precision || !(whole + frac).all { it in '0'..'9' }) return null
+    return (whole + frac).toLongOrNull()
+}
+
+/** hived's delegation minimums in VESTS: a delegation, and a change to one ([WalletApi.delegationMinimums]). */
+data class DelegationMinimums(val delegationMicroVests: Long, val changeMicroVests: Long)

@@ -38,7 +38,7 @@ class WalletWorld(
         when (request.method) {
             "condenser_api.broadcast_transaction" -> broadcastAnswer(request)
             "transaction_status_api.find_transaction" -> FakeTransport.result(request, """{"status":${statusAnswer(request)}}""")
-            "condenser_api.get_dynamic_global_properties" -> FakeTransport.result(
+            "condenser_api.get_dynamic_global_properties" -> dgpJson?.let { FakeTransport.result(request, it) } ?: FakeTransport.result(
                 request,
                 """{"head_block_number":100675644,"head_block_id":"0601303c${"11".repeat(16)}","time":"${chainClock?.let { com.ecency.core.hive.ChainTime.fromEpochSeconds(it() / 1000) } ?: chainTime}","total_vesting_fund_hive":"200000000.000 HIVE","total_vesting_shares":"400000000000.000000 VESTS"}""",
             )
@@ -47,6 +47,9 @@ class WalletWorld(
                 ?: TestApp.chain(request) ?: HttpResult(500, "no fixture for ${request.method}")
         }
     }
+
+    /** A get_dynamic_global_properties answer of the test's own (null: the world's). */
+    var dgpJson: String? = null
 
     /** The account's liquid HIVE on the chain (get_accounts `balance`). */
     var chainHive = "12.345"

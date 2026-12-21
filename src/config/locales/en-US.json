@@ -2947,6 +2947,13 @@
     },
     "stake": {
       "confirm_summary": "Delegate {hp} HP ({vests} VESTS) To @{to}",
+      "delegation_change": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, {min} to {down} HP, or 0 to end it.",
+      "delegation_change_up_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, or 0 to end it.",
+      "delegation_change_down_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {min} to {down} HP, or 0 to end it.",
+      "delegation_change_zero_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: only 0, to end it, fits what you can delegate.",
+      "delegation_unchanged": "Your delegation to @{to} is already {current} HP. Change the amount, or set 0 to end it.",
+      "unknown_current": "Your current delegation to @{to} could not be read. This amount replaces it as the new total.",
+      "delegation_minimum": "Hive needs a delegation of at least {min} HP, and a change to one of at least {step} HP. To end a delegation, set it to 0.",
       "weekly": "+ {hive} HIVE",
       "already_delegated_to": "Already delegated to @{recipient}"
     },
@@ -3148,6 +3155,8 @@
       "payout_raised": "The payout options of a published post can only be lowered, not raised.",
       "insufficient_funds": "There are not enough funds in your wallet for this.",
       "nothing_to_claim": "These rewards were already claimed.",
+      "delegation_too_small": "This delegation is below the minimum Hive allows: a new delegation, or a change to one, has a minimum size. Use a larger amount, or remove the delegation.",
+      "comment_gone": "Hive could not find this post or comment. It may have been deleted, or it has not reached the network yet; try again in a moment.",
       "resource_credits": "Not enough Resource Credits for this. Top up or boost your account, or wait for them to recover.",
       "missing_posting": "Your login cannot post for this account. Sign in again with your posting key, or grant Ecency posting permission.",
       "missing_active": "This needs your active key. Sign in with it, or use HiveSigner or HiveAuth.",

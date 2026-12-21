@@ -65,6 +65,13 @@ class ChainRefusalTest {
         ChainRefusal.NOTHING_TO_CLAIM to "Assert Exception:op.reward_vests <= acnt.get_vest_rewards(): Cannot claim that much VESTS. Claim: 44257.757454 VESTS Actual: 0.000000 VESTS",
         ChainRefusal.NOTHING_TO_CLAIM to "Assert Exception: Cannot claim that much HIVE. Claim: 1.250 HIVE Actual: 0.000 HIVE",
         ChainRefusal.NOTHING_TO_CLAIM to "HiveSigner error server_error: Cannot claim that much VESTS. Claim: [object Object] Actual: [object Object]",
+        // issue #3817: a delegation changed by less than hived's minimum, a post or comment no longer on the chain
+        ChainRefusal.DELEGATION_TOO_SMALL to "Assert Exception:delta >= min_update: Hive Power decrease is not enough of a difference. min_update: {\"amount\":\"159843932\",\"precision\":6,\"nai\":\"@@000000037\"}",
+        ChainRefusal.DELEGATION_TOO_SMALL to "Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS",
+        ChainRefusal.DELEGATION_TOO_SMALL to "Assert Exception:op.vesting_shares >= min_delegation: Account must delegate a minimum of 1598.439320 VESTS",
+        ChainRefusal.DELEGATION_TOO_SMALL to "HiveSigner error server_error: Delegation must be removed or leave minimum delegation amount of 1598.439320 VESTS",
+        ChainRefusal.COMMENT_GONE to "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/re-spike-20261218t181352792z not found",
+        ChainRefusal.COMMENT_GONE to "HiveSigner error server_error: Comment with `id`/`permlink` 2624824/spike-post not found",
         ChainRefusal.MISSING_POSTING to "missing required posting authority:Missing Posting Authority spike-voter",
         ChainRefusal.MISSING_ACTIVE to "missing required active authority:Missing Active Authority spike-voter",
         ChainRefusal.MISSING_OWNER to "missing required owner authority:Missing Owner Authority spike-voter",

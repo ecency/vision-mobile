@@ -37,7 +37,7 @@ class ChainPathsStayPosixTest {
         val allowed = mapOf(
             "app/TransferModel.kt" to emptyList(),
             "app/WalletActionModels.kt" to listOf("import com.ecency.core.l10n.LocaleFormat", "rateText = ", "val priceText: String get() ="),
-            "app/StakeModels.kt" to listOf("import com.ecency.core.l10n.LocaleFormat", "fun hpDisplay(", "val remainingHp: String get() =", "val weekly: String get() =", "StakeCopy.nextPowerDown("),
+            "app/StakeModels.kt" to listOf("import com.ecency.core.l10n.LocaleFormat", "fun hpDisplay(", "val remainingHp: String get() =", "val weekly: String get() =", "StakeCopy.nextPowerDown(", "fun shownHp(thousandths: Long)", "fun delegationUnchanged("),
         )
         val bad = allowed.flatMap { (file, members) ->
             root.resolve(file).readLines().withIndex()

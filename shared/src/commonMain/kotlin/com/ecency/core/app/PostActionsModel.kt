@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.PostActionOps
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
@@ -363,8 +364,12 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (AppError.fromBroadcast(e, "postActions.confirm").kind == ErrorKind.CANCELLED) throw e
-                    env.ui.toast(FAIL)
+                    val error = AppError.fromBroadcast(e, "postActions.confirm")
+                    if (error.kind == ErrorKind.CANCELLED) throw e
+                    // the chain does not have it: deleted already, or not on that node yet (a lagging node says the same
+                    // of a post that is there), so it says so and the card stays (#3817)
+                    // an error toast, long enough to read (and its code, when one came back)
+                    if (ChainRefusal.of(e) == ChainRefusal.COMMENT_GONE) env.ui.toast(error.text, UiMessage.ERROR_TOAST_MILLIS) else env.ui.toast(FAIL)
                     return@run
                 }
                 setState { it.copy(deleted = it.deleted + post.key) }
