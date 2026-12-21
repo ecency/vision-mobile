@@ -272,7 +272,9 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
         val filters = current.filters
         val user = env.session.current.username
         val url = PostUrlParser.parse(value)
-        val postUrl = url?.author?.takeIf { it.isNotEmpty() }?.let { a -> url.permlink?.takeIf { it.isNotEmpty() }?.let { a to it } }
+        // only a name a Hive account can have makes it a post link: the node refuses any other (issue #3817), so it is a search
+        val postUrl = url?.author?.takeIf { com.ecency.core.render.methods.Helper.isValidUsername(it) }
+            ?.let { a -> url.permlink?.takeIf { it.isNotEmpty() }?.let { a to it } }
         val mode = when {
             postUrl != null -> SearchPostsMode.POST_URL
             value.isNotEmpty() || filters.hasActive -> SearchPostsMode.SEARCH

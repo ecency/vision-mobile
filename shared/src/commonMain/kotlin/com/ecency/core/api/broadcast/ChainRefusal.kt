@@ -50,6 +50,13 @@ enum class ChainRefusal(private val pattern: Regex) {
      * Actual: ..." (HIVE and HBD alike). The rewards were claimed after the account was read (Sentry ECENCY-MOBILE-3V2).
      */
     NOTHING_TO_CLAIM(Regex("cannot claim that much", RegexOption.IGNORE_CASE)),
+    /**
+     * delegate_vesting_shares changed by less than hived's minimum (`Hive Power decrease is not enough of a difference.
+     * min_update: ...`, the same for an increase; Sentry 4.0.x).
+     */
+    DELEGATION_CHANGE_TOO_SMALL(Regex("hive power (increase|decrease) is not enough of a difference", RegexOption.IGNORE_CASE)),
+    /** The post or comment acted on is not on the chain: deleted, or never got there (`Comment with ... not found`). */
+    COMMENT_GONE(Regex("comment with \\S+ \\S+ not found", RegexOption.IGNORE_CASE)),
     HIVESIGNER_NO_PERMISSION(Regex("permission to broadcast", RegexOption.IGNORE_CASE)),
     MISSING_POSTING(Regex("missing (required )?posting authority", RegexOption.IGNORE_CASE)),
     MISSING_ACTIVE(Regex("missing (required )?active authority", RegexOption.IGNORE_CASE)),
@@ -76,6 +83,8 @@ enum class ChainRefusal(private val pattern: Regex) {
         PAYOUT_RAISED -> L.native.chainRefusal.payoutRaised
         INSUFFICIENT_FUNDS -> L.native.chainRefusal.insufficientFunds
         NOTHING_TO_CLAIM -> L.native.chainRefusal.nothingToClaim
+        DELEGATION_CHANGE_TOO_SMALL -> L.native.chainRefusal.delegationChangeTooSmall
+        COMMENT_GONE -> L.native.chainRefusal.commentGone
         HIVESIGNER_NO_PERMISSION -> L.native.chainRefusal.hiveSignerNoPermission
         MISSING_POSTING -> L.native.chainRefusal.missingPosting
         MISSING_ACTIVE -> L.native.chainRefusal.missingActive

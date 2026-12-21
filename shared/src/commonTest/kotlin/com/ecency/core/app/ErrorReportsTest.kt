@@ -47,6 +47,18 @@ class ErrorReportsTest {
         assertFalse("expected" in r.tags)
     }
 
+    /** Issue #3817: a delegation changed by too little and a post or comment no longer on the chain are the user's answer. */
+    @Test
+    fun aTooSmallDelegationChangeAndAGoneCommentAreExpectedWarningsWithNoCode() {
+        val texts = listOf(
+            "Assert Exception:delta >= min_update: Hive Power decrease is not enough of a difference. min_update: {\"amount\":\"159843932\",\"precision\":6}",
+            "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/re-spike-20261218t181352792z not found",
+        )
+        for (text in texts) assertEquals(null, AppError.from(rejected(text), "wallet.send").code, text)
+        assertEquals(listOf("warning", "warning"), reporter.reports.map { it.level })
+        assertTrue(reporter.reports.all { it.tags["expected"] == "true" })
+    }
+
     @Test
     fun anUnexpectedFailureShowsTheCodeItsReportIsTaggedWith() {
         // issue #3660: a tester's screenshot finds the Sentry issue

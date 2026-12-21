@@ -254,6 +254,7 @@ val ChainRefusal.kind: ErrorKind get() = when (this) {
     ChainRefusal.PAID_OUT -> ErrorKind.PAID_OUT
     ChainRefusal.HIVESIGNER_NO_PERMISSION, ChainRefusal.MISSING_POSTING, ChainRefusal.MISSING_ACTIVE, ChainRefusal.MISSING_OWNER -> ErrorKind.AUTH
     ChainRefusal.INSUFFICIENT_FUNDS, ChainRefusal.VOTE_TOO_SMALL, ChainRefusal.DELETE_VOTED, ChainRefusal.DELETE_REPLIES,
+    ChainRefusal.DELEGATION_CHANGE_TOO_SMALL, ChainRefusal.COMMENT_GONE,
     ChainRefusal.OPTIONS_LOCKED, ChainRefusal.PAYOUT_RAISED -> ErrorKind.REJECTED
     ChainRefusal.TITLE_TOO_LONG, ChainRefusal.BODY_EMPTY, ChainRefusal.NOT_UTF8, ChainRefusal.INVALID_JSON,
     ChainRefusal.BENEFICIARIES_REFUSED -> ErrorKind.INVALID_INPUT

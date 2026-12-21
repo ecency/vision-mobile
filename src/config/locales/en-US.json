@@ -3148,6 +3148,8 @@
       "payout_raised": "The payout options of a published post can only be lowered, not raised.",
       "insufficient_funds": "There are not enough funds in your wallet for this.",
       "nothing_to_claim": "These rewards were already claimed.",
+      "delegation_change_too_small": "This change to the delegation is too small for Hive. Change it by a larger amount.",
+      "comment_gone": "This post or comment is no longer on Hive. It may have been deleted.",
       "resource_credits": "Not enough Resource Credits for this. Top up or boost your account, or wait for them to recover.",
       "missing_posting": "Your login cannot post for this account. Sign in again with your posting key, or grant Ecency posting permission.",
       "missing_active": "This needs your active key. Sign in with it, or use HiveSigner or HiveAuth.",
