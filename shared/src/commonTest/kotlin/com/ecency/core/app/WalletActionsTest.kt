@@ -561,6 +561,44 @@ class WalletActionsTest {
         assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
     }
 
+    /** Another wallet send changing meanwhile never takes the form out of Checking while its own send is decided. */
+    @Test
+    fun anotherSendWhileDecidingKeepsTheFormChecking() = runTest {
+        val w = world(this)
+        KeyVault(w.app.store).save(
+            VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+        )
+        w.app.relay.autoApproveSign = false
+        w.app.relay.waitExpire = TestApp.NOW + 30_000
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("20")
+        m.review()
+        m.confirm()
+        repeat(5) { testScheduler.runCurrent() }
+        // the reads that decide wait; another send starts meanwhile
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_vesting_delegations"] = gate
+        w.app.relay.push(
+            kotlinx.serialization.json.buildJsonObject {
+                put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS", HIVE_AUTH_KEY)))
+            },
+        )
+        repeat(5) { testScheduler.runCurrent() }
+        assertIs<SendPhase.Checking>(m.current.phase)
+        val ops = com.ecency.core.api.broadcast.WalletOps.ops(listOf(com.ecency.core.api.broadcast.WalletOps.delegateVestingShares(w.user, "spike-carol", "1.000000 VESTS")))
+        w.env.walletSends.send(w.user, ops, com.ecency.core.hive.KeyRole.ACTIVE, "another-send")
+        repeat(5) { testScheduler.runCurrent() }
+        assertIs<SendPhase.Checking>(m.current.phase)
+        w.gates.remove("condenser_api.get_vesting_delegations")
+        gate.complete(Unit)
+        m.close()
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {

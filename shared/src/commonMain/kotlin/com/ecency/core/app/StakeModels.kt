@@ -360,11 +360,12 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
     private var deciding: String? = null
 
     private fun onPhase(id: String, phase: SendPhase) {
+        // being decided: the screen stays Checking while WalletSends still holds the send as Failed
+        if (deciding == id) return
         setState { it.copy(phase = phase) }
         when (phase) {
             is SendPhase.Done -> succeeded(id)
             is SendPhase.Failed -> when {
-                deciding == id -> Unit // already being decided (the screen shows Checking while the send stays Failed)
                 phase.error.undecided && phase.refusal == ChainRefusal.DELEGATION_TOO_SMALL -> decide(id, phase.error)
                 else -> failed(id, phase.error)
             }
