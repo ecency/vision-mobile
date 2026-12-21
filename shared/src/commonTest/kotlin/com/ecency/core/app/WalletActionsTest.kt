@@ -136,7 +136,7 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         assertEquals("10.000", m.current.hp)
         // with a delegation the alert names the totals that pass: 10.100 or more, 9.900 or less, or 0
-        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.100", "9.900"))
+        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.100", "1.000", "9.900"))
         // (10, no change at all, has its own copy: theCurrentDelegationConfirmedUnchangedIsSaidBeforeSigning)
         for (hp in listOf("10.05", "9.95", "0.5")) {
             m.setHp(hp)
@@ -410,9 +410,10 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         m.setHp("10.1")
         m.review()
-        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "9.900")), m.current.prompt)
+        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "1.000", "9.900")), m.current.prompt)
         m.dismissPrompt()
-        for (hp in listOf("10.101", "9.9")) {
+        // the range's floor passes too: the rest stays at the minimum
+        for (hp in listOf("10.101", "9.9", "1")) {
             m.setHp(hp)
             m.review()
             assertIs<StakePrompt.Review>(m.current.prompt, hp)
@@ -427,7 +428,7 @@ class WalletActionsTest {
     @Test
     fun theAlertNamesOnlyTotalsTheFormTakes() = runTest {
         for ((free, current, expected) in listOf(
-            Triple("0.000000", "20000.000000", StakeCopy.delegationChangeDownOnly("spike-bob", "10.000", "0.100", "9.900")),
+            Triple("0.000000", "20000.000000", StakeCopy.delegationChangeDownOnly("spike-bob", "10.000", "0.100", "1.000", "9.900")),
             Triple("0.000000", "2100.000000", StakeCopy.delegationChangeZeroOnly("spike-bob", "1.050", "0.100")),
         )) {
             val w = world(this)
@@ -635,7 +636,7 @@ class WalletActionsTest {
             assertEquals("10.000", m.current.hp) // preset
             m.review()
             // minimums read: the totals that pass; not read: that nothing changes
-            val expected = if (withMinimums) StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "9.900") else StakeCopy.delegationUnchanged("spike-bob", 10.0)
+            val expected = if (withMinimums) StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "1.000", "9.900") else StakeCopy.delegationUnchanged("spike-bob", 10.0)
             assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, expected), m.current.prompt, "$withMinimums")
             m.close()
         }

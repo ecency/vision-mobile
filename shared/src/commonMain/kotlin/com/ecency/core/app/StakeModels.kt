@@ -30,16 +30,16 @@ object StakeCopy {
     fun delegationMinimum(min: String, step: String): String = L.native.stake.delegationMinimum(min = min, step = step)
 
     /** A change under hived's step: the totals that pass, up and down (issue #3817). */
-    fun delegationChange(to: String, current: String, step: String, up: String, down: String): String =
-        L.native.stake.delegationChange(to = to, current = current, step = step, up = up, down = down)
+    fun delegationChange(to: String, current: String, step: String, up: String, min: String, down: String): String =
+        L.native.stake.delegationChange(to = to, current = current, step = step, up = up, min = min, down = down)
 
     /** The same when no decrease passes (it would leave less than the minimum): more, or 0. */
     fun delegationChangeUpOnly(to: String, current: String, step: String, up: String): String =
         L.native.stake.delegationChangeUpOnly(to = to, current = current, step = step, up = up)
 
     /** The same when no increase fits what the account can delegate: less, or 0. */
-    fun delegationChangeDownOnly(to: String, current: String, step: String, down: String): String =
-        L.native.stake.delegationChangeDownOnly(to = to, current = current, step = step, down = down)
+    fun delegationChangeDownOnly(to: String, current: String, step: String, min: String, down: String): String =
+        L.native.stake.delegationChangeDownOnly(to = to, current = current, step = step, min = min, down = down)
 
     /** The same when neither fits: only 0 ends it. */
     fun delegationChangeZeroOnly(to: String, current: String, step: String): String =
@@ -216,9 +216,10 @@ data class DelegateState(
         val up = atLeast(now + m.changeMicroVests).takeIf { it <= kotlin.math.round(maxHp * 1000).toLong() }
         val down = atMost(now - m.changeMicroVests).takeIf { it > 0 && microOf(it) >= m.delegationMicroVests }
         return when {
-            up != null && down != null -> StakeCopy.delegationChange(recipient, current, step, shownHp(up), shownHp(down))
+            // a decrease has a floor too: the rest stays at or above the minimum, so it is named as a range
+            up != null && down != null -> StakeCopy.delegationChange(recipient, current, step, shownHp(up), shownHp(atLeast(m.delegationMicroVests)), shownHp(down))
             up != null -> StakeCopy.delegationChangeUpOnly(recipient, current, step, shownHp(up))
-            down != null -> StakeCopy.delegationChangeDownOnly(recipient, current, step, shownHp(down))
+            down != null -> StakeCopy.delegationChangeDownOnly(recipient, current, step, shownHp(atLeast(m.delegationMicroVests)), shownHp(down))
             else -> StakeCopy.delegationChangeZeroOnly(recipient, current, step)
         }
     }

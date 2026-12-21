@@ -2947,9 +2947,9 @@
     },
     "stake": {
       "confirm_summary": "Delegate {hp} HP ({vests} VESTS) To @{to}",
-      "delegation_change": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, {down} HP or less, or 0 to end it.",
+      "delegation_change": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, {min} to {down} HP, or 0 to end it.",
       "delegation_change_up_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, or 0 to end it.",
-      "delegation_change_down_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {down} HP or less, or 0 to end it.",
+      "delegation_change_down_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {min} to {down} HP, or 0 to end it.",
       "delegation_change_zero_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: only 0, to end it, fits what you can delegate.",
       "delegation_unchanged": "Your delegation to @{to} is already {current} HP. Change the amount, or set 0 to end it.",
       "unknown_current": "Your current delegation to @{to} could not be read. This amount replaces it as the new total.",
