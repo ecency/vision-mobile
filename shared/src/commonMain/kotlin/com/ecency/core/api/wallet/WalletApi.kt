@@ -255,15 +255,17 @@ class WalletApi(
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun delegationTo(delegator: String, delegatee: String): Delegation? = guarded {
-        client.call(
+        val first = client.call(
             "condenser_api.get_vesting_delegations",
             buildJsonArray { add(JsonPrimitive(delegator)); add(JsonPrimitive(delegatee)); add(JsonPrimitive(1)) },
             validate = { it is JsonArray },
-        ).arr().orEmpty().firstNotNullOfOrNull { e ->
-            val o = e.obj() ?: return@firstNotNullOfOrNull null
-            if (o.str("delegatee") != delegatee) return@firstNotNullOfOrNull null
-            Delegation(delegatee, o.str("vesting_shares").orEmpty(), o.str("min_delegation_time"))
-        }
+        ).arr().orEmpty().firstOrNull() ?: return@guarded null
+        // a row that cannot be read is no answer: never "none", never a delegation of 0
+        val o = first.obj() ?: error("unreadable delegation row")
+        val name = o.str("delegatee") ?: error("delegation row without a delegatee")
+        if (name != delegatee) return@guarded null
+        val shares = o.str("vesting_shares")?.takeIf { VESTS_AMOUNT.matches(it) } ?: error("delegation row without a VESTS amount")
+        Delegation(delegatee, shares, o.str("min_delegation_time"))
     }
 
     /** `database_api.find_vesting_delegation_expirations {account}`: undelegated VESTS in their cooldown. */
@@ -489,6 +491,9 @@ class WalletApi(
 
 /** What the wallet reads from `get_dynamic_global_properties`: [headTimeMillis] is the chain's own clock (null when unreadable). */
 internal data class ChainGlobals(val hivePerMVests: Double, val headTimeMillis: Long?)
+
+/** A VESTS amount as the chain writes it ("800.000000 VESTS"). */
+private val VESTS_AMOUNT = Regex("^[0-9]+\\.[0-9]{6} VESTS$")
 
 /** The whole units of an asset text with exactly [precision] decimals ("1040.000 HIVE" to 1040000), or null. */
 private fun units(asset: String?, precision: Int): Long? {

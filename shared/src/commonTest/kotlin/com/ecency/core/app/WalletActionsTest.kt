@@ -304,6 +304,49 @@ class WalletActionsTest {
         assertIs<StakePrompt.Alert>(m.current.prompt)
     }
 
+    /** A malformed answer for the recipient's delegation is no answer, not "none" and not a delegation of 0. */
+    @Test
+    fun aMalformedDelegationAnswerIsUnknown() = runTest {
+        for (answer in listOf("[null]", """[{"delegatee":"spike-bob"}]""", """[{"delegatee":"spike-bob","vesting_shares":"lots"}]""")) {
+            val w = world(this)
+            w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+            w.rpc["condenser_api.get_vesting_delegations"] = { answer }
+            val m = w.env.delegateModel("spike-bob")
+            m.start()
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.existingKnown, answer)
+            assertTrue(m.current.existingRead, answer)
+            m.close()
+        }
+    }
+
+    /** The current delegation could not be read: a removal (0) goes to review, and the chain decides. */
+    @Test
+    fun aRemovalOfADelegationNotReadGoesToReview() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { null }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("0")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
+    /**
+     * The minimum the alert shows passes when typed back: the minimums and the form's rate come from separate reads, so
+     * a rate a hair above makes 1.000 HP convert to one micro VESTS under 2,000 VESTS; the alert then says 1.001.
+     */
+    @Test
+    fun theMinimumShownPassesWhenTypedBack() {
+        val rate = 500.00000025
+        val s = DelegateState(hivePerMVests = rate, minimums = com.ecency.core.api.wallet.DelegationMinimums(2_000_000_000L, 200_000_000L), existingKnown = true, existingRead = true)
+        assertTrue(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.0, rate)))
+        assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText())
+        assertFalse(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.001, rate)))
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {

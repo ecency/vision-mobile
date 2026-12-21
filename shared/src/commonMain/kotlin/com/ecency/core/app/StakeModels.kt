@@ -135,7 +135,8 @@ data class DelegateState(
     val amountValid: Boolean
         get() {
             val v = StakeMath.hp(hp) ?: return false
-            if (v == 0.0) return existingVests > 0
+            // 0 removes the delegation: one that exists, or one that could not be read (the chain decides then)
+            if (v == 0.0) return existingVests > 0 || (existingRead && !existingKnown)
             return v > 0.001 && v <= maxHp
         }
 
@@ -160,7 +161,14 @@ data class DelegateState(
     /** The minimums in HP, rounded up to what the field takes, for the alert. */
     fun minimumText(): String? {
         val m = minimums ?: return null
-        fun shownHp(micro: Long) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(micro / 1e6, hivePerMVests) * 1000 - 1e-6) / 1000)
+        // rounded up to the field's 0.001 HP, then up again until it converts back to at least the minimum at the form's
+        // rate (the minimums and the rate are separate reads), so the HP shown passes when typed
+        fun thousandths(micro: Long): Long {
+            var t = kotlin.math.ceil(Vests.toHp(micro / 1e6, hivePerMVests) * 1000 - 1e-6).toLong()
+            while (kotlin.math.round(Vests.fromHp(t / 1000.0, hivePerMVests) * 1e6).toLong() < micro) t++
+            return t
+        }
+        fun shownHp(micro: Long) = StakeMath.hpDisplay(thousandths(micro) / 1000.0)
         return StakeCopy.delegationMinimum(shownHp(m.delegationMicroVests), shownHp(m.changeMicroVests))
     }
 }
