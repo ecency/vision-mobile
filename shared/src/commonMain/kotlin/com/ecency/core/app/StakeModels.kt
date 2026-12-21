@@ -110,6 +110,10 @@ data class DelegateState(
     val existingHp: String? = null,
     /** hived's minimums (issue #3817); null until read, or when they could not be: the chain decides then. */
     val minimums: com.ecency.core.api.wallet.DelegationMinimums? = null,
+    /** The minimums read has answered, or failed: review waits for it. */
+    val minimumsRead: Boolean = false,
+    /** The recipient's current delegation was read ([existingVests] 0 is then "none", not "not known"). */
+    val existingKnown: Boolean = false,
     val badActor: Boolean = false,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
@@ -133,15 +137,16 @@ data class DelegateState(
             return v > 0.001 && v <= maxHp
         }
 
-    val reviewEnabled: Boolean get() = !busy && actionId == null && recipientValid && availableVests != null && hp.isNotEmpty()
+    val reviewEnabled: Boolean get() = !busy && actionId == null && recipientValid && availableVests != null && hp.isNotEmpty() && minimumsRead
 
     /**
      * Whether hived refuses [vests] as the new total (issue #3817): a new delegation, or a cut, under the minimum, or a
-     * change smaller than the minimum change. Removing it (0) is always allowed; unknown minimums allow everything.
+     * change smaller than the minimum change. Removing it (0) is always allowed; unknown minimums, or a current
+     * delegation not read (an increase of a small one would read as a new delegation), allow everything.
      */
     fun belowMinimum(vests: Double): Boolean {
         val m = minimums ?: return false
-        if (vests == 0.0) return false
+        if (vests == 0.0 || !existingKnown) return false
         if ((existingVests == 0.0 || vests < existingVests) && vests + VESTS_EPSILON < m.delegationVests) return true
         return existingVests > 0.0 && kotlin.math.abs(vests - existingVests) + VESTS_EPSILON < m.changeVests
     }
@@ -189,7 +194,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             launch {
                 // best effort: without them the chain decides, as before (issue #3817)
                 val minimums = try { env.walletApi.delegationMinimums() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-                setState { it.copy(minimums = minimums) }
+                setState { it.copy(minimums = minimums, minimumsRead = true) }
             }
             try {
                 val rate = env.walletApi.hivePerMVests()
@@ -214,7 +219,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
 
     fun setRecipient(text: String) {
         if (current.busy) return
-        setState { it.copy(recipient = text.trim().lowercase().removePrefix("@"), recipientValid = false, existingVests = 0.0, existingHp = null, suggestions = emptyList()) }
+        setState { it.copy(recipient = text.trim().lowercase().removePrefix("@"), recipientValid = false, existingVests = 0.0, existingHp = null, existingKnown = false, suggestions = emptyList()) }
         check(immediate = false)
     }
 
@@ -293,12 +298,17 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             setState { it.copy(recipientValid = valid, suggestions = if (valid) emptyList() else found.take(5)) }
             if (!valid) return@launch
             val user = current.from ?: return@launch
-            val existing = runCatching { env.walletApi.outgoingDelegations(user) }.getOrNull()?.firstOrNull { it.account == name }
-            if (current.recipient != name || existing == null) return@launch
+            val delegations = try { env.walletApi.outgoingDelegations(user) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            if (current.recipient != name || delegations == null) return@launch
+            val existing = delegations.firstOrNull { it.account == name }
+            if (existing == null) {
+                setState { it.copy(existingKnown = true) }
+                return@launch
+            }
             val vests = Vests.amount(existing.vestingShares)
             val hp = StakeMath.hpText(Vests.toHp(vests, current.hivePerMVests))
             // RN presets the field to the current delegation
-            setState { it.copy(existingVests = vests, existingHp = hp, hp = hp) }
+            setState { it.copy(existingVests = vests, existingHp = hp, hp = hp, existingKnown = true) }
         }
     }
 }

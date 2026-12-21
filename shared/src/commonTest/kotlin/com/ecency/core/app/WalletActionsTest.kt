@@ -148,6 +148,45 @@ class WalletActionsTest {
         assertTrue(w.app.broadcasts().isEmpty())
     }
 
+    /** A current delegation that could not be read is not taken for none: an increase is checked by the chain then. */
+    @Test
+    fun aDelegationNotYetKnownIsNotCheckedAsANewOne() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { null } // the read fails
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("0.4")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
+    /** Review waits for the minimums read: a review opened before it answered would sign what the chain refuses. */
+    @Test
+    fun reviewWaitsForTheMinimumsRead() = runTest {
+        val w = world(this)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_chain_properties"] = gate
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        // the other reads answer; the held one has not timed out (advanceUntilIdle would run its clock out)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        m.setHp("0.5")
+        assertTrue(m.current.recipientValid && m.current.availableVests != null)
+        assertFalse(m.current.reviewEnabled)
+        m.review()
+        assertNull(m.current.prompt)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.reviewEnabled)
+        m.review()
+        assertIs<StakePrompt.Alert>(m.current.prompt)
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {
