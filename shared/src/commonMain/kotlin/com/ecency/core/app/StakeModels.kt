@@ -339,7 +339,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val user = s.from ?: return
         val ops = WalletOps.ops(listOf(WalletOps.delegateVestingShares(user, review.delegatee, "${review.vests} VESTS")))
         val actionId = env.idempotencyKey()
-        sent = Sent(user, review.delegatee, kotlin.math.round(Vests.amount(review.vests) * 1e6).toLong())
+        val known = s.existingKnown && s.recipient == review.delegatee
+        sent = Sent(user, review.delegatee, kotlin.math.round(Vests.amount(review.vests) * 1e6).toLong(), if (known) kotlin.math.round(s.existingVests * 1e6).toLong() else null)
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending) }
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId)
         owned.owns(actionId)
@@ -351,8 +352,11 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         const val DECIDE_READ_PAUSE_MILLIS = 5_000L
     }
 
-    /** The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS. */
-    private class Sent(val from: String, val to: String, val microVests: Long)
+    /**
+     * The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS, and the total it
+     * had then when it was read ([beforeMicroVests], null when not).
+     */
+    private class Sent(val from: String, val to: String, val microVests: Long, val beforeMicroVests: Long?)
 
     private var sent: Sent? = null
 
@@ -382,7 +386,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
     }
 
     private fun failed(id: String, error: AppError) {
-        env.ui.toast(WalletCopy.operationFailed(StakeCopy.DELEGATE, error.text), error)
+        val text = WalletCopy.operationFailed(StakeCopy.DELEGATE, error.text)
+        // an undecided send's long text gets an error toast's time too, code or not
+        if (error.undecided) env.ui.toast(text, UiMessage.ERROR_TOAST_MILLIS) else env.ui.toast(text, error)
         owned.done(id)
         setState { it.copy(closed = true) }
     }
@@ -396,10 +402,21 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
      */
     private fun decide(id: String, undecided: AppError) {
         val s = sent ?: return failed(id, undecided)
+        // the total asked for was already the delegation's: nothing could have changed, the refusal is the chain's
+        if (s.beforeMicroVests == s.microVests) return failed(id, refusedTooSmall())
         deciding = id
         setState { it.copy(phase = SendPhase.Checking()) }
         // in the app's scope: leaving the screen ("the app tells you when it is done") still tells the outcome
         env.background.launch {
+            // an account that left (logout) is told nothing: its sends stopped there
+            suspend fun stillHere() = try {
+                env.accounts.vaultAccount(s.from) != null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "delegate.decide")
+                false
+            }
             for (attempt in 0 until DECIDE_READS) {
                 if (attempt > 0) delay(DECIDE_READ_PAUSE_MILLIS)
                 val now = try {
@@ -408,14 +425,22 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
                     throw e
                 } catch (e: Exception) {
                     ErrorReports.quiet(e, "delegate.decide")
-                    return@launch failed(id, undecided)
+                    if (stillHere()) failed(id, undecided)
+                    return@launch
                 }
                 val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
-                if (total == s.microVests) return@launch succeeded(id)
+                if (total == s.microVests) {
+                    if (stillHere()) succeeded(id)
+                    return@launch
+                }
             }
-            failed(id, undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message))
+            if (stillHere()) failed(id, undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message))
         }
     }
+
+    /** hived's delegation minimum refusal, reported with its code (relayed by a signer, so made here). */
+    private fun refusedTooSmall(): AppError =
+        AppError.fromBroadcast(BroadcastException.of(ChainRefusal.DELEGATION_TOO_SMALL, IllegalStateException("relayed by the signer")), "delegate.send")
 
     private fun check(immediate: Boolean) {
         lookup?.cancel()

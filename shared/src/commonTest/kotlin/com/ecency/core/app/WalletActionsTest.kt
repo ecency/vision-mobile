@@ -520,6 +520,7 @@ class WalletActionsTest {
                 assertTrue(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
                 assertTrue(com.ecency.core.api.broadcast.ChainRefusal.DELEGATION_TOO_SMALL.message in toast, toast)
                 assertEquals(4, reads, "the form's read and three after the refusal")
+                assertEquals(UiMessage.ERROR_TOAST_MILLIS, w.app.env.ui.current.toast?.durationMillis, "a long text, an error toast's time")
             }
             assertTrue(m.current.closed, "$landedAt")
             m.close()
@@ -596,6 +597,83 @@ class WalletActionsTest {
         assertIs<SendPhase.Checking>(m.current.phase)
         w.gates.remove("condenser_api.get_vesting_delegations")
         gate.complete(Unit)
+        m.close()
+    }
+
+    /** A HiveAuth account whose wallet answers the next sign request with hived's [refusal] when [refuse] is called. */
+    private fun hiveAuth(w: WalletWorld): (String) -> Unit {
+        KeyVault(w.app.store).save(
+            VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+        )
+        w.app.relay.autoApproveSign = false
+        w.app.relay.waitExpire = TestApp.NOW + 30_000
+        return { refusal ->
+            w.app.relay.push(
+                kotlinx.serialization.json.buildJsonObject {
+                    put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                    put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                    put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt(refusal, HIVE_AUTH_KEY)))
+                },
+            )
+        }
+    }
+
+    /**
+     * The total asked for is the one known at confirm (the minimums could not be read, so the form let it through):
+     * nothing could have changed, so the relayed refusal is the chain's, with no reads to decide it.
+     */
+    @Test
+    fun aRelayedRefusalOfTheSameTotalIsTheChainsRefusal() = runTest {
+        val w = world(this)
+        val refuse = hiveAuth(w)
+        var reads = 0
+        w.rpc["condenser_api.get_vesting_delegations"] = { reads++; """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.hp) // preset to the current delegation
+        m.review()
+        m.confirm()
+        repeat(5) { testScheduler.runCurrent() }
+        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
+        testScheduler.advanceUntilIdle()
+        val toast = w.app.env.ui.current.toast?.text.orEmpty()
+        assertTrue(com.ecency.core.api.broadcast.ChainRefusal.DELEGATION_TOO_SMALL.message in toast, toast)
+        assertFalse(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
+        assertEquals(1, reads, "only the form's read")
+    }
+
+    /** The account left (logout) while its send was decided: nothing is told for an account no longer here. */
+    @Test
+    fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {
+        val w = world(this)
+        val refuse = hiveAuth(w)
+        var reads = 0
+        w.rpc["condenser_api.get_vesting_delegations"] = {
+            val shares = if (reads++ >= 1) "40000.000000" else "20000.000000"
+            """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$shares VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+        }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("20")
+        m.review()
+        m.confirm()
+        repeat(5) { testScheduler.runCurrent() }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_vesting_delegations"] = gate
+        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
+        repeat(5) { testScheduler.runCurrent() }
+        assertIs<SendPhase.Checking>(m.current.phase, "being decided")
+        w.env.session.logout(w.user)
+        repeat(20) { testScheduler.runCurrent() } // the logout runs; the held read has not timed out
+        val before = w.app.env.ui.current.toast
+        w.gates.remove("condenser_api.get_vesting_delegations")
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(before, w.app.env.ui.current.toast, "nothing new is told")
+        assertTrue(reads >= 2, "the decision read ran: $reads")
+        assertNull(w.app.env.ui.current.toast?.text?.takeIf { it == WalletCopy.SUCCESSFUL || "Delegate" in it }, "${w.app.env.ui.current.toast}")
         m.close()
     }
 
