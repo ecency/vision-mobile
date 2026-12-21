@@ -3149,7 +3149,7 @@
       "insufficient_funds": "There are not enough funds in your wallet for this.",
       "nothing_to_claim": "These rewards were already claimed.",
       "delegation_too_small": "This delegation is below the minimum Hive allows: a new delegation, or a change to one, has a minimum size. Use a larger amount, or remove the delegation.",
-      "comment_gone": "This post or comment is not on Hive: it may have been deleted, or not published yet.",
+      "comment_gone": "Hive could not find this post or comment. It may have been deleted, or it has not reached the network yet; try again in a moment.",
       "resource_credits": "Not enough Resource Credits for this. Top up or boost your account, or wait for them to recover.",
       "missing_posting": "Your login cannot post for this account. Sign in again with your posting key, or grant Ecency posting permission.",
       "missing_active": "This needs your active key. Sign in with it, or use HiveSigner or HiveAuth.",
