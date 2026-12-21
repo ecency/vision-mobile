@@ -132,7 +132,10 @@ class WalletApi(
         if (feeMilli == null || fundMilli == null || sharesMicro == null || feeMilli <= 0 || fundMilli <= 0 || sharesMicro <= 0) return@guarded null
         // hived's `asset * price` in integers: HIVE thousandths x VESTS micros / fund thousandths, floored; split so the
         // product stays inside a Long (the shares in micros times the fee would not)
-        fun vests(milli: Long) = milli * (sharesMicro / fundMilli) + milli * (sharesMicro % fundMilli) / fundMilli
+        val whole = sharesMicro / fundMilli
+        // past a Long the figure would be wrong: no minimums then (the chain decides), never a guess
+        if (feeMilli > Long.MAX_VALUE / fundMilli || (whole > 0 && feeMilli > (Long.MAX_VALUE / 2) / whole)) return@guarded null
+        fun vests(milli: Long) = milli * whole + milli * (sharesMicro % fundMilli) / fundMilli
         DelegationMinimums(vests(feeMilli / 3), vests(feeMilli / 30))
     }
 

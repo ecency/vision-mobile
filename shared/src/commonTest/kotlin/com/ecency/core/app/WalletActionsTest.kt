@@ -236,6 +236,19 @@ class WalletActionsTest {
         assertEquals(com.ecency.core.api.wallet.DelegationMinimums(1_025_000L, 102_500L), app.env.walletApi.delegationMinimums())
     }
 
+    /** Figures whose product leaves a Long are not guessed: no minimums, the chain decides. */
+    @Test
+    fun minimumsTooLargeToWorkOutExactlyAreNone() = runTest {
+        val app = TestApp(this) { req ->
+            when (req.method) {
+                "condenser_api.get_chain_properties" -> FakeTransport.result(req, """{"account_creation_fee":"1000000.000 HIVE"}""")
+                "condenser_api.get_dynamic_global_properties" -> FakeTransport.result(req, """{"total_vesting_fund_hive":"100000000.000 HIVE","total_vesting_shares":"300000099999.999999 VESTS"}""")
+                else -> TestApp.chain(req) ?: HttpResult(500, "")
+            }
+        }
+        assertNull(app.env.walletApi.delegationMinimums())
+    }
+
     /** A delegations answer that is not a list is no answer: not "none", which would check an increase as a new one. */
     @Test
     fun aDelegationsAnswerThatIsNoListIsNotNone() = runTest {
