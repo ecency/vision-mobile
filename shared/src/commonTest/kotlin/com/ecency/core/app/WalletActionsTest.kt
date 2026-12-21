@@ -137,10 +137,11 @@ class WalletActionsTest {
         assertEquals("10.000", m.current.hp)
         // with a delegation the alert names the totals that pass: 10.100 or more, 9.900 or less, or 0
         val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.100", "9.900"))
-        for (hp in listOf("10", "10.05", "9.95", "0.5")) {
+        // (10, no change at all, has its own copy: theCurrentDelegationConfirmedUnchangedIsSaidBeforeSigning)
+        for (hp in listOf("10.05", "9.95", "0.5")) {
             m.setHp(hp)
             m.review()
-            assertEquals(minimum, m.current.prompt, hp) // no change, under 0.1 HP up or down, a cut that leaves under 1 HP
+            assertEquals(minimum, m.current.prompt, hp) // under 0.1 HP up or down, a cut that leaves under 1 HP
             m.dismissPrompt()
         }
         for (hp in listOf("10.1", "9.9", "1", "0")) {
@@ -619,37 +620,23 @@ class WalletActionsTest {
     }
 
     /**
-     * What was asked for is a total: a relayed refusal for a total the chain holds (asked for unchanged while the
-     * minimums could not be read, or set by an earlier transaction of the same request) ends as asked, done.
+     * The current delegation confirmed unchanged: hived refuses a change of 0 whatever its minimums, so it is said
+     * before signing, minimums read or not (a key and a HiveAuth wallet then never answer differently).
      */
     @Test
-    fun aRelayedRefusalForATotalTheChainHoldsEndsAsAsked() = runTest {
-        val w = world(this)
-        val refuse = hiveAuth(w)
-        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
-        val m = w.env.delegateModel("spike-bob")
-        m.start()
-        testScheduler.advanceUntilIdle()
-        assertEquals("10.000", m.current.hp) // preset to the current delegation
-        m.review()
-        m.confirm()
-        repeat(5) { testScheduler.runCurrent() }
-        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
-        testScheduler.advanceUntilIdle()
-        assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
-    }
-
-    /** The field left at the current delegation sends that delegation's exact VESTS, not its rounded HP converted back. */
-    @Test
-    fun theCurrentDelegationLeftAsItIsSendsItsExactVests() = runTest {
-        val w = world(this)
-        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.123456 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
-        val m = w.env.delegateModel("spike-bob")
-        m.start()
-        testScheduler.advanceUntilIdle()
-        assertEquals("10.000", m.current.hp)
-        m.review()
-        assertEquals("20000.123456", assertIs<StakePrompt.Review>(m.current.prompt).vests)
+    fun theCurrentDelegationConfirmedUnchangedIsSaidBeforeSigning() = runTest {
+        for (withMinimums in listOf(false, true)) {
+            val w = world(this)
+            if (withMinimums) w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+            w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.123456 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+            val m = w.env.delegateModel("spike-bob")
+            m.start()
+            testScheduler.advanceUntilIdle()
+            assertEquals("10.000", m.current.hp) // preset
+            m.review()
+            assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged("spike-bob", "10.000")), m.current.prompt, "$withMinimums")
+            m.close()
+        }
     }
 
     /** The account left (logout) while its send was decided: nothing is told for an account no longer here. */

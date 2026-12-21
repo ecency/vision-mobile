@@ -46,6 +46,9 @@ object StakeCopy {
     fun delegationChangeZeroOnly(to: String, current: String, step: String): String =
         L.native.stake.delegationChangeZeroOnly(to = to, current = current, step = step)
 
+    /** The current delegation confirmed unchanged. */
+    fun delegationUnchanged(to: String, current: String): String = L.native.stake.delegationUnchanged(to = to, current = current)
+
     /** The review's line when the current delegation could not be read. */
     fun unknownCurrent(to: String): String = L.native.stake.unknownCurrent(to = to)
     val ALREADY_DELEGATED: String get() = L.transfer.alreadyDelegated
@@ -319,10 +322,14 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val hp = StakeMath.hp(s.hp) ?: return
         // at the max the whole delegatable amount goes: never a rounded VESTS figure above what the account has
         // 0 removes: never the MAX figure, which a max that shows as 0.000 HP would pick
-        // the field left at the current delegation (its preset) sends that delegation's exact VESTS, as MAX sends the max:
-        // its rounded HP converted back would be a change of a fraction of a VESTS
-        val unchanged = s.existingKnown && s.existingVests > 0.0 && s.existingHp?.let(StakeMath::hp) == hp
-        val vests = if (hp == 0.0) 0.0 else if (unchanged) s.existingVests else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
+        // the current delegation confirmed unchanged (the field left at its preset): hived refuses a change of 0 whatever
+        // its minimums, so it is said here, minimums read or not
+        val current = s.existingHp
+        if (hp != 0.0 && s.existingKnown && s.existingVests > 0.0 && current != null && StakeMath.hp(current) == hp) {
+            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged(s.recipient, current))) }
+            return
+        }
+        val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
         if (s.belowMinimum(vests)) {
             setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
             return
