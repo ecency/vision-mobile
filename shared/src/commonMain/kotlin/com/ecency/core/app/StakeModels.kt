@@ -47,7 +47,7 @@ object StakeCopy {
         L.native.stake.delegationChangeZeroOnly(to = to, current = current, step = step)
 
     /** The current delegation confirmed unchanged. */
-    fun delegationUnchanged(to: String, current: String): String = L.native.stake.delegationUnchanged(to = to, current = current)
+    fun delegationUnchanged(to: String, hp: Double): String = L.native.stake.delegationUnchanged(to = to, current = StakeMath.hpDisplay(hp))
 
     /** The review's line when the current delegation could not be read. */
     fun unknownCurrent(to: String): String = L.native.stake.unknownCurrent(to = to)
@@ -326,7 +326,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         // its minimums, so it is said here, minimums read or not
         val current = s.existingHp
         if (hp != 0.0 && s.existingKnown && s.existingVests > 0.0 && current != null && StakeMath.hp(current) == hp) {
-            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged(s.recipient, current))) }
+            // with the minimums read, the totals that pass; else that nothing changes
+            val text = s.minimumText() ?: StakeCopy.delegationUnchanged(s.recipient, hp)
+            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, text)) }
             return
         }
         val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
@@ -348,36 +350,16 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val user = s.from ?: return
         val ops = WalletOps.ops(listOf(WalletOps.delegateVestingShares(user, review.delegatee, "${review.vests} VESTS")))
         val actionId = env.idempotencyKey()
-        sent = Sent(user, review.delegatee, kotlin.math.round(Vests.amount(review.vests) * 1e6).toLong())
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending) }
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId)
         owned.owns(actionId)
     }
 
-    private companion object {
-        /** Reads of the recipient's delegation that decide a relayed refusal, and the pause between them. */
-        const val DECIDE_READS = 3
-        const val DECIDE_READ_PAUSE_MILLIS = 5_000L
-    }
-
-    /** The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS. */
-    private class Sent(val from: String, val to: String, val microVests: Long)
-
-    private var sent: Sent? = null
-
-    /** The send whose relayed refusal is being decided ([decide]). */
-    private var deciding: String? = null
-
     private fun onPhase(id: String, phase: SendPhase) {
-        // being decided: the screen stays Checking while WalletSends still holds the send as Failed
-        if (deciding == id) return
         setState { it.copy(phase = phase) }
         when (phase) {
             is SendPhase.Done -> succeeded(id)
-            is SendPhase.Failed -> when {
-                phase.error.undecided && phase.refusal == ChainRefusal.DELEGATION_TOO_SMALL -> decide(id, phase.error)
-                else -> failed(id, phase.error)
-            }
+            is SendPhase.Failed -> failed(id, phase.error)
             is SendPhase.Cancelled -> { owned.done(id); setState { it.copy(actionId = null, phase = null) } }
             else -> Unit
         }
@@ -396,50 +378,6 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         if (error.undecided) env.ui.toast(text, UiMessage.ERROR_TOAST_MILLIS) else env.ui.toast(text, error)
         owned.done(id)
         setState { it.copy(closed = true) }
-    }
-
-    /**
-     * HiveAuth relayed hived's "not enough of a difference" for a send that may have gone through: an earlier transaction
-     * of the same request that landed draws the same refusal on a resend. The recipient's delegation is read again, a
-     * few times (a node may not have the transaction yet): the total asked for is there, the delegation is done (what
-     * was asked for is a total, and the chain holds it, whichever transaction set it). Never
-     * there is no proof of a refusal (every read may come from a node behind), so the send stays "may have gone
-     * through", with hived's minimum as the likely reason; a read that fails leaves it undecided too (issue #3817).
-     */
-    private fun decide(id: String, undecided: AppError) {
-        val s = sent ?: return failed(id, undecided)
-        deciding = id
-        setState { it.copy(phase = SendPhase.Checking()) }
-        // in the app's scope: leaving the screen ("the app tells you when it is done") still tells the outcome
-        env.background.launch {
-            // an account that left (logout) is told nothing: its sends stopped there
-            suspend fun stillHere() = try {
-                env.accounts.vaultAccount(s.from) != null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ErrorReports.quiet(e, "delegate.decide")
-                false
-            }
-            for (attempt in 0 until DECIDE_READS) {
-                if (attempt > 0) delay(DECIDE_READ_PAUSE_MILLIS)
-                val now = try {
-                    env.walletApi.delegationTo(s.from, s.to)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ErrorReports.quiet(e, "delegate.decide")
-                    if (stillHere()) failed(id, undecided)
-                    return@launch
-                }
-                val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
-                if (total == s.microVests) {
-                    if (stillHere()) succeeded(id)
-                    return@launch
-                }
-            }
-            if (stillHere()) failed(id, undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message))
-        }
     }
 
     private fun check(immediate: Boolean) {

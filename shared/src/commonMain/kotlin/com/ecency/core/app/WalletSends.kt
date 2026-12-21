@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.wallet.Vests
 import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.PendingBroadcast
@@ -38,15 +39,8 @@ sealed interface SendPhase {
      */
     data class Unconfirmed(val message: String) : SendPhase
 
-    /**
-     * Refused or failed before anything could have landed. [retryable]: the same action may be sent again. [refusal]:
-     * the chain refusal HiveSigner or a HiveAuth wallet relayed for an undecided send, so a screen that can read the
-     * chain may decide it (the delegation form, issue #3817).
-     */
-    data class Failed(val error: AppError, val retryable: Boolean, val refusal: ChainRefusal? = null) : SendPhase {
-        /** No relayed refusal (Swift has no default arguments). */
-        constructor(error: AppError, retryable: Boolean) : this(error, retryable, null)
-    }
+    /** Refused or failed before anything could have landed. [retryable]: the same action may be sent again. */
+    data class Failed(val error: AppError, val retryable: Boolean) : SendPhase
 
     /** A signing prompt was closed: nothing was sent. */
     data object Cancelled : SendPhase
@@ -164,7 +158,8 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
             else -> null
         }
         val failed = (s.phase as? SendPhase.Failed)?.error
-        text?.let { if (failed != null) env.ui.toast(it, failed) else env.ui.toast(it) }
+        // an undecided send's long text gets an error toast's time, code or not
+        text?.let { if (failed?.undecided == true) env.ui.toast(it, UiMessage.ERROR_TOAST_MILLIS) else if (failed != null) env.ui.toast(it, failed) else env.ui.toast(it) }
         release(s.actionId)
     }
 
@@ -249,7 +244,10 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
                 // relay, a token call without an answer) says nothing about the chain. The user checks the wallet.
                 if (signsElsewhere(username) && mayHaveReachedSigner(e)) {
                     val undecided = AppError(ErrorKind.NETWORK, BroadcastException.UNDECIDED_MESSAGE, false, undecided = true)
-                    return at(SendPhase.Failed(undecided, retryable = false, refusal = relayedRefusal(e)))
+                    if (relayedRefusal(e) == ChainRefusal.DELEGATION_TOO_SMALL) {
+                        delegationAsked(r.ops)?.let { asked -> return decideDelegation(username, asked, undecided, ::at) }
+                    }
+                    return at(SendPhase.Failed(undecided, retryable = false))
                 }
                 return at(SendPhase.Failed(AppError.from(e, "wallet.send"), retryable = false))
             }
@@ -279,6 +277,52 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
 
     private fun nothingToClaim(e: Exception): Boolean = relayedRefusal(e) == ChainRefusal.NOTHING_TO_CLAIM
 
+    /** One delegate_vesting_shares: who from, to whom, the new total in micro VESTS (null for anything else). */
+    private class DelegationAsked(val from: String, val to: String, val microVests: Long)
+
+    private fun delegationAsked(ops: JsonArray): DelegationAsked? {
+        val op = (ops.singleOrNull() as? JsonArray)?.takeIf { it.size == 2 } ?: return null
+        if ((op[0] as? kotlinx.serialization.json.JsonPrimitive)?.content != "delegate_vesting_shares") return null
+        val body = op[1] as? kotlinx.serialization.json.JsonObject ?: return null
+        fun field(name: String) = (body[name] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val shares = field("vesting_shares")?.takeIf { it.endsWith(" VESTS") } ?: return null
+        return DelegationAsked(field("delegator") ?: return null, field("delegatee") ?: return null, kotlin.math.round(Vests.amount(shares) * 1e6).toLong())
+    }
+
+    /**
+     * HiveSigner or a HiveAuth wallet relayed hived's delegation minimum refusal for a send that may have gone through:
+     * an earlier transaction of the same request that landed draws the same refusal on a resend. The recipient's
+     * delegation is read again, a few times (a node may not have the transaction yet): the total asked for is there,
+     * the delegation is done (what was asked for is a total, whichever transaction set it). Never there is no proof of a
+     * refusal (every read may come from a node behind): it stays "may have gone through", with hived's minimum as the
+     * likely reason. A read that fails leaves it undecided. Here, not on the screen, so a screen closed meanwhile still
+     * gets its outcome told, and a logout stops it with the account's other sends (issue #3817).
+     */
+    private suspend fun decideDelegation(username: String, asked: DelegationAsked, undecided: AppError, at: (SendPhase) -> WalletSend): WalletSend {
+        set(at(SendPhase.Checking()))
+        for (attempt in 0 until DECIDE_READS) {
+            if (attempt > 0) delay(DECIDE_READ_PAUSE_MILLIS)
+            val now = try {
+                env.walletApi.delegationTo(asked.from, asked.to)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "wallet.decideDelegation")
+                return at(SendPhase.Failed(undecided, retryable = false))
+            }
+            val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
+            if (total == asked.microVests) return at(SendPhase.Done(null, relayedMethod(username)))
+        }
+        return at(SendPhase.Failed(undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message), retryable = false))
+    }
+
+    private suspend fun relayedMethod(username: String): com.ecency.core.auth.SigningMethod =
+        if (env.accounts.vaultAccount(username)?.authType?.loginMethod() == com.ecency.core.auth.LoginMethod.HIVESIGNER) {
+            com.ecency.core.auth.SigningMethod.HIVESIGNER_TOKEN
+        } else {
+            com.ecency.core.auth.SigningMethod.HIVEAUTH
+        }
+
     /** The chain refusal HiveSigner or a HiveAuth wallet relayed in [e], if any. */
     private fun relayedRefusal(e: Exception): ChainRefusal? = when (e) {
         is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error)
@@ -291,6 +335,10 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
     }
 
     companion object {
+        /** Reads of the recipient's delegation that decide a relayed minimum refusal, and the pause between them. */
+        const val DECIDE_READS = 3
+        const val DECIDE_READ_PAUSE_MILLIS = 5_000L
+
         /** Pause between two re-sends of an undecided send while its transaction can still be accepted. */
         const val RECHECK_MILLIS = 5_000L
 

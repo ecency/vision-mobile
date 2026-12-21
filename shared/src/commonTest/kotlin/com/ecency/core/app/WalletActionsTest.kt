@@ -634,12 +634,37 @@ class WalletActionsTest {
             testScheduler.advanceUntilIdle()
             assertEquals("10.000", m.current.hp) // preset
             m.review()
-            assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged("spike-bob", "10.000")), m.current.prompt, "$withMinimums")
+            // minimums read: the totals that pass; not read: that nothing changes
+            val expected = if (withMinimums) StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "9.900") else StakeCopy.delegationUnchanged("spike-bob", 10.0)
+            assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, expected), m.current.prompt, "$withMinimums")
             m.close()
         }
     }
 
-    /** The account left (logout) while its send was decided: nothing is told for an account no longer here. */
+    /** Leaving while the wallet still signs: the refusal that comes later is decided all the same, and told. */
+    @Test
+    fun aRelayedRefusalAfterTheScreenClosedWhileSigningIsDecided() = runTest {
+        val w = world(this)
+        val refuse = hiveAuth(w)
+        var reads = 0
+        w.rpc["condenser_api.get_vesting_delegations"] = {
+            val shares = if (reads++ >= 1) "40000.000000" else "20000.000000"
+            """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$shares VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+        }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("20")
+        m.review()
+        m.confirm()
+        repeat(5) { testScheduler.runCurrent() }
+        m.close() // left while the wallet signs
+        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
+        testScheduler.advanceUntilIdle()
+        assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
+    }
+
+    /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {
         val w = world(this)
@@ -668,7 +693,6 @@ class WalletActionsTest {
         gate.complete(Unit)
         testScheduler.advanceUntilIdle()
         assertEquals(before, w.app.env.ui.current.toast, "nothing new is told")
-        assertTrue(reads >= 2, "the decision read ran: $reads")
         assertNull(w.app.env.ui.current.toast?.text?.takeIf { it == WalletCopy.SUCCESSFUL || "Delegate" in it }, "${w.app.env.ui.current.toast}")
         m.close()
     }
