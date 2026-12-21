@@ -767,6 +767,29 @@ class WalletActionsTest {
         assertTrue(m.current.hp != "0.000", m.current.hp)
     }
 
+    /**
+     * MAX that covers the step is offered even when the step rounds past the max shown: 20,000.5 VESTS delegated, 200.3
+     * free, a 200 VESTS step; 10.101 HP does not fit, but MAX (shown 10.100) signs 20,200.8 VESTS, a passing increase.
+     */
+    @Test
+    fun maxThatCoversTheStepIsOffered() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.500000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"20200.800000 VESTS","delegated_vesting_shares":"20000.500000 VESTS","next_vesting_withdrawal":"1969-12-31T23:59:59"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(10.1, m.current.maxHp)
+        m.setHp("10.05")
+        m.review()
+        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.100", "1.000", "9.900")), m.current.prompt)
+        m.dismissPrompt()
+        m.setHp("10.1")
+        m.review()
+        assertEquals("20200.800000", assertIs<StakePrompt.Review>(m.current.prompt).vests)
+    }
+
     /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {

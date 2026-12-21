@@ -215,7 +215,15 @@ data class DelegateState(
         val step = shownHp(atLeast(m.changeMicroVests))
         // only figures the form takes: an increase within what the account can delegate (the max), a decrease that
         // leaves at least the minimum
-        val up = atLeast(now + m.changeMicroVests).takeIf { it <= kotlin.math.round(maxHp * 1000).toLong() }
+        val maxShown = kotlin.math.round(maxHp * 1000).toLong()
+        // MAX shown as maxHp signs the exact max: when that covers the step, the max is offered though the step rounds past it
+        val up = atLeast(now + m.changeMicroVests).let { t ->
+            when {
+                t <= maxShown -> t
+                micro(maxVests) - now >= m.changeMicroVests -> maxShown
+                else -> null
+            }
+        }
         val down = atMost(now - m.changeMicroVests).takeIf { it > 0 && microOf(it) >= m.delegationMicroVests }
         return when {
             // a decrease has a floor too: the rest stays at or above the minimum, so it is named as a range
