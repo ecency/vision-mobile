@@ -619,15 +619,14 @@ class WalletActionsTest {
     }
 
     /**
-     * The total asked for is the one known at confirm (the minimums could not be read, so the form let it through):
-     * nothing could have changed, so the relayed refusal is the chain's, with no reads to decide it.
+     * What was asked for is a total: a relayed refusal for a total the chain holds (asked for unchanged while the
+     * minimums could not be read, or set by an earlier transaction of the same request) ends as asked, done.
      */
     @Test
-    fun aRelayedRefusalOfTheSameTotalIsTheChainsRefusal() = runTest {
+    fun aRelayedRefusalForATotalTheChainHoldsEndsAsAsked() = runTest {
         val w = world(this)
         val refuse = hiveAuth(w)
-        var reads = 0
-        w.rpc["condenser_api.get_vesting_delegations"] = { reads++; """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
         val m = w.env.delegateModel("spike-bob")
         m.start()
         testScheduler.advanceUntilIdle()
@@ -637,10 +636,20 @@ class WalletActionsTest {
         repeat(5) { testScheduler.runCurrent() }
         refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
         testScheduler.advanceUntilIdle()
-        val toast = w.app.env.ui.current.toast?.text.orEmpty()
-        assertTrue(com.ecency.core.api.broadcast.ChainRefusal.DELEGATION_TOO_SMALL.message in toast, toast)
-        assertFalse(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
-        assertEquals(1, reads, "only the form's read")
+        assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
+    }
+
+    /** The field left at the current delegation sends that delegation's exact VESTS, not its rounded HP converted back. */
+    @Test
+    fun theCurrentDelegationLeftAsItIsSendsItsExactVests() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.123456 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.hp)
+        m.review()
+        assertEquals("20000.123456", assertIs<StakePrompt.Review>(m.current.prompt).vests)
     }
 
     /** The account left (logout) while its send was decided: nothing is told for an account no longer here. */

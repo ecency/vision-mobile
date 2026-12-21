@@ -2,7 +2,6 @@ package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.Amounts
 import com.ecency.core.api.broadcast.ChainRefusal
-import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.broadcast.WalletOps
 import com.ecency.core.api.wallet.Vests
 import com.ecency.core.api.wallet.WalletAccount
@@ -320,7 +319,10 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val hp = StakeMath.hp(s.hp) ?: return
         // at the max the whole delegatable amount goes: never a rounded VESTS figure above what the account has
         // 0 removes: never the MAX figure, which a max that shows as 0.000 HP would pick
-        val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
+        // the field left at the current delegation (its preset) sends that delegation's exact VESTS, as MAX sends the max:
+        // its rounded HP converted back would be a change of a fraction of a VESTS
+        val unchanged = s.existingKnown && s.existingVests > 0.0 && s.existingHp?.let(StakeMath::hp) == hp
+        val vests = if (hp == 0.0) 0.0 else if (unchanged) s.existingVests else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
         if (s.belowMinimum(vests)) {
             setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
             return
@@ -339,8 +341,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val user = s.from ?: return
         val ops = WalletOps.ops(listOf(WalletOps.delegateVestingShares(user, review.delegatee, "${review.vests} VESTS")))
         val actionId = env.idempotencyKey()
-        val known = s.existingKnown && s.recipient == review.delegatee
-        sent = Sent(user, review.delegatee, kotlin.math.round(Vests.amount(review.vests) * 1e6).toLong(), if (known) kotlin.math.round(s.existingVests * 1e6).toLong() else null)
+        sent = Sent(user, review.delegatee, kotlin.math.round(Vests.amount(review.vests) * 1e6).toLong())
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending) }
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId)
         owned.owns(actionId)
@@ -352,11 +353,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         const val DECIDE_READ_PAUSE_MILLIS = 5_000L
     }
 
-    /**
-     * The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS, and the total it
-     * had then when it was read ([beforeMicroVests], null when not).
-     */
-    private class Sent(val from: String, val to: String, val microVests: Long, val beforeMicroVests: Long?)
+    /** The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS. */
+    private class Sent(val from: String, val to: String, val microVests: Long)
 
     private var sent: Sent? = null
 
@@ -396,14 +394,13 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
     /**
      * HiveAuth relayed hived's "not enough of a difference" for a send that may have gone through: an earlier transaction
      * of the same request that landed draws the same refusal on a resend. The recipient's delegation is read again, a
-     * few times (a node may not have the transaction yet): the total asked for is there, the delegation is done. Never
+     * few times (a node may not have the transaction yet): the total asked for is there, the delegation is done (what
+     * was asked for is a total, and the chain holds it, whichever transaction set it). Never
      * there is no proof of a refusal (every read may come from a node behind), so the send stays "may have gone
      * through", with hived's minimum as the likely reason; a read that fails leaves it undecided too (issue #3817).
      */
     private fun decide(id: String, undecided: AppError) {
         val s = sent ?: return failed(id, undecided)
-        // the total asked for was already the delegation's: nothing could have changed, the refusal is the chain's
-        if (s.beforeMicroVests == s.microVests) return failed(id, refusedTooSmall())
         deciding = id
         setState { it.copy(phase = SendPhase.Checking()) }
         // in the app's scope: leaving the screen ("the app tells you when it is done") still tells the outcome
@@ -437,10 +434,6 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             if (stillHere()) failed(id, undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message))
         }
     }
-
-    /** hived's delegation minimum refusal, reported with its code (relayed by a signer, so made here). */
-    private fun refusedTooSmall(): AppError =
-        AppError.fromBroadcast(BroadcastException.of(ChainRefusal.DELEGATION_TOO_SMALL, IllegalStateException("relayed by the signer")), "delegate.send")
 
     private fun check(immediate: Boolean) {
         lookup?.cancel()
