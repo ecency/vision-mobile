@@ -2947,6 +2947,7 @@
     },
     "stake": {
       "confirm_summary": "Delegate {hp} HP ({vests} VESTS) To @{to}",
+      "delegation_minimum": "Hive needs a delegation of at least {min} HP, and a change to one of at least {step} HP. To end a delegation, set it to 0.",
       "weekly": "+ {hive} HIVE",
       "already_delegated_to": "Already delegated to @{recipient}"
     },

@@ -118,6 +118,24 @@ class WalletApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun hivePerMVests(): Double = chainGlobals().hivePerMVests
 
+    /**
+     * hived's delegate_vesting_shares minimums since HF20 (issue #3817): the median account creation fee / 3 for a
+     * delegation, / 30 for a change, each turned into VESTS at the chain's vesting share price and floored, as hived's
+     * `asset * price` does. Null when the fee or the price cannot be read (the chain then decides).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun delegationMinimums(): DelegationMinimums? = guarded {
+        val fee = client.call("condenser_api.get_chain_properties").obj()?.str("account_creation_fee")
+        val feeMilli = kotlin.math.round(Vests.amount(fee) * 1000).toLong()
+        val p = client.call("condenser_api.get_dynamic_global_properties").obj()
+        val fund = Vests.amount(p?.str("total_vesting_fund_hive"))
+        val shares = Vests.amount(p?.str("total_vesting_shares"))
+        if (feeMilli <= 0 || fund <= 0.0 || shares <= 0.0) return@guarded null
+        // integer HIVE thousandths (hived divides the fee's amount), then VESTS floored to the micro
+        fun vests(milli: Long) = kotlin.math.floor(milli / 1000.0 * shares / fund * 1e6) / 1e6
+        DelegationMinimums(vests(feeMilli / 3), vests(feeMilli / 30))
+    }
+
     /** One `get_dynamic_global_properties` read: [ChainGlobals.hivePerMVests] and the head block's time. */
     @Throws(EcencyException::class, CancellationException::class)
     internal suspend fun chainGlobals(): ChainGlobals = guarded {
@@ -448,3 +466,6 @@ class WalletApi(
 
 /** What the wallet reads from `get_dynamic_global_properties`: [headTimeMillis] is the chain's own clock (null when unreadable). */
 internal data class ChainGlobals(val hivePerMVests: Double, val headTimeMillis: Long?)
+
+/** hived's delegation minimums in VESTS: a delegation, and a change to one ([WalletApi.delegationMinimums]). */
+data class DelegationMinimums(val delegationVests: Double, val changeVests: Double)

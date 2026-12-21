@@ -25,6 +25,9 @@ object StakeCopy {
     val CONFIRM_TITLE: String get() = L.transfer.confirm
     val INVALID_AMOUNT: String get() = L.qr.invalidAmount
     val INVALID_AMOUNT_DESC: String get() = L.transfer.invalidAmountDesc
+
+    /** hived's delegation minimums in HP (issue #3817). */
+    fun delegationMinimum(min: String, step: String): String = L.native.stake.delegationMinimum(min = min, step = step)
     val ALREADY_DELEGATED: String get() = L.transfer.alreadyDelegated
 
     /** "Already delegated to @bob  12.345 HP"; [hp] is the amount as shown, the ticker stays. */
@@ -105,6 +108,8 @@ data class DelegateState(
     val hivePerMVests: Double = 0.0,
     val existingVests: Double = 0.0,
     val existingHp: String? = null,
+    /** hived's minimums (issue #3817); null until read, or when they could not be: the chain decides then. */
+    val minimums: com.ecency.core.api.wallet.DelegationMinimums? = null,
     val badActor: Boolean = false,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
@@ -129,6 +134,29 @@ data class DelegateState(
         }
 
     val reviewEnabled: Boolean get() = !busy && actionId == null && recipientValid && availableVests != null && hp.isNotEmpty()
+
+    /**
+     * Whether hived refuses [vests] as the new total (issue #3817): a new delegation, or a cut, under the minimum, or a
+     * change smaller than the minimum change. Removing it (0) is always allowed; unknown minimums allow everything.
+     */
+    fun belowMinimum(vests: Double): Boolean {
+        val m = minimums ?: return false
+        if (vests == 0.0) return false
+        if ((existingVests == 0.0 || vests < existingVests) && vests + VESTS_EPSILON < m.delegationVests) return true
+        return existingVests > 0.0 && kotlin.math.abs(vests - existingVests) + VESTS_EPSILON < m.changeVests
+    }
+
+    /** The minimums in HP, rounded up to what the field takes, for the alert. */
+    fun minimumText(): String? {
+        val m = minimums ?: return null
+        fun hp(vests: Double) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(vests, hivePerMVests) * 1000 - 1e-6) / 1000)
+        return StakeCopy.delegationMinimum(hp(m.delegationVests), hp(m.changeVests))
+    }
+
+    private companion object {
+        /** VESTS carry 6 decimals: a smaller difference is the HP to VESTS conversion's rounding. */
+        const val VESTS_EPSILON = 1e-6
+    }
 }
 
 /**
@@ -158,6 +186,11 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             val user = env.session.current.username ?: return@launch
             setState { it.copy(from = user) }
             launch { badActors = runCatching { com.ecency.core.api.BadActors.load(env.auth.http) }.getOrDefault(emptySet()); setState { it.copy(badActor = it.recipient in badActors) } }
+            launch {
+                // best effort: without them the chain decides, as before (issue #3817)
+                val minimums = try { env.walletApi.delegationMinimums() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                setState { it.copy(minimums = minimums) }
+            }
             try {
                 val rate = env.walletApi.hivePerMVests()
                 val a = env.walletApi.account(user) ?: return@launch
@@ -216,6 +249,10 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val hp = StakeMath.hp(s.hp) ?: return
         // at the max the whole delegatable amount goes: never a rounded VESTS figure above what the account has
         val vests = if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
+        if (s.belowMinimum(vests)) {
+            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
+            return
+        }
         val vestsText = StakeMath.vestsText(vests)
         setState {
             it.copy(prompt = StakePrompt.Review(StakeCopy.confirmSummary(StakeMath.hpText(hp), vestsText, s.recipient), s.existingHp?.let(StakeCopy::overwrite), vestsText, s.recipient))

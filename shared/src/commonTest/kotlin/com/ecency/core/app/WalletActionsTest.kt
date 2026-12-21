@@ -98,6 +98,69 @@ class WalletActionsTest {
         assertTrue(w.app.broadcasts().isEmpty())
     }
 
+    /**
+     * Issue #3817: hived's delegation minimums (the account creation fee / 3 for a delegation, / 30 for a change, in
+     * VESTS at the chain's rate) are checked before signing. Fixtures: fee 3.000 HIVE, 2,000 VESTS a HIVE, so 2,000
+     * VESTS (1 HP) and 200 VESTS (0.1 HP).
+     */
+    @Test
+    fun aDelegationUnderHivedsMinimumIsRefusedBeforeSigning() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE","maximum_block_size":65536,"hbd_interest_rate":1500}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationMinimum("1.000", "0.100"))
+        // a new delegation under 1 HP
+        m.setHp("0.9")
+        m.review()
+        assertEquals(minimum, m.current.prompt)
+        m.dismissPrompt()
+        m.setHp("1")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+        assertTrue(w.app.broadcasts().isEmpty())
+    }
+
+    @Test
+    fun aChangeToADelegationUnderHivedsMinimumIsRefusedAndRemovingItIsNot() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.hp)
+        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationMinimum("1.000", "0.100"))
+        for (hp in listOf("10", "10.05", "9.95", "0.5")) {
+            m.setHp(hp)
+            m.review()
+            assertEquals(minimum, m.current.prompt, hp) // no change, under 0.1 HP up or down, a cut that leaves under 1 HP
+            m.dismissPrompt()
+        }
+        for (hp in listOf("10.1", "9.9", "1", "0")) {
+            m.setHp(hp)
+            m.review()
+            assertIs<StakePrompt.Review>(m.current.prompt, hp)
+            m.dismissPrompt()
+        }
+        assertTrue(w.app.broadcasts().isEmpty())
+    }
+
+    /** The minimums could not be read: the chain decides, as before. */
+    @Test
+    fun withoutTheChainsMinimumsTheChainDecides() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("0.5")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
     // ---- power down ----
 
     @Test

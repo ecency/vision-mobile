@@ -54,6 +54,8 @@ object DemoWallet {
 
     private fun read(method: String, params: JsonElement?): JsonElement? = when (method) {
         "condenser_api.get_dynamic_global_properties" -> kotlinx.serialization.json.Json.parseToJsonElement(DGP)
+        // the delegation minimums' fee (issue #3817)
+        "condenser_api.get_chain_properties" -> json("""{"account_creation_fee":"3.000 HIVE","maximum_block_size":65536,"hbd_interest_rate":1500}""")
         // the vote estimate's chain values: with the reserve rate of [DGP], a full upvote of a demo account
         // (1000 VESTS) is worth $0.250, so the vote sheet and the optimistic payout have a value to show
         "condenser_api.get_feed_history" -> json("""{"current_median_history":{"base":"0.250 HBD","quote":"1.000 HIVE"}}""")
