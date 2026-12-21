@@ -125,14 +125,14 @@ class WalletApi(
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun delegationMinimums(): DelegationMinimums? = guarded {
-        val fee = client.call("condenser_api.get_chain_properties").obj()?.str("account_creation_fee")
-        val feeMilli = kotlin.math.round(Vests.amount(fee) * 1000).toLong()
+        val feeMilli = units(client.call("condenser_api.get_chain_properties").obj()?.str("account_creation_fee"), 3)
         val p = client.call("condenser_api.get_dynamic_global_properties").obj()
-        val fund = Vests.amount(p?.str("total_vesting_fund_hive"))
-        val shares = Vests.amount(p?.str("total_vesting_shares"))
-        if (feeMilli <= 0 || fund <= 0.0 || shares <= 0.0) return@guarded null
-        // integer HIVE thousandths (hived divides the fee's amount), then VESTS floored to the micro
-        fun vests(milli: Long) = kotlin.math.floor(milli / 1000.0 * shares / fund * 1e6) / 1e6
+        val fundMilli = units(p?.str("total_vesting_fund_hive"), 3)
+        val sharesMicro = units(p?.str("total_vesting_shares"), 6)
+        if (feeMilli == null || fundMilli == null || sharesMicro == null || feeMilli <= 0 || fundMilli <= 0 || sharesMicro <= 0) return@guarded null
+        // hived's `asset * price` in integers: HIVE thousandths x VESTS micros / fund thousandths, floored; split so the
+        // product stays inside a Long (the shares in micros times the fee would not)
+        fun vests(milli: Long) = milli * (sharesMicro / fundMilli) + milli * (sharesMicro % fundMilli) / fundMilli
         DelegationMinimums(vests(feeMilli / 3), vests(feeMilli / 30))
     }
 
@@ -231,6 +231,8 @@ class WalletApi(
             val rows = client.call(
                 "condenser_api.get_vesting_delegations",
                 buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive(from)); add(JsonPrimitive(pageSize)) },
+                // an answer that is no list is no answer (not "none": the delegation form checks an increase by it)
+                validate = { it is JsonArray },
             ).arr().orEmpty().mapNotNull { e ->
                 val o = e.obj() ?: return@mapNotNull null
                 Delegation(o.str("delegatee") ?: return@mapNotNull null, o.str("vesting_shares").orEmpty(), o.str("min_delegation_time"))
@@ -467,5 +469,14 @@ class WalletApi(
 /** What the wallet reads from `get_dynamic_global_properties`: [headTimeMillis] is the chain's own clock (null when unreadable). */
 internal data class ChainGlobals(val hivePerMVests: Double, val headTimeMillis: Long?)
 
+/** The whole units of an asset text with exactly [precision] decimals ("1040.000 HIVE" to 1040000), or null. */
+private fun units(asset: String?, precision: Int): Long? {
+    val number = asset?.trim()?.substringBefore(' ') ?: return null
+    val whole = number.substringBefore('.')
+    val frac = number.substringAfter('.', "")
+    if (whole.isEmpty() || frac.length != precision || !(whole + frac).all { it in '0'..'9' }) return null
+    return (whole + frac).toLongOrNull()
+}
+
 /** hived's delegation minimums in VESTS: a delegation, and a change to one ([WalletApi.delegationMinimums]). */
-data class DelegationMinimums(val delegationVests: Double, val changeVests: Double)
+data class DelegationMinimums(val delegationMicroVests: Long, val changeMicroVests: Long)

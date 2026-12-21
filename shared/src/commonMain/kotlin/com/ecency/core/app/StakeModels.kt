@@ -153,15 +153,15 @@ data class DelegateState(
         fun micro(v: Double) = kotlin.math.round(v * 1e6).toLong()
         val sent = micro(vests)
         val now = micro(existingVests)
-        if ((now == 0L || sent < now) && sent < micro(m.delegationVests)) return true
-        return now > 0L && kotlin.math.abs(sent - now) < micro(m.changeVests)
+        if ((now == 0L || sent < now) && sent < m.delegationMicroVests) return true
+        return now > 0L && kotlin.math.abs(sent - now) < m.changeMicroVests
     }
 
     /** The minimums in HP, rounded up to what the field takes, for the alert. */
     fun minimumText(): String? {
         val m = minimums ?: return null
-        fun hp(vests: Double) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(vests, hivePerMVests) * 1000 - 1e-6) / 1000)
-        return StakeCopy.delegationMinimum(hp(m.delegationVests), hp(m.changeVests))
+        fun hp(micro: Long) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(micro / 1e6, hivePerMVests) * 1000 - 1e-6) / 1000)
+        return StakeCopy.delegationMinimum(hp(m.delegationMicroVests), hp(m.changeMicroVests))
     }
 }
 

@@ -223,6 +223,34 @@ class WalletActionsTest {
         assertIs<StakePrompt.Alert>(m.current.prompt)
     }
 
+    /** hived's integer arithmetic: fee thousandths x VESTS micros / fund thousandths, floored; a Double gives 1.024999. */
+    @Test
+    fun theMinimumsAreHivedsIntegerFigures() = runTest {
+        val app = TestApp(this) { req ->
+            when (req.method) {
+                "condenser_api.get_chain_properties" -> FakeTransport.result(req, """{"account_creation_fee":"3.000 HIVE"}""")
+                "condenser_api.get_dynamic_global_properties" -> FakeTransport.result(req, """{"total_vesting_fund_hive":"1040.000 HIVE","total_vesting_shares":"1066.000000 VESTS"}""")
+                else -> TestApp.chain(req) ?: HttpResult(500, "")
+            }
+        }
+        assertEquals(com.ecency.core.api.wallet.DelegationMinimums(1_025_000L, 102_500L), app.env.walletApi.delegationMinimums())
+    }
+
+    /** A delegations answer that is not a list is no answer: not "none", which would check an increase as a new one. */
+    @Test
+    fun aDelegationsAnswerThatIsNoListIsNotNone() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { "null" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.existingKnown)
+        m.setHp("0.4")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {
