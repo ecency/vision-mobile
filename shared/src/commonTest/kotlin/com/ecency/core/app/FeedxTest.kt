@@ -336,6 +336,8 @@ class FeedxTest {
     fun aDeleteTheChainAnswersWithAMissingPostSaysSoAndKeepsTheCard() = runTest {
         deleteGone = true
         val app = TestApp(this, handler = reads())
+        val reporter = RecordingReporter()
+        app.env.crashReporter = reporter
         signedIn(app)
         val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING))
         feed.start()
@@ -345,6 +347,10 @@ class FeedxTest {
         assertEquals(1, app.broadcasts().size)
         val toast = app.env.ui.current.toast?.text.orEmpty()
         assertTrue(toast.startsWith(com.ecency.core.api.broadcast.ChainRefusal.COMMENT_GONE.message), toast)
+        // an error with a code: the toast carries it, long enough to read, so a screenshot finds its report
+        val code = reporter.reports.single { it.level == "error" }.tags["error_code"]!!
+        assertTrue(toast.endsWith(code), toast)
+        assertEquals(UiMessage.ERROR_TOAST_MILLIS, (app.env.ui.current.toast as UiMessage.Toast).durationMillis)
         assertFalse(PostKey(TestApp.USER, "one") in app.env.postActions.current.deleted)
         assertEquals(listOf("one", "two"), feed.current.items.map { it.key.permlink })
         feed.close()

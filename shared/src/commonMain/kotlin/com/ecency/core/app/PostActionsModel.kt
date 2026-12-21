@@ -368,7 +368,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                     if (error.kind == ErrorKind.CANCELLED) throw e
                     // the chain does not have it: deleted already, or not on that node yet (a lagging node says the same
                     // of a post that is there), so it says so and the card stays (#3817)
-                    env.ui.toast(if (ChainRefusal.of(e) == ChainRefusal.COMMENT_GONE) error.text else FAIL)
+                    if (ChainRefusal.of(e) == ChainRefusal.COMMENT_GONE) env.ui.toast(error) else env.ui.toast(FAIL)
                     return@run
                 }
                 setState { it.copy(deleted = it.deleted + post.key) }
