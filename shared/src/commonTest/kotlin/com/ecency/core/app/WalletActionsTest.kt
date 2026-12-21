@@ -264,6 +264,46 @@ class WalletActionsTest {
         assertIs<StakePrompt.Review>(m.current.prompt)
     }
 
+    /**
+     * The recipient's own delegation is read (from that name, one row), not found in a scan of every delegation, which
+     * stops after 20 pages: a recipient past them would read as none and a small increase as a new delegation.
+     */
+    @Test
+    fun theRecipientsDelegationIsReadByName() = runTest {
+        val w = world(this)
+        val asked = mutableListOf<String>()
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { r ->
+            asked += r.params.toString()
+            """[{"id":7,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"800.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+        }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("""["spike-voter","spike-bob",1]"""), asked)
+        assertEquals("0.400", m.current.existingHp)
+        // 0.4 HP to 0.5 HP: a 0.1 HP increase of an existing delegation
+        m.setHp("0.5")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
+    /** The row that answers from the recipient's name is someone after it: the recipient has none. */
+    @Test
+    fun aRowForAnotherAccountMeansNoDelegation() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":8,"delegator":"spike-voter","delegatee":"spike-carol","vesting_shares":"800.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.existingKnown)
+        assertNull(m.current.existingHp)
+        m.setHp("0.5")
+        m.review()
+        assertIs<StakePrompt.Alert>(m.current.prompt)
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {

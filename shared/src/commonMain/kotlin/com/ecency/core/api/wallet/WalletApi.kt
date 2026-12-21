@@ -248,6 +248,24 @@ class WalletApi(
         all.values.toList()
     }
 
+    /**
+     * [delegator]'s delegation to [delegatee], or null for none: `condenser_api.get_vesting_delegations` from that name,
+     * one row (the chain lists them in name order, so the first row is that name's or the next one's). One read
+     * whatever the number of delegations, where [outgoingDelegations] stops after its pages (issue #3817).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun delegationTo(delegator: String, delegatee: String): Delegation? = guarded {
+        client.call(
+            "condenser_api.get_vesting_delegations",
+            buildJsonArray { add(JsonPrimitive(delegator)); add(JsonPrimitive(delegatee)); add(JsonPrimitive(1)) },
+            validate = { it is JsonArray },
+        ).arr().orEmpty().firstNotNullOfOrNull { e ->
+            val o = e.obj() ?: return@firstNotNullOfOrNull null
+            if (o.str("delegatee") != delegatee) return@firstNotNullOfOrNull null
+            Delegation(delegatee, o.str("vesting_shares").orEmpty(), o.str("min_delegation_time"))
+        }
+    }
+
     /** `database_api.find_vesting_delegation_expirations {account}`: undelegated VESTS in their cooldown. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun expiringDelegations(account: String): List<Delegation> = guarded {

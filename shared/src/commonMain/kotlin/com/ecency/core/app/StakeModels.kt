@@ -306,20 +306,17 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             setState { it.copy(recipientValid = valid, suggestions = if (valid) emptyList() else found.take(5)) }
             if (!valid) return@launch
             val user = current.from ?: return@launch
-            val delegations = try {
-                env.walletApi.outgoingDelegations(user)
+            // the recipient's own row, one read (a scan of every delegation stops after its pages)
+            val existing = try {
+                env.walletApi.delegationTo(user, name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "delegate.existing")
-                null
-            }
-            if (current.recipient != name) return@launch
-            if (delegations == null) {
-                setState { it.copy(existingRead = true) }
+                if (current.recipient == name) setState { it.copy(existingRead = true) }
                 return@launch
             }
-            val existing = delegations.firstOrNull { it.account == name }
+            if (current.recipient != name) return@launch
             if (existing == null) {
                 setState { it.copy(existingKnown = true, existingRead = true) }
                 return@launch
