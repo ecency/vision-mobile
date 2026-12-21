@@ -345,6 +345,8 @@ class WalletActionsTest {
         assertTrue(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.0, rate)))
         assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText())
         assertFalse(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.001, rate)))
+        // no rate (an unreadable chain read): no HP to name, the alert says the plain invalid amount
+        assertNull(s.copy(hivePerMVests = 0.0).minimumText())
     }
 
     /** The minimums could not be read: the chain decides, as before. */
