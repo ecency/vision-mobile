@@ -686,6 +686,34 @@ class WalletActionsTest {
         assertEquals(0, reads, "nothing read to decide it")
     }
 
+    /**
+     * The current delegation could not be read, so the form could not refuse an unchanged total: a relayed refusal is
+     * not decided (a total found on chain may have been there all along), it stays "may have gone through".
+     */
+    @Test
+    fun aRelayedRefusalIsNotDecidedWhenTheCurrentDelegationWasUnknown() = runTest {
+        val w = world(this)
+        val refuse = hiveAuth(w)
+        var formReads = true
+        w.rpc["condenser_api.get_vesting_delegations"] = {
+            // the form's reads fail (every node); any later read would find the 20 HP asked for, already there
+            if (formReads) null else """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"40000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+        }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.existingKnown)
+        m.setHp("20")
+        m.review()
+        m.confirm()
+        formReads = false
+        repeat(5) { testScheduler.runCurrent() }
+        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
+        testScheduler.advanceUntilIdle()
+        val toast = w.app.env.ui.current.toast?.text.orEmpty()
+        assertTrue(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
+    }
+
     /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {

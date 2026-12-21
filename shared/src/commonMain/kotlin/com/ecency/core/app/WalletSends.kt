@@ -146,8 +146,8 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
 
     /**
      * Main thread, before [send]: a relayed delegation minimum refusal of [actionId] is decided by reading the
-     * recipient's delegation ([decideDelegation]). Only the delegation form asks: it refuses an unchanged total before
-     * signing, so a total found on chain is one this request set. A dApp or a signing link has no such check (their
+     * recipient's delegation ([decideDelegation]). Only the delegation form asks, and only when it read the current
+     * delegation: it then refuses an unchanged total before signing, so a total found on chain is one this request set. A dApp or a signing link has no such check (their
      * total may have been the delegation's already), so theirs stays "may have gone through" (issue #3817).
      */
     fun decideDelegationFor(actionId: String) {
