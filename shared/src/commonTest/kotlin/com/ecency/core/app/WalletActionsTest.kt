@@ -187,6 +187,42 @@ class WalletActionsTest {
         assertIs<StakePrompt.Alert>(m.current.prompt)
     }
 
+    /** Review also waits for the recipient's current delegation: until it is read, a new or a cut one cannot be checked. */
+    @Test
+    fun reviewWaitsForTheRecipientsCurrentDelegation() = runTest {
+        val w = world(this)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_vesting_delegations"] = gate
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        m.setHp("0.4")
+        assertTrue(m.current.recipientValid && m.current.minimumsRead)
+        assertFalse(m.current.reviewEnabled)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.review()
+        assertIs<StakePrompt.Alert>(m.current.prompt)
+    }
+
+    /** The check reads the VESTS figure that is signed, to the micro: MAX one micro VESTS under the minimum is refused. */
+    @Test
+    fun theMinimumIsCheckedOnTheExactVestsSigned() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"1999.999999 VESTS","delegated_vesting_shares":"0.000000 VESTS","next_vesting_withdrawal":"1969-12-31T23:59:59"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.max()
+        m.review()
+        assertIs<StakePrompt.Alert>(m.current.prompt)
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {
