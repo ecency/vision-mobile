@@ -664,6 +664,27 @@ class WalletActionsTest {
         assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
     }
 
+    /**
+     * Only the delegation form has its relayed refusal decided: a dApp or a signing link sending the same delegation
+     * (they have no unchanged-total check before signing) keeps "may have gone through".
+     */
+    @Test
+    fun aDelegationFromElsewhereIsNotDecided() = runTest {
+        val w = world(this)
+        val refuse = hiveAuth(w)
+        var reads = 0
+        w.rpc["condenser_api.get_vesting_delegations"] = { reads++; """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val ops = com.ecency.core.api.broadcast.WalletOps.ops(listOf(com.ecency.core.api.broadcast.WalletOps.delegateVestingShares(w.user, "spike-bob", "20000.000000 VESTS")))
+        var outcome: WalletSend? = null
+        w.env.walletSends.send(w.user, ops, com.ecency.core.hive.KeyRole.ACTIVE, "bridge-1") { outcome = it }
+        repeat(5) { testScheduler.runCurrent() }
+        refuse("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS")
+        testScheduler.advanceUntilIdle()
+        val failed = assertIs<SendPhase.Failed>(outcome?.phase)
+        assertTrue(failed.error.undecided)
+        assertEquals(0, reads, "nothing read to decide it")
+    }
+
     /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {

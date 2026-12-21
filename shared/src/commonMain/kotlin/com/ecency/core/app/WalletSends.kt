@@ -141,6 +141,19 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
      */
     internal fun jobOf(actionId: String): Job? = running[actionId]?.job
 
+    /** Sends whose relayed delegation minimum refusal is decided by reading the chain ([decideDelegationFor]). */
+    private val decidesDelegation = mutableSetOf<String>()
+
+    /**
+     * Main thread, before [send]: a relayed delegation minimum refusal of [actionId] is decided by reading the
+     * recipient's delegation ([decideDelegation]). Only the delegation form asks: it refuses an unchanged total before
+     * signing, so a total found on chain is one this request set. A dApp or a signing link has no such check (their
+     * total may have been the delegation's already), so theirs stays "may have gone through" (issue #3817).
+     */
+    fun decideDelegationFor(actionId: String) {
+        decidesDelegation += actionId
+    }
+
     /** The screen of [actionId] went away. A send still running goes on; its outcome is then toasted ([orphanDone]). */
     fun disown(actionId: String) {
         val left = (owners[actionId] ?: 0) - 1
@@ -180,6 +193,7 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
         running.remove(actionId)
         successHooks.remove(actionId)
         outcomeHooks.remove(actionId)
+        decidesDelegation.remove(actionId)
         setState { it.copy(sends = it.sends - actionId) }
     }
 
@@ -244,8 +258,9 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
                 // relay, a token call without an answer) says nothing about the chain. The user checks the wallet.
                 if (signsElsewhere(username) && mayHaveReachedSigner(e)) {
                     val undecided = AppError(ErrorKind.NETWORK, BroadcastException.UNDECIDED_MESSAGE, false, undecided = true)
-                    if (relayedRefusal(e) == ChainRefusal.DELEGATION_TOO_SMALL) {
-                        delegationAsked(r.ops)?.let { asked -> return decideDelegation(username, asked, undecided, ::at) }
+                    if (actionId in decidesDelegation && relayedRefusal(e) == ChainRefusal.DELEGATION_TOO_SMALL) {
+                        val method = if (e is AuthException.HiveSignerApi) SigningMethod.HIVESIGNER_TOKEN else SigningMethod.HIVEAUTH
+                        delegationAsked(r.ops)?.let { asked -> return decideDelegation(asked, method, undecided, ::at) }
                     }
                     return at(SendPhase.Failed(undecided, retryable = false))
                 }
@@ -298,7 +313,7 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
      * likely reason. A read that fails leaves it undecided. Here, not on the screen, so a screen closed meanwhile still
      * gets its outcome told, and a logout stops it with the account's other sends (issue #3817).
      */
-    private suspend fun decideDelegation(username: String, asked: DelegationAsked, undecided: AppError, at: (SendPhase) -> WalletSend): WalletSend {
+    private suspend fun decideDelegation(asked: DelegationAsked, method: SigningMethod, undecided: AppError, at: (SendPhase) -> WalletSend): WalletSend {
         set(at(SendPhase.Checking()))
         for (attempt in 0 until DECIDE_READS) {
             if (attempt > 0) delay(DECIDE_READ_PAUSE_MILLIS)
@@ -311,17 +326,11 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
                 return at(SendPhase.Failed(undecided, retryable = false))
             }
             val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
-            if (total == asked.microVests) return at(SendPhase.Done(null, relayedMethod(username)))
+            if (total == asked.microVests) return at(SendPhase.Done(null, method))
         }
         return at(SendPhase.Failed(undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message), retryable = false))
     }
 
-    private suspend fun relayedMethod(username: String): com.ecency.core.auth.SigningMethod =
-        if (env.accounts.vaultAccount(username)?.authType?.loginMethod() == com.ecency.core.auth.LoginMethod.HIVESIGNER) {
-            com.ecency.core.auth.SigningMethod.HIVESIGNER_TOKEN
-        } else {
-            com.ecency.core.auth.SigningMethod.HIVEAUTH
-        }
 
     /** The chain refusal HiveSigner or a HiveAuth wallet relayed in [e], if any. */
     private fun relayedRefusal(e: Exception): ChainRefusal? = when (e) {

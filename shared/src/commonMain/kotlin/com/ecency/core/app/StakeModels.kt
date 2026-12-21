@@ -1,7 +1,6 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.Amounts
-import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.WalletOps
 import com.ecency.core.api.wallet.Vests
 import com.ecency.core.api.wallet.WalletAccount
@@ -351,6 +350,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         val ops = WalletOps.ops(listOf(WalletOps.delegateVestingShares(user, review.delegatee, "${review.vests} VESTS")))
         val actionId = env.idempotencyKey()
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending) }
+        // the form refuses an unchanged total before signing, so a relayed minimum refusal may be decided by the chain
+        env.walletSends.decideDelegationFor(actionId)
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId)
         owned.owns(actionId)
     }
