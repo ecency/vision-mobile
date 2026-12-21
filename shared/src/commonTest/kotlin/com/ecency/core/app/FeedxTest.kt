@@ -152,7 +152,9 @@ class FeedxTest {
             "bridge.get_community" -> FakeTransport.result(req, """{"name":"hive-100001","title":"Test","team":$team}""")
             "condenser_api.get_accounts" -> if (accountsDown) HttpResult(503, "down") else FakeTransport.result(req, """[{"name":"${TestApp.USER}","posting_json_metadata":${Json.encodeToString(nodeMetadata)},"json_metadata":${Json.encodeToString(nodeLegacyMetadata)}}]""")
             "bridge.get_post" -> FakeTransport.result(req, entry("spike-voter", "root", metadata = """{"pinned_reply":"bob/re-1"}"""))
-            "condenser_api.broadcast_transaction" -> FakeTransport.result(req, "null")
+            "condenser_api.broadcast_transaction" ->
+                if (deleteGone) FakeTransport.error(req, -32000, "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/one not found")
+                else FakeTransport.result(req, "null")
             "bridge.get_ranked_posts" -> FakeTransport.result(req, "[${entry(TestApp.USER, "one")},${entry("bob", "two")}]")
             "bridge.get_profile" -> if (hivemindDown) HttpResult(500, "down") else FakeTransport.result(req, """{"name":"${TestApp.USER}","metadata":{"profile":$hivemindProfile}}""")
             "condenser_api.get_following" -> FakeTransport.result(req, Json.encodeToString(ignored.map { mapOf("follower" to TestApp.USER, "following" to it) }))
@@ -166,6 +168,7 @@ class FeedxTest {
     private var nodeLegacyMetadata = ""
     private var hivemindDown = false
     private var accountsDown = false
+    private var deleteGone = false
     private var ignored = listOf<String>()
 
     @Test
@@ -319,6 +322,24 @@ class FeedxTest {
         testScheduler.advanceUntilIdle()
         val op = app.broadcasts().single().params.jsonArray.single().jsonObject["operations"].toString()
         assertEquals("""[["delete_comment",{"author":"${TestApp.USER}","permlink":"one"}]]""", op)
+        assertTrue(PostKey(TestApp.USER, "one") in app.env.postActions.current.deleted)
+        assertEquals(listOf("two"), feed.current.items.map { it.key.permlink })
+        assertEquals("Removed", app.env.ui.current.toast?.text)
+        feed.close()
+    }
+
+    /** Issue #3817: delete is safe to repeat, so a post the chain no longer has (deleted already, a lost answer) is deleted. */
+    @Test
+    fun deletingAPostTheChainNoLongerHasDropsTheCard() = runTest {
+        deleteGone = true
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        app.env.postActions.confirm(PostMenuItem.DELETE, post(entry(TestApp.USER, "one")), TestApp.USER)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
         assertTrue(PostKey(TestApp.USER, "one") in app.env.postActions.current.deleted)
         assertEquals(listOf("two"), feed.current.items.map { it.key.permlink })
         assertEquals("Removed", app.env.ui.current.toast?.text)

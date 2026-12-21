@@ -47,16 +47,23 @@ class ErrorReportsTest {
         assertFalse("expected" in r.tags)
     }
 
-    /** Issue #3817: a delegation changed by too little and a post or comment no longer on the chain are the user's answer. */
+    /**
+     * Issue #3817: a delegation under hived's minimum and a post or comment the chain does not have show readable copy,
+     * but stay errors with a code: the app can cause both (no local minimum check yet, a local copy that never landed).
+     */
     @Test
-    fun aTooSmallDelegationChangeAndAGoneCommentAreExpectedWarningsWithNoCode() {
-        val texts = listOf(
-            "Assert Exception:delta >= min_update: Hive Power decrease is not enough of a difference. min_update: {\"amount\":\"159843932\",\"precision\":6}",
-            "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/re-spike-20261218t181352792z not found",
+    fun aTooSmallDelegationAndAGoneCommentAreReadableErrorsWithACode() {
+        val texts = mapOf(
+            "Assert Exception:delta >= min_update: Hive Power decrease is not enough of a difference. min_update: {\"amount\":\"159843932\",\"precision\":6}" to L.native.chainRefusal.delegationTooSmall,
+            "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/re-spike-20261218t181352792z not found" to L.native.chainRefusal.commentGone,
         )
-        for (text in texts) assertEquals(null, AppError.from(rejected(text), "wallet.send").code, text)
-        assertEquals(listOf("warning", "warning"), reporter.reports.map { it.level })
-        assertTrue(reporter.reports.all { it.tags["expected"] == "true" })
+        for ((text, copy) in texts) {
+            val node = com.ecency.core.api.rpc.RpcErrorException("condenser_api.broadcast_transaction", "node", -32000, text, null)
+            val error = AppError.fromBroadcast(BroadcastException.from(node), "wallet.send")
+            assertTrue(error.code != null, text)
+            assertTrue(error.text.startsWith(copy), error.text)
+        }
+        assertEquals(listOf("error", "error"), reporter.reports.map { it.level })
     }
 
     @Test

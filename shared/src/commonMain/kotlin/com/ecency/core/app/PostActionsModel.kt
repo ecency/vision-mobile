@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.PostActionOps
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
@@ -363,9 +364,12 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (AppError.fromBroadcast(e, "postActions.confirm").kind == ErrorKind.CANCELLED) throw e
-                    env.ui.toast(FAIL)
-                    return@run
+                    // delete is safe to repeat: a post the chain no longer has (deleted already, a lost answer) is deleted (#3817)
+                    if (ChainRefusal.of(e) != ChainRefusal.COMMENT_GONE) {
+                        if (AppError.fromBroadcast(e, "postActions.confirm").kind == ErrorKind.CANCELLED) throw e
+                        env.ui.toast(FAIL)
+                        return@run
+                    }
                 }
                 setState { it.copy(deleted = it.deleted + post.key) }
                 // a post or reply still shown from its local copy (hivemind lags) does not come back with the next list

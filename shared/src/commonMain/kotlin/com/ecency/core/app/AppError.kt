@@ -238,11 +238,13 @@ open class AppException(val error: AppError, cause: Throwable? = null) : EcencyE
 /**
  * A refusal the user can act on (wait, shorten, top up, sign in), not a sign of a bug in the app: reported as an
  * expected warning with no error code. Beneficiaries out of order, text that is not UTF-8 and options the app tried to
- * change after the fact are the app's doing, so they keep their code.
+ * change after the fact are the app's doing, so they keep their code. So do a delegation under hived's minimum (the app
+ * does not check it before signing) and a post the chain does not have (a local copy that never landed, a wrong key;
+ * issue #3817): readable copy, still errors.
  */
 val ChainRefusal.isUsersOwn: Boolean get() = this !in setOf(
     ChainRefusal.NOT_UTF8, ChainRefusal.INVALID_JSON, ChainRefusal.BENEFICIARIES_REFUSED, ChainRefusal.OPTIONS_LOCKED,
-    ChainRefusal.PAYOUT_RAISED,
+    ChainRefusal.PAYOUT_RAISED, ChainRefusal.DELEGATION_TOO_SMALL, ChainRefusal.COMMENT_GONE,
 )
 
 /** The [ErrorKind] a chain refusal is shown as (issue #3660). */
@@ -254,7 +256,7 @@ val ChainRefusal.kind: ErrorKind get() = when (this) {
     ChainRefusal.PAID_OUT -> ErrorKind.PAID_OUT
     ChainRefusal.HIVESIGNER_NO_PERMISSION, ChainRefusal.MISSING_POSTING, ChainRefusal.MISSING_ACTIVE, ChainRefusal.MISSING_OWNER -> ErrorKind.AUTH
     ChainRefusal.INSUFFICIENT_FUNDS, ChainRefusal.VOTE_TOO_SMALL, ChainRefusal.DELETE_VOTED, ChainRefusal.DELETE_REPLIES,
-    ChainRefusal.DELEGATION_CHANGE_TOO_SMALL, ChainRefusal.COMMENT_GONE,
+    ChainRefusal.DELEGATION_TOO_SMALL, ChainRefusal.COMMENT_GONE,
     ChainRefusal.OPTIONS_LOCKED, ChainRefusal.PAYOUT_RAISED -> ErrorKind.REJECTED
     ChainRefusal.TITLE_TOO_LONG, ChainRefusal.BODY_EMPTY, ChainRefusal.NOT_UTF8, ChainRefusal.INVALID_JSON,
     ChainRefusal.BENEFICIARIES_REFUSED -> ErrorKind.INVALID_INPUT
