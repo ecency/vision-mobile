@@ -714,6 +714,25 @@ class WalletActionsTest {
         assertTrue(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
     }
 
+    /**
+     * Unchanged is decided on the VESTS signed, not on HP text: with everything delegated, MAX (floored to 1000.000 HP)
+     * signs exactly the current 2,000,001.2 VESTS, whose preset rounds up to 1000.001 HP. Refused before signing.
+     */
+    @Test
+    fun maxThatSignsTheCurrentTotalIsUnchanged() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"2000001.200000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"2000001.200000 VESTS","delegated_vesting_shares":"2000001.200000 VESTS","next_vesting_withdrawal":"1969-12-31T23:59:59"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("1000.001", m.current.hp)
+        assertEquals(1000.0, m.current.maxHp)
+        m.max()
+        m.review()
+        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged("spike-bob", 1000.0)), m.current.prompt)
+    }
+
     /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {

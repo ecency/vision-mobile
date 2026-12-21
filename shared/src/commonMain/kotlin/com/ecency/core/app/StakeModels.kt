@@ -332,6 +332,11 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             return
         }
         val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
+        // the same refusal when the VESTS signed are the current total (MAX floors where the preset rounds up)
+        if (vests > 0.0 && s.existingKnown && kotlin.math.round(vests * 1e6) == kotlin.math.round(s.existingVests * 1e6)) {
+            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.delegationUnchanged(s.recipient, hp))) }
+            return
+        }
         if (s.belowMinimum(vests)) {
             setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
             return
