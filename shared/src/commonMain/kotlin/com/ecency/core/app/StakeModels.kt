@@ -160,8 +160,8 @@ data class DelegateState(
     /** The minimums in HP, rounded up to what the field takes, for the alert. */
     fun minimumText(): String? {
         val m = minimums ?: return null
-        fun hp(micro: Long) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(micro / 1e6, hivePerMVests) * 1000 - 1e-6) / 1000)
-        return StakeCopy.delegationMinimum(hp(m.delegationMicroVests), hp(m.changeMicroVests))
+        fun shownHp(micro: Long) = StakeMath.hpDisplay(kotlin.math.ceil(Vests.toHp(micro / 1e6, hivePerMVests) * 1000 - 1e-6) / 1000)
+        return StakeCopy.delegationMinimum(shownHp(m.delegationMicroVests), shownHp(m.changeMicroVests))
     }
 }
 
@@ -194,7 +194,14 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             launch { badActors = runCatching { com.ecency.core.api.BadActors.load(env.auth.http) }.getOrDefault(emptySet()); setState { it.copy(badActor = it.recipient in badActors) } }
             launch {
                 // best effort: without them the chain decides, as before (issue #3817)
-                val minimums = try { env.walletApi.delegationMinimums() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                val minimums = try {
+                    env.walletApi.delegationMinimums()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ErrorReports.quiet(e, "delegate.minimums")
+                    null
+                }
                 setState { it.copy(minimums = minimums, minimumsRead = true) }
             }
             try {
@@ -299,7 +306,14 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             setState { it.copy(recipientValid = valid, suggestions = if (valid) emptyList() else found.take(5)) }
             if (!valid) return@launch
             val user = current.from ?: return@launch
-            val delegations = try { env.walletApi.outgoingDelegations(user) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            val delegations = try {
+                env.walletApi.outgoingDelegations(user)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "delegate.existing")
+                null
+            }
             if (current.recipient != name) return@launch
             if (delegations == null) {
                 setState { it.copy(existingRead = true) }
