@@ -364,12 +364,12 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // delete is safe to repeat: a post the chain no longer has (deleted already, a lost answer) is deleted (#3817)
-                    if (ChainRefusal.of(e) != ChainRefusal.COMMENT_GONE) {
-                        if (AppError.fromBroadcast(e, "postActions.confirm").kind == ErrorKind.CANCELLED) throw e
-                        env.ui.toast(FAIL)
-                        return@run
-                    }
+                    val error = AppError.fromBroadcast(e, "postActions.confirm")
+                    if (error.kind == ErrorKind.CANCELLED) throw e
+                    // the chain does not have it: deleted already, or not on that node yet (a lagging node says the same
+                    // of a post that is there), so it says so and the card stays (#3817)
+                    env.ui.toast(if (ChainRefusal.of(e) == ChainRefusal.COMMENT_GONE) ChainRefusal.COMMENT_GONE.message else FAIL)
+                    return@run
                 }
                 setState { it.copy(deleted = it.deleted + post.key) }
                 // a post or reply still shown from its local copy (hivemind lags) does not come back with the next list

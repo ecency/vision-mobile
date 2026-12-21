@@ -328,9 +328,12 @@ class FeedxTest {
         feed.close()
     }
 
-    /** Issue #3817: delete is safe to repeat, so a post the chain no longer has (deleted already, a lost answer) is deleted. */
+    /**
+     * Issue #3817: a delete the chain answers with "not found" says so in words; the card stays, since a node behind the
+     * chain says the same of a post that is there.
+     */
     @Test
-    fun deletingAPostTheChainNoLongerHasDropsTheCard() = runTest {
+    fun aDeleteTheChainAnswersWithAMissingPostSaysSoAndKeepsTheCard() = runTest {
         deleteGone = true
         val app = TestApp(this, handler = reads())
         signedIn(app)
@@ -340,9 +343,9 @@ class FeedxTest {
         app.env.postActions.confirm(PostMenuItem.DELETE, post(entry(TestApp.USER, "one")), TestApp.USER)
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
-        assertTrue(PostKey(TestApp.USER, "one") in app.env.postActions.current.deleted)
-        assertEquals(listOf("two"), feed.current.items.map { it.key.permlink })
-        assertEquals("Removed", app.env.ui.current.toast?.text)
+        assertEquals(com.ecency.core.api.broadcast.ChainRefusal.COMMENT_GONE.message, app.env.ui.current.toast?.text)
+        assertFalse(PostKey(TestApp.USER, "one") in app.env.postActions.current.deleted)
+        assertEquals(listOf("one", "two"), feed.current.items.map { it.key.permlink })
         feed.close()
     }
 
