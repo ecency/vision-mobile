@@ -733,6 +733,40 @@ class WalletActionsTest {
         assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationUnchanged("spike-bob", 1000.0)), m.current.prompt)
     }
 
+    /**
+     * A decrease needs no free Hive Power (hived checks it only for a new delegation or an increase): with a power down
+     * larger than what is not delegated, the free figure is negative, and it never lowers what a decrease may reach.
+     */
+    @Test
+    fun aDecreaseIsNotCappedByANegativeFreeAmount() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"1800000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"2000000.000000 VESTS","delegated_vesting_shares":"1800000.000000 VESTS","to_withdraw":1000000000000,"withdrawn":0,"vesting_withdraw_rate":"76923.076923 VESTS","next_vesting_withdrawal":"2026-12-28T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue((m.current.availableVests ?: 0.0) < 0.0, "free is negative: ${m.current.availableVests}")
+        assertEquals(900.0, m.current.maxHp) // the current delegation, never less
+        m.setHp("600")
+        m.review()
+        assertIs<StakePrompt.Review>(m.current.prompt)
+    }
+
+    /** A rate of 0 (an unreadable chain answer) is a failed read: no form on it, or the preset would read as a removal. */
+    @Test
+    fun aRateOfZeroIsAFailedRead() = runTest {
+        val w = world(this)
+        w.dgpJson = """{"head_block_number":1,"time":"2026-10-06T11:59:00"}"""
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.availableVests)
+        assertFalse(m.current.reviewEnabled)
+        assertIs<StakePrompt.Alert>(m.current.prompt)
+        assertTrue(m.current.hp != "0.000", m.current.hp)
+    }
+
     /** The account left (logout) while its send was decided: the logout stops it with its other sends, nothing is told. */
     @Test
     fun aDecisionForAnAccountThatLeftIsNotTold() = runTest {

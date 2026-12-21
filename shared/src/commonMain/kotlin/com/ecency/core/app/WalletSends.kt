@@ -211,6 +211,7 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
             owners.remove(id)
             successHooks.remove(id)
             outcomeHooks.remove(id)
+            decidesDelegation.remove(id)
         }
         setState { s -> s.copy(sends = s.sends - gone.toSet()) }
     }

@@ -145,7 +145,9 @@ data class DelegateState(
     val closed: Boolean = false,
 ) {
     /** The chain reads the operation as the new total: the current delegation can be taken back too. */
-    val maxVests: Double get() = (availableVests ?: 0.0) + existingVests
+    // a free figure below 0 (a power down larger than what is not delegated) never lowers it: hived checks free Hive
+    // Power only for a new delegation or an increase, so a decrease reaches the current delegation whatever it is
+    val maxVests: Double get() = (availableVests ?: 0.0).coerceAtLeast(0.0) + existingVests
 
     val maxHp: Double get() = floor(Vests.toHp(maxVests, hivePerMVests) * 1000) / 1000
 
@@ -266,6 +268,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             }
             try {
                 val rate = env.walletApi.hivePerMVests()
+                // a rate of 0 is an answer without the vesting figures: no HP can be worked out, the form does not open
+                // on it (the recipient's delegation would read as 0.000 HP and its preset as a removal)
+                if (rate <= 0.0) throw com.ecency.core.api.UnexpectedException(IllegalStateException("no vesting share price"))
                 val a = env.walletApi.account(user) ?: return@launch
                 setState { it.copy(availableVests = StakeMath.availableVests(a), hivePerMVests = rate) }
             } catch (e: CancellationException) {
