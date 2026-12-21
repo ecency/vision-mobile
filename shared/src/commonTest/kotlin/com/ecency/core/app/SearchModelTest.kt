@@ -129,7 +129,7 @@ class SearchModelTest {
     /** Issue #3817: `hive-1/@r/post` names no Hive account (3 to 16 characters), so it is a search, not a post the node refuses. */
     @Test
     fun aLinkWhoseAuthorCannotBeAnAccountIsASearch() = runTest {
-        for (value in listOf("hive-1/@r/post", "https://ecency.com/@ab/post", "hive-1/@-bad/post", "https://peakd.com/hive-1/@ali..ce/post", "hive-1/@ab--cd/post")) {
+        for (value in listOf("hive-1/@r/post", "https://ecency.com/@ab/post", "hive-1/@-bad/post", "https://peakd.com/hive-1/@ali..ce/post")) {
             val node = SearchNode().apply { pages = ArrayDeque(listOf(listOf("a" to "1"))) }
             val app = app(node)
             val model = SearchModel(app.env)

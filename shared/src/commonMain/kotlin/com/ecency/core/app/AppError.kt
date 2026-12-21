@@ -238,8 +238,8 @@ open class AppException(val error: AppError, cause: Throwable? = null) : EcencyE
 /**
  * A refusal the user can act on (wait, shorten, top up, sign in), not a sign of a bug in the app: reported as an
  * expected warning with no error code. Beneficiaries out of order, text that is not UTF-8 and options the app tried to
- * change after the fact are the app's doing, so they keep their code. So do a delegation under hived's minimum (the app
- * does not check it before signing) and a post the chain does not have (a local copy that never landed, a wrong key;
+ * change after the fact are the app's doing, so they keep their code. So do a delegation under hived's minimum (the form
+ * checks it before signing only when it could read the minimums) and a post the chain does not have (a local copy that never landed, a wrong key;
  * issue #3817): readable copy, still errors.
  */
 val ChainRefusal.isUsersOwn: Boolean get() = this !in setOf(

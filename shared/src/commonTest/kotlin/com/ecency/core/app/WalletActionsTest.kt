@@ -364,6 +364,33 @@ class WalletActionsTest {
         assertNull(s.copy(hivePerMVests = 0.0).minimumText())
     }
 
+    /**
+     * The recipient's delegation is turned into HP only once the rate is in: read before it, 20,000 VESTS showed as
+     * 0.000 HP, the field was preset to 0 and review could open on it, removing a delegation no one asked to remove.
+     */
+    @Test
+    fun theRecipientsDelegationWaitsForTheRate() = runTest {
+        val w = world(this)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_dynamic_global_properties"] = gate
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("")
+        m.start()
+        testScheduler.advanceTimeBy(500)
+        testScheduler.runCurrent()
+        m.setRecipient("spike-bob")
+        testScheduler.advanceTimeBy(3_000) // past the lookup's debounce; the rate read still held
+        testScheduler.runCurrent()
+        assertTrue(m.current.recipientValid)
+        assertNull(m.current.existingHp)
+        assertFalse(m.current.reviewEnabled)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.existingHp)
+        assertEquals("10.000", m.current.hp)
+    }
+
     /** The minimums could not be read: the chain decides, as before. */
     @Test
     fun withoutTheChainsMinimumsTheChainDecides() = runTest {

@@ -49,7 +49,7 @@ class ErrorReportsTest {
 
     /**
      * Issue #3817: a delegation under hived's minimum and a post or comment the chain does not have show readable copy,
-     * but stay errors with a code: the app can cause both (no local minimum check yet, a local copy that never landed).
+     * but stay errors with a code: the app can cause both (the minimums may not have been read, a local copy that never landed).
      */
     @Test
     fun aTooSmallDelegationAndAGoneCommentAreReadableErrorsWithACode() {

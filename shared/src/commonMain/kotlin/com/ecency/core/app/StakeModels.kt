@@ -307,7 +307,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
     private fun check(immediate: Boolean) {
         lookup?.cancel()
         val name = current.recipient
-        setState { it.copy(badActor = name in badActors) }
+        // every check reads the recipient's delegation again: review waits for this one's answer, not an earlier one's
+        setState { it.copy(badActor = name in badActors, existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false) }
         if (name.isEmpty()) return
         lookup = scope.launch {
             if (!immediate) delay(TransferModel.LOOKUP_DEBOUNCE_MILLIS)
@@ -317,6 +318,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             setState { it.copy(recipientValid = valid, suggestions = if (valid) emptyList() else found.take(5)) }
             if (!valid) return@launch
             val user = current.from ?: return@launch
+            // its HP needs the rate: start() checks again once the rate and the account are in (read before it, a
+            // delegation showed as 0.000 HP and preset the field to 0)
+            if (current.availableVests == null) return@launch
             // the recipient's own row, one read (a scan of every delegation stops after its pages)
             val existing = try {
                 env.walletApi.delegationTo(user, name)

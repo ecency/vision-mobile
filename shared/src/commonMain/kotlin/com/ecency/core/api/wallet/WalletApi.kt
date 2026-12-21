@@ -234,7 +234,7 @@ class WalletApi(
             val rows = client.call(
                 "condenser_api.get_vesting_delegations",
                 buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive(from)); add(JsonPrimitive(pageSize)) },
-                // an answer that is no list is no answer (not "none": the delegation form checks an increase by it)
+                // an answer that is no list is a failed read, not "no delegations"
                 validate = { it is JsonArray },
             ).arr().orEmpty().mapNotNull { e ->
                 val o = e.obj() ?: return@mapNotNull null

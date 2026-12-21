@@ -29,16 +29,16 @@ object DemoWallet {
         "reward_vesting_balance" to JsonPrimitive("2048.000000 VESTS"), "next_vesting_withdrawal" to JsonPrimitive("1969-12-31T23:59:59"),
     )
 
-    /**
-     * The one transaction the demo chain holds: in an irreversible block, with the demo transfer of
-     * [DemoAuthServices.transferOps] (spike-alice to spike-bob), so a demo HiveAuth send that names it confirms.
-     */
     /** The demo account's delegations by delegatee, in name order. */
     private val DELEGATIONS = listOf(
         "spike-bob" to """{"id":1,"delegator":"spike-alice","delegatee":"spike-bob","vesting_shares":"200000.000000 VESTS","min_delegation_time":"2026-01-15T10:00:00"}""",
         "spike-carol" to """{"id":2,"delegator":"spike-alice","delegatee":"spike-carol","vesting_shares":"50000.000000 VESTS","min_delegation_time":"2026-03-02T10:00:00"}""",
     )
 
+    /**
+     * The one transaction the demo chain holds: in an irreversible block, with the demo transfer of
+     * [DemoAuthServices.transferOps] (spike-alice to spike-bob), so a demo HiveAuth send that names it confirms.
+     */
     const val DEMO_TX_ID = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
 
     const val DGP = """{"head_block_number":100000000,"head_block_id":"05f5e10011111111111111111111111111111111","time":"2026-10-06T12:00:00","total_vesting_fund_hive":"200000000.000 HIVE","total_vesting_shares":"400000000000.000000 VESTS","vote_power_reserve_rate":1}"""
