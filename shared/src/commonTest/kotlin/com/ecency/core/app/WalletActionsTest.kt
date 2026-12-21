@@ -4,6 +4,9 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.api.wallet.BookOrder
 import com.ecency.core.auth.AuthLink
+import com.ecency.core.secure.VaultAccount
+import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.AuthType
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -132,7 +135,8 @@ class WalletActionsTest {
         m.start()
         testScheduler.advanceUntilIdle()
         assertEquals("10.000", m.current.hp)
-        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationMinimum("1.000", "0.100"))
+        // with a delegation the alert names the totals that pass: 10.100 or more, 9.900 or less, or 0
+        val minimum = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.100", "9.900"))
         for (hp in listOf("10", "10.05", "9.95", "0.5")) {
             m.setHp(hp)
             m.review()
@@ -358,10 +362,10 @@ class WalletActionsTest {
         val rate = 500.00000025
         val s = DelegateState(hivePerMVests = rate, minimums = com.ecency.core.api.wallet.DelegationMinimums(2_000_000_000L, 200_000_000L), existingKnown = true, existingRead = true)
         assertTrue(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.0, rate)))
-        assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText())
+        assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText(1999.0))
         assertFalse(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.001, rate)))
         // no rate (an unreadable chain read): no HP to name, the alert says the plain invalid amount
-        assertNull(s.copy(hivePerMVests = 0.0).minimumText())
+        assertNull(s.copy(hivePerMVests = 0.0).minimumText(1999.0))
     }
 
     /**
@@ -389,6 +393,105 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         assertEquals("10.000", m.current.existingHp)
         assertEquals("10.000", m.current.hp)
+    }
+
+    /**
+     * A change under the step names the totals that pass, worked out from the real VESTS: 20,000.123456 VESTS shows as
+     * 10.000 HP, so "0.100 HP more" (10.100) is still short; the alert says 10.101 or more, or 9.900 or less.
+     */
+    @Test
+    fun aChangeTooSmallNamesTheTotalsThatPass() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.123456 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("10.1")
+        m.review()
+        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChange("spike-bob", "10.000", "0.100", "10.101", "9.900")), m.current.prompt)
+        m.dismissPrompt()
+        for (hp in listOf("10.101", "9.9")) {
+            m.setHp(hp)
+            m.review()
+            assertIs<StakePrompt.Review>(m.current.prompt, hp)
+            m.dismissPrompt()
+        }
+    }
+
+    /** No decrease passes when the step would leave less than the minimum: only more, or 0 to end it. */
+    @Test
+    fun aSmallDelegationNamesOnlyMoreOrZero() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"2100.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("1.1")
+        m.review()
+        assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, StakeCopy.delegationChangeUpOnly("spike-bob", "1.050", "0.100", "1.150")), m.current.prompt)
+    }
+
+    /** A current delegation that could not be read: the review says this amount replaces it, whatever it is. */
+    @Test
+    fun theReviewSaysWhenTheCurrentDelegationIsUnknown() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { null }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("5")
+        m.review()
+        assertEquals(StakeCopy.unknownCurrent("spike-bob"), assertIs<StakePrompt.Review>(m.current.prompt).overwrite)
+    }
+
+    /**
+     * A HiveAuth wallet relays hived's "not enough of a difference": an earlier transaction of the same request may have
+     * landed (a resend draws the same refusal), so the recipient's delegation is read again: the total asked for is
+     * there, the delegation is done; it is not, the refusal is the chain's and the user reads the minimum copy.
+     */
+    @Test
+    fun aRelayedTooSmallRefusalIsDecidedByReadingTheDelegationAgain() = runTest {
+        for (landed in listOf(true, false)) {
+            val w = world(this)
+            KeyVault(w.app.store).save(
+                VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+            )
+            w.app.relay.autoApproveSign = false
+            w.app.relay.waitExpire = TestApp.NOW + 30_000
+            var reads = 0
+            w.rpc["condenser_api.get_vesting_delegations"] = {
+                // the form's read: 10 HP; the read after the refusal: the 20 HP asked for when it landed
+                val shares = if (reads++ > 0 && landed) "40000.000000" else "20000.000000"
+                """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$shares VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+            }
+            val m = w.env.delegateModel("spike-bob")
+            m.start()
+            testScheduler.advanceUntilIdle()
+            m.setHp("20")
+            m.review()
+            assertEquals("40000.000000", assertIs<StakePrompt.Review>(m.current.prompt).vests)
+            m.confirm()
+            repeat(5) { testScheduler.runCurrent() }
+            val refusal = "Assert Exception:delta >= min_update: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS"
+            w.app.relay.push(
+                kotlinx.serialization.json.buildJsonObject {
+                    put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                    put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                    put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt(refusal, HIVE_AUTH_KEY)))
+                },
+            )
+            testScheduler.advanceUntilIdle()
+            val toast = w.app.env.ui.current.toast?.text.orEmpty()
+            if (landed) {
+                assertEquals(WalletCopy.SUCCESSFUL, toast, "landed")
+            } else {
+                assertTrue(com.ecency.core.api.broadcast.ChainRefusal.DELEGATION_TOO_SMALL.message in toast, toast)
+            }
+            assertTrue(m.current.closed, "$landed")
+            m.close()
+        }
     }
 
     /** The minimums could not be read: the chain decides, as before. */
@@ -1975,5 +2078,9 @@ class WalletActionsTest {
         assertEquals(AppScreen.Transfer("delegate_vesting_shares", "HP", "hive", "spike-bob"), AppScreen.of(RouteName.TRANSFER, "spike-bob"))
         assertEquals(AppScreen.Redeem("promote", "spike-author/p"), AppScreen.of(RouteName.REDEEM, "spike-author/p"))
         assertNull(AppScreen.of(RouteName.TRANSFER).let { (it as AppScreen.Transfer).recipient.ifEmpty { null } })
+    }
+
+    private companion object {
+        const val HIVE_AUTH_KEY = "3f0c2e9a-1b7d-4c55-9e2a-6d8f0b1c2a3e"
     }
 }

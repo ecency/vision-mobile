@@ -356,6 +356,17 @@ class FeedxTest {
         feed.close()
     }
 
+    /** The missing-post toast is an error toast, 8 seconds, also when no report code came back (no reporter, a capped run). */
+    @Test
+    fun theMissingPostToastIsLongWithoutACodeToo() = runTest {
+        deleteGone = true
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        app.env.postActions.confirm(PostMenuItem.DELETE, post(entry(TestApp.USER, "one")), TestApp.USER)
+        testScheduler.advanceUntilIdle()
+        assertEquals(UiMessage.ERROR_TOAST_MILLIS, app.env.ui.current.toast?.durationMillis)
+    }
+
     /** The `json` of the community custom_json in broadcast number [index]. */
     private fun communityJson(app: TestApp, index: Int): String {
         val op = app.broadcasts()[index].params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray

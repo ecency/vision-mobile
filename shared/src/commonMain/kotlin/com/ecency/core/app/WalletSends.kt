@@ -38,8 +38,15 @@ sealed interface SendPhase {
      */
     data class Unconfirmed(val message: String) : SendPhase
 
-    /** Refused or failed before anything could have landed. [retryable]: the same action may be sent again. */
-    data class Failed(val error: AppError, val retryable: Boolean) : SendPhase
+    /**
+     * Refused or failed before anything could have landed. [retryable]: the same action may be sent again. [refusal]:
+     * the chain refusal HiveSigner or a HiveAuth wallet relayed for an undecided send, so a screen that can read the
+     * chain may decide it (the delegation form, issue #3817).
+     */
+    data class Failed(val error: AppError, val retryable: Boolean, val refusal: ChainRefusal? = null) : SendPhase {
+        /** No relayed refusal (Swift has no default arguments). */
+        constructor(error: AppError, retryable: Boolean) : this(error, retryable, null)
+    }
 
     /** A signing prompt was closed: nothing was sent. */
     data object Cancelled : SendPhase
@@ -241,7 +248,8 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
                 // HiveSigner and HiveAuth sign elsewhere: once their request may have been answered, a failure here (a lost
                 // relay, a token call without an answer) says nothing about the chain. The user checks the wallet.
                 if (signsElsewhere(username) && mayHaveReachedSigner(e)) {
-                    return at(SendPhase.Failed(AppError(ErrorKind.NETWORK, BroadcastException.UNDECIDED_MESSAGE, false, undecided = true), retryable = false))
+                    val undecided = AppError(ErrorKind.NETWORK, BroadcastException.UNDECIDED_MESSAGE, false, undecided = true)
+                    return at(SendPhase.Failed(undecided, retryable = false, refusal = relayedRefusal(e)))
                 }
                 return at(SendPhase.Failed(AppError.from(e, "wallet.send"), retryable = false))
             }
@@ -269,10 +277,13 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
             e !is com.ecency.core.api.InvalidInputException && !(e is AuthException.HiveAuth && e.reason in DEFINITE_HIVEAUTH) &&
             !nothingToClaim(e)
 
-    private fun nothingToClaim(e: Exception): Boolean = when (e) {
-        is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error) == ChainRefusal.NOTHING_TO_CLAIM
-        is AuthException.HiveAuth -> ChainRefusal.of(e.detail) == ChainRefusal.NOTHING_TO_CLAIM
-        else -> false
+    private fun nothingToClaim(e: Exception): Boolean = relayedRefusal(e) == ChainRefusal.NOTHING_TO_CLAIM
+
+    /** The chain refusal HiveSigner or a HiveAuth wallet relayed in [e], if any. */
+    private fun relayedRefusal(e: Exception): ChainRefusal? = when (e) {
+        is AuthException.HiveSignerApi -> ChainRefusal.of(e.description, e.error)
+        is AuthException.HiveAuth -> ChainRefusal.of(e.detail)
+        else -> null
     }
 
     private suspend fun set(send: WalletSend) = kotlinx.coroutines.withContext(env.dispatchers.main) {
