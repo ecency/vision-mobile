@@ -362,10 +362,10 @@ class WalletActionsTest {
         val rate = 500.00000025
         val s = DelegateState(hivePerMVests = rate, minimums = com.ecency.core.api.wallet.DelegationMinimums(2_000_000_000L, 200_000_000L), existingKnown = true, existingRead = true)
         assertTrue(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.0, rate)))
-        assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText(1999.0))
+        assertEquals(StakeCopy.delegationMinimum("1.001", "0.100"), s.minimumText())
         assertFalse(s.belowMinimum(com.ecency.core.api.wallet.Vests.fromHp(1.001, rate)))
         // no rate (an unreadable chain read): no HP to name, the alert says the plain invalid amount
-        assertNull(s.copy(hivePerMVests = 0.0).minimumText(1999.0))
+        assertNull(s.copy(hivePerMVests = 0.0).minimumText())
     }
 
     /**
@@ -419,6 +419,32 @@ class WalletActionsTest {
         }
     }
 
+    /**
+     * A figure the alert names is one the form takes: after a MAX delegation no increase fits what the account can
+     * delegate, so the alert offers only less, or 0; with neither, only 0.
+     */
+    @Test
+    fun theAlertNamesOnlyTotalsTheFormTakes() = runTest {
+        for ((free, current, expected) in listOf(
+            Triple("0.000000", "20000.000000", StakeCopy.delegationChangeDownOnly("spike-bob", "10.000", "0.100", "9.900")),
+            Triple("0.000000", "2100.000000", StakeCopy.delegationChangeZeroOnly("spike-bob", "1.050", "0.100")),
+        )) {
+            val w = world(this)
+            w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+            w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$current VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+            w.rpc["condenser_api.get_accounts"] = { """[{"name":"spike-voter","vesting_shares":"$current VESTS","delegated_vesting_shares":"$current VESTS","next_vesting_withdrawal":"1969-12-31T23:59:59"}]""" }
+            val m = w.env.delegateModel("spike-bob")
+            m.start()
+            testScheduler.advanceUntilIdle()
+            assertEquals(free, StakeMath.vestsText(m.current.availableVests ?: -1.0))
+            val typed = (m.current.maxHp - 0.05).let { StakeMath.hpText(it) }
+            m.setHp(typed)
+            m.review()
+            assertEquals(StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, expected), m.current.prompt, current)
+            m.close()
+        }
+    }
+
     /** No decrease passes when the step would leave less than the minimum: only more, or 0 to end it. */
     @Test
     fun aSmallDelegationNamesOnlyMoreOrZero() = runTest {
@@ -453,7 +479,8 @@ class WalletActionsTest {
      */
     @Test
     fun aRelayedTooSmallRefusalIsDecidedByReadingTheDelegationAgain() = runTest {
-        for (landed in listOf(true, false)) {
+        // landedAt: the read after the refusal (1 = the first) that shows the 20 HP asked for; 0 = never
+        for (landedAt in listOf(1, 3, 0)) {
             val w = world(this)
             KeyVault(w.app.store).save(
                 VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
@@ -462,8 +489,9 @@ class WalletActionsTest {
             w.app.relay.waitExpire = TestApp.NOW + 30_000
             var reads = 0
             w.rpc["condenser_api.get_vesting_delegations"] = {
-                // the form's read: 10 HP; the read after the refusal: the 20 HP asked for when it landed
-                val shares = if (reads++ > 0 && landed) "40000.000000" else "20000.000000"
+                // the form's read: 10 HP; later reads: the 20 HP asked for once a node has the transaction
+                val after = reads++
+                val shares = if (landedAt > 0 && after >= landedAt) "40000.000000" else "20000.000000"
                 """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$shares VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
             }
             val m = w.env.delegateModel("spike-bob")
@@ -484,14 +512,53 @@ class WalletActionsTest {
             )
             testScheduler.advanceUntilIdle()
             val toast = w.app.env.ui.current.toast?.text.orEmpty()
-            if (landed) {
-                assertEquals(WalletCopy.SUCCESSFUL, toast, "landed")
+            if (landedAt > 0) {
+                // a node behind the chain at first (landedAt 3) is read again: the delegation is there, done
+                assertEquals(WalletCopy.SUCCESSFUL, toast, "landed at read $landedAt")
             } else {
+                // never there: not proof of a refusal (a node may lag), so still "may have gone through", with the likely reason
+                assertTrue(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE in toast, toast)
                 assertTrue(com.ecency.core.api.broadcast.ChainRefusal.DELEGATION_TOO_SMALL.message in toast, toast)
+                assertEquals(4, reads, "the form's read and three after the refusal")
             }
-            assertTrue(m.current.closed, "$landed")
+            assertTrue(m.current.closed, "$landedAt")
             m.close()
         }
+    }
+
+    /** Leaving the screen while the relayed refusal is being decided: the outcome is still told. */
+    @Test
+    fun aRelayedRefusalDecidedAfterTheScreenClosedIsStillTold() = runTest {
+        val w = world(this)
+        KeyVault(w.app.store).save(
+            VaultAccount(w.user, AuthType.HIVE_AUTH, hiveAuthKey = HIVE_AUTH_KEY, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-${w.user}"),
+        )
+        w.app.relay.autoApproveSign = false
+        w.app.relay.waitExpire = TestApp.NOW + 30_000
+        var reads = 0
+        w.rpc["condenser_api.get_vesting_delegations"] = {
+            val shares = if (reads++ >= 2) "40000.000000" else "20000.000000"
+            """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"$shares VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+        }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("20")
+        m.review()
+        m.confirm()
+        repeat(5) { testScheduler.runCurrent() }
+        w.app.relay.push(
+            kotlinx.serialization.json.buildJsonObject {
+                put("cmd", kotlinx.serialization.json.JsonPrimitive("sign_err"))
+                put("uuid", kotlinx.serialization.json.JsonPrimitive("sign-1"))
+                put("error", kotlinx.serialization.json.JsonPrimitive(com.ecency.core.auth.CryptoJsCipher.encrypt("Assert Exception: Hive Power increase is not enough of a difference. min_update: 159.843932 VESTS", HIVE_AUTH_KEY)))
+            },
+        )
+        repeat(5) { testScheduler.runCurrent() }
+        assertIs<SendPhase.Checking>(m.current.phase)
+        m.close() // the user leaves while it is checked
+        testScheduler.advanceUntilIdle()
+        assertEquals(WalletCopy.SUCCESSFUL, w.app.env.ui.current.toast?.text)
     }
 
     /** The minimums could not be read: the chain decides, as before. */

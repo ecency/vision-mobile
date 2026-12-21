@@ -39,6 +39,14 @@ object StakeCopy {
     fun delegationChangeUpOnly(to: String, current: String, step: String, up: String): String =
         L.native.stake.delegationChangeUpOnly(to = to, current = current, step = step, up = up)
 
+    /** The same when no increase fits what the account can delegate: less, or 0. */
+    fun delegationChangeDownOnly(to: String, current: String, step: String, down: String): String =
+        L.native.stake.delegationChangeDownOnly(to = to, current = current, step = step, down = down)
+
+    /** The same when neither fits: only 0 ends it. */
+    fun delegationChangeZeroOnly(to: String, current: String, step: String): String =
+        L.native.stake.delegationChangeZeroOnly(to = to, current = current, step = step)
+
     /** The review's line when the current delegation could not be read. */
     fun unknownCurrent(to: String): String = L.native.stake.unknownCurrent(to = to)
     val ALREADY_DELEGATED: String get() = L.transfer.alreadyDelegated
@@ -172,13 +180,13 @@ data class DelegateState(
     }
 
     /**
-     * What the alert says when [vests] is under hived's minimums: with a current delegation, the totals that pass (a
+     * What the alert says when an amount is under hived's minimums: with a current delegation, the totals that pass (a
      * change of at least the step, up or down, a cut never under the minimum, or 0); without one, both minimums. Each
      * HP figure is rounded to the field's 0.001 HP in the direction that passes, then moved until it converts back at
      * the form's rate (the minimums and the rate are separate reads), so the figure shown passes when typed. Null
      * without minimums or a rate.
      */
-    fun minimumText(vests: Double): String? {
+    fun minimumText(): String? {
         val m = minimums ?: return null
         if (hivePerMVests <= 0.0) return null // no rate: no HP figure to name
         fun micro(v: Double) = kotlin.math.round(v * 1e6).toLong()
@@ -202,10 +210,16 @@ data class DelegateState(
         if (!existingKnown || now == 0L) return StakeCopy.delegationMinimum(shownHp(atLeast(m.delegationMicroVests)), shownHp(atLeast(m.changeMicroVests)))
         val current = shownHp(kotlin.math.round(hpOf(now)).toLong())
         val step = shownHp(atLeast(m.changeMicroVests))
-        val up = shownHp(atLeast(now + m.changeMicroVests))
+        // only figures the form takes: an increase within what the account can delegate (the max), a decrease that
+        // leaves at least the minimum
+        val up = atLeast(now + m.changeMicroVests).takeIf { it <= kotlin.math.round(maxHp * 1000).toLong() }
         val down = atMost(now - m.changeMicroVests).takeIf { it > 0 && microOf(it) >= m.delegationMicroVests }
-        return if (down != null) StakeCopy.delegationChange(recipient, current, step, up, shownHp(down))
-        else StakeCopy.delegationChangeUpOnly(recipient, current, step, up)
+        return when {
+            up != null && down != null -> StakeCopy.delegationChange(recipient, current, step, shownHp(up), shownHp(down))
+            up != null -> StakeCopy.delegationChangeUpOnly(recipient, current, step, shownHp(up))
+            down != null -> StakeCopy.delegationChangeDownOnly(recipient, current, step, shownHp(down))
+            else -> StakeCopy.delegationChangeZeroOnly(recipient, current, step)
+        }
     }
 }
 
@@ -308,7 +322,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         // 0 removes: never the MAX figure, which a max that shows as 0.000 HP would pick
         val vests = if (hp == 0.0) 0.0 else if (hp >= s.maxHp) s.maxVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.maxVests)
         if (s.belowMinimum(vests)) {
-            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText(vests) ?: StakeCopy.INVALID_AMOUNT_DESC)) }
+            setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.INVALID_AMOUNT, s.minimumText() ?: StakeCopy.INVALID_AMOUNT_DESC)) }
             return
         }
         val vestsText = StakeMath.vestsText(vests)
@@ -331,17 +345,29 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         owned.owns(actionId)
     }
 
+    private companion object {
+        /** Reads of the recipient's delegation that decide a relayed refusal, and the pause between them. */
+        const val DECIDE_READS = 3
+        const val DECIDE_READ_PAUSE_MILLIS = 5_000L
+    }
+
     /** The delegation the last confirmation asked for: who from, to whom, the new total in micro VESTS. */
     private class Sent(val from: String, val to: String, val microVests: Long)
 
     private var sent: Sent? = null
 
+    /** The send whose relayed refusal is being decided ([decide]). */
+    private var deciding: String? = null
+
     private fun onPhase(id: String, phase: SendPhase) {
         setState { it.copy(phase = phase) }
         when (phase) {
             is SendPhase.Done -> succeeded(id)
-            is SendPhase.Failed ->
-                if (phase.error.undecided && phase.refusal == ChainRefusal.DELEGATION_TOO_SMALL) decide(id, phase.error) else failed(id, phase.error)
+            is SendPhase.Failed -> when {
+                deciding == id -> Unit // already being decided (the screen shows Checking while the send stays Failed)
+                phase.error.undecided && phase.refusal == ChainRefusal.DELEGATION_TOO_SMALL -> decide(id, phase.error)
+                else -> failed(id, phase.error)
+            }
             is SendPhase.Cancelled -> { owned.done(id); setState { it.copy(actionId = null, phase = null) } }
             else -> Unit
         }
@@ -362,26 +388,31 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
 
     /**
      * HiveAuth relayed hived's "not enough of a difference" for a send that may have gone through: an earlier transaction
-     * of the same request that landed draws the same refusal on a resend. The recipient's delegation is read again: the
-     * total asked for is there, the delegation is done; it is not, the refusal is the chain's, shown and reported with
-     * its copy; the read fails, the send stays undecided (issue #3817).
+     * of the same request that landed draws the same refusal on a resend. The recipient's delegation is read again, a
+     * few times (a node may not have the transaction yet): the total asked for is there, the delegation is done. Never
+     * there is no proof of a refusal (every read may come from a node behind), so the send stays "may have gone
+     * through", with hived's minimum as the likely reason; a read that fails leaves it undecided too (issue #3817).
      */
     private fun decide(id: String, undecided: AppError) {
         val s = sent ?: return failed(id, undecided)
+        deciding = id
         setState { it.copy(phase = SendPhase.Checking()) }
-        scope.launch {
-            val now = try {
-                env.walletApi.delegationTo(s.from, s.to)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ErrorReports.quiet(e, "delegate.decide")
-                return@launch failed(id, undecided)
+        // in the app's scope: leaving the screen ("the app tells you when it is done") still tells the outcome
+        env.background.launch {
+            for (attempt in 0 until DECIDE_READS) {
+                if (attempt > 0) delay(DECIDE_READ_PAUSE_MILLIS)
+                val now = try {
+                    env.walletApi.delegationTo(s.from, s.to)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ErrorReports.quiet(e, "delegate.decide")
+                    return@launch failed(id, undecided)
+                }
+                val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
+                if (total == s.microVests) return@launch succeeded(id)
             }
-            val total = now?.let { kotlin.math.round(Vests.amount(it.vestingShares) * 1e6).toLong() } ?: 0L
-            if (total == s.microVests) return@launch succeeded(id)
-            val refused = BroadcastException.of(ChainRefusal.DELEGATION_TOO_SMALL, IllegalStateException("relayed by the signer"))
-            failed(id, AppError.fromBroadcast(refused, "delegate.send"))
+            failed(id, undecided.copy(message = undecided.message + " " + ChainRefusal.DELEGATION_TOO_SMALL.message))
         }
     }
 
