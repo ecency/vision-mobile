@@ -117,19 +117,19 @@ object WalletCopy {
     val STAY: String get() = L.native.wallet.stay
 
     /** One way to earn points (RN POINTS_KEYS on the Points details). */
-    data class EarnWay(val name: String, val points: String, val description: String)
+    data class EarnWay(val id: String, val name: String, val points: String, val description: String)
 
     /** RN POINTS_KEYS (types 160, 150, 100, 110, 120, 130, 10, 20, 30) with their points and `wallet.*_desc`. */
     val POINTS_EARN: List<EarnWay> get() = listOf(
-        EarnWay(L.wallet.referral, "100", L.wallet.referralDesc),
-        EarnWay(L.wallet.delegation, "10", L.wallet.delegationDesc),
-        EarnWay(L.wallet.post, "15", L.wallet.postDesc),
-        EarnWay(L.wallet.comment, "5", L.wallet.commentDesc),
-        EarnWay(L.wallet.vote, "0.3", L.wallet.voteDesc),
-        EarnWay(L.wallet.reblog, "1", L.wallet.reblogDesc),
-        EarnWay(L.wallet.checkin, "0.25", L.wallet.checkinDesc),
-        EarnWay(L.wallet.login, "10", L.wallet.loginDesc),
-        EarnWay(L.wallet.checkinExtra, "10", L.wallet.checkinExtraDesc),
+        EarnWay("referral", L.wallet.referral, "100", L.wallet.referralDesc),
+        EarnWay("delegation", L.wallet.delegation, "10", L.wallet.delegationDesc),
+        EarnWay("post", L.wallet.post, "15", L.wallet.postDesc),
+        EarnWay("comment", L.wallet.comment, "5", L.wallet.commentDesc),
+        EarnWay("vote", L.wallet.vote, "0.3", L.wallet.voteDesc),
+        EarnWay("reblog", L.wallet.reblog, "1", L.wallet.reblogDesc),
+        EarnWay("checkin", L.wallet.checkin, "0.25", L.wallet.checkinDesc),
+        EarnWay("login", L.wallet.login, "10", L.wallet.loginDesc),
+        EarnWay("checkin_extra", L.wallet.checkinExtra, "10", L.wallet.checkinExtraDesc),
     )
 
     fun claimFailed(message: String) = L.alert.claimFailed(message = message)
