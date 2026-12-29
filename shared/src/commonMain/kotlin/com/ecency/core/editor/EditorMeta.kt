@@ -138,22 +138,13 @@ object EditorMeta {
 
     private val IMAGE_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp")
 
-    /** One url against /(https?:\/\/.*\.(?:png|jpg|jpeg|gif|heic|webp))/gim. */
+    /**
+     * One url of [extractUrls] (it holds no line terminator) against /(https?:\/\/.*\.(?:png|jpg|jpeg|gif|heic|webp))/gim:
+     * an extension anywhere after its first http(s) scheme.
+     */
     fun isImageUrl(url: String): Boolean {
-        var i = 0
-        while (i < url.length) {
-            val scheme = if (Js.regionMatchesLower(url, i, "https://")) 8 else if (Js.regionMatchesLower(url, i, "http://")) 7 else 0
-            if (scheme > 0) {
-                val from = i + scheme
-                // `.` stops at a line terminator
-                var stop = from
-                while (stop < url.length && !Js.isLineTerminator(url[stop])) stop++
-                val rest = url.substring(from, stop)
-                if (IMAGE_EXTENSIONS.any { Js.indexOfCi(rest, it) >= 0 }) return true
-            }
-            i++
-        }
-        return false
+        val from = listOf("http://", "https://").mapNotNull { s -> Js.indexOfCi(url, s).takeIf { it >= 0 }?.let { it + s.length } }.minOrNull() ?: return false
+        return IMAGE_EXTENSIONS.any { Js.indexOfCi(url, it, from) >= 0 }
     }
 
     fun extractImageUrls(body: String): List<String> = extractUrls(body).filter(::isImageUrl)

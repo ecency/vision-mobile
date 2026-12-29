@@ -1,5 +1,6 @@
 import EcencyCore
 import Photos
+import SwiftUI
 import XCTest
 @testable import EcencyApp
 
@@ -43,6 +44,55 @@ final class Gaps2Tests: XCTestCase {
         XCTAssertFalse(PostBadges.shared.headerFromEcency(app: "notecency"))
         XCTAssertNil(LinkSheet.shared.exploreScreen(url: "mailto:a@b.co"))
         XCTAssertEqual([1, 2][safe: 5], nil)
+    }
+
+    /// The fake chain with posts long enough for a recap (50 words, RN postReadingMetadata).
+    private final class LongPosts: NSObject, RpcTransport {
+        func post(url: String, body: String, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
+            let answer = FakeHiveTransport.answer(body)
+            let long = answer.body.replacingOccurrences(of: "thanks for reading.", with: "thanks for reading." + String(repeating: " More words.", count: 30))
+            completionHandler(HttpResult(status: answer.status, body: long), nil)
+        }
+    }
+
+    /// The words are counted while the reading bar is already on screen: the Recap column comes in by itself.
+    func testTheRecapColumnComesInOnceTheWordsAreCounted() async throws {
+        let store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.gaps2")
+        try store.wipe()
+        let env = AppEnvironment(
+            api: try EcencyApi(nodes: ["https://fake-hive.invalid"], transport: LongPosts()),
+            vault: KeyVaultAsync(vault: KeyVault(store: store)),
+            renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
+            dispatchers: AppDispatchers.companion.platform(),
+            proxyBase: ImageProxy.companion.DEFAULT_BASE,
+            debugKeyImport: true,
+            nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) },
+            security: SecurityConfig(pinIterations: 16, lockTimeoutMillis: 60_000, monotonicMillis: { KotlinLong(value: 0) }),
+            legacy: nil,
+            auth: AuthServices.companion.offline()
+        )
+        let loaded = try await env.api.posts.getPost(author: "spike-alice", permlink: "a-post", observer: nil, refresh: false)
+        let post = try XCTUnwrap(loaded)
+        let recap = Observed(env.recapModel(author: "spike-alice", permlink: "a-post", readerLanguage: "en"), ownsModel: true)
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 200)
+        window.rootViewController = UIHostingController(rootView: ReadingBar(info: ReadingInfo(words: 100, minutes: 1, readable: true), recap: recap))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func picture() -> Data {
+            window.layoutIfNeeded()
+            return UIGraphicsImageRenderer(size: window.bounds.size).pngData { window.layer.render(in: $0.cgContext) }
+        }
+        let without = picture()
+
+        (recap.model as! RecapModel).start(post: post, owner: "spike-alice")
+        for _ in 0..<100 where picture() == without { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(recap.state.eligible)
+        XCTAssertNotEqual(picture(), without, "the bar has the Recap column")
+
+        (recap.model as! RecapModel).start(post: post, owner: nil)
+        for _ in 0..<100 where picture() != without { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(picture(), without, "signed out: no recap")
     }
 
     /// `count` bytes delivered in 64 KB chunks (the last one shorter).

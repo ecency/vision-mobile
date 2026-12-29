@@ -143,14 +143,19 @@ struct PostBodyView: View {
 
 struct BlockView: View {
     let block: any Block
+    /// What the block gets.
     let maxWidth: CGFloat
     let actions: PostActions
     let images: GalleryImages
+    /// What a quote or list goes by to be drawn as one (shared `BodyRoom`): nil for `maxWidth`, but in a table, whose
+    /// columns get as wide as what is in them needs.
+    var room: CGFloat? = nil
     @Environment(\.postTheme) private var theme
     @Environment(\.speakEngine) private var speakEngine
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
+        let room = room ?? maxWidth
         switch block {
         case let p as BlockParagraph:
             ParagraphView(inlines: p.inlines, style: p.style, size: theme.bodySize, bold: theme.bodyBold,
@@ -167,20 +172,27 @@ struct BlockView: View {
         case let grid as BlockImageGrid:
             ImageGridView(grid: grid, maxWidth: maxWidth, actions: actions, images: images)
         case let q as BlockQuote:
-            // RN: 5 margin, 5 border in $darkIconColor, 5 padding; the user agent adds 1em top and
-            // bottom and 30 on the right.
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(blockIDs(q.blocks), id: \.self) { id in let i = id.index
-                    BlockView(block: q.blocks[i], maxWidth: maxWidth - 45, actions: actions, images: images)
+            let quote = CGFloat(BodyRoom.shared.QUOTE)
+            if fits(quote, room) {
+                // RN: 5 margin, 5 border in $darkIconColor, 5 padding; the user agent adds 1em top and
+                // bottom and 30 on the right.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(blockIDs(q.blocks), id: \.self) { id in let i = id.index
+                        BlockView(block: q.blocks[i], maxWidth: maxWidth - quote, actions: actions, images: images, room: room - quote)
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(theme.muted).frame(width: 5) }
+                .padding(.leading, 5)
+                .padding(.trailing, 30)
+                .edges(q.cut, 16)
+            } else {
+                ForEach(blockIDs(q.blocks), id: \.self) { id in
+                    BlockView(block: q.blocks[id.index], maxWidth: maxWidth, actions: actions, images: images, room: room)
                 }
             }
-            .padding(.leading, 10)
-            .overlay(alignment: .leading) { Rectangle().fill(theme.muted).frame(width: 5) }
-            .padding(.leading, 5)
-            .padding(.trailing, 30)
-            .padding(.vertical, 16)
         case let list as BlockListBlock:
-            ListBlockView(list: list, maxWidth: maxWidth, actions: actions, images: images, depth: 0, trimTop: false, trimBottom: false)
+            ListBlockView(list: list, maxWidth: maxWidth, actions: actions, images: images, room: room, depth: 0, trimTop: false, trimBottom: false)
         case let code as BlockCode:
             // code reads left to right in every body
             ScrollView(.horizontal, showsIndicators: false) {
@@ -221,12 +233,12 @@ struct BlockView: View {
         case let container as BlockContainer:
             VStack(alignment: container.style.horizontal(direction), spacing: 0) {
                 ForEach(blockIDs(container.blocks), id: \.self) { id in let i = id.index
-                    BlockView(block: inherit(container.blocks[i], container.style), maxWidth: maxWidth, actions: actions, images: images)
+                    BlockView(block: inherit(container.blocks[i], container.style), maxWidth: maxWidth, actions: actions, images: images, room: room)
                 }
             }
             .frame(maxWidth: .infinity, alignment: container.style.frameAlignment(direction))
         case let details as BlockDetails:
-            DetailsView(details: details, maxWidth: maxWidth, actions: actions, images: images)
+            DetailsView(details: details, maxWidth: maxWidth, actions: actions, images: images, room: room)
         case let speak as BlockSpeakAudio:
             SpeakAudioPlayerView(block: speak, maxWidth: maxWidth, engine: speakEngine)
         case is BlockAnchor:
@@ -235,6 +247,15 @@ struct BlockView: View {
         default:
             EmptyView()
         }
+    }
+}
+
+private func fits(_ frame: CGFloat, _ room: CGFloat) -> Bool { BodyRoom.shared.fits(frame: Double(frame), room: Double(room)) }
+
+private extension View {
+    /// [margin] above and below, and none where the block goes on in another part of it (`Block.Cut`).
+    func edges(_ cut: BlockCut, _ margin: CGFloat) -> some View {
+        padding(.top, cut.top ? 0 : margin).padding(.bottom, cut.bottom ? 0 : margin)
     }
 }
 
@@ -259,49 +280,76 @@ struct ParagraphView: View {
 
 /// RN lists: 1em top and bottom margin (none at the edge of a parent item), a 30 wide marker box,
 /// items 12 apart and no paragraph margins inside items. Bullets go disc, circle, square by depth.
+/// An item whose marker box does not fit (shared `BodyRoom`) has its marker in front of its text.
 struct ListBlockView: View {
     let list: BlockListBlock
     let maxWidth: CGFloat
     let actions: PostActions
     let images: GalleryImages
+    let room: CGFloat
     let depth: Int
     let trimTop: Bool
     let trimBottom: Bool
     @Environment(\.postTheme) private var theme
 
     private static let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}"]
-    private static let markerBox: CGFloat = 30
+    private static let markerBox = CGFloat(BodyRoom.shared.LIST)
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let items = list.items
+        let cut = list.cut
+        let size = InlineTextBuilder.scaled(theme.bodySize, UIContentSizeCategory(typeSize))
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(list.items.indices, id: \.self) { i in
-                let item = list.items[i]
+            ForEach(items.indices, id: \.self) { i in
+                let item = items[i]
+                // an item in two parts of the list reads as one: a single marker, no room between its parts
+                let rest = i == 0 && cut.itemTop
+                let goesOn = i == items.count - 1 && cut.itemBottom
+                let mark = list.ordered ? "\(Int(list.start) + i)." : ListBlockView.bullets[min(depth, 2)]
+                let box = list.ordered ? ListBlockView.box(mark, size) : ListBlockView.markerBox
+                let boxed = fits(box, room)
+                let takes = boxed ? box : 0
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(list.ordered ? "\(Int(list.start) + i)." : ListBlockView.bullets[min(depth, 2)])
-                        .font(.system(size: InlineTextBuilder.scaled(theme.bodySize, UIContentSizeCategory(typeSize))))
-                        .foregroundStyle(theme.text)
-                        .padding(.trailing, 6)
-                        .frame(minWidth: ListBlockView.markerBox, alignment: .trailing)
+                    if boxed {
+                        let marker = Text(mark)
+                            .font(.system(size: size))
+                            .foregroundStyle(theme.text)
+                            .padding(.trailing, 6)
+                            .frame(minWidth: ListBlockView.markerBox, alignment: .trailing)
+                        if rest {
+                            // the marker's width stays
+                            marker.hidden().frame(height: 0).alignmentGuide(.firstTextBaseline) { _ in 0 }
+                        } else {
+                            marker
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(item.indices, id: \.self) { j in
+                        let blocks = boxed || rest ? item : BodyRoom.shared.marked(item: item, marker: mark)
+                        ForEach(blocks.indices, id: \.self) { j in
                             Group {
-                                if let nested = item[j] as? BlockListBlock {
-                                    ListBlockView(list: nested, maxWidth: maxWidth - ListBlockView.markerBox, actions: actions, images: images,
-                                                  depth: depth + 1, trimTop: j == 0, trimBottom: j == item.count - 1)
+                                if let nested = blocks[j] as? BlockListBlock {
+                                    ListBlockView(list: nested, maxWidth: maxWidth - takes, actions: actions, images: images, room: room - takes,
+                                                  depth: depth + 1, trimTop: j == 0 && !rest, trimBottom: j == blocks.count - 1 && !goesOn)
                                 } else {
-                                    BlockView(block: item[j], maxWidth: maxWidth - ListBlockView.markerBox, actions: actions, images: images)
+                                    BlockView(block: blocks[j], maxWidth: maxWidth - takes, actions: actions, images: images, room: room - takes)
                                 }
                             }
                             .environment(\.postTheme, noSpacing(theme))
                         }
                     }
                 }
-                .padding(.bottom, theme.listItemSpacing)
+                .padding(.bottom, goesOn ? 0 : theme.listItemSpacing)
             }
         }
-        .padding(.top, trimTop ? 0 : theme.bodySize)
-        .padding(.bottom, trimBottom ? 0 : theme.bodySize)
+        .padding(.top, trimTop || cut.top ? 0 : theme.bodySize)
+        .padding(.bottom, trimBottom || cut.bottom ? 0 : theme.bodySize)
+    }
+
+    /// What a marker takes: a number of many digits more than the box, one of two digits fits it to a point.
+    private static func box(_ number: String, _ size: CGFloat) -> CGFloat {
+        let width = ceil((number as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size)]).width) + 6
+        return width > markerBox + 1 ? width : markerBox
     }
 }
 
@@ -314,7 +362,8 @@ struct TableView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = columnLayout()
+        let parts = table.whole.map(TableParts.of)
+        let layout = columnLayout(owner: parts ?? table)
         let columns = layout.widths.count
         let width = CGFloat(layout.total)
         let grid = Grid(horizontalSpacing: 0, verticalSpacing: 0) {
@@ -324,13 +373,15 @@ struct TableView: View {
                     ForEach(cells.indices, id: \.self) { c in
                         let cell = cells[c]
                         let cellWidth = CGFloat(layout.cellWidth(index: Int32(c), cells: Int32(cells.count)))
+                        let inside = CGFloat(layout.contentWidth(index: Int32(c), cells: Int32(cells.count)))
                         VStack(spacing: 0) {
                             ForEach(cell.blocks.indices, id: \.self) { b in
                                 BlockView(
                                     block: inherit(cell.blocks[b], BlockStyle(align: .center, justify: false, phishy: false)),
-                                    maxWidth: cellWidth - 20,
+                                    maxWidth: inside,
                                     actions: actions,
-                                    images: images
+                                    images: images,
+                                    room: CGFloat(layout.room)
                                 )
                             }
                         }
@@ -352,28 +403,30 @@ struct TableView: View {
         .fixedSize(horizontal: false, vertical: true)
         Group {
             if layout.scroll {
-                ScrollView(.horizontal, showsIndicators: false) { grid }.accessibilityIdentifier("table-scroll")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    if let parts { grid.findsScrollView(parts.join) } else { grid }
+                }
+                .accessibilityIdentifier("table-scroll")
             } else {
                 grid
             }
         }
-        .padding(.vertical, 6)
+        .edges(table.cut, 6)
     }
 
     /// Each column fits its longest word (`TableLayout`), measured as it is drawn: header cells bold 14 (RN th),
-    /// headings at their size, code monospaced, chips as the `ChipAttachment` pill. Kept per table, width and text size:
-    /// `body` runs again on every update, and a long table has many words.
-    private func columnLayout() -> TableLayout.Result {
-        let key = TableLayoutCache.Key(table: ObjectIdentifier(table), maxWidth: maxWidth, typeSize: typeSize,
+    /// headings at their size, code monospaced, chips as the `ChipAttachment` pill. Kept per table ([owner], one for all
+    /// parts of a long one), width and text size: `body` runs again on every update, and a long table has many words.
+    private func columnLayout(owner: AnyObject) -> TableLayout.Result {
+        let key = TableLayoutCache.Key(table: ObjectIdentifier(owner), maxWidth: maxWidth, typeSize: typeSize,
                                        bodySize: theme.bodySize, bodyBold: theme.bodyBold)
-        if let hit = TableLayoutCache.shared.get(key, table: table) { return hit }
+        if let hit = TableLayoutCache.shared.get(key, table: owner) { return hit }
         let contentSize = UIContentSizeCategory(typeSize)
         // slack 2 as on Android: no word sits on its column's exact edge
-        let result = TableLayout.shared.layout(table: table, maxWidth: Double(maxWidth), minColumn: Double(maxWidth / 3 - 12),
-                                               padding: 20, slack: 2) { word in
+        let result = TableLayout.shared.layout(table: table, maxWidth: Double(maxWidth), padding: BodyRoom.shared.CELL, slack: 2) { word in
             KotlinDouble(value: Double(measure(word, contentSize)))
         }
-        TableLayoutCache.shared.set(result, for: key, table: table)
+        TableLayoutCache.shared.set(result, for: key, table: owner)
         return result
     }
 
@@ -420,21 +473,62 @@ final class TableLayoutCache {
     }
 
     private struct Entry {
-        weak var table: BlockTable?
+        weak var table: AnyObject?
         let result: TableLayout.Result
     }
 
     private var entries: [Key: Entry] = [:]
 
-    func get(_ key: Key, table: BlockTable) -> TableLayout.Result? {
+    func get(_ key: Key, table: AnyObject) -> TableLayout.Result? {
         guard let entry = entries[key], entry.table === table else { return nil }
         return entry.result
     }
 
-    func set(_ result: TableLayout.Result, for key: Key, table: BlockTable) {
+    func set(_ result: TableLayout.Result, for key: Key, table: AnyObject) {
         if entries.count > 200 { entries = entries.filter { $0.value.table != nil } }
         if entries.count > 200 { entries.removeAll() }
         entries[key] = Entry(table: table, result: result)
+    }
+}
+
+/// What the parts of a long table have in common (`Block.Table.Whole`): one entry for their columns (`TableLayoutCache`),
+/// and how far they are scrolled sideways, so every row stays under its header.
+@MainActor
+final class TableParts: NSObject {
+    static func of(_ whole: BlockTable.Whole) -> TableParts {
+        if let parts = whole.kept as? TableParts { return parts }
+        let parts = TableParts()
+        whole.kept = parts
+        return parts
+    }
+
+    /// Nil until the reader scrolls: until then each part is where it starts (at the right in a right to left body).
+    private var x: CGFloat?
+    private let views = NSMapTable<UIScrollView, NSKeyValueObservation>.weakToStrongObjects()
+
+    /// Takes a part's scroll view in: it goes where the others are, and once its first layout is over they go where it goes.
+    func join(_ view: UIScrollView) {
+        guard views.object(forKey: view) == nil else { return }
+        place([view])
+        DispatchQueue.main.async { [weak self, weak view] in
+            guard let self, let view, views.object(forKey: view) == nil else { return }
+            place([view])
+            let moves = view.observe(\.contentOffset) { [weak self] view, _ in MainActor.assumeIsolated { self?.follow(view) } }
+            views.setObject(moves, forKey: view)
+        }
+    }
+
+    private func follow(_ view: UIScrollView) {
+        // those placed below report it too
+        guard view.contentOffset.x != x else { return }
+        x = view.contentOffset.x
+        place((views.keyEnumerator().allObjects as? [UIScrollView] ?? []).filter { $0 !== view })
+    }
+
+    private func place(_ others: [UIScrollView]) {
+        guard let x else { return }
+        // not animated: it also stops a part that still moves from an earlier swipe
+        others.forEach { $0.setContentOffset(CGPoint(x: x, y: $0.contentOffset.y), animated: false) }
     }
 }
 
@@ -553,7 +647,10 @@ struct DetailsView: View {
     let maxWidth: CGFloat
     let actions: PostActions
     let images: GalleryImages
+    let room: CGFloat
     @State private var open = false
+    /// What is in it, in parts (shared `BlockParts`), from when it is first opened.
+    @State private var parts: [any Block] = []
     @Environment(\.postTheme) private var theme
 
     var body: some View {
@@ -567,17 +664,38 @@ struct DetailsView: View {
             .padding(.vertical, 4)
             .frame(minHeight: minTapTarget)
             .contentShape(Rectangle())
-            .onTapGesture { open.toggle() }
+            .onTapGesture { toggle() }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { open.toggle() }
-            if open {
-                ForEach(blockIDs(details.blocks), id: \.self) { id in let i = id.index
-                    BlockView(block: details.blocks[i], maxWidth: maxWidth, actions: actions, images: images)
-                }
-            }
+            .accessibilityAction { toggle() }
+            if open { DetailsContent(parts: parts, maxWidth: maxWidth, actions: actions, images: images, room: room) }
         }
         .padding(.vertical, 6)
+    }
+
+    private func toggle() {
+        if parts.isEmpty { parts = BlockParts.shared.of(blocks: details.blocks) }
+        open.toggle()
+    }
+}
+
+/// What an open spoiler holds; more than is drawn in one go (shared `BlockParts.portion`) comes as it is scrolled.
+struct DetailsContent: View {
+    let parts: [any Block]
+    let maxWidth: CGFloat
+    let actions: PostActions
+    let images: GalleryImages
+    var room: CGFloat? = nil
+
+    var body: some View {
+        let rows = ForEach(blockIDs(parts), id: \.self) { id in
+            BlockView(block: parts[id.index], maxWidth: maxWidth, actions: actions, images: images, room: room)
+        }
+        if BlockParts.shared.portion(parts: parts, shown: 0) < parts.count {
+            LazyVStack(alignment: .leading, spacing: 0) { rows }
+        } else {
+            rows
+        }
     }
 }
 
@@ -628,16 +746,17 @@ struct RemoteImageView: View {
     }
 }
 
-/// The proxy size web loads for a body image drawn `points` wide (`ImageProxy.bodyVariant`): AVIF, which iOS
-/// decodes, and the WebP of the same size as the fallback when an AVIF fails to load or decode. `scale` is the
-/// display's (`\.displayScale`), which differs between screens (iPhone Duo's two displays, external screens).
+/// The proxy size web loads for a body image drawn `points` wide (`ImageProxy.bodyVariant`): the one the proxy may
+/// answer in AVIF (format=match), which iOS decodes, and with `avif: false` the pinned WebP of the same size, the
+/// fallback when the first fails to load or decode. `scale` is the display's (`\.displayScale`), which differs between
+/// screens (iPhone Duo's two displays, external screens).
 func bodyImageURL(_ src: String, points: CGFloat, scale: CGFloat, avif: Bool = true) -> String {
     BodyImageURLs.shared.url(src, widthPx: Int32((points * scale).rounded()), avif: avif)
 }
 
 /// The body image URLs worked out so far (`ImageProxy.bodyVariant`), one per source, width and format. SwiftUI runs an
-/// image's body on every layout pass, and working a URL out parses it and base58-encodes it for five widths: done in
-/// every pass for every image of a long post, it hung the main thread on the back button (Sentry ECENCY-MOBILE-3ZB).
+/// image's body on every layout pass, and working a URL out reads the source again: done in every pass for every image
+/// of a long post, it hung the main thread on the back button (Sentry ECENCY-MOBILE-3ZB).
 /// Android keeps the URL with `remember(src, widthPx, avif)`. NSCache is thread safe and gives memory back.
 final class BodyImageURLs: @unchecked Sendable {
     /// The one the views use; replaceable in tests.
@@ -705,7 +824,7 @@ struct HiddenImageView: View {
 /// UIImageView host, so animated GIFs play (SwiftUI's Image shows only the first frame).
 struct LoadedImageView: UIViewRepresentable {
     let src: String
-    /// Loaded when `src` fails to load or decode (the WebP of an AVIF body variant); nil or `src` itself: none.
+    /// Loaded when `src` fails to load or decode (the pinned WebP of a body image's size); nil or `src` itself: none.
     var fallback: String? = nil
     /// Widest the image is drawn, in points; it is decoded at this width times the display's scale.
     let maxWidth: CGFloat
@@ -860,11 +979,9 @@ struct PostLinkCardView: View {
         @ObservedObject var cards: Observed<PostLinkCardsState>
 
         var body: some View {
-            // the linked post's card once read (the model's, not the whole bridged map), the links_meta text until then
+            // the model's card, not the whole bridged map
             let model = cards.model as? PostLinkCards
-            // a read that ended without a card (missing, muted, untitled) is the plain card, never the links_meta text
-            let plain = model?.isPlain(author: preview.author, permlink: preview.permlink) ?? false
-            PostLinkCardContent(preview: preview, card: plain ? nil : (model?.card(author: preview.author, permlink: preview.permlink) ?? preview.card), actions: actions)
+            PostLinkCardContent(preview: preview, card: model == nil ? preview.card : model?.cardOf(preview: preview), actions: actions)
                 .onAppear { model?.shown(author: preview.author, permlink: preview.permlink) }
         }
     }

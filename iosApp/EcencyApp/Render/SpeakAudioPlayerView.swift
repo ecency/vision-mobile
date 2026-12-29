@@ -3,28 +3,73 @@ import EcencyCore
 import Observation
 import SwiftUI
 
-/// The `.playback` audio session, shared by every player that holds it (3Speak voice streams and Listen): active
-/// while one holds it, given back to other apps (`notifyOthersOnDeactivation`) when the last one lets go.
+/// What is asked of the system's audio session; tests stand in for it.
+protocol AudioSystem {
+    var category: AVAudioSession.Category { get }
+    var mode: AVAudioSession.Mode { get }
+    var categoryOptions: AVAudioSession.CategoryOptions { get }
+    func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+}
+
+extension AVAudioSession: AudioSystem {}
+
+/// The app's one audio session. Players share it as `.playback` (3Speak voice streams and Listen): active while one
+/// holds it, given back to other apps (`notifyOthersOnDeactivation`) when the last one lets go. A recording has it to
+/// itself: a player that plays is paused, and until the recording ends none changes the session or switches it off.
 enum PlaybackAudioSession {
+    nonisolated(unsafe) static var system: any AudioSystem = AVAudioSession.sharedInstance()
     nonisolated(unsafe) private static var holders = 0
+    nonisolated(unsafe) private static var recording = false
+    /// What the session was before a recording, put back afterwards.
+    nonisolated(unsafe) private static var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
     private static let lock = NSLock()
 
     /// Players holding the session now (tests).
     static var users: Int { lock.withLock { holders } }
 
     static func acquire() {
-        lock.withLock { holders += 1 }
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio)
-        try? session.setActive(true)
+        let free = lock.withLock {
+            holders += 1
+            return !recording
+        }
+        guard free else { return }
+        try? system.setCategory(.playback, mode: .spokenAudio, options: [])
+        try? system.setActive(true, options: [])
     }
 
     static func release() {
         let last: Bool = lock.withLock {
             holders = max(0, holders - 1)
-            return holders == 0
+            return holders == 0 && !recording
         }
-        if last { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        if last { try? system.setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+
+    /// Main thread, as the players. `stopRecording` ends it, also after a failure.
+    static func startRecording() throws {
+        // first, so that a clip that stops here does not switch the session off
+        lock.withLock { recording = true }
+        SpeakPlayback.shared.stop()
+        before = (system.category, system.mode, system.categoryOptions)
+        // iOS records nothing unless the session allows it
+        try system.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try system.setActive(true, options: [])
+    }
+
+    static func stopRecording() {
+        let held = lock.withLock {
+            recording = false
+            return holders > 0
+        }
+        // a player started meanwhile (the lock screen's play) goes on
+        if !SpeakPlayback.shared.hasActive { try? system.setActive(false, options: .notifyOthersOnDeactivation) }
+        if held {
+            try? system.setCategory(.playback, mode: .spokenAudio, options: [])
+        } else if let before {
+            try? system.setCategory(before.category, mode: before.mode, options: before.options)
+        }
+        before = nil
     }
 }
 

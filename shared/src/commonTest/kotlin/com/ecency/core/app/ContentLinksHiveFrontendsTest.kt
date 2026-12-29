@@ -19,6 +19,7 @@ class ContentLinksHiveFrontendsTest {
             "https://peakd.com/@alice/my-post", "https://www.peakd.com/@alice/my-post", "https://hive.blog/@alice/my-post",
             "https://hive.blog/hive-123456/@alice/my-post", "https://peakd.com/photography/@alice/my-post?ref=x",
             "https://inleo.io/@alice/my-post", "https://leofinance.io/@alice/my-post#comments", "https://Snapie.io/@alice/my-post",
+            "https://dapplr.in/hive-123456/@alice/my-post",
         )) {
             assertEquals(listOf<AppScreen>(AppScreen.Post("alice", "my-post")), screens(url), url)
         }
@@ -55,7 +56,7 @@ class ContentLinksHiveFrontendsTest {
         for (url in listOf(
             "https://medium.com/@alice/my-post", "https://peakd.com.evil.example/@alice/my-post", "https://evilpeakd.com/@alice/my-post",
             "http://peakd.com/@alice/my-post", "https://peakd.com/faq", "https://peakd.com/waves/alice/wave-1",
-            "https://peakd.com/@alice/Some.Thing",
+            "https://peakd.com/@alice/Some.Thing", "https://cdn.dapplr.in/file/dapplr-videos/alice/v.mp4",
         )) {
             assertNull(ContentLinks.entry(url), url)
         }
@@ -76,6 +77,20 @@ class ChatLinkCardOpenTest {
 
 /** A link tapped in a chat message or a link card ([ContentLinks.contentEntry]). */
 class ContentLinksInContentTest {
+    /** A link from another app, a QR code or an announcement, as RN postUrlParser read it. */
+    @Test
+    fun aReplyNamedInTheFragmentOpensFromOutsideToo() {
+        fun opened(url: String) = ContentLinks.entry(url)?.screens
+        val reply = listOf<AppScreen>(AppScreen.Post("bob", "re-my-post"))
+        assertEquals(reply, opened("https://ecency.com/hive-125125/@alice/my-post#@bob/re-my-post"))
+        assertEquals(reply, opened("https://hive.blog/photography/@alice/my-post#@bob/re-my-post?sort=new"))
+        assertEquals(reply, opened("https://ecency.com/@alice/my-post#@Bob/Re-My-Post/"))
+        for (other in listOf("@bob", "part/one", "@Bad..Name/re", "")) {
+            assertEquals(listOf<AppScreen>(AppScreen.Post("alice", "my-post")), opened("https://ecency.com/@alice/my-post#$other"), other)
+        }
+        assertNull(ContentLinks.entry("https://example.com/@alice/my-post#@bob/re-my-post"))
+    }
+
     @Test
     fun aReplyNamedInTheFragmentOpensTheReply() {
         assertEquals(listOf<AppScreen>(AppScreen.Post("bob", "re-my-post")),

@@ -491,6 +491,10 @@ private fun CommentsHeader(count: Int, sort: CommentSort, onSort: (CommentSort) 
     }
 }
 
+/** RN commentView: a 40 dp avatar and a gap; what is under the name starts at [CommentInset]. */
+private val CommentAvatar = 40.dp
+private val CommentInset = CommentAvatar + 8.dp
+
 /** One comment: avatar left, name and age, body, actions; nested levels are indented (RN: 44 past level 1). */
 @Composable
 internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, voteInFlight: Boolean, actions: PostScreenActions, thread: ThreadToggle? = null) {
@@ -502,8 +506,10 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
         else actions.body.selecting { action, text -> feedx.bodySelection(action, text, commentPost, actions.root ?: commentPost.key) }
     }
     val colors = LocalEcencyColors.current
-    val indent = (44 * (item.level - 1)).dp
-    val bodyWidth = contentWidth - indent - 44.dp
+    // in a narrow window a reply is moved in less, so its text stays readable
+    val room = contentWidth - CommentInset
+    val indent = com.ecency.core.render.blocks.BodyRoom.indent(44.0 * (item.level - 1), room.value.toDouble()).dp
+    val bodyWidth = room - indent
     val tip = LocalTip.current
     // TalkBack: the comment's header is one stop (author, age, votes) carrying the comment's taps as custom actions;
     // the body after it keeps its own links and images; the small taps are hidden from TalkBack (LocalMergedRow)
@@ -537,9 +543,8 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
     }.joinToString(", ")
     Row(Modifier.fillMaxWidth().padding(start = indent, top = 12.dp).testTag("comment:${item.key}")) {
       androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides true) {
-        // RN commentView: a 40 dp avatar
-        Avatar(item.card.avatarUrl, 40.dp, Modifier.clip(RoundedCornerShape(50)).avatarButton(item.card.author) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y).testTag("commentAvatar"))
-        Spacer(Modifier.width(8.dp))
+        Avatar(item.card.avatarUrl, CommentAvatar, Modifier.clip(RoundedCornerShape(50)).avatarButton(item.card.author) { actions.onAuthor(item.card.author) }.then(HiddenFromA11y).testTag("commentAvatar"))
+        Spacer(Modifier.width(CommentInset - CommentAvatar))
         Column(Modifier.weight(1f)) {
             Row(
                 Modifier.semantics(mergeDescendants = true) { contentDescription = header(); customActions = a11yActions }.testTag("commentHeader"),
@@ -567,7 +572,7 @@ internal fun CommentView(item: CommentItem, nowMillis: Long, contentWidth: Dp, v
             if (item.card.isMuted && !isRevealed(reveals, item.key)) {
                 MutedHint(item.card, Modifier.padding(top = 4.dp, bottom = 2.dp)) { reveals?.reveal(item.key) }
             } else androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides false) {
-                PostBody(item.blocks, bodyWidth, commentBody, Modifier.padding(top = 2.dp))
+                PostBody(item.blocks, bodyWidth, commentBody, Modifier.padding(top = 2.dp)) { actions.onOpenThread(item.post) }
                 // RN's comment view draws a reply's poll too
                 val env = feedx?.env
                 val poll = remember(item.post.metadata.rawJson, env) { env?.pollModel(item.post) }

@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +55,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -111,7 +113,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.ecency.app.EditorImages
 import com.ecency.app.render.PostActions
-import com.ecency.app.render.PostBody
+import com.ecency.app.render.postBody
 import com.ecency.core.api.ecency.ImageUploader
 import com.ecency.core.app.AppEnvironment
 import com.ecency.core.app.AppScreen
@@ -460,17 +462,20 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             state.loading -> LoadingBlock(Modifier.padding(top = 48.dp))
             state.showsLoadError ->
                 EsieMessageBlock(com.ecency.core.esie.EsiePlacement.ERROR, state.error!!.message, Modifier.padding(top = 48.dp).testTag("editorError"), com.ecency.core.app.EditorLoadCopy.RETRY, model::retryLoad)
-            state.isPreview -> BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).testTag("editorPreview")) {
-                val bodyWidth = maxWidth
-                Column {
-                    if (!state.isReply) Text(state.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.padding(vertical = 8.dp))
-                    if (!state.isReply && state.tags.isNotEmpty()) Text(state.tags.joinToString("  ") { "#$it" }, color = colors.blueText, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+            state.isPreview -> BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val bodyWidth = maxWidth - 32.dp
+                // rows, as in the post screen: a long post is drawn as it is scrolled
+                LazyColumn(Modifier.fillMaxSize().testTag("editorPreview"), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                    if (!state.isReply) item { Text(state.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.padding(vertical = 8.dp)) }
+                    if (!state.isReply && state.tags.isNotEmpty()) item { Text(state.tags.joinToString("  ") { "#$it" }, color = colors.blueText, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp)) }
                     val blocks = state.preview
-                    if (blocks == null) LoadingBlock(Modifier.padding(top = 24.dp)) else PostBody(blocks, bodyWidth, bodyActions)
+                    if (blocks == null) item { LoadingBlock(Modifier.padding(top = 24.dp)) } else postBody(blocks, bodyWidth, bodyActions)
                     state.poll?.takeIf { it.title.isNotEmpty() }?.let { poll ->
-                        Column(Modifier.padding(vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.lightBackground).padding(12.dp).testTag("pollPreview")) {
-                            Text(poll.title, fontWeight = FontWeight.Bold, color = colors.text)
-                            poll.choices.forEach { Text(it, color = colors.text, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp)).padding(10.dp)) }
+                        item {
+                            Column(Modifier.padding(vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.lightBackground).padding(12.dp).testTag("pollPreview")) {
+                                Text(poll.title, fontWeight = FontWeight.Bold, color = colors.text)
+                                poll.choices.forEach { Text(it, color = colors.text, modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp)).padding(10.dp)) }
+                            }
                         }
                     }
                 }
@@ -867,7 +872,8 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
                 Text(EditorUiCopy.SNIPPETS, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() }.weight(1f))
                 TextButton(onClick = { adding = true }, modifier = Modifier.testTag("snippetAdd")) { Text(EditorUiCopy.ADD_SNIPPET_BUTTON, color = colors.blueText) }
             }
-            if (state.loaded && state.snippets.isEmpty()) Text(EditorUiCopy.NO_SNIPPETS_FOUND, color = colors.darkGray, modifier = Modifier.padding(vertical = 24.dp).testTag("snippetsEmpty"))
+            if (state.showsEmpty) Text(EditorUiCopy.NO_SNIPPETS_FOUND, color = colors.darkGray, modifier = Modifier.padding(vertical = 24.dp).testTag("snippetsEmpty"))
+            state.error?.takeIf { state.showsError }?.let { ErrorBlock(it, Modifier.padding(vertical = 16.dp), onRetry = model::refresh) }
             if (!state.loaded) LoadingBlock(Modifier.padding(vertical = 24.dp))
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 state.snippets.forEach { s ->
@@ -882,7 +888,7 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
                         }
                     }
                 }
-                if (!state.endReached && state.loaded) TextButton(onClick = model::loadMore) { Text(UiCopy.LOAD_MORE) }
+                if (state.showsLoadMore) TextButton(onClick = model::loadMore) { Text(UiCopy.LOAD_MORE) }
             }
         }
     }
@@ -1053,7 +1059,7 @@ private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorS
                                 .clickable(role = Role.RadioButton) { model.setThumb(url) }
                                 .semantics { contentDescription = UiCopy.imageOf(index + 1, images.size); this.selected = selected }.testTag("thumb:$url"),
                         ) {
-                            AsyncImage(env.proxyBase.trimEnd('/') + "/144x144/" + url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            AsyncImage(state.thumbPicture(url, env.proxyBase), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         }
                     }
                 }
@@ -1295,7 +1301,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                                 Icon("delete:${d.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = UiCopy.REMOVE_CONFIRM to { model.deleteDraft(d.id) } }
                             }
                         }
-                        if (state.loaded && !loading && state.drafts.isEmpty() && state.localDraft == null) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
+                        if (state.showsEmpty) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
                     }
                     1 -> {
                         state.schedules.forEach { s ->
@@ -1304,7 +1310,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                                 Icon("delete:${s.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = UiCopy.REMOVE_CONFIRM to { model.deleteSchedule(s.id) } }
                             }
                         }
-                        if (state.loaded && !loading && state.schedules.isEmpty()) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
+                        if (state.showsEmpty) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
                     }
                     else -> {
                         state.templates.forEach { d ->
@@ -1312,7 +1318,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                                 Icon("delete:${d.templateName}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = EditorUiCopy.DELETE_TEMPLATE_CONFIRM to { model.deleteDraft(d.id) } }
                             }
                         }
-                        if (state.loaded && !loading && state.templates.isEmpty()) Text(EditorUiCopy.TEMPLATES_EMPTY, color = colors.darkGray, modifier = Modifier.padding(24.dp).testTag("draftsEmpty"))
+                        if (state.showsEmpty) Text(EditorUiCopy.TEMPLATES_EMPTY, color = colors.darkGray, modifier = Modifier.padding(24.dp).testTag("draftsEmpty"))
                     }
                 }
                 if (loading) LoadingBlock(Modifier.padding(24.dp))

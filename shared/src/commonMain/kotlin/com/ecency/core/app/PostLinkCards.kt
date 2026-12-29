@@ -1,10 +1,16 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.model.Post
 import com.ecency.core.render.ImageProxy
+import com.ecency.core.render.blocks.Block
 import com.ecency.core.render.blocks.LinkCard
+import com.ecency.core.render.blocks.LinkTarget
 import com.ecency.core.render.blocks.LinksMeta
 import com.ecency.core.render.blocks.SafeTarget
-import kotlinx.coroutines.CancellationException
+import com.ecency.core.render.methods.isFatal
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -21,12 +27,12 @@ data class PostLinkCardsState(val cards: Map<String, LinkCard> = emptyMap(), val
  * summary and thumbnail kept for the session; they replace the linking post's `links_meta` text, which only shows,
  * unverified, until then (RN `linkPreview.tsx` read the post whenever `links_meta` had no full entry; the website
  * reads it always). The summary is the feed card's (`PostBodyRenderer.summary`), the thumbnail the feed card's image
- * at [THUMB_PX]. At most [MAX_READS] reads run at once.
+ * at [THUMB_PX]. At most [MAX_READS] are read and built at once.
  *
  * A missing or muted post, or one without a title, ends [isPlain]: the plain card (author and permlink), never the
  * linking post's text, and it is not read again; a failed read is read again the next time its card shows. What the
- * reader decides later applies at once: an author they mute gets the plain card, and an NSFW post's thumbnail shows only
- * while the NSFW setting is "Always show".
+ * reader decides later applies at once: an author they mute gets the plain card (nothing of theirs is read until they are
+ * unmuted), and an NSFW post's thumbnail shows only while the NSFW setting is "Always show".
  */
 class PostLinkCards internal constructor(private val env: AppEnvironment) :
     StateModel<PostLinkCardsState>(PostLinkCardsState(), env.dispatchers) {
@@ -35,13 +41,21 @@ class PostLinkCards internal constructor(private val env: AppEnvironment) :
     /** Read, being read, or answered without a card. */
     private val asked = mutableSetOf<String>()
 
+    /** Shown while the reader had their author muted. */
+    private val held = mutableSetOf<LinkTarget.Post>()
+
     /** Cards of NSFW posts: their thumbnail follows the NSFW setting when served. */
     private val nsfw = mutableSetOf<String>()
 
     init {
         // a mute applies to cards already on screen: their views redraw from the changed state
         scope.launch {
-            env.events.collect { e -> if (e is AppEvent.AuthorMuted || e is AppEvent.AuthorUnmuted || e is AppEvent.MutesLoaded) setState { it.copy(mutes = it.mutes + 1) } }
+            env.events.collect { e ->
+                if (e is AppEvent.AuthorMuted || e is AppEvent.AuthorUnmuted || e is AppEvent.MutesLoaded) {
+                    setState { it.copy(mutes = it.mutes + 1) }
+                    held.filter { it.author !in env.mutedAuthors }.forEach { read(it) }
+                }
+            }
         }
     }
 
@@ -57,37 +71,58 @@ class PostLinkCards internal constructor(private val env: AppEnvironment) :
     fun isPlain(author: String, permlink: String): Boolean =
         author in env.mutedAuthors || LinksMeta.key(author, permlink) in current.plain
 
+    /** What [preview] draws: its post's card once read, the linking post's own words until then, null for the plain card. */
+    fun cardOf(preview: Block.PostPreview): LinkCard? =
+        if (isPlain(preview.author, preview.permlink)) null else card(preview.author, preview.permlink) ?: preview.card
+
+    /** [cardOf] now and on each change of it: a body full of cards is not redrawn for every post read. */
+    fun cardUpdates(preview: Block.PostPreview): Flow<LinkCard?> = state.map { cardOf(preview) }.distinctUntilChanged()
+
     /** The card of [author]/[permlink] is on screen: its post is read once. */
     fun shown(author: String, permlink: String) {
-        val post = SafeTarget.post(author, permlink) ?: return
+        SafeTarget.post(author, permlink)?.let(::read)
+    }
+
+    private fun read(post: LinkTarget.Post) {
         val key = LinksMeta.key(post.author, post.permlink)
         if (!asked.add(key)) return
         scope.launch {
-            val read = try {
-                reads.withPermit { env.api.posts.getPost(post.author, post.permlink, observer = null) }
-                    ?.takeIf { !it.isMuted && it.title.isNotBlank() }
-                    ?.let { p ->
-                        withContext(env.dispatchers.render) {
-                            val renderer = env.renderer
-                            val image = renderer.cardImage(p)?.let { ImageProxy(env.proxyBase).proxify(it, THUMB_PX, THUMB_PX) }
-                                ?.takeIf { it.startsWith("${env.proxyBase}/") }
-                            LinkCard(p.title.trim(), renderer.summary(p), image) to NsfwMode.isNsfw(p)
-                        }
+            try {
+                reads.withPermit {
+                    // here and not before: the reader may mute the author while the read waits for its turn
+                    if (post.author in env.mutedAuthors) {
+                        held += post
+                        asked -= key
+                    } else {
+                        held -= post
+                        keep(key, env.api.posts.getPost(post.author, post.permlink, observer = null)?.let { card(it) })
                     }
-            } catch (e: CancellationException) {
-                asked.remove(key)
-                throw e
-            } catch (e: Exception) {
-                asked.remove(key)
-                ErrorReports.quiet(e, "postLinkCards.read")
-                return@launch
+                }
+            } catch (t: Throwable) {
+                asked -= key
+                if (isFatal(t)) throw t
+                ErrorReports.quiet(t, "postLinkCards.read")
             }
-            if (read == null) {
-                setState { it.copy(plain = it.plain + key) }
-            } else {
-                if (read.second) nsfw += key
-                setState { it.copy(cards = it.cards + (key to read.first)) }
-            }
+        }
+    }
+
+    /** The card of [p] and whether it is NSFW; null for a post that has none. */
+    private suspend fun card(p: Post): Pair<LinkCard, Boolean>? {
+        if (p.isMuted || p.title.isBlank()) return null
+        return withContext(env.dispatchers.render) {
+            val renderer = env.renderer
+            val image = renderer.cardImage(p)?.let { ImageProxy(env.proxyBase).proxify(it, THUMB_PX, THUMB_PX) }
+                ?.takeIf { it.startsWith("${env.proxyBase}/") }
+            LinkCard(p.title.trim(), renderer.summary(p), image) to NsfwMode.isNsfw(p)
+        }
+    }
+
+    private fun keep(key: String, read: Pair<LinkCard, Boolean>?) {
+        if (read == null) {
+            setState { it.copy(plain = it.plain + key) }
+        } else {
+            if (read.second) nsfw += key
+            setState { it.copy(cards = it.cards + (key to read.first)) }
         }
     }
 

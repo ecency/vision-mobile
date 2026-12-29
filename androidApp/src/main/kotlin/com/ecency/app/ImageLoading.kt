@@ -19,7 +19,7 @@ internal object ImageLoading {
     /** Request header between the two interceptors: ask this image as WebP. Never sent. */
     private const val NO_AVIF = "X-Ecency-No-Avif"
 
-    /** A URL that names AVIF itself (a body image's sized variant): the Accept header does not change what it gets. */
+    /** A URL that names AVIF itself (an author can paste one): the Accept header does not change what it gets. */
     private val EXPLICIT_AVIF = Regex("[?&]format=avif(&|$)")
     private const val KEY_WIPED = "wiped"
 
@@ -76,8 +76,8 @@ internal object ImageLoading {
         // 4.0.1 the proxy wrote AVIF many phones cannot decode, kept on disk for a year, and the update's cache wipe
         // can still be running. Decided on the failure alone, never on the file (the wipe can remove it first); a
         // network failure is not fetched again. The retry never reads the disk: another request for the same image
-        // can write the old file back meanwhile. AVIF stays on: the probe matches what the proxy writes now. A body
-        // image names AVIF in its URL, so asking again would fetch the same AVIF: its view switches to its WebP URL.
+        // can write the old file back meanwhile. AVIF stays on: the probe matches what the proxy writes now. A URL
+        // that names AVIF is not asked again: it would fetch the same AVIF.
         val avifFallback = coil3.intercept.Interceptor { chain ->
             val result = chain.proceed()
             val url = chain.request.data as? String

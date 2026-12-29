@@ -63,6 +63,23 @@ final class RendererDemoUITests: XCTestCase {
         XCTAssertTrue(label(of: app.buttons["speak:play"], becomes: "Play voice"), app.buttons["speak:play"].label)
     }
 
+    func testASpoilerOpensAndCloses() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-rendererDemo", "YES"]
+        app.launch()
+        let post = app.scrollViews["post"]
+        XCTAssertTrue(post.waitForExistence(timeout: 15))
+        let spoiler = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Spoiler'")).firstMatch
+        for _ in 0..<20 where !(spoiler.exists && spoiler.isHittable) { post.swipeUp() }
+        XCTAssertTrue(spoiler.waitUntilStill(), "the post is still scrolling")
+        let inside = app.staticTexts["Shown once the spoiler is open."]
+        XCTAssertFalse(inside.exists)
+        spoiler.tap()
+        XCTAssertTrue(inside.waitForExistence(timeout: 5))
+        spoiler.tap()
+        XCTAssertTrue(inside.waitForNonExistence(timeout: 5))
+    }
+
     /// A wide table scrolls sideways; its scroll view is as tall as the table, so the header row and the last
     /// row are not clipped when a cell wraps over several lines (a 9 column table lost both).
     func testAWideTableShowsItsRowsWholeAndFitsItsLongestWord() {

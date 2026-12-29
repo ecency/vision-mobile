@@ -6,31 +6,46 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 
 /**
  * 3Speak thumbnails for video blocks that have none (#3787, render-helper 2.6.0 as the web): asked from 3Speak's
- * watch API, one request per video at a time; a thumbnail is kept for the session, a failed or unusable answer is
- * forgotten so a later showing asks again. Main thread ([AppDispatchers.main]), as the models that use it.
+ * watch API, one request per video and [MAX_REQUESTS] in all at a time; a thumbnail is kept for the session, a failed
+ * or unusable answer is forgotten so a later showing asks again. Main thread ([AppDispatchers.main]), as the models that use it.
  */
 class SpeakThumbnails internal constructor(private val env: AppEnvironment) {
     private val found = mutableMapOf<String, String>()
     private val pending = mutableMapOf<String, Deferred<String?>>()
+    private val requests = Semaphore(MAX_REQUESTS)
 
     /**
      * The video's thumbnail through the image proxy, like every other image in a post; an answer the proxy refuses
      * is not kept. 3Speak's address is kept, so a changed image server ([AppEnvironment.setImageServer]) applies.
      * The request runs in the app's own scope, not the asking model's: a block leaving the screen mid-request (its
-     * model closed) only stops waiting; another block showing the same video still gets the answer.
+     * model closed) only stops waiting; another block showing the same video still gets the answer. One that leaves
+     * before its turn asks for nothing.
      */
     internal suspend fun thumbnail(videoId: String): String? {
-        val raw = found[videoId] ?: pending.getOrPut(videoId) {
-            env.background.async {
-                val answer = env.waves.api.threeSpeakThumbnail(videoId)
-                pending.remove(videoId)
-                answer?.takeIf { SafeTarget.proxify(it, env.proxyBase) != null }?.also { found[videoId] = it }
-            }
-        }.await()
-        return SafeTarget.proxify(raw, env.proxyBase)
+        if (videoId !in found && videoId !in pending) {
+            requests.acquire()
+            // asked or answered for another block meanwhile: the turn goes to the next video
+            if (videoId in found || videoId in pending) requests.release() else pending[videoId] = ask(videoId)
+        }
+        return SafeTarget.proxify(found[videoId] ?: pending[videoId]?.await(), env.proxyBase)
+    }
+
+    /** One request, which gives its turn back when it ends. */
+    private fun ask(videoId: String): Deferred<String?> = env.background.async {
+        try {
+            env.waves.api.threeSpeakThumbnail(videoId)?.takeIf { SafeTarget.proxify(it, env.proxyBase) != null }?.also { found[videoId] = it }
+        } finally {
+            pending.remove(videoId)
+            requests.release()
+        }
+    }
+
+    companion object {
+        const val MAX_REQUESTS = 3
     }
 }
 

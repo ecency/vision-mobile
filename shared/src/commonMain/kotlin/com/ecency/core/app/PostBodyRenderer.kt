@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.broadcast.takeCodePoints
 import com.ecency.core.api.model.Post
 import com.ecency.core.render.Entry
 import com.ecency.core.render.ImageProxy
@@ -15,6 +16,7 @@ import com.ecency.core.render.dom.HtmlStringFixes
 import com.ecency.core.render.dom.RenderBodyParser
 import com.ecency.core.render.dom.XmlSerializer
 import com.ecency.core.render.markdown.Markdown
+import com.ecency.core.render.methods.orFallback
 
 /**
  * Post body to what the screens draw. Implementations are pure and may be slow (a long post
@@ -28,7 +30,7 @@ interface PostBodyRenderer {
     /** A wave's body: as [blocks], but a run of image-only paragraphs is one [Block.ImageGrid] (RN `wave-image-grid`). */
     fun waveBlocks(post: Post): List<Block> = blocks(post)
 
-    /** Plain-text card summary, at most [SUMMARY_LENGTH] characters. */
+    /** Plain-text card summary of about [SUMMARY_LENGTH] characters: the author's own description, else the start of the body. */
     fun summary(post: Post): String
 
     /** The card image, already proxied, or null. */
@@ -66,11 +68,12 @@ class RenderHelperPostBodyRenderer(
 
     override fun withProxyBase(base: String): PostBodyRenderer = RenderHelperPostBodyRenderer(base, platform)
 
+    /** What a card is made from: as much of the body as the post screen reads as markdown. */
     private fun entry(post: Post) = Entry(
         author = post.author,
         permlink = post.permlink,
         lastUpdate = post.updated,
-        body = post.body,
+        body = post.body.substring(0, RenderHelper.readEnd(post.body)),
         jsonMetadata = post.metadata.rawJson,
     )
 
@@ -78,7 +81,7 @@ class RenderHelperPostBodyRenderer(
 
     override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
 
-    private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
+    private fun build(post: Post, waves: Boolean): List<Block> = orFallback(emptyList(), "render.safely") {
         val speak = post.metadata.speak
         val rendered = helper.renderPostBodySafe(post.body, forApp = true)
         // A Speak voice post: the native player replaces the body's own audio markup (RN postHtmlRenderer).
@@ -87,11 +90,24 @@ class RenderHelperPostBodyRenderer(
         if (speak == null) blocks else blocks + Block.SpeakAudio(SpeakAudio.streamUrl(post.author, post.permlink), speak.durationMs, speak.waveformPeaks)
     }
 
-    override fun summary(post: Post): String = safely("") {
-        helper.postBodySummary(entry(post), PostBodyRenderer.SUMMARY_LENGTH, platform)
+    /**
+     * RN postSummary.ts `parseSummary`: the author's `json_metadata.description`, else the body. The description is read
+     * as a body is, since some apps write the whole post into it.
+     */
+    override fun summary(post: Post): String =
+        post.metadata.description?.let { excerpt(it.trim()) }?.ifEmpty { null } ?: excerpt(post.body)
+
+    /**
+     * RN `summarizeText`: the words that fit; a text without spaces, which has none, by character. RN does the latter for
+     * a description only, so a Chinese, Japanese or Thai post without one had no text on its card.
+     */
+    private fun excerpt(text: String): String = orFallback("", "render.safely") {
+        val read = text.substring(0, RenderHelper.readEnd(text))
+        helper.postBodySummary(read, PostBodyRenderer.SUMMARY_LENGTH, platform)
+            .ifEmpty { helper.postBodySummary(read, 0, platform).takeCodePoints(PostBodyRenderer.SUMMARY_LENGTH) }
     }
 
-    override fun cardImage(post: Post): String? = safely(null) {
+    override fun cardImage(post: Post): String? = orFallback(null, "render.safely") {
         helper.catchPostImage(entry(post), 600, 500)?.takeIf { it.isNotEmpty() }
     }
 
@@ -100,15 +116,8 @@ class RenderHelperPostBodyRenderer(
      * separated string of http addresses, anything else empty), each through the proxy at the card's 600x500,
      * distinct, at most [PostCard.MAX_IMAGES] (#3787).
      */
-    override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
+    override fun cardImages(post: Post, first: String?): List<String> = orFallback(listOfNotNull(first), "render.safely") {
         CardImageList.of(post, first, helper.proxy)
-    }
-
-    private inline fun <T> safely(fallback: T, block: () -> T): T = try {
-        block()
-    } catch (e: Exception) {
-        ErrorReports.quiet(e, "render.safely")
-        fallback
     }
 }
 
@@ -130,23 +139,23 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
 
     override fun waveBlocks(post: Post): List<Block> = build(post, waves = true)
 
-    private fun build(post: Post, waves: Boolean): List<Block> = safely(emptyList()) {
+    private fun build(post: Post, waves: Boolean): List<Block> = orFallback(emptyList(), "render.safely") {
         BlockBuilder.build(html(post.body), BuildOptions(waves = waves, metadataImages = post.metadata.images, proxyBase = proxyBase, linkCards = LinksMeta.cards(post.metadata.rawJson)))
             .map(::proxied)
     }
 
-    override fun summary(post: Post): String = safely("") {
+    override fun summary(post: Post): String = orFallback("", "render.safely") {
         val declared = post.metadata.description?.let { cut(plain(BlockText.of(BlockBuilder.build(html(it))))) }
         declared?.takeIf { it.isNotEmpty() } ?: cut(plain(BlockText.of(BlockBuilder.build(html(post.body)))))
     }
 
-    override fun cardImage(post: Post): String? = safely(null) {
-        val first = post.metadata.images.firstNotNullOfOrNull { SafeTarget.httpUrl(it) } ?: return@safely null
+    override fun cardImage(post: Post): String? = orFallback(null, "render.safely") {
+        val first = post.metadata.images.firstNotNullOfOrNull { SafeTarget.httpUrl(it) } ?: return@orFallback null
         // catchPostImage(post, 600, 500, 'match') in the RN app
         proxy.proxify(first, 600, 500).takeIf { it.startsWith("$proxyBase/") }
     }
 
-    override fun cardImages(post: Post, first: String?): List<String> = safely(listOfNotNull(first)) {
+    override fun cardImages(post: Post, first: String?): List<String> = orFallback(listOfNotNull(first), "render.safely") {
         CardImageList.of(post, first, proxy)
     }
 
@@ -187,13 +196,6 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
         val head = s.take(PostBodyRenderer.SUMMARY_LENGTH + 1)
         val space = head.lastIndexOf(' ')
         return (if (space > 0) head.take(space) else head.take(PostBodyRenderer.SUMMARY_LENGTH)).trimEnd()
-    }
-
-    private inline fun <T> safely(fallback: T, block: () -> T): T = try {
-        block()
-    } catch (e: Exception) {
-        ErrorReports.quiet(e, "render.safely")
-        fallback
     }
 }
 

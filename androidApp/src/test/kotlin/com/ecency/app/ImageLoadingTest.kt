@@ -3,12 +3,17 @@ package com.ecency.app
 import androidx.test.core.app.ApplicationProvider
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import com.ecency.core.api.model.Post
+import com.ecency.core.app.PostBodyRenderer
+import com.ecency.core.render.ImageProxy
+import com.ecency.core.render.blocks.Block
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,5 +80,36 @@ class ImageLoadingTest {
     fun otherHostsAreAsBefore() {
         assertEquals(null, acceptFor("https://images.hive.blog/p/abc", sdk = 35))
         assertEquals(null, acceptFor("https://files.peakd.com/file/a.png", sdk = 35))
+    }
+
+    /** Whatever address a text names, in whatever spelling, its pictures are asked from an image server. */
+    @Test
+    fun thePicturesOfATextAreAskedFromTheImageServer() {
+        val server = ImageProxy.DEFAULT_BASE
+        val other = "https://author.example/t.png"
+        val addresses = listOf(
+            other, "$server/p/abc, $other", "$server/p/abc,&#32;$other", "$server/p/abc 1x, $other", "$server/p/abc?a=1, $other", "$server/p/abc#a, $other",
+            "$server/p/abc\\$other", "$server/p/../$other", "$server/u/alice/avatar, $other", "$server@author.example/t.png", "$server\\@author.example/t.png",
+            "$server#@author.example/t.png", "$server?@author.example/t.png", "$server%2f@author.example/t.png", "$server:443@author.example/t.png", "$server.author.example/t.png",
+            "$server\u3002author.example/t.png", "https://author.example#$server/p/abc", "https:/\\author.example/t.png", "https:author.example/t.png", "//author.example/t.png",
+            "HTTPS://AUTHOR.EXAMPLE/T.PNG", "https://author\u3002example/t.png", "http://0x7f.1:8080/t.png", "http://[::1]/t.png",
+        )
+        val body = addresses.joinToString("\n\n") { "<img src=\"$it\">\n\n![picture]($it)\n\n![picture](<$it>)" }
+        val pictures = PostBodyRenderer.default(server).blocks(Post(author = "alice", permlink = "p", body = body)).filterIsInstance<Block.Image>().map { it.src }.distinct()
+        assertTrue("${pictures.size}", pictures.size > 25)
+
+        val hosts = Collections.synchronizedList(mutableListOf<String>())
+        val network = OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("test").body(ByteArray(0).toResponseBody()).build()
+        }
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val loader = ImageLoading.loader(context, 35, network, avifProbe = { true })
+        // as a body draws it, its fallback, and the whole file in the gallery
+        for (url in pictures.flatMap { listOf(ImageProxy.bodyVariant(it, 960, avif = true), ImageProxy.bodyVariant(it, 960, avif = false), it) }) {
+            runBlocking { loader.execute(ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED).build()) }
+        }
+        assertTrue("${hosts.size}", hosts.size > 25)
+        assertEquals(setOf("i.ecency.com"), hosts.toSet())
     }
 }
