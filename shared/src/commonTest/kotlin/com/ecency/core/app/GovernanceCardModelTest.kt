@@ -7,6 +7,8 @@ import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
@@ -421,6 +423,28 @@ class GovernanceCardModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(alice, model.current.username)
             assertFalse(model.current.sending, "the cancelled send no longer holds the card")
+        } finally {
+            chain.txStatus = "within_irreversible_block"
+        }
+    }
+
+    @Test
+    fun aLogoutBeforeTheSendIsSeenStillEndsTheWait() = runTest {
+        val chain = chain(governance(Governance.EXPIRED_TS))
+        chain.hangBroadcast = true
+        val app = app(this, chain)
+        try {
+            val model = start(this, app)
+            model.askConfirm()
+            model.confirm()
+            // the logout lands in the same step as the send's entry: whoever looks at the sends after that sees none
+            launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+                app.env.walletSends.state.first { it.sends.isNotEmpty() }
+                app.env.walletSends.accountsLeft(listOf(alice))
+            }
+            testScheduler.advanceUntilIdle()
+            assertEquals(alice, model.current.username)
+            assertFalse(model.current.sending, "a send stopped before it was seen no longer holds the card")
         } finally {
             chain.txStatus = "within_irreversible_block"
         }
