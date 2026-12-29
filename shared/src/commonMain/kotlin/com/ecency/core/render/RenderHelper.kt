@@ -4,20 +4,22 @@ import com.ecency.core.render.methods.CleanReply
 import com.ecency.core.render.methods.Helper
 import com.ecency.core.render.methods.MarkdownToHtml
 import com.ecency.core.render.methods.RenderContext
-import com.ecency.core.render.methods.isFatal
+import com.ecency.core.render.methods.orFallback
 import com.ecency.core.render.markdown.Markdown
 import com.ecency.core.render.sanitize.HtmlSanitizer
 import com.ecency.core.render.sanitize.SanitizeOptions
 
 /**
- * Pure Kotlin port of `@ecency/render-helper` 2.5.42, golden-tested against the JS package.
+ * Pure Kotlin port of `@ecency/render-helper` 2.6.5, golden-tested against the JS package.
  *
- * Threading: renders are CPU-bound and can take seconds on pathological bodies, so they must
- * run off the main thread (a background dispatcher or queue).
+ * Threading: renders are CPU-bound, so they must run off the main thread (a background dispatcher
+ * or queue). Their time and memory are in proportion to the text, and the app reads no more than
+ * [MAX_BODY] characters of a body as markdown.
  *
- * Stateless: the image proxy base is a constructor argument (the JS `setProxyBase` global), there
- * is no render cache and no shared mutable state, so one instance can be used from any number of
- * threads at once. Inputs are untrusted post bodies; like the JS functions, these can throw only
+ * The image proxy base is a constructor argument (the JS `setProxyBase` global) and there is no render
+ * cache. All that outlives a render is the picture addresses [ImageProxy] has made, in one immutable map
+ * that is swapped whole, so one instance can be used from any number of threads at once. Inputs are
+ * untrusted post bodies; like the JS functions, these can throw only
  * where render-helper itself throws (a markdown body remarkable cannot render even in the fallback).
  */
 class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
@@ -42,8 +44,7 @@ class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
      * App-facing [renderPostBody]: never throws on post content. Any failure (other than out of
      * memory or cancellation), or an empty result for a body that still has content after the
      * byline cleanup, falls back to the body as escaped plain text with line breaks, so a post is
-     * never shown blank. Like every render, call it off the main thread: a pathological body can
-     * take seconds.
+     * never shown blank. What follows the first [MAX_BODY] characters shows as such plain text too.
      */
     fun renderPostBodySafe(
         body: String,
@@ -52,15 +53,11 @@ class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
         seoContext: SeoContext? = null,
         options: RenderOptions = RenderOptions(),
     ): String {
-        val out = try {
-            renderPostBody(body, forApp, parentDomain, seoContext, options)
-        } catch (t: Throwable) {
-            if (isFatal(t)) throw t
-            com.ecency.core.app.ErrorReports.quiet(t, "render.postBody")
-            null
-        }
-        if (out != null && (out.isNotBlank() || CleanReply.cleanReply(body).isBlank())) return out
-        return plainText(body)
+        val end = readEnd(body)
+        val read = body.substring(0, end)
+        val out = orFallback(null, "render.postBody") { renderPostBody(read, forApp, parentDomain, seoContext, options) }
+        val html = if (out != null && (out.isNotBlank() || CleanReply.cleanReply(read).isBlank())) out else plainText(read)
+        return if (end == body.length) html else html + plainText(body.substring(end))
     }
 
     private fun plainText(body: String): String {
@@ -76,7 +73,7 @@ class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
                 else -> sb.append(c)
             }
         }
-        return "<p>$sb</p>"
+        return "<p>" + sb.toString().replace("<br><br>", "</p><p>") + "</p>"
     }
 
     /** The Entry overload: renders [Entry.body] (render-helper's per-entry cache is not ported). */
@@ -97,8 +94,11 @@ class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
     }
 
     /** `postBodySummary(body, length, platform)`: plain-text summary; [length] 0 means no truncation. */
-    fun postBodySummary(body: String, length: Int = 200, platform: Platform = Platform.WEB): String =
-        PostBodySummary.summary(body, length, platform)
+    fun postBodySummary(body: String, length: Int = 200, platform: Platform = Platform.WEB): String {
+        val end = readEnd(body)
+        val summary = PostBodySummary.summary(body.substring(0, end), length, platform)
+        return if (length > 0 || end == body.length) summary else summary + "\n" + body.substring(end)
+    }
 
     fun postBodySummary(entry: Entry, length: Int = 200, platform: Platform = Platform.WEB): String =
         postBodySummary(entry.body, length, platform)
@@ -120,4 +120,23 @@ class RenderHelper(proxyBase: String = ImageProxy.DEFAULT_BASE) {
     fun getEntryCardImageRawUrl(entry: Entry): String? = CatchPostImage(this).cardImageRawUrl(entry)
 
     enum class Platform { WEB, IOS, ANDROID }
+
+    companion object {
+        /**
+         * How many characters of a body are read as markdown, twice what one chain operation holds; what follows shows as
+         * typed.
+         */
+        const val MAX_BODY = 128 * 1024
+
+        /**
+         * Where the part of [body] that is read as markdown ends: behind the last line end of its second half, else behind
+         * the last white space there, and never inside a character.
+         */
+        internal fun readEnd(body: String): Int {
+            if (body.length <= MAX_BODY) return body.length
+            fun behindLast(char: (Char) -> Boolean) = (MAX_BODY downTo MAX_BODY / 2 + 1).firstOrNull { char(body[it - 1]) }
+            return behindLast { it == '\n' } ?: behindLast(Char::isWhitespace)
+                ?: if (body[MAX_BODY - 1].isHighSurrogate()) MAX_BODY - 1 else MAX_BODY
+        }
+    }
 }

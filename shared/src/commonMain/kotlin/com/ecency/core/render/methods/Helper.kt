@@ -1,5 +1,6 @@
 package com.ecency.core.render.methods
 
+import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.js.UriError
 import com.ecency.core.render.dom.DomParseException
@@ -311,6 +312,12 @@ internal object Helper {
         }
         return out.toString()
     }
+
+    /**
+     * Whether the link and player patterns are asked about [address]: one line, no longer than the picture proxy takes.
+     * Anything else is a plain link (an unsupported player), as written.
+     */
+    fun isAddress(address: String): Boolean = address.length <= ImageProxy.MAX_PROXIED_URL_LENGTH && address.none(Js::isLineTerminator)
 
     fun trimTrailingSlash(s: String): String {
         var end = s.length

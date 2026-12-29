@@ -3,6 +3,7 @@ package com.ecency.core.render
 import com.ecency.core.render.url.WebUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ImageProxyTest {
@@ -24,6 +25,33 @@ class ImageProxyTest {
             check("legacySized", c.legacySized, ImageProxy.isLegacySizedProxyUrl(c.url))
         }
         assertTrue(failures.isEmpty(), "${failures.size} mismatches:\n" + failures.joinToString("\n"))
+    }
+
+    /** A picture shown again takes the hash it has, in every size. */
+    @Test
+    fun aPictureShownAgainTakesTheHashItHas() {
+        val proxy = ImageProxy()
+        val picture = "https://example.com/a.png"
+        proxy.proxify(picture)
+        // a hash that is made goes into a new map
+        val made = proxy.hashes
+        proxy.proxify(picture, width = 600)
+        proxy.srcSet(picture)
+        assertSame(made, proxy.hashes)
+        assertEquals(setOf(picture), made.keys)
+    }
+
+    /** More pictures than the proxy remembers, shown in turns: each keeps its own address. */
+    @Test
+    fun manyPicturesInTurnsKeepTheirAddresses() {
+        val urls = List(100) { "https://example.com/$it.png" }
+        val shared = ImageProxy()
+        repeat(3) {
+            for (u in urls) {
+                assertEquals(ImageProxy().proxify(u, 600), shared.proxify(u, 600), u)
+                assertTrue(shared.hashes.size <= ImageProxy.MAX_HASHES, "${shared.hashes.size} hashes are kept")
+            }
+        }
     }
 
     /**

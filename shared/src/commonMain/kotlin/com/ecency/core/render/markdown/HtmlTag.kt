@@ -11,11 +11,15 @@ import com.ecency.core.render.js.Js
  * recursion. Each branch below explains why greedy scanning gives the same match as the JS regex.
  */
 internal object HtmlTag {
-    /** Returns the end of the tag starting at [pos] (`src[pos] == '<'`), or -1. */
+    /** The end of the tag starting at [pos] (`src[pos] == '<'`), or minus how far was read when there is none. */
     fun match(src: String, pos: Int): Int {
         return when (Js.cc(src, pos + 1)) {
             0x2F -> closeTag(src, pos)
-            0x21 -> comment(src, pos).let { if (it >= 0) it else declaration(src, pos).let { d -> if (d >= 0) d else cdata(src, pos) } }
+            0x21 -> when (Js.cc(src, pos + 2)) { // what follows `<!` leaves one kind each
+                0x2D -> comment(src, pos)
+                0x5B -> cdata(src, pos)
+                else -> declaration(src, pos)
+            }
             0x3F -> processing(src, pos)
             else -> openTag(src, pos)
         }
@@ -41,9 +45,10 @@ internal object HtmlTag {
      */
     private fun openTag(src: String, pos: Int): Int {
         var i = pos + 1
-        if (!isAlpha(Js.cc(src, i))) return -1
+        if (!isAlpha(Js.cc(src, i))) return -i
         i++
         while (isAlnum(Js.cc(src, i))) i++
+        var read = 0 // how far the end of a quoted value was looked for in vain
         while (true) {
             val afterSpace = skipSpace(src, i)
             if (afterSpace == i || !isAttrNameStart(Js.cc(src, afterSpace))) break
@@ -56,29 +61,29 @@ internal object HtmlTag {
             k = skipSpace(src, k + 1)
             val c = Js.cc(src, k)
             val valueEnd = when {
-                c == 0x22 || c == 0x27 -> src.indexOf(c.toChar(), k + 1).let { if (it < 0) -1 else it + 1 }
+                c == 0x22 || c == 0x27 -> src.indexOf(c.toChar(), k + 1) + 1
                 isUnquoted(c) -> {
                     var e = k
                     while (isUnquoted(Js.cc(src, e))) e++
                     e
                 }
-                else -> -1
+                else -> continue
             }
-            if (valueEnd >= 0) i = valueEnd
+            if (valueEnd > 0) i = valueEnd else read = src.length
         }
         i = skipSpace(src, i)
         if (Js.cc(src, i) == 0x2F) i++
-        return if (Js.cc(src, i) == 0x3E) i + 1 else -1
+        return if (Js.cc(src, i) == 0x3E) i + 1 else -maxOf(i, read)
     }
 
     /** `<\/[A-Za-z][A-Za-z0-9]*\s*>`. */
     private fun closeTag(src: String, pos: Int): Int {
         var i = pos + 2
-        if (!isAlpha(Js.cc(src, i))) return -1
+        if (!isAlpha(Js.cc(src, i))) return -i
         i++
         while (isAlnum(Js.cc(src, i))) i++
         i = skipSpace(src, i)
-        return if (Js.cc(src, i) == 0x3E) i + 1 else -1
+        return if (Js.cc(src, i) == 0x3E) i + 1 else -i
     }
 
     /**
@@ -86,13 +91,13 @@ internal object HtmlTag {
      * run of units ends at the only place a closing "-->" can start.
      */
     private fun comment(src: String, pos: Int): Int {
-        if (!src.startsWith("<!--", pos)) return -1
+        if (!src.startsWith("<!--", pos)) return -pos - 1
         if (src.startsWith("<!---->", pos)) return pos + 7
         var i = pos + 4
         // first unit: -?[^>-]
         if (Js.cc(src, i) == 0x2D) i++
         val first = Js.cc(src, i)
-        if (first < 0 || first == 0x3E || first == 0x2D) return -1
+        if (first < 0 || first == 0x3E || first == 0x2D) return -i
         i++
         // (?:-?[^-])*
         while (true) {
@@ -106,7 +111,7 @@ internal object HtmlTag {
             if (n < 0 || n == 0x2D) break
             i += 2
         }
-        return if (src.startsWith("-->", i)) i + 3 else -1
+        return if (src.startsWith("-->", i)) i + 3 else -i
     }
 
     /** `<[?].*?[?]>`: the first "?>" before any line terminator. */
@@ -115,10 +120,10 @@ internal object HtmlTag {
         while (i < src.length) {
             val c = src[i]
             if (c == '?' && Js.cc(src, i + 1) == 0x3E) return i + 2
-            if (c == '\n' || c == '\r' || c == ' ' || c == ' ') return -1
+            if (c == '\n' || c == '\r' || c == ' ' || c == ' ') return -i
             i++
         }
-        return -1
+        return -i
     }
 
     /** `<![A-Z]+\s+[^>]*>`. */
@@ -126,17 +131,17 @@ internal object HtmlTag {
         var i = pos + 2
         val start = i
         while (Js.cc(src, i) in 0x41..0x5A) i++
-        if (i == start) return -1
+        if (i == start) return -i
         val afterSpace = skipSpace(src, i)
-        if (afterSpace == i) return -1
+        if (afterSpace == i) return -i
         val gt = src.indexOf('>', afterSpace)
-        return if (gt < 0) -1 else gt + 1
+        return if (gt < 0) -src.length else gt + 1
     }
 
     /** `<!\[CDATA\[[\s\S]*?\]\]>`. */
     private fun cdata(src: String, pos: Int): Int {
-        if (!src.startsWith("<![CDATA[", pos)) return -1
+        if (!src.startsWith("<![CDATA[", pos)) return -pos - 1
         val end = src.indexOf("]]>", pos + 9)
-        return if (end < 0) -1 else end + 3
+        return if (end < 0) -src.length else end + 3
     }
 }

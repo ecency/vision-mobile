@@ -265,4 +265,11 @@ object SpeakPlayback {
     fun deactivate(token: Token) {
         if (active === token) active = null
     }
+
+    /** Stops the player that is audible: a recording starts. */
+    fun stop() {
+        val playing = active ?: return
+        active = null
+        playing.stop()
+    }
 }

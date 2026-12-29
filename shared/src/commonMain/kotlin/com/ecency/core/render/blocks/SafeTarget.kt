@@ -96,22 +96,23 @@ object SafeTarget {
         return LinkTarget.Post(a, p)
     }
 
+    /** The comment a post's address names in its fragment (`/@alice/my-post#@bob/re-my-post`, RN postUrlParser), or null. */
+    fun comment(url: String?): LinkTarget.Post? {
+        val named = url?.substringAfter('#', "")?.substringBefore('?')?.trim()?.lowercase()?.split('/') ?: return null
+        return if (named[0].startsWith("@")) post(named[0].substring(1), named.getOrNull(1)) else null
+    }
+
     fun youtube(id: String?, startSeconds: Int): LinkTarget.Youtube? = youtubeId(id)?.let { LinkTarget.Youtube(it, maxOf(0, startSeconds)) }
 
     /**
-     * An iframe or player URL the app may load: render-helper's embed allowlist, plus a player path rule
-     * for every host it accepts whole (those sites also serve full pages: logins, uploads), so the player
-     * never opens such a page as an "embed". The rules follow the embed URLs render-helper's iframe
-     * transform keeps (its `*_EMBED_REGEX` shapes); an allowlisted host without a rule is refused.
+     * An iframe or player URL the app may load: render-helper's embed allow list, which holds every host to its player
+     * paths (those sites also serve full pages: logins, uploads). A listed host without a path rule is refused.
      */
     fun embed(url: String?): String? {
         val u = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (!EmbedSrc.isAllowedEmbedSrc(u)) return mediaFile(u)
-        val parsed = WebUrl.parse(u) ?: return null
-        val host = parsed.hostname.lowercase()
-        if (EmbedSrc.hasPathPattern(host)) return u
-        val rule = PLAYER_PATHS[host] ?: PLAYER_PATHS.entries.firstOrNull { (h, _) -> h.startsWith(".") && host.endsWith(h) }?.value
-        return u.takeIf { rule != null && rule(parsed.pathname) }
+        val host = WebUrl.parse(u)?.hostname?.lowercase() ?: return null
+        return u.takeIf { EmbedSrc.hasPathPattern(host) }
     }
 
     /**
@@ -125,46 +126,8 @@ object SafeTarget {
         return u.takeIf { IPFS_VIDEO.matches(parsed.pathname) }
     }
 
-    /**
-     * Player paths of the allowlisted hosts render-helper accepts on any path (keys starting with "."
-     * are host suffixes). Hosts render-helper limits itself are covered by [EmbedSrc.isAllowedEmbedSrc].
-     */
-    private val VIMM_PLAYER = Regex("^/[^/]+(/embed)?/?$")
-    private val BRAND_NEW_TUBE_PLAYER = Regex("^/embed/[A-Za-z0-9]+$")
-    private val AUREAL_PLAYER = Regex("^/[0-9]+$")
     // a CID (base58, base32 or base36, dashes and underscores allowed), then nothing, a slash or one video file
     private val IPFS_VIDEO = Regex("^/ipfs/[A-Za-z0-9_-]+(/|/[A-Za-z0-9._-]+\\.(mp4|m4v|mov|mkv|webm|ogv|ogg))?$", RegexOption.IGNORE_CASE)
-
-    private val PLAYER_PATHS: Map<String, (String) -> Boolean> = mapOf(
-        // ARCH_REGEX: /embed/<item>
-        "archive.org" to { p -> p.startsWith("/embed/") },
-        // SPEAK_EMBED_REGEX: /embed?v= or /watch?v=
-        "3speak.tv" to { p -> p == "/embed" || p.startsWith("/embed/") || p == "/watch" || p.startsWith("/watch/") },
-        // SPEAK_AUDIO_EMBED_REGEX: /play?...
-        "audio.3speak.tv" to { p -> p == "/play" },
-        // SOUNDCLOUD_EMBED_REGEX: /player/?url=...
-        "w.soundcloud.com" to { p -> p == "/player/" || p == "/player" },
-        // Vimm: the channel page /<channel> (what render-helper's spec embeds) or /<channel>/embed
-        "www.vimm.tv" to { p -> VIMM_PLAYER.matches(p) },
-        // BRAND_NEW_TUBE_REGEX: /embed/<id>
-        "brandnewtube.com" to { p -> BRAND_NEW_TUBE_PLAYER.matches(p) },
-        // LBRY_REGEX: /$/embed/...
-        "lbry.tv" to { p -> p.startsWith("/$/embed/") || p.startsWith("/%24/embed/") },
-        // SKATEHYPE_EMBED_REGEX: /ifplay.php?v=<n>
-        "www.skatehype.com" to { p -> p == "/ifplay.php" },
-        "skatehype.com" to { p -> p == "/ifplay.php" },
-        // TRUVVL_REGEX: /@<user>/...
-        "embed.truvvl.com" to { p -> p.startsWith("/@") },
-        // AUREAL_EMBED_REGEX: /<number>
-        "aureal-embed.web.app" to { p -> AUREAL_PLAYER.matches(p) },
-        "www.aureal-embed.web.app" to { p -> AUREAL_PLAYER.matches(p) },
-        // DAPPLR_REGEX: /file/dapplr-videos/...
-        ".dapplr.in" to { p -> p.startsWith("/file/dapplr-videos/") },
-    )
-
-    /** Whether [host] (lower case; a ".suffix" for suffix entries) has a player path rule, here or in render-helper's list. */
-    internal fun hasPlayerRule(host: String): Boolean =
-        EmbedSrc.hasPathPattern(host) || host in PLAYER_PATHS
 
     /**
      * Whether a player frame on [host] stays on the embed's site [embedHost]: the same host, or the same
@@ -224,11 +187,11 @@ object SafeTarget {
         return u.takeIf { PROXY_HOSTS.any { h -> u.startsWith(h) } || u.startsWith("$proxyBase/") }
     }
 
-    /** Routes [url] (e.g. the first metadata image) through the image proxy; null when unusable. */
-    fun proxify(url: String?, proxyBase: String): String? {
+    /** Routes [url] (e.g. the first metadata image) through the image proxy, fitted into [width] x [height] when given; null when unusable. */
+    fun proxify(url: String?, proxyBase: String, width: Int = 0, height: Int = 0): String? {
         val u = httpUrl(url) ?: return null
-        proxiedImage(u, proxyBase)?.let { return it }
-        return ImageProxy(proxyBase).proxify(u).takeIf { it.startsWith("$proxyBase/") }
+        if (width == 0 && height == 0) proxiedImage(u, proxyBase)?.let { return it }
+        return ImageProxy(proxyBase).proxify(u, width, height).takeIf { it.startsWith("$proxyBase/") }
     }
 
     private val PROXY_HOSTS = listOf("https://images.ecency.com/", "https://i.ecency.com/")

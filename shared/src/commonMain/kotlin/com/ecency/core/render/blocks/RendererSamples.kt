@@ -33,5 +33,6 @@ object RendererSamples {
         Block.Paragraph(listOf(Inline.Text("Thanks "), Inline.Mention("hive.blog"), Inline.Text(" and "), Inline.Mention("ecency"), Inline.Text(" for reading."))),
         // A Speak voice player with a synthetic waveform (no stream: the demo plays nothing).
         Block.SpeakAudio("", 83_000, List(48) { i -> 0.15 + 0.85 * ((i * 37 + 11) % 17) / 16.0 }),
+        Block.Details(listOf(Inline.Text("Spoiler")), listOf(p("Shown once the spoiler is open."))),
     )
 }

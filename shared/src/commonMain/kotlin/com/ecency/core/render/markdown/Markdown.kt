@@ -26,7 +26,7 @@ object Markdown {
      * false) use it: no abbr, deflist, ins, mark, sub, sup or footnote_inline.
      */
     fun renderDefault(src: String, linkify: Boolean): String {
-        val env = Env()
+        val env = Env(src.length)
         var tokens: MutableList<Token> = ArrayList()
         defaultBlock.parse(src, defaultInline, env, tokens)
         CoreRules.references(tokens, defaultInline, env)
@@ -81,7 +81,7 @@ object Markdown {
         codeUnswap: ((String) -> String)? = null,
         linkifyView: ((String) -> LinkifyView?)? = null,
     ): String {
-        val env = Env()
+        val env = Env(src.length)
         env.ampEscapes = ampEscapes
         env.angleUnswap = unswap
         var tokens: MutableList<Token> = ArrayList()

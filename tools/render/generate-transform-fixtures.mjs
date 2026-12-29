@@ -1,6 +1,6 @@
 // Golden fixtures for the native port of the render-helper post transforms (traverse, a, img,
 // iframe, text, linkify, clean-reply, markdown-to-html), postBodySummary, catchPostImage and the
-// helpers, produced by @ecency/render-helper 2.6.0 itself. All inputs are synthetic: example
+// helpers, produced by @ecency/render-helper 2.6.5 itself. All inputs are synthetic: example
 // accounts, example hosts and made-up ids. JS never runs in the app.
 //
 //   cd tools/render && npm ci
@@ -1050,6 +1050,119 @@ const rules2558 = {
   kept_sized_html: '<img src="https://images.ecency.com/600x400/https://example.com/a.png">',
   refused_img_html: `<img src="https://example.org/${'a'.repeat(2040)}.png"> ![y](https://example.com/b.png)`,
 }
+// Rules of 2.6.2: a video or audio file on the author's host asks nothing of it before the reader presses play; the
+// files of render-helper's own players are left alone. From the upstream spec's inputs. Kept out of FRAGMENTS.
+const rules262 = {
+  media_video: '<video src="https://media.example/a.mp4"></video>',
+  media_video_controls: '<video controls src="https://media.example/a.mp4"></video>',
+  media_video_auto: '<video preload="auto" src="https://media.example/a.mp4" autoplay></video>',
+  media_video_none: '<video preload="none" src="https://media.example/a.mp4" poster="https://media.example/p.jpg">no video</video>',
+  media_audio: '<audio src="http://media.example/a.mp3"></audio>',
+  media_audio_metadata: '<audio preload="metadata" controls src="https://media.example/a.mp3?x=1&amp;y=2"></audio>',
+  media_look_alike: '<audio preload="metadata" src="https://cdn.liketu.com.media.example/a.mp3"></audio>',
+  media_own_audio: '[Listen](https://cdn.liketu.com/liketu/speak/a/b.webm)',
+  media_own_audio_tag: '<audio preload="metadata" src="https://cdn.liketu.com/liketu/speak/a/b.webm"></audio>',
+  media_own_video: '<iframe src="https://ipfs.skatehive.app/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"></iframe>',
+  media_own_video_tag: '<video preload="auto" src="https://ipfs.skatehive.app/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"></video>',
+  media_mixed: 'Before <audio src="https://media.example/a.mp3">a file</audio> between\n\n<div><video src="https://media.example/b.mp4" controls></video></div>\n\nafter **x**',
+  media_source_child: '<video controls><source src="https://media.example/a.mp4" type="video/mp4"></video>',
+}
+// Rules of 2.6.4: a definition stands in the block of its term (definition-lists.ts), and a line without its mark goes on
+// with the quote's paragraph and starts nothing (quotes.ts). Kept out of FRAGMENTS.
+const rules264 = {
+  // a definition on the line after its term, after an empty line, several of them
+  definition: 'term\n: text',
+  definition_after_an_empty_line: 'term\n\n: text\n\nafter',
+  definition_after_two_empty_lines: 'term\n\n\n: text',
+  definition_tilde: 'term\n~ text\n\n~ more\n\nafter',
+  definitions: 'one\n: a\n: b\n\ntwo\n\n: c\n\nthree\n: d\nafter',
+  definition_without_text: 'term\n:\n\nterm\n\n: \n\nafter',
+  definition_of_blocks: 'term\n: - a\n  - b\n\n  > c\n  d\n\n  ```\n  code\n  ```\n\nafter',
+  definition_of_two_lines: 'one\ntwo\n: text',
+  // in and out of a quote
+  definition_in_a_quote: '> term\n> : text\n\nafter',
+  definition_in_a_quote_after_an_empty_line: '> term\n>\n> : text\n>\n> : more\n\nafter',
+  definition_below_a_quote: '> term\n: text\n\nafter',
+  definition_below_a_quote_and_an_empty_line: '> term\n\n: text\n\nafter',
+  definition_below_a_quoted_title: '> # term\n: text\n\nafter',
+  definition_in_a_quote_in_a_quote: '> > term\n> >\n> > : text\n\nafter',
+  definition_below_a_quote_in_a_quote: '> > term\n> : text\n\nafter',
+  quote_in_a_definition: 'term\n: > one\n  > two\n  three\n\n: > # four\n  five\n\nafter',
+  quote_after_a_definition: 'term\n: text\n> one\ntwo',
+  // in and out of a list
+  definition_in_a_list: '- term\n  : text\n- other\n\n  : more\n\nafter',
+  definition_below_a_list: '- term\n: text\n\n- term\n\n: text\n\nafter',
+  definition_in_a_list_in_a_quote: '> - term\n>   : text\n> - other\n>\n> : more\n\nafter',
+  definition_in_a_quote_in_a_list: '- > term\n  > : text\n- > term\n  : text\n\nafter',
+  definition_in_a_note: 'a[^1]\n\n[^1]: term\n    : text\n\n    > quote\n    on\n\nafter',
+  // a quote and the lines without its mark
+  quote_of_one_line: '> a\n\nb',
+  quote_goes_on: '> a\nb\nc\n\nafter',
+  quote_goes_on_and_on: '> a\nb\n> c\nd\n>\n> e\nf\n\n> g\n\nafter',
+  quote_ends_with_an_empty_line_of_its_own: '> a\n>\nb\n\nafter',
+  quote_ends_with_a_title: '> # a\nb\nc\n\nafter',
+  quote_ends_with_an_underlined_title: '> a\n> ===\nb\n> c\n\nafter',
+  quote_ends_with_a_rule: '> ---\nb\n> ***\nc\n\nafter',
+  quote_goes_on_until_a_list: '> a\nb\n- c\nd\n\n> e\n1. f\n\nafter',
+  quote_goes_on_until_a_title: '> a\nb\n# c\nd\n> e\n---\nf',
+  quote_goes_on_until_code: '> a\nb\n```\nc\n```\nd\n\nafter',
+  quote_goes_on_with_spaces: '> a\n    b\n  c\n     > d\n\nafter',
+  quote_goes_on_with_marks: '> a\n[r]\n**b** @example-user\n: c\n| d |\n\n[r]: https://example.com/r\n\nafter',
+  // a quote in a quote or a list; a list, code, a table or html in a quote
+  quote_in_a_quote: '> a\n> > b\nc\n> d\n\nafter',
+  quote_in_a_quote_goes_on: '> > > a\nb\n> c\n> > d\ne\n\nafter',
+  quote_in_a_quote_ends_with_a_title: '> > # a\nb\n> c\n\nafter',
+  quote_in_a_list: '- > a\n  b\nc\n- > # d\n  e\n  > f\n\nafter',
+  quote_in_a_list_in_a_quote: '> - > a\n>   b\nc\n> - d\ne\n\nafter',
+  list_in_a_quote: '> - a\n> - b\nc\n> 1. d\n>    e\nf\n\nafter',
+  list_in_a_quote_ends_with_a_title: '> - # a\nb\n> - c\n\nafter',
+  code_in_a_quote: '> ```\n> a\n> ```\nb\n\n> ```\n> c\nd\n\nafter',
+  code_in_a_quote_without_an_end: '> ```\na\nb\n> c\n\nafter',
+  indented_code_in_a_quote: '>     a\n>     b\nc\n\nafter',
+  table_in_a_quote: '> | a | b |\n> |---|---|\n> | 1 | 2 |\nc\n\n> | a | b |\n|---|---|\n| 1 | 2 |\n\nafter',
+  html_in_a_quote: '> <div>\n> a\nb\n> </div>\nc\n\n> <div>\n- d\n- e\n\n> f\n\nafter',
+}
+// Rules of 2.6.5: a frame of a player GONE_PLAYER_REGEX names is a link to its address, and a link to a DTube video is a
+// link like any other, with the picture it has. Kept out of FRAGMENTS.
+const frames = (...addresses) => addresses.map((src) => `<iframe src="${src}"></iframe>`).join('\n\n')
+const rules265 = {
+  dtube_address: 'https://d.tube/#!/v/example-user/abc123',
+  dtube_address_short: 'https://d.tube/v/example-user/abc123',
+  dtube_address_in_text: 'See https://d.tube/#!/v/example-user/abc123 and https://d.tube/v/example-user/abc123?t=1, or http://d.tube/#!/v/example-user/abc123.',
+  dtube_address_as_a_link: '[https://d.tube/v/example-user/abc123](https://d.tube/v/example-user/abc123)',
+  dtube_named: '[my video](https://d.tube/#!/v/example-user/abc123) and [another](https://d.tube/v/example-user/def456 "title")',
+  dtube_picture: '[![thumb](https://example.com/t.png)](https://d.tube/v/example-user/abc123)',
+  dtube_picture_and_text: '[![thumb](https://example.com/t.png) watch it](https://d.tube/#!/v/example-user/abc123) after',
+  dtube_two_pictures: '[![a](https://example.com/a.png)![b](https://example.com/b.png)](https://d.tube/#!/v/example-user/abc123)',
+  dtube_post: "<center><a href='https://d.tube/#!/v/example-user/abc123'><img src='https://example.com/t.png'></a></center><hr>\n\nAbout **my** video\n\n" +
+    "<hr><a href='https://d.tube/#!/v/example-user/abc123'> \u25B6\uFE0F DTube</a><br /><a href='https://example.com/ipfs/abc'> \u25B6\uFE0F IPFS</a>",
+  dtube_in_blocks: '# https://d.tube/v/example-user/abc123\n\n- https://d.tube/#!/v/example-user/abc123\n- [![t](https://example.com/t.png)](https://d.tube/v/example-user/abc123)\n\n' +
+    '> https://d.tube/v/example-user/abc123\n\n| a | b |\n|---|---|\n| https://d.tube/v/example-user/abc123 | [c](https://d.tube/#!/v/example-user/abc123) |',
+  dtube_other_pages: 'https://d.tube/#!/c/example-user https://d.tube/c/example-user https://d.tube and https://emb.d.tube/#!/example-user/abc123',
+  // frames, in the spellings a player was framed in and in others
+  gone_frame: 'Before <iframe width="560" height="315" src="https://emb.d.tube/#!/example-user/abc123" frameborder="0" allowfullscreen></iframe> after',
+  gone_frames_dtube: frames('https://emb.d.tube/#!/example-user/abc123', 'http://emb.d.tube/#!/example-user/abc123/true', '//emb.d.tube/#!/example-user/abc123?autoplay=1',
+    'HTTPS://EMB.D.TUBE/#!/example-user/abc123'),
+  gone_frames_vimm: frames('https://www.vimm.tv/example-user', 'https://www.vimm.tv/example-user/embed?autoplay=0', 'http://www.vimm.tv/c/example-user#x', '//WWW.VIMM.TV/example-user/embed/',
+    '  https://www.vimm.tv/example-user\t'),
+  gone_frames_dapplr: frames('https://cdn.dapplr.in/file/dapplr-videos/example-user/v.mp4', '//player.eu.dapplr.in/file/dapplr-videos/v.mp4', 'HTTP://A-1.B.DAPPLR.IN/FILE/DAPPLR-VIDEOS/v.mp4'),
+  gone_frames_almost: frames('https://emb.d.tube/', 'https://emb.d.tube/#!/', 'https://emb.d.tube/example-user/abc123', 'https://emb.d.tube.example.com/#!/a/b', 'https://xemb.d.tube/#!/a/b',
+    'https://www.vimm.tv', 'https://www.vimm.tv/', 'https://vimm.tv/example-user', 'https://www.vimm.tv.example.com/a', 'https:///www.vimm.tv/a', 'ftp://www.vimm.tv/a', 'x https://www.vimm.tv/a',
+    'https://dapplr.in/file/dapplr-videos/v.mp4', 'https://cdn.dapplr.in/file/dapplr-videos/', 'https://cdn.dapplr.in/v.mp4', 'https://cdn.dapplr.in.example.com/file/dapplr-videos/v.mp4',
+    'https://www.vimm.tv/&#10;a', 'https://www.vimm.tv/&#x2028;a'),
+  gone_frame_in_blocks: '- <iframe src="https://www.vimm.tv/example-user"></iframe>\n- b\n\n> <iframe src="https://www.vimm.tv/example-user"></iframe>\n\n' +
+    '| a |\n|---|\n| <iframe src="https://www.vimm.tv/example-user"></iframe> |\n\n<center><iframe src="https://www.vimm.tv/example-user"></iframe></center>',
+  gone_frame_with_text: '<iframe src="https://www.vimm.tv/example-user">shown <b>instead</b></iframe> after',
+  gone_frame_in_a_link: '<a href="https://example.com/x">a <iframe src="https://www.vimm.tv/example-user"></iframe> b</a>',
+  gone_frames_side_by_side: '<iframe src="https://www.vimm.tv/a"></iframe><iframe src="https://www.vimm.tv/b"></iframe>',
+  gone_frame_with_escapes: '<iframe src="https://www.vimm.tv/a?b=1&amp;c=<d>&quot;e&#x20;f \u00E9"></iframe>\n\n<iframe src="https://www.vimm.tv/a&#10;b"></iframe>',
+  // the link of a frame is read as every other link: a picture's address, an address with a video in it
+  gone_frame_of_a_picture: frames('https://cdn.dapplr.in/file/dapplr-videos/v.png'),
+  gone_frame_with_a_video_address: frames('https://www.vimm.tv/a?b=https://www.youtube.com/watch?v=dQw4w9WgXcQ&amp;t=9', 'https://www.vimm.tv/a?b=https://play.3speak.tv/watch?v=example-user/abc123'),
+  // posts on dapplr.in open as before
+  dapplr_post: 'https://dapplr.in/hive-125125/@example-user/a-post',
+  dapplr_pages: '[read](https://dapplr.in/hive-125125/@example-user/a-post) https://www.dapplr.in/@example-user/a-post and https://dapplr.in/@example-user',
+}
 for (const [name, body] of Object.entries(handcrafted)) bodies.push([name, body])
 for (const [name, body] of Object.entries(bylines2542)) bodies.push([name, body])
 for (const [name, body] of Object.entries(rules2552)) bodies.push([name, body])
@@ -1075,7 +1188,8 @@ function render(md, forApp, parentDomain = 'ecency.com', seo, opts) {
 }
 
 const renderCases = []
-bodies.forEach(([name, md], i) => {
+// The rules of 2.6.2, 2.6.4 and 2.6.5 stay out of `bodies`: the other cases count over it and stay as they are.
+bodies.concat(Object.entries(rules262), Object.entries(rules264), Object.entries(rules265)).forEach(([name, md], i) => {
   renderCases.push({ name: `${name}_app`, md, forApp: true, parentDomain: 'ecency.com', seo: null, opts: {}, html: render(md, true) })
   renderCases.push({ name: `${name}_web`, md, forApp: false, parentDomain: 'ecency.com', seo: null, opts: {}, html: render(md, false) })
   const cfg = extraConfigs[i % extraConfigs.length]
@@ -1085,6 +1199,16 @@ bodies.forEach(([name, md], i) => {
     opts: cfg.opts, html: render(md, forApp, cfg.parentDomain, cfg.seo, cfg.opts),
   })
 })
+// The link of a gone player's frame is read without the options and the author's standing the render has.
+for (const text of ['gone_frame', 'gone_frame_with_a_video_address']) {
+  for (const cfg of extraConfigs) {
+    for (const forApp of [true, false]) {
+      const name = `${text}_${cfg.name}_${forApp ? 'app' : 'web'}`
+      if (renderCases.some((c) => c.name === name)) continue
+      renderCases.push({ name, md: rules265[text], forApp, parentDomain: cfg.parentDomain, seo: cfg.seo ?? null, opts: cfg.opts, html: render(rules265[text], forApp, cfg.parentDomain, cfg.seo, cfg.opts) })
+    }
+  }
+}
 
 // ---- seeded random combinations (hash only) ---------------------------------------------------
 
@@ -1170,6 +1294,9 @@ summaryBodies.forEach(([name, md], i) => {
     summaryCases.push({ name: `${name}_${length}_${platform}`, md, length, platform, expected: rh.postBodySummary(md, length, platform) })
   }
 })
+for (const [name, md] of Object.entries({ ...rules264, ...rules265 })) {
+  summaryCases.push({ name: `${name}_0_web`, md, length: 0, platform: 'web', expected: rh.postBodySummary(md, 0, 'web') })
+}
 
 // ---- catchPostImage and raw URL lookups -------------------------------------------------------------
 
@@ -1339,7 +1466,7 @@ const simpleBodies2557 = [
   ['surrogate_reversed', '\udc00\ud800 *x*'],
   ['surrogate_image', '![a\ud800](https://example.com/\ud800.png)'],
 ]
-const simpleCases = bodies.filter((_, i) => i % 6 === 0).concat(simpleBodies2557)
+const simpleCases = bodies.filter((_, i) => i % 6 === 0).concat(simpleBodies2557, Object.entries(rules264), Object.entries(rules265))
   .map(([name, md]) => ({ name, input: md, expected: rh.simpleMarkdownToHTML(md) }))
 
 const helperInputs = {
@@ -1424,7 +1551,7 @@ const ktOpts = (o, seo) => `TOpts(${!!o.embedVideosDirectly}, ${!!o.inertAuthorA
   `${seo ? seo.authorReputation.toFixed(2) : 'null'}, ${seo ? seo.postPayout.toFixed(2) : 'null'})`
 
 mkdirSync(outDir, { recursive: true })
-const header = '// GENERATED by tools/render/generate-transform-fixtures.mjs from @ecency/render-helper 2.6.0. Do not edit by hand.\n' +
+const header = '// GENERATED by tools/render/generate-transform-fixtures.mjs from @ecency/render-helper 2.6.5. Do not edit by hand.\n' +
   'package com.ecency.core.render.transform\n'
 
 const rp = parts(renderCases, (c) => `RenderCase(${k(c.name)}, ${k(c.md)}, ${c.forApp}, ${k(c.parentDomain)}, ${ktOpts(c.opts, c.seo)}, ${k(c.html)})`)
@@ -1464,7 +1591,58 @@ const pathological = [
   console.log('pathological', name, Date.now() - t, 'ms')
   return { name, prefix, unit, count, suffix, length: html.length, hash: fnv(html) }
 })
+// Rules of 2.6.3 (bounded-marks.ts): open marks, up to and past the budget of one render, and many notes, with
+// ordinary text after them; a name or an address on every line (replace-in-long-list.ts). From the upstream spec's
+// shapes, through every renderer. Hash only.
+const AFTER_MARKS = '\n\n**bold** ~~gone~~ and *this*, ==that== or ++those++, a [link](https://example.com/x), ^[a note] and @example-user'
+const boundedRenderers = {
+  app: (md) => render(md, true), web: (md) => render(md, false),
+  summary: (md) => rh.postBodySummary(md, 0), simple: (md) => rh.simpleMarkdownToHTML(md),
+}
+const inEveryRenderer = (md) => Object.entries(boundedRenderers).map(([renderer, f]) => {
+  const html = f(md)
+  return [renderer, html.length, fnv(html)]
+})
+const bounded = [
+  ...['*a **b ', '_a __b ', '**a ', '~~a ', '==% ', '++? ', ']^[ ', '^[a [b ', '*a ~~b ==c ++d ^[e ']
+    .map((unit, i) => [`open_marks_${i}`, unit, Math.floor(16_000 / unit.length)]),
+  ['a_few_open_marks', '*open ', 300],
+  // within the port's own net (Env.spend) a text reads as on the website
+  ['a_few_open_links', '[a](<b ', 400],
+  // the closed marks between the open ones show at which mark the looking ends
+  ['closed_between_open', '*a ^[b **c** ', 1_200],
+  // each paragraph looks for a while: the first ones keep their bold word, those past the limit do not
+  ['paragraphs', '*a [b](/c) `d` ~~e <i>f</i> &amp; ^[g] '.repeat(80) + '**bold**\n\n', 25],
+  ['many_notes', 'text^[a note] ', 1_100],
+  ['notes_in_notes', '^[a ^[b] ^[c]] ', 700],
+  ...['@example-user\n', '#photo\n', '/@example-user/post\n'].map((unit, i) => [`names_${i}`, unit, 1_000]),
+].map(([name, unit, count]) => ({ name, unit, count, html: inEveryRenderer(unit.repeat(count) + AFTER_MARKS) }))
+// Rules of 2.6.4 (quotes.ts): how far the quotes of one render look ahead, up to that and past it, and the lines without
+// their mark far down in a text. Ordinary quotes after them show which of the two it is. Each piece of a text with the
+// number of times it stands there. Hash only.
+const AFTER_QUOTES = '\n> a\n> b\nc\n\n> - d\n> - e\n\n- > f\n  > g\n\n> ```\n> h\n> ```\n\n> > i\n> > j\n> k\n\n> <b>l</b>\n> m\n\n' +
+  '> | n | o |\n> |---|---|\n> | 1 | 2 |\n\n> term\n> : text\n\n**bold** and a [link](https://example.com/x)'
+const TO_THE_LIMIT = [['> # title\non\n', 707], ['\n> # title\n', 1], ['on\n', 151]]
+const quotes = [
+  ['quotes_to_the_limit', TO_THE_LIMIT],
+  ['quotes_past_the_limit', [...TO_THE_LIMIT, ['on\n', 1]]],
+  ['quotes_far_past_the_limit', [['> # title\non\n', 2_000]]],
+  ['quotes_in_quotes_to_the_limit', [['> > # title\non\n', 500]]],
+  ['quotes_in_quotes_past_the_limit', [['> > # title\non\n', 500], ['\n> # title\non\n', 1]]],
+  // html goes on to the next empty line, past the quote it is in: that adds nothing and takes nothing away
+  ['quoted_html_to_the_limit', [...TO_THE_LIMIT, ['\n> <div>\n', 1], ['- item\n', 50]]],
+  ['quoted_html_past_the_limit', [...TO_THE_LIMIT, ['\n> <div>\n', 1], ['- item\n', 50], ['\n> # title\non\n', 1]]],
+  ['quoted_code_past_the_limit', [['> ```\non\n', 708]]],
+  ['quoted_titles_in_a_list', [['- > # title\n  on\n', 1_000]]],
+  ['a_quote_of_many_lines', [['> line\n', 5_000]]],
+  ['a_quote_in_quotes_of_many_lines', [['> ', 20], ['on\n', 12_000]]],
+  ['many_quotes', [['> quote\non\n\nword\n\n', 1_000]]],
+  ['quotes_below_a_list', [['- item\n', 250], ['x', 5]]],
+  ['quotes_below_titles', [['# title\n', 220], ['x', 4]]],
+  ['quotes_below_quotes', [['> quote\n\n', 200], ['x', 5]]],
+].map(([name, pieces]) => ({ name, pieces, html: inEveryRenderer(pieces.map(([piece, count]) => piece.repeat(count)).join('') + AFTER_QUOTES) }))
 
+const htmlOf = (c) => `listOf(${c.html.map((h) => `Triple(${k(h[0])}, ${h[1]}, ${k(h[2])})`).join(', ')})`
 const randp = parts(randomCases, (c) => `RandomCase(${k(c.name)}, ${k(c.md)}, ${c.forApp}, ${k(c.parentDomain)}, ${ktOpts(c.opts, c.seo)}, ${c.length}, ${k(c.hash)})`)
 const entp = parts(entryCases, (c) => `StringCase(${k(c.name)}, ${k(c.md)}, ${k(c.html)})`)
 writeFileSync(join(outDir, 'RandomCases.kt'), `${header}
@@ -1481,9 +1659,27 @@ ${randp.fns}
 
 internal class PathologicalCase(val name: String, val prefix: String, val unit: String, val count: Int, val suffix: String, val length: Int, val hash: String)
 
+/** Open marks, many notes or many names, [PathologicalCases.AFTER_MARKS] after them. [html]: the length and hash of what each renderer gives. */
+internal class BoundedCase(val name: String, val unit: String, val count: Int, val html: List<Triple<String, Int, String>>)
+
+/** Quotes, [PathologicalCases.AFTER_QUOTES] after them. [pieces]: the text and how many times each piece stands there. [html] as in [BoundedCase]. */
+internal class QuotesCase(val name: String, val pieces: List<Pair<String, Int>>, val html: List<Triple<String, Int, String>>)
+
 internal object PathologicalCases {
     val cases = listOf(
 ${pathological.map((c) => `        PathologicalCase(${k(c.name)}, ${k(c.prefix)}, ${k(c.unit)}, ${c.count}, ${k(c.suffix)}, ${c.length}, ${k(c.hash)}),`).join('\n')}
+    )
+
+    const val AFTER_MARKS = ${k(AFTER_MARKS)}
+
+    val bounded = listOf(
+${bounded.map((c) => `        BoundedCase(${k(c.name)}, ${k(c.unit)}, ${c.count}, ${htmlOf(c)}),`).join('\n')}
+    )
+
+    const val AFTER_QUOTES = ${k(AFTER_QUOTES)}
+
+    val quotes = listOf(
+${quotes.map((c) => `        QuotesCase(${k(c.name)}, listOf(${c.pieces.map(([piece, count]) => `${k(piece)} to ${count}`).join(', ')}), ${htmlOf(c)}),`).join('\n')}
     )
 }
 

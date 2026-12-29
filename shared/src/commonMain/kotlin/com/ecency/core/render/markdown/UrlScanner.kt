@@ -70,13 +70,22 @@ internal object UrlScanner {
     private fun isSchemeChar(s: String, i: Int) =
         i < s.length && (s[i] in 'A'..'Z' || s[i] in 'a'..'z' || s[i] in '0'..'9' || s[i] == '-' || s[i] == '.' || s[i] == '+')
 
+    /** What one [find] keeps from start to start. */
+    private class Labels {
+        val ends = IntArray(127)
+
+        /** The end of a first label that has no TLD behind it or behind any label after it. */
+        var withoutTld = -1
+    }
+
     /** Leftmost match at or after [from], as `exec` with `lastIndex = from`. */
     fun find(text: String, from: Int): RegexMatch? {
-        for (p in from until text.length) matchAt(text, p)?.let { return it }
+        val labels = Labels()
+        for (p in from until text.length) matchAt(text, p, labels)?.let { return it }
         return null
     }
 
-    private fun matchAt(s: String, p: Int): RegexMatch? {
+    private fun matchAt(s: String, p: Int, labels: Labels): RegexMatch? {
         var end: Int
         var schemeEnd = -1
         var relative = false
@@ -91,7 +100,7 @@ internal object UrlScanner {
                 end = www
                 relative = q != p
             } else {
-                val tld = tldBranch(s, q)
+                val tld = tldBranch(s, q, labels)
                 if (tld < 0) return null
                 end = tld
                 relative = q != p
@@ -163,12 +172,10 @@ internal object UrlScanner {
 
     /**
      * Ends of LABEL(\.LABEL){0,126} after 1, 2, ... labels (greedy order is the last first), written
-     * into [out]; returns how many. A primitive buffer: boxing every end was the main cost of this
-     * scan on Kotlin/Native for long dotted runs.
+     * into [out]; returns how many. The [first] one is the end of the first label. A primitive buffer:
+     * boxing every end was the main cost of this scan on Kotlin/Native for long dotted runs.
      */
-    private fun labelEnds(s: String, q: Int, out: IntArray): Int {
-        val first = labelEnd(s, q)
-        if (first < 0) return 0
+    private fun labelEnds(s: String, first: Int, out: IntArray): Int {
         var n = 0
         out[n++] = first
         var e = first
@@ -200,7 +207,7 @@ internal object UrlScanner {
         var i = q
         for (part in 0 until 4) {
             val start = i
-            while (isDecimal(s, i)) i++
+            while (i - start < 4 && isDecimal(s, i)) i++ // a fourth digit is enough to know
             val n = i - start
             if (part < 3) {
                 if (n < 1 || n > 3 || i >= s.length || s[i] != '.') return -1
@@ -219,15 +226,18 @@ internal object UrlScanner {
         return if (last >= 0) last else ipEnd(s, q)
     }
 
-    private fun tldBranch(s: String, q: Int): Int {
-        val ends = IntArray(127)
-        val count = labelEnds(s, q, ends)
-        for (c in count - 1 downTo 0) {
-            val e = ends[c]
-            if (e < s.length && s[e] == '.') {
-                val t = tldAt(s, e + 1)
-                if (t >= 0) return t
+    private fun tldBranch(s: String, q: Int, labels: Labels): Int {
+        val first = labelEnd(s, q)
+        // where the first label ends decides all that follow
+        if (first >= 0 && first != labels.withoutTld) {
+            for (c in labelEnds(s, first, labels.ends) - 1 downTo 0) {
+                val e = labels.ends[c]
+                if (e < s.length && s[e] == '.') {
+                    val t = tldAt(s, e + 1)
+                    if (t >= 0) return t
+                }
             }
+            labels.withoutTld = first
         }
         val ip = ipEnd(s, q)
         // a longer last IP part than 3 digits leaves a digit where "\." is needed

@@ -88,8 +88,20 @@ class BlockAnchorsTest {
         assertTrue(LinkTarget.Anchor("Zweiter Teil") in targets, "percent-decoded")
         assertTrue(LinkTarget.Anchor("deutsch", here) in targets)
         assertTrue(LinkTarget.Anchor("sec", LinkTarget.Post("spike-bob", "other-post")) in targets)
-        // `#@author/permlink` is the comment form, never an anchor: the link stays a post link
-        assertTrue(here in targets)
+        // `#@author/permlink` is the comment form, never an anchor: the link opens the comment
+        assertTrue(LinkTarget.Post("spike-bob", "re-anchor-post") in targets)
+        assertTrue(here !in targets)
+    }
+
+    /** The address alone is a card: of the comment it names, or of the post when it names none. */
+    @Test
+    fun aBareLinkToACommentIsTheCommentsCard() {
+        fun card(url: String) = BlockBuilder.build(RenderHelper().renderPostBody(url, forApp = true)).filterIsInstance<Block.PostPreview>().single().let { it.author to it.permlink }
+        for (site in listOf("ecency.com", "hive.blog", "peakd.com")) {
+            assertEquals("spike-bob" to "re-anchor-post", card("https://$site/hive-100000/@spike-alice/anchor-post#@spike-bob/re-anchor-post"), site)
+        }
+        assertEquals("spike-alice" to "anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#@x"))
+        assertEquals("spike-alice" to "anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#comments"))
     }
 
     @Test

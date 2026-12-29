@@ -15,13 +15,12 @@ object EmbedSrc {
     // 2.5.45: ipfs.skatehive.app is no embed host (iframe() turns those sources into a <video>).
     internal val ALLOWED_HOSTS = setOf(
         "www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com",
-        "player.vimeo.com", "player.twitch.tv", "emb.d.tube", "play.3speak.tv", "3speak.tv", "audio.3speak.tv",
+        "player.vimeo.com", "player.twitch.tv", "play.3speak.tv", "3speak.tv", "audio.3speak.tv",
         "www.loom.com", "open.spotify.com", "w.soundcloud.com", "www.bitchute.com", "bitchute.com",
-        "www.rumble.com", "rumble.com", "www.brighteon.com", "brighteon.com", "www.vimm.tv", "brandnewtube.com",
+        "www.rumble.com", "rumble.com", "www.brighteon.com", "brighteon.com", "brandnewtube.com",
         "lbry.tv", "odysee.com", "www.skatehype.com", "skatehype.com", "archive.org",
         "embed.truvvl.com", "aureal-embed.web.app", "www.aureal-embed.web.app",
     )
-    internal val ALLOWED_SUFFIXES = listOf(".dapplr.in")
 
     private fun embedPrefix(path: String) = path.startsWith("/embed/")
     private fun re(pattern: String, ignoreCase: Boolean = false): (String) -> Boolean {
@@ -39,7 +38,6 @@ object EmbedSrc {
         "youtube-nocookie.com" to ::embedPrefix,
         "player.vimeo.com" to { p -> p.startsWith("/video/") },
         "player.twitch.tv" to { p -> p == "/" },
-        "emb.d.tube" to { p -> p == "/" },
         "play.3speak.tv" to { p -> p.startsWith("/watch") || p.startsWith("/embed") },
         "open.spotify.com" to { p -> p.startsWith("/embed/") || p.startsWith("/embed-podcast/") },
         "www.loom.com" to ::embedPrefix,
@@ -55,7 +53,6 @@ object EmbedSrc {
         "audio.3speak.tv" to { p -> p == "/play" },
         "w.soundcloud.com" to { p -> p == "/player/" },
         "archive.org" to re("^/embed/[^/]+$"),
-        "www.vimm.tv" to re("^/[A-Za-z0-9_-]+(?:/embed)?/?$"),
         "brandnewtube.com" to re("^/embed/[a-z0-9]+$", ignoreCase = true),
         "www.skatehype.com" to { p -> p == "/ifplay.php" },
         "skatehype.com" to { p -> p == "/ifplay.php" },
@@ -63,13 +60,6 @@ object EmbedSrc {
         "aureal-embed.web.app" to re("^/[0-9]+$"),
         "www.aureal-embed.web.app" to re("^/[0-9]+$"),
     )
-    private val SUFFIX_PATH_PATTERNS: Map<String, (String) -> Boolean> = mapOf(
-        ".dapplr.in" to { p -> p.startsWith("/file/dapplr-videos/") },
-    )
-
-    private val SUFFIX_TRANSFORM_PATTERNS: Map<String, Regex> by lazy {
-        mapOf(".dapplr.in" to com.ecency.core.render.methods.Consts.DAPPLR_REGEX)
-    }
 
     /** Whether render-helper itself limits the paths of [host] (lower case). */
     internal fun hasPathPattern(host: String): Boolean = host in PATH_PATTERNS
@@ -94,18 +84,9 @@ object EmbedSrc {
         val url = WebUrl.parse(trimmed) ?: return false
         if (url.protocol != "https:") return false
         val host = url.hostname.lowercase()
-        if (host in ALLOWED_HOSTS) {
-            val pattern = PATH_PATTERNS[host]
-            return pattern == null || pattern(url.pathname)
-        }
-        // a real label must precede the suffix
-        val suffix = ALLOWED_SUFFIXES.firstOrNull { host.endsWith(it) && host.length > it.length && !host.startsWith(".") } ?: return false
-        val pattern = SUFFIX_PATH_PATTERNS[suffix]
-        if (pattern != null && !pattern(url.pathname)) return false
-        // 2.5.53 (#2155): the src as written must also be one iframe() frames, so the two never disagree (no empty
-        // inner label, port, credentials or backslash path the URL parser would normalise away).
-        val transform = SUFFIX_TRANSFORM_PATTERNS[suffix]
-        return transform == null || transform.containsMatchIn(trimmed)
+        if (host !in ALLOWED_HOSTS) return false
+        val pattern = PATH_PATTERNS[host]
+        return pattern == null || pattern(url.pathname)
     }
 
     private val SCHEME_SLASHES = JsRegex.compile("^(?:https?:)?//", ignoreCase = true)

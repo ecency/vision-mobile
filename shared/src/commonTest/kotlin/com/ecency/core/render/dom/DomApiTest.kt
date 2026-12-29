@@ -1,5 +1,6 @@
 package com.ecency.core.render.dom
 
+import com.ecency.core.render.LinearScaling
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,6 +91,26 @@ class DomApiTest {
         assertFailsWith<DomException> { body.removeChild(text) }
     }
 
+    /** As the walk over a long paragraph does with the text of its lines (render-helper 2.6.3). */
+    @Test
+    fun replacingEachOfManyChildrenStaysLinear() {
+        fun replaceEach(html: String): Element {
+            val body = parse(html).documentElement!!
+            var child = body.firstChild
+            while (child != null) {
+                val next = child.nextSibling
+                body.replaceChild(body.ownerDocument!!.createTextNode("${(child as Element).getAttribute("id")} "), child)
+                child = next
+            }
+            return body
+        }
+        val body = replaceEach("<br id=\"a\"/><br id=\"b\"/><br id=\"c\"/>")
+        assertEquals("a b c ", body.textContent)
+        assertEquals(body.childNodes.toList(), generateSequence(body.firstChild) { it.nextSibling }.toList())
+        assertEquals(body.childNodes.reversed(), generateSequence(body.lastChild) { it.previousSibling }.toList())
+        LinearScaling.assertLinear("replace each child", 8_000, { "<br id=\"a\"/>".repeat(it) }) { replaceEach(it) }
+    }
+
     @Test
     fun getElementsByTagNameIsLiveAndCaseInsensitiveForHtml() {
         val doc = parse("<div><IMG src=\"a\"><p><img src=\"b\"></p></div>")
@@ -119,6 +140,11 @@ class DomApiTest {
         assertFailsWith<DomParseException> { parse("<b><i>x</b></i>") }
         assertFailsWith<DomParseException> { parse("<o:p>x</o:p>") }
         assertFailsWith<DomParseException> { parse("<!-- a -- b -->") }
+        // the message goes into a report: it never quotes the text (a chat message is read here too)
+        for (html in listOf("<b>x</SECRET>", "<b>x</1 SECRET>", "<b SECRET='1' SECRET='2'>x</b>")) {
+            val message = assertFailsWith<DomParseException> { parse(html) }.message.orEmpty()
+            assertTrue(message.isNotEmpty() && "SECRET" !in message, message)
+        }
         assertFailsWith<DomParseException> { XmlDomParser.parseFromString("just text") }
     }
 }

@@ -18,28 +18,59 @@ data class InlineRun(
  */
 object ChatInline {
     private val parser = InlineParser.chat()
-    private val blankLines = Regex("\n(?:[ \t]*\n)+")
 
-    fun runs(src: String): List<InlineRun> {
+    fun runs(src: String): List<InlineRun> = runs(src, Env(src.length))
+
+    /** The paragraphs of a message are one render: they share its [env]. */
+    internal fun runs(src: String, env: Env): List<InlineRun> {
         if (src.isEmpty()) return emptyList()
         val out = ArrayList<InlineRun>()
         var last = 0
-        for (sep in blankLines.findAll(src)) {
-            paragraph(src.substring(last, sep.range.first), out)
-            add(out, InlineRun(sep.value))
-            last = sep.range.last + 1
+        var lineEnd = src.indexOf('\n')
+        while (lineEnd >= 0) {
+            val blankEnd = blankLinesEnd(src, lineEnd)
+            if (blankEnd > 0) {
+                paragraph(src.substring(last, lineEnd), env, out)
+                add(out, InlineRun(src.substring(lineEnd, blankEnd)))
+                last = blankEnd
+            }
+            lineEnd = src.indexOf('\n', maxOf(blankEnd, lineEnd + 1))
         }
-        paragraph(src.substring(last), out)
+        paragraph(src.substring(last), env, out)
         return out
     }
 
-    /** The runs of one paragraph (no blank line in it), as [ChatBlocks] reads a block's text. */
-    internal fun paragraph(src: String): List<InlineRun> = ArrayList<InlineRun>().also { paragraph(src, it) }
+    /** Where the paragraph [at] stands in starts in [src]: no mark pairs across the blank lines before it. [at] is no white space. */
+    internal fun paragraphStart(src: String, at: Int): Int {
+        var lineEnd = src.lastIndexOf('\n', at)
+        while (lineEnd >= 0) {
+            val blankEnd = blankLinesEnd(src, lineEnd)
+            if (blankEnd > 0) return blankEnd
+            lineEnd = src.lastIndexOf('\n', lineEnd - 1)
+        }
+        return 0
+    }
 
-    private fun paragraph(src: String, out: MutableList<InlineRun>) {
+    /**
+     * `\n(?:[ \t]*\n)+` at the line break [at]: where the blank lines after it end, or -1 when the next line has text.
+     * Found by a scan in one pass.
+     */
+    private fun blankLinesEnd(src: String, at: Int): Int {
+        var end = -1
+        var i = at + 1
+        while (i < src.length && (src[i] == '\n' || src[i] == ' ' || src[i] == '\t')) {
+            if (src[i++] == '\n') end = i
+        }
+        return end
+    }
+
+    /** The runs of one paragraph (no blank line in it) of the message [env] is for, as [ChatBlocks] reads a block's text. */
+    internal fun paragraph(src: String, env: Env): List<InlineRun> = ArrayList<InlineRun>().also { paragraph(src, env, it) }
+
+    private fun paragraph(src: String, env: Env, out: MutableList<InlineRun>) {
         if (src.isEmpty()) return
         val tokens = ArrayList<Token>()
-        parser.parse(src, Env(), tokens)
+        parser.parse(src, env, tokens)
         var bold = 0
         var italic = 0
         var strike = 0

@@ -72,6 +72,57 @@ class BlockSafetyTest {
         assertEquals(listOf(p(Inline.Link(LinkTarget.Youtube("dQw4w9WgXcQ", 0), listOf(t("x"))))), a("markdown-external-link", "data-youtube=\"dQw4w9WgXcQ\" data-start-time=\"-9\""))
     }
 
+    private fun levels(blocks: List<Block>): Int = blocks.maxOfOrNull { block ->
+        when (block) {
+            is Block.Quote -> 1 + levels(block.blocks)
+            is Block.ListBlock -> 1 + block.items.maxOf(::levels)
+            is Block.Table -> 1 + block.rows.maxOf { row -> row.cells.maxOf { levels(it.blocks) } }
+            is Block.Container -> 1 + levels(block.blocks)
+            is Block.Details -> 1 + levels(block.blocks)
+            else -> 0
+        }
+    } ?: 0
+
+    /** Each level is a view inside a view. Deeper ones lose their frame, never their text, links or pictures. */
+    @Test
+    fun structuresInsideEachOtherHaveALimitedDepth() {
+        val picture = "<img src=\"https://images.ecency.com/p/last\" />"
+        for ((open, close) in listOf(
+            "<blockquote>" to "</blockquote>",
+            "<ul><li>" to "</li></ul>",
+            "<ol>" to "</ol>",
+            "<li>" to "</li>",
+            "<table><tr><td>" to "</td></tr></table>",
+            "<details><summary>more</summary>" to "</details>",
+            "<div class=\"text-center\">" to "</div>",
+        )) {
+            fun nested(times: Int) = "<blockquote>" + (2..times).joinToString("") { "$open<p>level $it</p>" } +
+                "<p><a href=\"https://example.com/last\">the last</a></p>$picture" + close.repeat(times - 1) + "</blockquote>"
+            assertEquals(BlockBuilder.MAX_LEVELS, levels(BlockBuilder.build(nested(BlockBuilder.MAX_LEVELS))), open)
+            val html = nested(60)
+            val blocks = BlockBuilder.build(html)
+            assertEquals(BlockBuilder.MAX_LEVELS, levels(blocks), open)
+            assertNull(TextFidelity.diff(html, blocks), open)
+            val flat = blocks.toString()
+            assertTrue("url=https://example.com/last" in flat && "Image(src=https://images.ecency.com/p/last" in flat, flat.takeLast(300))
+        }
+    }
+
+    /** Each card reads its post; the links after the last card still open theirs. */
+    @Test
+    fun aBodyOfPostLinksHasALimitedNumberOfCards() {
+        fun links(from: Int, count: Int) = (from until from + count).joinToString("") {
+            "<p><a class=\"markdown-post-link\" data-is-inline=\"true\" data-author=\"spike-author\" data-permlink=\"p$it\" data-href=\"https://ecency.com/@spike-author/p$it\">https://ecency.com/@spike-author/p$it</a></p>"
+        }
+        val open = "<sub>".repeat(BlockBuilder.MAX_DEPTH + 5)
+        val close = "</sub>".repeat(BlockBuilder.MAX_DEPTH + 5)
+        val blocks = BlockBuilder.build(links(0, BlockBuilder.MAX_CARDS - 1) + open + links(1000, 2) + close + links(2000, 2))
+        assertEquals(BlockBuilder.MAX_CARDS, blocks.count { it is Block.PostPreview })
+        val rest = blocks.filterIsInstance<Block.Paragraph>().map { it.inlines.single() as Inline.Link }
+        assertEquals(listOf("p1001", "p2000", "p2001").map { LinkTarget.Post("spike-author", it) }, rest.map { it.target })
+        assertEquals("https://ecency.com/@spike-author/p2001", rest.last().children.plainText())
+    }
+
     @Test
     fun spoofedPostCardsNeedValidTargets() {
         assertEquals(listOf(p(t("x"))), a("markdown-post-link", "data-is-inline=\"true\" data-author=\"a\" data-permlink=\"b\""))

@@ -1,6 +1,7 @@
 package com.ecency.core.render.methods
 
 import com.ecency.core.render.js.Js
+import com.ecency.core.render.dom.Document
 import com.ecency.core.render.dom.Element
 import com.ecency.core.render.dom.Node
 import com.ecency.core.render.dom.Text
@@ -55,48 +56,13 @@ internal object TextMethod {
         if (linkified != escaped) {
             val doc = XmlDomParser.parseFromString("<span class=\"wr\">$linkified</span>")
             val replaceNode = doc.firstChild
-            if (replaceNode != null) {
-                parent.insertBefore(replaceNode, node)
-                node.parentNode!!.removeChild(node)
-            }
+            if (replaceNode != null) parent.replaceChild(replaceNode, node)
             return
         }
 
         // Image URLs were handled by linkify above (imageUrlEnd, 2.5.46): no whole-node image here.
 
-        val yt = Scanners.youtubeFind(nodeValue)
-        if (yt != null) {
-            val vid = yt.id
-            val doc = node.ownerDocument!!
-            val thumbnail = ctx.proxy.proxify("https://img.youtube.com/vi/${vid.substringBefore('?')}/hqdefault.jpg")
-            val startTime = Helper.extractYtStartTime(nodeValue)
-            val container = doc.createElement("p")
-            val anchor = doc.createElement("a")
-            anchor.setAttribute("class", Helper.youtubeVideoLinkClass(yt.matched))
-            anchor.setAttribute("data-embed-src", "https://www.youtube.com/embed/$vid?autoplay=1")
-            anchor.setAttribute("data-youtube", vid)
-            if (startTime.isNotEmpty()) anchor.setAttribute("data-start-time", startTime)
-            val thumbImg = doc.createElement("img")
-            thumbImg.setAttribute("class", "no-replace video-thumbnail")
-            thumbImg.setAttribute("src", thumbnail)
-            anchor.appendChild(thumbImg)
-            val play = doc.createElement("span")
-            play.setAttribute("class", "markdown-video-play")
-            anchor.appendChild(play)
-            container.appendChild(anchor)
-            // 2.5.45: the text around the URL stays where it was. The match starts at `youtube.com/`; widen it to the
-            // whole whitespace-delimited URL.
-            var start = yt.start
-            while (start > 0 && !Js.isSpace(nodeValue[start - 1])) start--
-            var end = yt.end
-            while (end < nodeValue.length && !Js.isSpace(nodeValue[end])) end++
-            val before = nodeValue.substring(0, start)
-            val after = nodeValue.substring(end)
-            if (before.isNotEmpty()) parent.insertBefore(doc.createTextNode(before), node)
-            if (after.isNotEmpty()) parent.insertBefore(doc.createTextNode(after), node.nextSibling)
-            parent.replaceChild(container, node)
-            return
-        }
+        if (youtubePlayers(node, parent, ctx)) return
 
         if (nodeValue.isNotEmpty()) {
             val postMatch = Consts.POST_REGEX.find(Js.trim(nodeValue)) ?: return
@@ -115,6 +81,56 @@ internal object TextMethod {
             val replaceNode = XmlDomParser.parseFromString("<a $attrs>/@$author/$permlink</a>").firstChild
             if (replaceNode != null) parent.replaceChild(replaceNode, node)
         }
+    }
+
+    /**
+     * Each YouTube address in the text of [node] becomes its player, and the words around it stay where they were (2.5.45).
+     * An address is everything between two spaces, and its video and start time are read from that address alone (README
+     * "Deliberate deviations from the oracle"). False when the text has none.
+     */
+    private fun youtubePlayers(node: Text, parent: Node, ctx: RenderContext): Boolean {
+        val text = node.data
+        val doc = node.ownerDocument!!
+        var done = 0
+        var at = Js.indexOfCi(text, "youtu", 0)
+        while (at >= 0) {
+            var start = at
+            while (start > done && !Js.isSpace(text[start - 1])) start--
+            var end = at
+            while (end < text.length && !Js.isSpace(text[end])) end++
+            val address = text.substring(start, end)
+            val video = Scanners.youtubeFind(address)
+            if (video != null) {
+                if (start > done) parent.insertBefore(doc.createTextNode(text.substring(done, start)), node)
+                parent.insertBefore(youtubePlayer(video, Helper.extractYtStartTime(address), doc, ctx), node)
+                done = end
+            }
+            at = Js.indexOfCi(text, "youtu", end)
+        }
+        if (done == 0) return false
+        if (done < text.length) parent.insertBefore(doc.createTextNode(text.substring(done)), node)
+        parent.removeChild(node)
+        return true
+    }
+
+    private fun youtubePlayer(video: Scanners.YtMatch, startTime: String, doc: Document, ctx: RenderContext): Element {
+        val vid = video.id
+        val thumbnail = ctx.proxy.proxify("https://img.youtube.com/vi/${vid.substringBefore('?')}/hqdefault.jpg")
+        val container = doc.createElement("p")
+        val anchor = doc.createElement("a")
+        anchor.setAttribute("class", Helper.youtubeVideoLinkClass(video.matched))
+        anchor.setAttribute("data-embed-src", "https://www.youtube.com/embed/$vid?autoplay=1")
+        anchor.setAttribute("data-youtube", vid)
+        if (startTime.isNotEmpty()) anchor.setAttribute("data-start-time", startTime)
+        val thumbImg = doc.createElement("img")
+        thumbImg.setAttribute("class", "no-replace video-thumbnail")
+        thumbImg.setAttribute("src", thumbnail)
+        anchor.appendChild(thumbImg)
+        val play = doc.createElement("span")
+        play.setAttribute("class", "markdown-video-play")
+        anchor.appendChild(play)
+        container.appendChild(anchor)
+        return container
     }
 
     private fun postMatchWhitelisted(host: String) = (if (host.startsWith("www.")) host.substring(4) else host) in Consts.WHITE_LIST

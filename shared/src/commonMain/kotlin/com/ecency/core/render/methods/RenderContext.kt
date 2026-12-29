@@ -1,5 +1,6 @@
 package com.ecency.core.render.methods
 
+import com.ecency.core.app.ErrorReports
 import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.RenderOptions
 import com.ecency.core.render.SeoContext
@@ -25,6 +26,9 @@ internal class RenderContext(
 
     fun withPlaceholderDelimiter(delimiter: String?): RenderContext =
         if (delimiter == placeholderDelimiter) this else RenderContext(forApp, parentDomain, seo, options, proxy, delimiter)
+
+    /** This render as iframe() hands it to a() for the link it writes: without the options and the author's standing. */
+    fun withoutOptions(): RenderContext = RenderContext(forApp, parentDomain, null, RenderOptions(), proxy, placeholderDelimiter)
 }
 
 /** traverse's `{ firstImageFound, imageCount }`, one per document pass. */
@@ -41,3 +45,15 @@ internal class TransformError(message: String) : RuntimeException(message)
  * cancelled background job must stop, not fall back).
  */
 internal fun isFatal(t: Throwable): Boolean = t is OutOfMemoryError || t is kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * What [block] gives, or [fallback] (reported as [where]) when it fails: with an exception or an Error, everything but
+ * [isFatal] counts.
+ */
+internal inline fun <T> orFallback(fallback: T, where: String, block: () -> T): T = try {
+    block()
+} catch (t: Throwable) {
+    if (isFatal(t)) throw t
+    ErrorReports.quiet(t, where)
+    fallback
+}

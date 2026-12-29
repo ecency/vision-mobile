@@ -133,11 +133,12 @@ internal object Scanners {
      */
     fun youtubeFind(s: String): YtMatch? {
         val n = s.length
+        val line = YtLine()
         var p = Js.indexOfCi(s, "youtu", 0)
         while (p >= 0) {
             if (Js.startsWithCi(s, "youtube.com/", p)) {
                 val q = p + 12
-                val id = youtubeComId(s, q)
+                val id = youtubeComId(s, q, line)
                 if (id >= 0) return YtMatch(p, id + 11, s.substring(id, id + 11), s.substring(p, id + 11))
             } else if (Js.startsWithCi(s, "youtu.be/", p) && idAt(s, p + 9)) {
                 return YtMatch(p, p + 20, s.substring(p + 9, p + 20), s.substring(p, p + 20))
@@ -148,20 +149,36 @@ internal object Scanners {
         return null
     }
 
+    /**
+     * What [youtubeFind] knows of the line it reads: its [end], and the ends of the lines whose path and query held no
+     * id. A later address on such a line would look through a part of the same characters again.
+     */
+    private class YtLine {
+        var end = -1
+        var noPathId = -1
+        var noQueryId = -1
+
+        fun endFrom(s: String, from: Int): Int {
+            if (from > end) end = lineEnd(s, from)
+            return end
+        }
+    }
+
     /** Start of the id for the `youtube\.com\/` branch with the path starting at [q], or -1. */
-    private fun youtubeComId(s: String, q: Int): Int {
+    private fun youtubeComId(s: String, q: Int, line: YtLine): Int {
         val n = s.length
-        val lineEndQ = lineEnd(s, q)
+        val lineEndQ = line.endFrom(s, q)
         // [^\/]+\/.+\/  (the [^/] run must be maximal: it has to be followed by '/')
         var r = q
         while (r < n && s[r] != '/') r++
         if (r > q && r < n) {
-            val le = lineEnd(s, r + 1)
-            var e = le - 1
+            val le = line.endFrom(s, r + 1)
+            var e = if (le == line.noPathId) -1 else le - 1
             while (e >= r + 2) {
                 if (s[e] == '/' && idAt(s, e + 1)) return e + 1
                 e--
             }
+            line.noPathId = le
         }
         // (?:v|e(?:mbed)?)\/
         if (Js.startsWithCi(s, "v/", q) && idAt(s, q + 2)) return q + 2
@@ -170,7 +187,7 @@ internal object Scanners {
         // shorts\/
         if (Js.startsWithCi(s, "shorts/", q) && idAt(s, q + 7)) return q + 7
         // .*[?&]v=
-        var e = lineEndQ - 1
+        var e = if (lineEndQ == line.noQueryId) -1 else lineEndQ - 1
         while (e >= q) {
             val c = s[e]
             if ((c == '?' || c == '&') && e + 2 < n && (s[e + 1] == 'v' || s[e + 1] == 'V') && s[e + 2] == '=' && idAt(s, e + 3)) {
@@ -178,7 +195,29 @@ internal object Scanners {
             }
             e--
         }
+        line.noQueryId = lineEndQ
         return -1
+    }
+
+    private val GONE_PLAYERS = listOf("emb.d.tube/#!/", "www.vimm.tv/")
+
+    /**
+     * `GONE_PLAYER_REGEX = /^(?:https?:)?\/\/(?:emb\.d\.tube\/#!|www\.vimm\.tv|(?:[a-z\d-]+\.)+dapplr\.in\/file\/dapplr-videos)\/./i`
+     * as a test (2.6.5, #2316), read by hand.
+     */
+    fun isGonePlayer(s: String): Boolean {
+        val host = if (s.startsWith("//")) 2 else schemeEnd(s, 0)
+        if (host < 0) return false
+        val path = GONE_PLAYERS.firstOrNull { Js.startsWithCi(s, it, host) }?.let { host + it.length } ?: dapplrVideo(s, host)
+        return path >= 0 && path < s.length && !Js.isLineTerminator(s[path])
+    }
+
+    /** Where `(?:[a-z\d-]+\.)+dapplr\.in\/file\/dapplr-videos\/` ends when it stands at [host], or -1. */
+    private fun dapplrVideo(s: String, host: Int): Int {
+        val end = s.indexOf('/', host) - ".dapplr.in".length
+        if (end <= host || !Js.startsWithCi(s, ".dapplr.in/file/dapplr-videos/", end)) return -1
+        val labels = (host until end).all { s[it] == '-' || isAsciiAlnum(s[it]) || (s[it] == '.' && it > host && s[it - 1] != '.') } && s[end - 1] != '.'
+        return if (labels) end + ".dapplr.in/file/dapplr-videos/".length else -1
     }
 
     /** `IPFS_REGEX = /^https?:\/\/[^/]+\/(ip[fn]s)\/([^/?#]+)/gim` used as a test (`^` also after line terminators). */
@@ -213,7 +252,7 @@ internal object Scanners {
      * The match is the first line holding "vimeo.com" with a "/" and a digit after it (later
      * "vimeo.com"s on a failing line fail too). The greedy `.*` makes the id the digit run after the
      * last such "/" on that line: each named alternative ends in the same "/", so the empty one wins.
-     * The regex itself backtracks quadratically over an href repeating "vimeo.com".
+     * Read by hand in one pass.
      */
     fun vimeoId(s: String): String? {
         var v = Js.indexOfCi(s, "vimeo.com")
@@ -235,8 +274,7 @@ internal object Scanners {
     /**
      * Match and group 1 of `TWITTER_REGEX = /(?:https?:\/\/(?:(?:twitter\.com\/(.*?)\/status\/(.*))))/i`:
      * the first "http(s)://twitter.com/" whose line has "/status/" after it; group 1 runs to the
-     * first "/status/", the match to the line's end. The regex backtracks quadratically over an href
-     * repeating the prefix.
+     * first "/status/", the match to the line's end. Read by hand in one pass.
      */
     fun twitterFind(s: String): Pair<String, String>? {
         var h = Js.indexOfCi(s, "http")

@@ -22,15 +22,16 @@ internal object ChatBlocks {
     private val block = BlockParser(full = false, chat = true)
     private val inline = InlineParser.chat()
 
-    fun parse(src: String): List<MdBlock> {
+    /** The blocks of a message are one render: they share its [env]. */
+    fun parse(src: String, env: Env = Env(src.length)): List<MdBlock> {
         if (src.isEmpty()) return emptyList()
         val tokens = ArrayList<Token>()
-        block.parse(src, inline, Env(), tokens)
-        val reader = Reader(tokens)
+        block.parse(src, inline, env, tokens)
+        val reader = Reader(tokens, env)
         return reader.blocks { false }
     }
 
-    private class Reader(val tokens: List<Token>) {
+    private class Reader(val tokens: List<Token>, val env: Env) {
         var k = 0
 
         fun blocks(until: (Token) -> Boolean): List<MdBlock> {
@@ -41,10 +42,10 @@ internal object ChatBlocks {
                     "paragraph_open" -> {
                         val text = tokens[k++].content
                         k++ // paragraph_close
-                        out += MdBlock.Paragraph(ChatInline.paragraph(text))
+                        out += MdBlock.Paragraph(ChatInline.paragraph(text, env))
                     }
                     "heading_open" -> {
-                        val runs = if (tokens[k].type == "inline") ChatInline.paragraph(tokens[k++].content) else emptyList()
+                        val runs = if (tokens[k].type == "inline") ChatInline.paragraph(tokens[k++].content, env) else emptyList()
                         k++ // heading_close
                         out += MdBlock.Heading(t.hLevel, runs)
                     }

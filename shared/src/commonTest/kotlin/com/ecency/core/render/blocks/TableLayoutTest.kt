@@ -26,7 +26,7 @@ class TableLayoutTest {
     /** Lays [t] out on a 360 wide body (columns of at least 108, padding 20, no rounding slack) with these widths. */
     private fun layout(t: Block.Table, vararg widths: Pair<String, Double>, slack: Double = 0.0): TableLayout.Result {
         val w = mapOf("h" to 0.0) + widths
-        return TableLayout.layout(t, maxWidth = 360.0, minColumn = 108.0, padding = 20.0, slack = slack) { w.getValue(it.text) }
+        return TableLayout.layout(t, maxWidth = 360.0, padding = 20.0, slack = slack) { w.getValue(it.text) }
     }
 
     private fun columns(vararg widths: Double) = widths.mapIndexed { i, v -> "c$i" to v }.toTypedArray()
@@ -83,6 +83,9 @@ class TableLayoutTest {
         val details = Block.Table.Cell(false, listOf(Block.Details(listOf(plain("Short")), listOf(text(plain("description"))))))
         // the summary draws bold after its chevron
         assertEquals(listOf(listOf(Word("Short", true, inset = 24.0), Word("description", false))), words(Block.Table(listOf(row(details)))))
+        // the chevron keeps its room in a small place, where a quote would not be drawn
+        val small = TableLayout.layout(Block.Table(listOf(row(details, cell(false, plain("label"))))), 0.0, slack = 0.0) { 60.0 }
+        assertEquals(listOf(60.0 + 24.0 + 20.0, 80.0), small.widths)
     }
 
     @Test
@@ -137,10 +140,12 @@ class TableLayoutTest {
 
     @Test
     fun aShortRowsLastCellSpansTheColumnsItLacks() {
-        val r = TableLayout.Result(listOf(100.0, 60.0, 40.0), scroll = false)
+        val r = TableLayout.Result(listOf(100.0, 60.0, 40.0), scroll = true, room = 130.0, padding = 20.0)
         assertEquals(listOf(100.0, 60.0, 40.0), (0 until 3).map { r.cellWidth(it, 3) })
         assertEquals(listOf(100.0, 100.0), (0 until 2).map { r.cellWidth(it, 2) })
         assertEquals(200.0, r.cellWidth(0, 1))
+        // a cell over several columns can be wider than the body, its pictures and tables not
+        assertEquals(listOf(80.0, 80.0, 130.0), listOf(r.contentWidth(0, 2), r.contentWidth(1, 2), r.contentWidth(0, 1)))
         val t = grid(3, false, row(cell(false, plain("a")), cell(false, plain("b"))))
         assertEquals(listOf(1, 1, 1, 1, 2), TableLayout.cells(t).map { it.span })
     }
@@ -192,11 +197,75 @@ class TableLayoutTest {
         // a code block or image has no words, but its column must not shrink to its padding beside a long label
         for (block in listOf(Block.Code("val x = 1"), Block.Image("https://example.com/a.png", null))) {
             val t = Block.Table(listOf(row(cell(false, plain("label")), Block.Table.Cell(false, listOf(block)))))
-            assertTrue(TableLayout.cells(t)[1].block)
+            assertTrue(TableLayout.cells(t)[1].held.isNotEmpty())
             val r = layout(t, "label" to 280.0)
             assertTrue(r.scroll)
             assertEquals(listOf(300.0, 108.0), r.widths)
         }
+    }
+
+    private val picture = Block.Image("https://example.com/a.png", null)
+    private fun holding(vararg blocks: Block) = Block.Table.Cell(false, blocks.toList())
+
+    @Test
+    fun aQuoteOrListInACellTakesItsRoomBesidesTheColumnOfWhatItHolds() {
+        // a picture alone: 108, 88 of it the picture's
+        for ((block, takes) in listOf(Block.Quote(listOf(picture)) to 45.0, Block.ListBlock(false, 1, listOf(listOf(Block.Quote(listOf(picture))))) to 75.0)) {
+            val r = layout(Block.Table(listOf(row(cell(false, plain("label")), holding(block)))), "label" to 280.0)
+            assertEquals(listOf(300.0, 108.0 + takes), r.widths)
+            assertEquals(88.0 + takes, r.contentWidth(1, 2))
+        }
+    }
+
+    @Test
+    fun aTableInACellHasRoomForAReadableColumn() {
+        val inner = Block.Table(listOf(row(cell(false, plain("inner")))))
+        val r = layout(Block.Table(listOf(row(cell(false, plain("label")), holding(inner)))), "label" to 280.0, "inner" to 10.0)
+        assertEquals(110.0, r.contentWidth(1, 2), "a cell of 90 and its padding")
+        assertFalse(TableLayout.layout(inner, r.contentWidth(1, 2)) { 88.0 }.scroll)
+    }
+
+    /** A third level reply on a small phone, a table in a cell, a narrow window. */
+    @Test
+    fun aTableInASmallPlaceKeepsReadableColumns() {
+        val code = Block.Table(listOf(row(cell(false, plain("label")), holding(Block.Code("val x = 1")))))
+        assertEquals(90.0, TableLayout.layout(code, 156.0, slack = 0.0) { 100.0 }.widths[1])
+        val pictures = Block.Table(listOf(row(cell(false, plain("label")), holding(picture))))
+        for (width in listOf(77.0, 20.0, 0.0, -13.0)) {
+            val r = TableLayout.layout(pictures, width, slack = 0.0) { 60.0 }
+            assertTrue(r.scroll, "$width")
+            assertEquals(BodyRoom.LEAST, r.room, "$width")
+            assertEquals(listOf(80.0, 40.0), r.widths, "$width")
+        }
+        // all of it readable without scrolling where there is that much, and only there
+        assertFalse(TableLayout.layout(pictures, 120.0, slack = 0.0) { 60.0 }.scroll)
+        assertEquals(listOf(true, false), listOf(100.0, 110.0).map { TableLayout.layout(pictures, it, slack = 0.0) { 40.0 }.scroll })
+    }
+
+    @Test
+    fun aLinkInAQuoteWrapsInTheRoomTheQuoteLeavesIt() {
+        // the label leaves the link 130: 45 for the quote, 20 for the padding and 65 for the link, less than any column's 88
+        val quoted = Block.Table(listOf(row(cell(false, plain("label")), holding(Block.Quote(listOf(text(plain("link"))))))))
+        val r = layout(quoted, "label" to 210.0, "link" to 900.0)
+        assertTrue(r.scroll)
+        assertEquals(listOf(230.0, 360.0), r.widths)
+        // 170 are enough
+        assertEquals(listOf(190.0, 170.0), layout(quoted, "label" to 170.0, "link" to 900.0).widths)
+    }
+
+    @Test
+    fun quotesDeeperThanAreDrawnTakeNoRoomInACell() {
+        // no frame leaves a text less than 90: of the 340 in a cell they take 250 at most
+        val deep = (1..20).fold<Int, Block>(text(plain("word"))) { inner, _ -> Block.Quote(listOf(inner)) }
+        val r = layout(Block.Table(listOf(row(holding(deep), cell(false, plain("label"))))), "word" to 40.0, "label" to 280.0)
+        assertEquals(listOf(40.0 + 250.0 + 20.0, 300.0), r.widths)
+    }
+
+    @Test
+    fun aNumberOfManyDigitsTakesMoreOfACellThanItsBox() {
+        fun need(start: Int) = words(Block.Table(listOf(row(holding(Block.ListBlock(true, start, listOf(listOf(text(plain("a"))))))))))[0].single().inset
+        assertEquals(30.0, need(99))
+        assertEquals(50.0, need(2026))
     }
 
     @Test
@@ -301,7 +370,7 @@ class TableLayoutTest {
     fun aSqueezedLinkColumnFitsDespiteRoundingInTheSum() {
         // 0.3 + 33.3 and what they leave the link add up to 360.30000000000007: the table still fits
         val t = grid(3)
-        val r = TableLayout.layout(t, maxWidth = 360.3, minColumn = 108.0, padding = 0.0, slack = 0.0) {
+        val r = TableLayout.layout(t, maxWidth = 360.3, padding = 0.0, slack = 0.0) {
             mapOf("c0" to 0.3, "c1" to 33.3, "c2" to 900.0).getValue(it.text)
         }
         assertFalse(r.scroll, "${r.widths}")

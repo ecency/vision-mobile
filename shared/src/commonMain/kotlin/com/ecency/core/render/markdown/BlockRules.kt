@@ -5,6 +5,12 @@ import com.ecency.core.render.js.Js
 internal object BlockRules {
     const val MAX_NESTING = 20
 
+    /** render-helper 2.6.4 `quotes`: how many lines the quotes of one render look ahead in all. After that each further quote is one line. */
+    private const val MAX_LINES_AHEAD = 500_000
+
+    /** The same rule's start of a line without `>` that goes on with a quote's paragraph: before any text, so no rule finds a mark there. */
+    private const val NO_START = -1_000_000_000
+
     fun code(state: StateBlock, startLine: Int, endLine: Int, @Suppress("UNUSED_PARAMETER") silent: Boolean): Boolean {
         if (state.tShift[startLine] - state.blkIndent < 4) return false
         var nextLine = startLine + 1
@@ -64,7 +70,8 @@ internal object BlockRules {
         return true
     }
 
-    fun blockquote(state: StateBlock, startLine: Int, endLine: Int, silent: Boolean): Boolean {
+    fun blockquote(state: StateBlock, startLine: Int, endLineIn: Int, silent: Boolean): Boolean {
+        val endLine = if (state.env.linesAhead > MAX_LINES_AHEAD) startLine + 1 else endLineIn
         var pos = state.bMarks[startLine] + state.tShift[startLine]
         var max = state.eMarks[startLine]
         if (pos > max) return false
@@ -103,7 +110,7 @@ internal object BlockRules {
             if (terminatorRules.any { it(state, nextLine, endLine, true) }) break
             oldBMarks.add(state.bMarks[nextLine])
             oldTShift.add(state.tShift[nextLine])
-            state.tShift[nextLine] = -1337
+            state.tShift[nextLine] = NO_START
             nextLine++
         }
 
@@ -111,6 +118,7 @@ internal object BlockRules {
         state.parentType = "blockquote"
         state.tokens.add(Token("blockquote_open", state.level++))
         state.parser.tokenize(state, startLine, nextLine)
+        if (state.line < nextLine) state.env.linesAhead += nextLine - state.line
         state.tokens.add(Token("blockquote_close", --state.level))
         state.parentType = oldParentType
 
@@ -514,9 +522,8 @@ internal object BlockRules {
             return skipMarker(state, startLine) >= 0
         }
         var nextLine = startLine + 1
-        if (state.isEmpty(nextLine)) {
-            if (++nextLine > endLine) return false
-        }
+        if (state.isEmpty(nextLine)) nextLine++
+        if (nextLine >= endLine) return false // render-helper 2.6.4 `definitionLists`: it stands in its term's block
         if (state.tShift[nextLine] < state.blkIndent) return false
         var contentStart = skipMarker(state, nextLine)
         if (contentStart < 0) return false

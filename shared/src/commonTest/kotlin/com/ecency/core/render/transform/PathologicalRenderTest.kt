@@ -39,6 +39,47 @@ class PathologicalRenderTest {
         }
     }
 
+    /** Where a renderer gives something else for [md] than its length and hash in [html]. */
+    private fun differences(name: String, md: String, html: List<Triple<String, Int, String>>): List<String> =
+        html.mapNotNull { (renderer, length, hash) ->
+            val out = when (renderer) {
+                "summary" -> helper.postBodySummary(md, 0)
+                "simple" -> helper.simpleMarkdownToHTML(md)
+                else -> helper.renderPostBody(md, renderer == "app")
+            }
+            if (length to hash == out.length to fnv(out)) null else "$name $renderer: ${out.length} characters for $length"
+        }
+
+    /** render-helper 2.6.3: a render has a budget for its marks and counts its notes; what follows them reads as on the website. */
+    @Test
+    fun openMarksEndWhereRenderHelperEndsThem() {
+        val failures = PathologicalCases.bounded.flatMap { c ->
+            differences(c.name, body("", c.unit, c.count, PathologicalCases.AFTER_MARKS), c.html)
+        }
+        assertEquals(emptyList(), failures)
+    }
+
+    /**
+     * render-helper 2.6.4: the quotes of a render share a budget. A line that goes on with a quote without its mark starts
+     * nothing, also far down in a text.
+     */
+    @Test
+    fun quotesEndWhereRenderHelperEndsThem() {
+        val failures = PathologicalCases.quotes.flatMap { c ->
+            val md = c.pieces.joinToString("") { (piece, count) -> piece.repeat(count) } + PathologicalCases.AFTER_QUOTES
+            differences(c.name, md, c.html)
+        }
+        assertEquals(emptyList(), failures)
+    }
+
+    /** render-helper 2.6.3: a name on each of many lines, every line in its place. */
+    @Test
+    fun aLongListOfNamesKeepsItsOrderAndItsLineBreaks() {
+        val names = List(500) { "user$it" }
+        val lines = helper.renderPostBody(names.joinToString("\n") { "@$it says hi" }, false).split("<br />")
+        assertEquals(names.map { "@$it says hi" }, lines.map { it.replace(Regex("<[^>]*>"), "").trim() })
+    }
+
     /** render-helper 2.5.45 (#1920): an adjacent run of tags is linked in one pass, at any length (no nesting). */
     @Test
     fun aTagChainPastTheDepthLimitIsLinkedWhole() {
@@ -103,8 +144,7 @@ class PathologicalRenderTest {
         }) { sanitize(it) }
         // angle destinations and angle reference definitions, read back from the source
         assertLinear("angle links", { n -> "[x](<https://e.example/a b?q=&amp;amp;>) ".repeat(n) }, 1_000)
-        // one definition per paragraph: Remarkable re-slices a paragraph's rest after each of its definitions
-        // (quadratic in JS too), which is not the angle rule's cost
+        // one definition per paragraph: only the angle rule is measured
         assertLinear("angle definitions", { n -> (1..n).joinToString("") { "[r$it]: <https://e.example/a b?q=&amp;amp;>\n\n" } + "[x][r1]" }, 1_000)
         // placeholderDelimiter's two-character fallback: every single delimiter taken, many entities
         val taken = "\u200B\u2060\u2061\u2062\u2063\u2064" + (0xE100..0xF8FF).map { it.toChar() }.joinToString("")
@@ -231,6 +271,18 @@ class PathologicalRenderTest {
         assertLinear("mention repeat", { n -> "@a.".repeat(n) }, 10_000)
         // a run whose first mention is refused (17 characters): the run is not collected past it (review of #3714)
         assertLinear("refused mention runs", { n -> "@aaaaaaaaaaaaaaaaa#-".repeat(n) }, 2_000)
+    }
+
+    /** The card reads what a line holds after the quote and list marks it starts with, however many those are. */
+    @Test
+    fun aCardReadsALineAfterItsQuoteAndListMarks() {
+        val address = "https://e.example/a.png"
+        // up to three spaces before a quote's mark and nine digits in a list's, behind other marks too (as render-helper 2.6.4)
+        val inPre = mapOf(">    > " to null, "* 123456789.  > " to null, "* 1234567890.  > " to address)
+        assertEquals(inPre, inPre.mapValues { (marks, _) -> helper.getEntryImageRawUrl("$marks<pre>![x]($address)</pre>") })
+        for (mark in listOf(">", "- ", "1. > ")) {
+            assertEquals(address, helper.getEntryImageRawUrl(mark.repeat(200 / mark.length) + "![x]($address)"), mark)
+        }
     }
 
     @Test

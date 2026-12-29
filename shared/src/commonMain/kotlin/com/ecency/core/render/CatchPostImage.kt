@@ -1,5 +1,6 @@
 package com.ecency.core.render
 
+import com.ecency.core.render.dom.tagBudget
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.markdown.BlockParser
 import com.ecency.core.render.methods.CleanReply
@@ -835,23 +836,30 @@ internal class CatchPostImage(private val helper: RenderHelper) {
         return -1
     }
 
-    /** Index of the `>` ending an opening tag, -1 when unterminated, [BROKEN] for broken or self-closing. */
-    private fun findOpenTagEnd(lower: String, openAt: Int): Int {
-        var quote = '\u0000'
-        var i = openAt + 1
-        while (i < lower.length) {
-            val c = lower[i]
-            if (c == '\n') return BROKEN
-            if (quote != '\u0000') {
-                if (c == quote) quote = '\u0000'
-            } else if (c == '"' || c == '\'') {
-                quote = c
-            } else if (c == '>') {
-                return if (lower[i - 1] == '/') BROKEN else i
+    /**
+     * `findOpenTagEnd` on one text, with a budget of a few times the text's length, far above real posts: past it the rest
+     * counts as broken.
+     */
+    internal class OpenTags(private val lower: String, private var budget: Long = tagBudget(lower.length)) {
+        /** Index of the `>` ending an opening tag, -1 when unterminated, [BROKEN] for broken or self-closing. */
+        fun end(openAt: Int): Int {
+            var quote = '\u0000'
+            var i = openAt + 1
+            while (i < lower.length) {
+                if (--budget < 0) return BROKEN
+                val c = lower[i]
+                if (c == '\n') return BROKEN
+                if (quote != '\u0000') {
+                    if (c == quote) quote = '\u0000'
+                } else if (c == '"' || c == '\'') {
+                    quote = c
+                } else if (c == '>') {
+                    return if (lower[i - 1] == '/') BROKEN else i
+                }
+                i++
             }
-            i++
+            return -1
         }
-        return -1
     }
 
     private val HTML_BLOCK_TAGS = setOf(
@@ -861,25 +869,24 @@ internal class CatchPostImage(private val helper: RenderHelper) {
         "script", "section", "style", "table", "tbody", "td", "textarea", "tfoot", "th", "tr", "thead", "ul", "video",
     )
 
-    /** `^ {0,3}> ?` length, or -1. */
-    private fun blockquotePrefix(line: String): Int {
-        var i = 0
-        while (i < 3 && i < line.length && line[i] == ' ') i++
+    /** Where `^ {0,3}> ?` ends in what [line] holds from [from] on, or -1. */
+    private fun blockquotePrefix(line: String, from: Int): Int {
+        var i = from
+        while (i < from + 3 && i < line.length && line[i] == ' ') i++
         if (i >= line.length || line[i] != '>') return -1
         i++
         if (i < line.length && line[i] == ' ') i++
         return i
     }
 
-    /** `^(?:[-*+]|\d{1,9}[.)]) +` length, or -1. */
-    private fun listPrefix(line: String): Int {
-        var i: Int
-        if (line.isNotEmpty() && (line[0] == '-' || line[0] == '*' || line[0] == '+')) {
-            i = 1
+    /** Where `^(?:[-*+]|\d{1,9}[.)]) +` ends in what [line] holds from [from] on, or -1. */
+    private fun listPrefix(line: String, from: Int): Int {
+        var i = from
+        if (i < line.length && (line[i] == '-' || line[i] == '*' || line[i] == '+')) {
+            i++
         } else {
-            i = 0
             while (i < line.length && line[i] in '0'..'9') i++
-            if (i == 0 || i > 9 || i >= line.length || (line[i] != '.' && line[i] != ')')) return -1
+            if (i == from || i - from > 9 || i >= line.length || (line[i] != '.' && line[i] != ')')) return -1
             i++
         }
         val s = i
@@ -942,18 +949,16 @@ internal class CatchPostImage(private val helper: RenderHelper) {
             var lastWasList = false
             var inlineRemainder = false
             while (true) {
-                val bq = blockquotePrefix(line)
+                val bq = blockquotePrefix(line, stripped)
                 if (bq >= 0) {
-                    line = line.substring(bq)
-                    stripped += bq
+                    stripped = bq
                     lastWasList = false
                     inlineRemainder = false
                     continue
                 }
-                val lm = listPrefix(line)
+                val lm = listPrefix(line, stripped)
                 if (lm >= 0) {
-                    line = line.substring(lm)
-                    stripped += lm
+                    stripped = lm
                     if (lastWasList) inlineRemainder = true
                     sawList = true
                     lastWasList = true
@@ -961,6 +966,7 @@ internal class CatchPostImage(private val helper: RenderHelper) {
                 }
                 break
             }
+            line = line.substring(stripped) // once: a copy at each mark would read the line again for each
             if (sawList) {
                 listIndent = stripped
                 nestedItem = inlineRemainder
@@ -999,10 +1005,11 @@ internal class CatchPostImage(private val helper: RenderHelper) {
     private fun blankSpans(input: Spellings, open: String, close: String, tagNames: Boolean, blockMask: BooleanArray?): Spellings {
         val text = input.text
         val lower = input.lower
+        val tags = OpenTags(lower)
         fun findOpen(from: Int): Int {
             if (!tagNames) return lower.indexOf(open, from)
             var at = findTag(lower, open, from, true)
-            while (at != -1 && (findOpenTagEnd(lower, at) == BROKEN || (blockMask != null && !blockMask[at]))) {
+            while (at != -1 && (tags.end(at) == BROKEN || (blockMask != null && !blockMask[at]))) {
                 at = findTag(lower, open, at + open.length, true)
             }
             return at
@@ -1134,12 +1141,13 @@ internal class CatchPostImage(private val helper: RenderHelper) {
 
     private fun blankUnequalAnchors(cleaned: String, textContent: Boolean): String {
         val lower = Js.toLowerCase(cleaned)
+        val tags = OpenTags(lower)
         val out = StringBuilder()
         var changed = false
         var from = 0
         var at = findTag(lower, "<a", 0, true)
         while (at != -1) {
-            val gt = findOpenTagEnd(lower, at)
+            val gt = tags.end(at)
             if (gt == BROKEN || gt == -1 || hasGluedAttribute(jsSlice(cleaned, at, gt))) {
                 at = findTag(lower, "<a", at + 2, true)
                 continue

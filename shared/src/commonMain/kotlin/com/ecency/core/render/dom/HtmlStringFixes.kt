@@ -24,7 +24,7 @@ object HtmlStringFixes {
         val lastGt = html.lastIndexOf('>')
         // 2.5.45: characters scanned by tags that never closed. A '>' only ever inside a quoted value defeats the
         // guard above; past this budget the rest is copied as written, so the work stays linear.
-        val scanBudget = 4L * n + 4096
+        val scanBudget = tagBudget(n)
         var wasted = 0L
         var i = 0
         while (i < n) {

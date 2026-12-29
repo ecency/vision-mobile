@@ -77,6 +77,7 @@ internal object IframeMethod {
     /**
      * 2.5.45 (#1919): the src trimmed as a browser reads it; a known provider normalises the iframe, then the result
      * is held to the embed allow list in iframe()'s canonical spelling. Anything else becomes the placeholder.
+     * 2.6.5 (#2316): the frame of a player `GONE_PLAYER_REGEX` names becomes a link to its address, read as every other link.
      */
     fun iframe(el: Element, ctx: RenderContext) {
         val parent = el.parentNode ?: return
@@ -85,7 +86,16 @@ internal object IframeMethod {
             parent.removeChild(el)
             return
         }
-        val supported = applyProvider(el, src, ctx)
+        if (Scanners.isGonePlayer(src)) {
+            val link = el.ownerDocument!!.createElement("a")
+            val href = if (src.startsWith("//")) "https:$src" else src
+            link.textContent = href
+            link.setAttribute("href", href)
+            parent.replaceChild(link, el)
+            AMethod.a(link, ctx.withoutOptions())
+            return
+        }
+        val supported = Helper.isAddress(src) && applyProvider(el, src, ctx)
         // Skatehive swaps the iframe for a <video>; nothing left to check.
         if (el.parentNode == null) return
         if (supported) {
@@ -180,30 +190,6 @@ internal object IframeMethod {
                     "https://w.soundcloud.com/player/?url=$url&auto_play=false&hide_related=false&show_comments=true&show_user=true&show_reposts=false&visual=true",
                 )
             }
-            return true
-        }
-
-        if (Consts.D_TUBE_EMBED_REGEX.containsMatchIn(src)) {
-            el.setAttribute("src", src)
-            el.setAttribute("sandbox", "allow-scripts allow-same-origin")
-            el.setAttribute("frameborder", "0")
-            el.setAttribute("allowfullscreen", "true")
-            return true
-        }
-
-        if (Consts.VIMM_EMBED_REGEX.containsMatchIn(src)) {
-            el.setAttribute("src", src)
-            el.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups")
-            el.setAttribute("frameborder", "0")
-            el.setAttribute("allowfullscreen", "true")
-            return true
-        }
-
-        if (Consts.DAPPLR_REGEX.containsMatchIn(src)) {
-            el.setAttribute("src", src)
-            el.setAttribute("sandbox", "allow-scripts allow-same-origin")
-            el.setAttribute("frameborder", "0")
-            el.setAttribute("allowfullscreen", "true")
             return true
         }
 

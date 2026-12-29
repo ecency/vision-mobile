@@ -4,6 +4,9 @@ import com.ecency.core.render.js.Js
 /** xmldom's `ParseError`: the input is too malformed for xmldom (render-helper then repairs it). */
 class DomParseException(message: String) : RuntimeException(message)
 
+/** How many characters may be read for start tags that turn out to be none, in a text of [length]. Far above real posts. */
+internal fun tagBudget(length: Int): Long = 4L * length + 4096
+
 /**
  * Port of `@xmldom/xmldom` 0.9.12 `DOMParser.parseFromString(source, "text/html")` with the
  * swallow-all `onError` handler render-helper installs (`consts/dom-parser.const.ts`):
@@ -14,9 +17,12 @@ class DomParseException(message: String) : RuntimeException(message)
  * title contents are raw text, and entities are expanded from xmldom's HTML entity table.
  */
 object XmlDomParser {
-    fun parseFromString(source: String): Document {
+    fun parseFromString(source: String): Document = normalizeLineEndings(source).let { parse(it, tagBudget(it.length)) }
+
+    /** [source] with line ends of one kind; past [tagBudget] the parser gives up and the body takes the repair path. */
+    internal fun parse(source: String, tagBudget: Long): Document {
         val builder = DomBuilder()
-        SaxParser(normalizeLineEndings(source), builder).parse()
+        SaxParser(source, builder, tagBudget).parse()
         builder.doc.normalize()
         if (builder.doc.documentElement == null) throw DomParseException("missing root element")
         return builder.doc
@@ -145,7 +151,7 @@ private class DomBuilder {
     }
 }
 
-private class SaxParser(private val source: String, private val b: DomBuilder) {
+private class SaxParser(private val source: String, private val b: DomBuilder, private var tagBudget: Long) {
     private val entityMap = EntityTables.XMLDOM_HTML
     private var start = 0
     private val parseStack = ArrayList<NsMap>()
@@ -157,6 +163,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
     private val lastSingleQuote = source.lastIndexOf('\'')
     private val noCloseAfter = HashMap<String, Int>()
 
+    /** [msg] can end in a report: it never quotes the text, which can be a chat message or a draft. */
     private fun fatal(msg: String): Nothing = throw DomParseException(msg)
 
     /** `/&#?\w+;?/g` replaced through xmldom's entityReplacer. */
@@ -279,7 +286,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
         val raw = if (gt > 0) source.substring(tagStart + 2, gt) else source.substring(tagStart + 2)
         if (raw.isEmpty()) fatal("end tag name missing")
         val nameLen = if (gt > 0) XmlGrammar.qNamePrefix(raw, 0) else 0
-        if (nameLen == 0) fatal("end tag name contains invalid characters: \"$raw\"")
+        if (nameLen == 0) fatal("end tag name contains invalid characters")
         val name = raw.substring(0, nameLen)
         if (b.currentElement == null && b.doc.documentElement == null) return null
         val currentTagName = unclosedTags.lastOrNull()
@@ -290,7 +297,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                 else -> b.doc.documentElement?.tagName ?: ""
             }
         if (currentTagName != name && Js.lower(currentTagName) != Js.lower(name)) {
-            fatal("Opening and ending tag mismatch: \"$currentTagName\" != \"$raw\"")
+            fatal("Opening and ending tag mismatch")
         }
         val hadConfig = parseStack.isNotEmpty()
         if (hadConfig) parseStack.removeAt(parseStack.size - 1)
@@ -473,12 +480,19 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
 
     /** False for a recoverable error; a duplicate attribute is fatal. */
     private fun addAttribute(el: ElementAttributes, qName: String, value: String): Boolean {
-        if (qName in el.names) fatal("Attribute $qName redefined")
+        if (qName in el.names) fatal("Attribute redefined")
         var v = value
         if (v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0) {
             v = v.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
         }
         return el.addValue(qName, replaceEntities(v))
+    }
+
+    /** What was read as a start tag up to [end] is none: a recoverable error, until the body has had too many. */
+    private fun notATag(tagStart: Int, end: Int): Int {
+        tagBudget -= end - tagStart
+        if (tagBudget < 0) fatal("too many unfinished tags")
+        return FAIL
     }
 
     /** xmldom `parseElementStartPart`; returns the index of the closing `>` (or end of input). */
@@ -489,11 +503,11 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
         var s = S_TAG
         while (true) {
             if (p >= source.length) {
-                if (s == S_TAG) if (!el.assignTagName(source.substring(start, p))) return FAIL
+                if (s == S_TAG) if (!el.assignTagName(source.substring(start, p))) return notATag(tagStart, p)
                 return p
             }
             var c = source[p]
-            if (s == S_TAG && c == '<') return FAIL
+            if (s == S_TAG && c == '<') return notATag(tagStart, p)
             when (c) {
                 '=' -> when (s) {
                     S_ATTR -> {
@@ -501,7 +515,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                         s = S_EQ
                     }
                     S_ATTR_SPACE -> s = S_EQ
-                    else -> return FAIL
+                    else -> return notATag(tagStart, p)
                 }
                 '\'', '"' -> when (s) {
                     S_EQ, S_ATTR -> {
@@ -509,22 +523,22 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                         start = p + 1
                         p = if (start > (if (c == '"') lastDoubleQuote else lastSingleQuote)) -1 else source.indexOf(c, start)
                         if (p > 0) {
-                            if (!addAttribute(el, attrName, source.substring(start, p))) return FAIL
+                            if (!addAttribute(el, attrName, source.substring(start, p))) return notATag(tagStart, p)
                             s = S_ATTR_END
                         } else {
-                            return FAIL
+                            return notATag(tagStart, start)
                         }
                     }
                     S_ATTR_NOQUOT_VALUE -> {
-                        if (!addAttribute(el, attrName, source.substring(start, p))) return FAIL
+                        if (!addAttribute(el, attrName, source.substring(start, p))) return notATag(tagStart, p)
                         start = p + 1
                         s = S_ATTR_END
                     }
-                    else -> return FAIL
+                    else -> return notATag(tagStart, p)
                 }
                 '/' -> when (s) {
                     S_TAG -> {
-                        if (!el.assignTagName(source.substring(start, p))) return FAIL
+                        if (!el.assignTagName(source.substring(start, p))) return notATag(tagStart, p)
                         s = S_TAG_CLOSE
                         el.closed = true
                     }
@@ -534,11 +548,11 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                     }
                     S_ATTR_NOQUOT_VALUE, S_ATTR -> {}
                     S_ATTR_SPACE -> el.closed = true
-                    else -> return FAIL
+                    else -> return notATag(tagStart, p)
                 }
                 '>' -> {
                     when (s) {
-                        S_TAG -> if (!el.assignTagName(source.substring(start, p))) return FAIL
+                        S_TAG -> if (!el.assignTagName(source.substring(start, p))) return notATag(tagStart, p)
                         S_ATTR_END, S_TAG_SPACE, S_TAG_CLOSE -> {}
                         S_ATTR_NOQUOT_VALUE, S_ATTR, S_ATTR_SPACE -> {
                             var value: String
@@ -552,7 +566,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                                 }
                             }
                             val ok = if (s == S_ATTR_NOQUOT_VALUE) addAttribute(el, attrName, value) else addAttribute(el, value, value)
-                            if (!ok) return FAIL
+                            if (!ok) return notATag(tagStart, p)
                         }
                         S_EQ -> {}
                     }
@@ -563,7 +577,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                     if (c <= ' ') {
                         when (s) {
                             S_TAG -> {
-                                if (!el.assignTagName(source.substring(start, p))) return FAIL
+                                if (!el.assignTagName(source.substring(start, p))) return notATag(tagStart, p)
                                 s = S_TAG_SPACE
                             }
                             S_ATTR -> {
@@ -571,7 +585,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                                 s = S_ATTR_SPACE
                             }
                             S_ATTR_NOQUOT_VALUE -> {
-                                if (!addAttribute(el, attrName, source.substring(start, p))) return FAIL
+                                if (!addAttribute(el, attrName, source.substring(start, p))) return notATag(tagStart, p)
                                 s = S_TAG_SPACE
                             }
                             S_ATTR_END -> s = S_TAG_SPACE
@@ -579,7 +593,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                     } else {
                         when (s) {
                             S_ATTR_SPACE -> {
-                                if (!addAttribute(el, attrName, attrName)) return FAIL
+                                if (!addAttribute(el, attrName, attrName)) return notATag(tagStart, p)
                                 start = p
                                 s = S_ATTR
                             }
@@ -591,7 +605,7 @@ private class SaxParser(private val source: String, private val b: DomBuilder) {
                                 s = S_ATTR_NOQUOT_VALUE
                                 start = p
                             }
-                            S_TAG_CLOSE -> return FAIL
+                            S_TAG_CLOSE -> return notATag(tagStart, p)
                         }
                     }
                 }
