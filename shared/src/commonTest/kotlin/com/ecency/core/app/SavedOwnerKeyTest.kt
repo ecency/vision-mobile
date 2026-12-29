@@ -207,6 +207,36 @@ class SavedOwnerKeyTest {
         assertNull(nextStart(rn, app).question)
     }
 
+    /** Who signed in to the old app with the owner key itself is asked about it too, and a sign-out says that it goes. */
+    @Test
+    fun anOwnerKeyWithoutAPasswordIsAskedAbout() = runTest {
+        val rn = oldStorage(entry(alice, "ownerKey", mapOf("ownerKey" to wif(alice, KeyRole.OWNER), "accessToken" to "t")))
+        val app = start(rn)
+        assertEquals(OwnerKeyKind.FROM_RN, assertNotNull(app.question, "the user is asked").kind)
+        assertTrue("the owner key of @spike-alice" in app.env.ownerKeys.logoutMessage(null, listOf(alice)).orEmpty())
+        assertEquals(alice, nextStart(rn, app).question?.account, "until they answer")
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(nextStart(rn, app).question)
+    }
+
+    /** The old entry gave nothing to sign in with. Its owner key is asked about as soon as its user signed in again, not only at the next start. */
+    @Test
+    fun aSignInAsksAboutTheOwnerKeyThatWasHeldBack() = runTest {
+        val before = entry(alice, "ownerKey", mapOf("ownerKey" to wif(alice, KeyRole.OWNER)))
+        val rn = oldStorage(before)
+        val app = start(rn)
+        assertNull(app.question)
+        assertEquals(listOf(before), rn.entries())
+        app.env.session.loginWithKey(alice, wif(alice, KeyRole.POSTING))
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, assertNotNull(app.question, "the user is asked").account)
+        assertEquals(wif(alice, KeyRole.POSTING), app.stored().postingKey)
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(nextStart(rn, app).question)
+    }
+
     /** Another account did not read back, so the import is done again at the next start. */
     @Test
     fun anImportThatIsRepeatedAsksNothingAboutASavedOwnerKey() = runTest {

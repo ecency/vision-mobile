@@ -96,6 +96,11 @@ class AccountManager(
      * when it throws they are put back. The app takes them out of the RN app's storage here.
      */
     private val forgetOwnerKeys: (VaultAccount) -> Unit = {},
+    /**
+     * Runs (blocking, on [io]) once an account was signed in to and stored; it must not throw. The app brings along the
+     * owner key that the RN app's storage still holds for it here.
+     */
+    private val bringOwnerKey: (String) -> Unit = {},
 ) : EcencyCodeProvider {
     private val mutex = Mutex()
 
@@ -299,13 +304,12 @@ class AccountManager(
                 )
                 saveSession(session)
                 setCurrentUsername(username)
+                bringOwnerKey(username)
                 existing to account(username)!!
             }
         }
-        if (before != null) {
-            val signsInAnotherWay = before.keysInUse.isNotEmpty() && before.authType?.loginMethod() != stored.authType?.loginMethod()
-            if (signsInAnotherWay || before.keysToCheck.isNotEmpty() || stored.keysToCheck.isNotEmpty()) onKeysToCheck(username)
-        }
+        val signsInAnotherWay = before != null && before.keysInUse.isNotEmpty() && before.authType?.loginMethod() != stored.authType?.loginMethod()
+        if (signsInAnotherWay || !before?.keysToCheck.isNullOrEmpty() || stored.keysToCheck.isNotEmpty()) onKeysToCheck(username)
         return AccountSummary.of(stored, username)
     }
 

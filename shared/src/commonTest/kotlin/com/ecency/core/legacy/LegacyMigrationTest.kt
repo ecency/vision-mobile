@@ -253,7 +253,7 @@ class LegacyMigrationTest {
     @Test
     fun aFieldStaysWhileTheVaultLacksTheOwnerKeyItGives() {
         // the entry's own copy of the password does not open, its keys do
-        val user = JsonObject(originalUser("spike-master").jsonObject + ("masterKey" to originalUser("spike-legacy").jsonObject.getValue("postingKey")))
+        val user = JsonObject(originalUser("spike-master").jsonObject - "ownerKey" + ("masterKey" to originalUser("spike-legacy").jsonObject.getValue("postingKey")))
         val storage = rnWith(user).apply {
             values["persist:root"] = rootListing(JsonObject(listed("spike-master", "password" to LegacyFixtures.PASSWORD) + ("local" to user)))
         }
@@ -283,14 +283,76 @@ class LegacyMigrationTest {
         }
     }
 
-    /** Without the password it comes from, an owner key has no other copy than its entry, whatever else that entry gives. */
+    /** RN data of an account signed in with the owner key itself: RN files that key and a token, and the key as typed beside the account (providers/hive/auth.ts). */
+    private fun rnOwnerSignIn(): MapLegacyStorage {
+        val user = JsonObject(originalUser("spike-owner").jsonObject + ("accessToken" to originalUser("spike-master").jsonObject.getValue("accessToken")))
+        return rnWith(user).apply { values["persist:root"] = rootListing(JsonObject(listed("spike-owner", "password" to LegacyFixtures.OWNER_ONLY) + ("local" to user))) }
+    }
+
     @Test
-    fun anOwnerKeyWithoutItsPasswordKeepsItsEntry() {
-        val user = JsonObject(originalUser("spike-master").jsonObject - "masterKey")
+    fun anOwnerKeyWithoutItsPasswordComesAlongOutOfUse() {
+        val besideOtherKeys = rnWith(JsonObject(originalUser("spike-master").jsonObject - "masterKey"))
+        for ((name, key, storage) in listOf(Triple("spike-master", LegacyFixtures.OWNER, besideOtherKeys), Triple("spike-owner", LegacyFixtures.OWNER_ONLY, rnOwnerSignIn()))) {
+            val mem = InMemorySecureStore()
+            val before = storage.values.toMap()
+            assertFailsWith<IllegalStateException> { run(storage, target = KeyVault(DyingStore(mem, 0))) }
+            assertEquals(before, storage.values, "$name: the vault holds nothing yet")
+            assertEquals(listOf(name), run(storage, target = KeyVault(mem)).imported)
+            val stored = KeyVault(mem).account(name)!!
+            assertEquals(listOf(key), stored.keysToCheck, name)
+            assertTrue(stored.keptByRn, name)
+            assertFalse(key in stored.keysInUse, "$name: it signs nothing")
+            assertNoRnSecrets(storage)
+            assertFalse(key in storage.read("persist:root")!!, "$name: the key as it was typed stayed in the list")
+        }
+    }
+
+    /** An earlier version held the entry back for its owner key. */
+    @Test
+    fun anEntryHeldBackForItsOwnerKeyGoesOnceTheVaultHoldsIt() {
+        val here = VaultAccount("spike-owner", AuthType.OWNER_KEY, accessToken = "own")
+        vault.save(here)
+        store.putString("legacy.kept", """["spike-owner"]""")
+        vault.markLegacyImported()
+        val storage = rnOwnerSignIn()
+        store.failingWrites["account.spike-owner"] = SecureStoreException.Unavailable(-2)
+        run(storage)
+        assertEquals(listOf("spike-owner"), rnUsers(storage), "the vault did not take the key")
+        store.failingWrites.clear()
+        assertEquals(listOf("spike-owner"), run(storage).kept)
+        assertEquals(here.copy(keysToCheck = listOf(LegacyFixtures.OWNER_ONLY), keptByRn = true), vault.account("spike-owner"))
+        assertNoRnSecrets(storage)
+    }
+
+    /** An owner key alone makes no account here. Once somebody signed in to it, the key has an account to come along with. */
+    @Test
+    fun anAccountThatWasSignedInSinceTakesTheOwnerKeyOfItsEntry() {
+        val storage = rnWith(originalUser("spike-owner").jsonObject)
+        repeat(2) { run(storage) }
+        assertNull(vault.account("spike-owner"))
+        assertEquals(listOf("spike-owner"), rnUsers(storage))
+        val here = VaultAccount("spike-owner", AuthType.POSTING_KEY, postingKey = LegacyFixtures.POSTING, accessToken = "own")
+        vault.save(here)
+        run(storage)
+        assertEquals(here.copy(keysToCheck = listOf(LegacyFixtures.OWNER_ONLY), keptByRn = true), vault.account("spike-owner"))
+        assertNoRnSecrets(storage)
+    }
+
+    /** The entry stays for a field that does not open; the owner key beside it is asked about all the same. */
+    @Test
+    fun anEntryThatDoesNotOpenWholeGivesItsOwnerKey() {
+        val lost = originalUser("spike-legacy").jsonObject.getValue("postingKey")
+        val user = JsonObject(originalUser("spike-owner").jsonObject + ("accessToken" to lost))
         val storage = rnWith(user)
-        repeat(3) { run(storage) }
-        assertEquals(LegacyFixtures.POSTING, vault.account("spike-master")?.postingKey)
-        assertEquals(JsonArray(listOf(user)).toString(), storage.read("user"))
+        run(storage)
+        assertNull(vault.account("spike-owner"))
+        val here = VaultAccount("spike-owner", AuthType.POSTING_KEY, postingKey = LegacyFixtures.POSTING, accessToken = "own")
+        vault.save(here)
+        repeat(2) {
+            run(storage)
+            assertEquals(here.copy(keysToCheck = listOf(LegacyFixtures.OWNER_ONLY), keptByRn = true), vault.account("spike-owner"))
+            assertEquals(JsonArray(listOf(user)).toString(), storage.read("user"))
+        }
     }
 
     @Test
@@ -498,7 +560,8 @@ class LegacyMigrationTest {
         val report = run()
         assertEquals(listOf("spike-master"), report.kept)
         assertEquals(usable - "spike-master", report.imported.sorted())
-        assertEquals(changed, vault.account("spike-master"))
+        // the keys of today stay; the owner key of the entry comes along out of use, so that its user is asked about it
+        assertEquals(changed.copy(keysToCheck = listOf(LegacyFixtures.OWNER), keptByRn = true), vault.account("spike-master"))
         assertEquals(usable, vault.usernames())
     }
 
@@ -741,7 +804,7 @@ class LegacyMigrationTest {
 
     @Test
     fun anEntryThatStaysLosesOnlyWhatItHoldsItself() {
-        // the vault takes no owner key and keeps its own key for the second account: both entries stay in the RN storage
+        // the first entry has no key to sign in with and the vault keeps its own key for the second account: both entries stay in the RN storage
         val own = VaultAccount("spike-master", AuthType.POSTING_KEY, postingKey = "dummy-native-wif")
         vault.save(own)
         val storage = MapLegacyStorage(
@@ -758,7 +821,7 @@ class LegacyMigrationTest {
             assertEquals(2, Regex("local").findAll(root).count(), "the copies of the entries that stay")
             for (name in listOf("spike-owner", "spike-master")) assertEquals(originalUser(name), rnUser(name, storage))
         }
-        assertEquals(own, vault.account("spike-master"))
+        assertEquals(own.copy(keysToCheck = listOf(LegacyFixtures.OWNER), keptByRn = true), vault.account("spike-master"), "its owner key is asked about")
     }
 
     @Test
@@ -998,7 +1061,7 @@ class LegacyMigrationTest {
 
     @Test
     fun anOwnerOnlyAccountKeepsItsRnEntry() {
-        // the vault never stores an owner key, so the RN entry is its only copy: it stays, with the PIN it opens with
+        // there is no account here that could take its owner key, so the RN entry is the only copy: it stays, with the PIN it opens with
         run()
         assertTrue("spike-owner" in rnUsers(), "the owner-only account's RN entry was deleted")
         assertEquals(originalUser("spike-owner"), rnUser("spike-owner"))
@@ -1272,7 +1335,7 @@ class LegacyMigrationTest {
             runCatching { run(storage = storage, target = KeyVault(DyingStore(mem, n))) }
             assertTrue("spike-master" in rnUsers(storage), "RN entry deleted by the killed run ($n)")
             run(storage = storage, target = KeyVault(mem))
-            assertEquals(native, KeyVault(mem).account("spike-master"))
+            assertEquals(native.copy(keysToCheck = listOf(LegacyFixtures.OWNER), keptByRn = true), KeyVault(mem).account("spike-master"))
             assertTrue("spike-master" in rnUsers(storage), "RN entry deleted after a kill at write $n")
             assertEquals(originalUser("spike-master"), rnUser("spike-master", storage))
         }

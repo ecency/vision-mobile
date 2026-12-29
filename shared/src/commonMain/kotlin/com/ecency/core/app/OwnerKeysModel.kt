@@ -106,7 +106,7 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     /** Accounts with keys out of use that nobody could check yet in this run: one of them may be the owner key. */
     private val unchecked = mutableSetOf<String>()
 
-    /** Accounts the RN import brought that the session does not list yet: its list says nothing of them until it does. */
+    /** Accounts the RN import brought, or that were just signed in to, that the session does not list yet: its list says nothing of them until it does. */
     private val brought = mutableSetOf<String>()
 
     /** A key the RN app kept was put off: one that is found later in this run waits for the next start as well. */
@@ -167,7 +167,11 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
 
     /** Looks at [name]'s stored keys, with [read] when its authorities were just read. Any thread. */
     internal fun check(name: String, read: ChainAuthorities? = null) {
-        scope.launch { look(name, read) }
+        scope.launch {
+            // just signed in to: the session lists it in a moment
+            if (name !in env.session.current.onDevice.orEmpty()) brought += name
+            look(name, read)
+        }
     }
 
     private suspend fun look(name: String, read: ChainAuthorities?) {

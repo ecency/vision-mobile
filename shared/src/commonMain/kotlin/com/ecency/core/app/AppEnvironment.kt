@@ -168,6 +168,13 @@ class AppEnvironment(
         beforeRemove = { com.ecency.core.legacy.LegacyMigration.forget(vault.vault, legacy?.storage, it) },
         // and so do an owner key its user saved and the password it comes from
         forgetOwnerKeys = { account -> legacy?.run { com.ecency.core.legacy.LegacyMigration.forgetKeys(vault.vault, storage, pinKey, defaultPin, account) } },
+        // the next start does it when it cannot be done now
+        bringOwnerKey = { name ->
+            legacy?.run {
+                runCatching { com.ecency.core.legacy.LegacyMigration.bringOwnerKey(vault.vault, storage, pinKey, defaultPin, name) }
+                    .onFailure { ErrorReports.quiet(it, "legacy.bringOwnerKey") }
+            }
+        },
     )
 
     /** The HiveAuth relay client (sign-in and wallet signing). */
