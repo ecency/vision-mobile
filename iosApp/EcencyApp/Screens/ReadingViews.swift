@@ -233,7 +233,8 @@ struct SimilarEntriesView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(ReadingUiCopy.shared.READ_NEXT).scaledFont(16, weight: .bold).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
                 AdaptiveStack(verticalAlignment: .top, spacing: 10) {
-                    ForEach(model.state.entries, id: \.permlink) { e in
+                    // one post per author
+                    ForEach(model.state.entries, id: \.author) { e in
                         ProMemberReader(username: e.author) { pro in
                         Button { app.open(.post(author: e.author, permlink: e.permlink)) } label: {
                             VStack(alignment: .leading, spacing: 4) {

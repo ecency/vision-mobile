@@ -302,7 +302,7 @@ class WalletApi(
             val o = e.obj() ?: return@mapNotNull null
             val raw = o["amount"].asLong() ?: return@mapNotNull null
             (o.str("delegator") ?: return@mapNotNull null) to raw
-        }.sortedByDescending { it.second }.map { (who, raw) -> Delegation(who, "${naiText(raw, 6)} VESTS", null) }
+        }.distinctBy { it.first }.sortedByDescending { it.second }.map { (who, raw) -> Delegation(who, "${naiText(raw, 6)} VESTS", null) }
     }
 
     /**
@@ -394,7 +394,7 @@ class WalletApi(
         rest.post("$host/private-api/point-list", buildJsonObject { put("username", username); put("type", type) }).rowsOrThrow { e ->
             val o = e.obj() ?: return@rowsOrThrow null
             PointTransaction(o["id"].asLong() ?: return@rowsOrThrow null, o.int("type") ?: 0, o.str("amount").orEmpty(), o.str("sender"), o.str("receiver"), o.str("memo"), o.str("created").orEmpty())
-        }
+        }.distinctBy { it.id to it.created }
 
     /** `POST /private-api/points-claim {code}` (claims the unclaimed points). A 406 answers with a body. */
     @Throws(Exception::class)

@@ -48,7 +48,8 @@ data class PostPoll(
                 accountAgeDays = ((o["filters"] as? JsonObject)?.get("account_age") as? JsonPrimitive)?.intOrNull ?: 0,
                 allowVoteChanges = prim("allow_vote_changes")?.booleanOrNull,
                 hideResultsUntilVoted = prim("ui_hide_res_until_voted")?.booleanOrNull ?: false,
-                hideVotes = prim("hide_votes")?.booleanOrNull ?: false,
+                // `hive_votes`: polls published by RN and by this app before 4.0.5 ([com.ecency.core.editor.EditorMeta.pollMeta])
+                hideVotes = (prim("hide_votes") ?: prim("hive_votes"))?.booleanOrNull ?: false,
                 preferredInterpretation = prim("preferred_interpretation")?.contentOrNull ?: "number_of_votes",
                 token = prim("token")?.contentOrNull,
                 communityMembership = (o["community_membership"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),

@@ -133,8 +133,7 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
         key: (T) -> String,
         order: (List<T>) -> List<T>,
     ): PagedList<T> {
-        val known = if (reset) emptySet() else old.items.map(key).toSet()
-        val items = (if (reset) emptyList() else old.items) + page.items.filter { key(it) !in known }
+        val items = ((if (reset) emptyList() else old.items) + page.items).distinctBy(key)
         return PagedList(order(items), isLoading = false, isLoadingMore = false, loaded = true, error = null, nextOffset = page.nextOffset, pages = if (reset) 1 else old.pages + 1)
     }
 

@@ -249,7 +249,7 @@ class NotificationsApi(
             fun text(key: String) = (o[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty()
             val quests = (o["quests_done"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.doubleOrNull?.let { n -> n != 0.0 } ?: false) } ?: false
             LeaderboardEntry(name, text("count"), text("points"), quests)
-        }
+        }.distinctBy { it.username }
     }
 
     private suspend fun call(username: String, path: String, fields: JsonObject = JsonObject(emptyMap())): JsonElement? {

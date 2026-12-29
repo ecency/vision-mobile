@@ -867,13 +867,12 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
     var picking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var cameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun picked(uri: android.net.Uri?) {
         val field = picking?.let { name -> ProfileField.entries.firstOrNull { it.name == name } }
         picking = null
         if (uri == null || field == null) return
         val appContext = context.applicationContext
-        scope.launch {
+        model.launch {
             val image = if (field == ProfileField.AVATAR) com.ecency.app.EditorImages.prepareSquare(appContext, uri)
             else com.ecency.app.EditorImages.prepare(appContext, uri, 0)
             if (image == null) env.ui.toast(com.ecency.core.app.ProfileEditCopy.INVALID_IMAGE) else model.uploadImage(field, image)

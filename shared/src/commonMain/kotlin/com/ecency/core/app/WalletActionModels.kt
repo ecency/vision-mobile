@@ -659,6 +659,9 @@ data class TipState(
     /** The sheet may go ([maySheetClose]). */
     val closable: Boolean get() = maySheetClose(phase)
 
+    /** An amount or a tip under way: a link or a notification that opens leaves the sheet where it is. */
+    val unsent: Boolean get() = amount.isNotEmpty() || !closable
+
     val sendEnabled: Boolean get() = user != null && amountValid && !busy && actionId == null
 }
 

@@ -466,7 +466,7 @@ struct AssetDetailsView: View {
                         .buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.OPEN_ANALYTICS).largeContent(UiCopy.shared.OPEN_ANALYTICS, appIcon: .chartLine).accessibilityIdentifier("open-analytics")
                 }
             }
-            ForEach(s.summary, id: \.label) { r in
+            ForEach(Array(s.summary.enumerated()), id: \.offset) { _, r in
                 Button { if let o = r.opens { sheet = o } } label: {
                     // label and value stack at accessibility sizes instead of squeezing each other
                     AdaptiveStack { Text(r.label).foregroundStyle(r.opens != nil ? theme.accentText : theme.secondary); FormRowGap(minLength: 0); Text(r.value).bold().foregroundStyle(theme.text) }

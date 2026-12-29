@@ -92,9 +92,8 @@ class FollowsModel internal constructor(
                 val rows = fresh.mapNotNull { n -> profiles[n]?.let { FriendRow(it.name, it.reputation, it.active) } }
                 cursor = names.lastOrNull() ?: start
                 setState {
-                    val known = if (reset) emptySet() else it.rows.map { r -> r.name }.toSet()
                     it.copy(
-                        rows = (if (reset) emptyList() else it.rows) + rows.filter { r -> r.name !in known },
+                        rows = ((if (reset) emptyList() else it.rows) + rows).distinctBy { r -> r.name },
                         isLoading = false,
                         isLoadingMore = false,
                         loaded = true,

@@ -103,7 +103,7 @@ data class ChatUser(
                     ?: if (e["id"] != null) listOf(e) else e.values.toList()
                 else -> emptyList()
             }
-            return list.mapNotNull(::parse)
+            return list.mapNotNull(::parse).distinctBy { it.id }
         }
     }
 }
@@ -238,7 +238,7 @@ data class ChatPost(
                 }
                 else -> null
             }
-            return list?.let(::JsonArray).rowsOrThrow(::parse)
+            return list?.let(::JsonArray).rowsOrThrow(::parse).distinctBy { it.id }
         }
 
         /** RN sortPosts: newest first by `create_at` (stable for equal times). */
@@ -334,7 +334,7 @@ data class ChatChannel(
          * RN normalizeMattermostChannels: an array, or `{channels: [...]}`. Anything else is a failed read
          * ([rowsOrThrow]), where RN shows no channels.
          */
-        fun parseList(e: JsonElement?): List<ChatChannel> = ((e as? JsonObject)?.get("channels") ?: e).rowsOrThrow(::parse)
+        fun parseList(e: JsonElement?): List<ChatChannel> = ((e as? JsonObject)?.get("channels") ?: e).rowsOrThrow(::parse).distinctBy { it.id }
     }
 }
 
@@ -347,7 +347,7 @@ data class ChatMember(val userId: String, val lastViewedAt: Long?) {
                 val o = m.obj() ?: return@mapNotNull null
                 val id = firstText(o["user_id"].text(), o["id"].text()) ?: return@mapNotNull null
                 ChatMember(id, o["last_viewed_at"].finiteNumber()?.toLong()?.takeIf { it != 0L })
-            }
+            }.distinctBy { it.userId }
         }
     }
 }

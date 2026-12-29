@@ -832,5 +832,6 @@ struct ModNotesSheet: View {
                 .disabled(notes == nil)
                 .accessibilityIdentifier("mod-notes-confirm")
         }
+        .holdsSheet(!value.isEmpty)
     }
 }
