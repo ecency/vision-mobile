@@ -123,6 +123,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     StateModel<AssetDetailsState>(AssetDetailsState(symbol), env.dispatchers) {
     /** The history's read: one at a time. */
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
 
     /** The open requests' and schedules' read, beside the history: paging does not wait for it. */
     private var requests: Job? = null
@@ -190,7 +191,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || !s.activitiesEnabled || s.isLoading) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.activities.isNotEmpty()) || s.endReached || !s.activitiesEnabled || s.isLoading) return
         job = scope.launch { page(first = false) }
     }
 

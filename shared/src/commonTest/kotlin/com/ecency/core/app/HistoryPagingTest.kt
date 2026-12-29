@@ -147,6 +147,23 @@ class HistoryPagingTest {
         assertTrue(m.current.showsLoadMore)
     }
 
+    /** Its end came into view while it was read again: the rows stay, so nothing would ask for the older ones a second time. */
+    @Test
+    fun olderRowsAskedForWhileItIsReadAgainComeAfterIt() = runTest {
+        val chain = Chain(top = 101, hive = setOf(101, 100, 99, 98))
+        val w = world(this, chain)
+        val m = opened(w)
+        val held = CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_account_history"] = held
+        m.refresh()
+        testScheduler.runCurrent()
+        m.loadMore()
+        w.gates.remove("condenser_api.get_account_history")
+        held.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf<Long?>(101, 100, 99, 98), m.rows())
+    }
+
     @Test
     fun aTokensPageWithoutAShownRowIsNotItsEnd() = runTest {
         val w = world(this, Chain(top = 1, hive = emptySet()))
