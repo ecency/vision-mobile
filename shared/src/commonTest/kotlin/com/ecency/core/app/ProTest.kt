@@ -713,6 +713,50 @@ class ProTest {
         again.close()
     }
 
+    /** Two reads of one account's status overlap: the later one counts, whichever answers last. */
+    @Test
+    fun anOlderAnswerNeverMovesTheEndDateBack() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var holds = true
+        r.app.authBackend.gate = { req -> if (holds && req.url.endsWith("/private-api/points")) { holds = false; first.await() } }
+        testScheduler.advanceTimeBy(5_001)
+        assertFalse(holds, "the look for the new date is out")
+        proStatus[alice] = ends(2028)
+        r.env.session.switchTo(bob)
+        testScheduler.runCurrent()
+        r.env.session.switchTo(alice)
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        proStatus[alice] = ends(2027)
+        first.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        m.close()
+    }
+
+    /** Nobody asks about a new end date any more once the device was wiped. */
+    @Test
+    fun aWipeEndsTheLooksForANewEndDate() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        r.env.resetAfterWipe()
+        testScheduler.runCurrent()
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice))
+        m.close()
+    }
+
     /** Neither the list nor the account's own status answered: a member is not sold a second membership by mistake. */
     @Test
     fun nothingIsOfferedWhileNobodyKnowsWhetherTheAccountIsAMember() = runTest {

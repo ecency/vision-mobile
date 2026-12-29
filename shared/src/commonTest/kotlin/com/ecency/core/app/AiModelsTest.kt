@@ -1063,6 +1063,21 @@ class AiModelsTest {
         assertFalse(m.current.canGenerate)
     }
 
+    /** The Points went elsewhere since the screen opened: the image is not sent, and the button says why. */
+    @Test
+    fun anImageTheBalanceDoesNotCoverAnyMoreIsNotSent() = runTest {
+        val w = World(this)
+        val m = w.image(w.editor())
+        assertTrue(m.current.canGenerate)
+        w.app.monotonic += 5 * 60_000
+        w.pointsText = "100"
+        m.generate()
+        w.idle()
+        assertTrue(w.paid.isEmpty())
+        assertFalse(m.current.running)
+        assertFalse(m.current.canGenerate)
+    }
+
     @Test
     fun anImagesIntentIsOnDiskBeforeItsRequestLeaves() = runTest {
         val w = World(this)

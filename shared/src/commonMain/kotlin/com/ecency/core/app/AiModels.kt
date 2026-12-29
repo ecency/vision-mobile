@@ -810,7 +810,6 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
                     return@launch
                 }
             }
-            price.expire()
             val outcome = f.ask(
                 payload = { buildJsonObject { put("prompt", prompt); put("aspect_ratio", s.aspectRatio); put("power", s.power) } },
                 onPending = { setState { it.copy(notice = PaidCopy.PENDING) } },
