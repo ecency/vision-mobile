@@ -2,6 +2,7 @@ package com.ecency.core.app
 
 import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.community.CommunityNames
+import com.ecency.core.api.model.Moderation
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.repository.FeedPager
@@ -135,6 +136,35 @@ class FeedModel internal constructor(
         }
     }
 
+    /** A moderator muted or pinned a post of this list here, or took that back: its card and its menu follow at once. */
+    private fun moderated(event: AppEvent.PostChanged) {
+        if (event.muted == null && event.pinned == null) return
+        fun set(post: Post): Post {
+            val stats = post.stats.copy(gray = event.muted ?: post.stats.gray, isPinned = event.pinned ?: post.stats.isPinned)
+            return post.copy(stats = stats, moderationReason = Moderation.reason(stats, post.netRshares, post.authorReputation.toDouble(), post.body))
+        }
+        fun set(card: PostCard, post: Post?): PostCard = if (post == null) card else card.copy(
+            isPinned = post.stats.isPinned,
+            isMuted = post.isMuted,
+            mutedText = if (post.isMuted) MutedReveals.text(post.moderationReason, post.community) else null,
+        )
+        val key = event.key
+        posts[key]?.let { posts = posts + (key to set(it)) }
+        promotedPosts[key]?.let { promotedPosts = promotedPosts + (key to set(it)) }
+        pinnedPost?.takeIf { it.key == key }?.let { pinnedPost = set(it) }
+        val changed = setOf(key)
+        base = Cards.replaceChanged(base, changed, { it.rowKey }) { set(it, posts[key]) }
+        promotedCards = Cards.replaceChanged(promotedCards, changed, { it.rowKey }) { set(it, promotedPosts[key]) }
+        pinnedCard = pinnedCard?.let { if (it.rowKey == key) set(it, pinnedPost) else it }
+        redisplay()
+    }
+
+    /** A reblog this list's account took back here moments ago: it leaves the account's own blog, also when a node still lists it. */
+    private fun isUndoneReblog(key: PostKey): Boolean {
+        val blog = (source as? FeedSource.Account)?.takeIf { it.sort == AccountPostsSort.BLOG }?.account ?: return false
+        return key.author != blog && env.recentReblogs.of(blog, key) == false
+    }
+
     private fun display(): List<PostCard> {
         // a pin the viewer muted since it loaded is hidden like the author's other cards
         val pin = pinnedCard?.takeIf { !it.isByMuted() }
@@ -234,6 +264,14 @@ class FeedModel internal constructor(
                     // a load running now may have read the local posts before this one: once it is in, it shows too
                     val running = job?.takeIf { it.isActive }
                     if (running == null) showLocal() else scope.launch { running.join(); showLocal() }
+                }
+                if (event is AppEvent.PostChanged) {
+                    moderated(event)
+                    if (isUndoneReblog(event.key) && base.any { it.rowKey == event.key }) {
+                        base = base.filter { it.rowKey != event.key }
+                        posts = posts - event.key
+                        redisplay()
+                    }
                 }
                 // deleted from this device: the card goes at once (RN removes it from the list cache)
                 if (event is AppEvent.PostDeleted) deleted += event.key
@@ -513,7 +551,7 @@ class FeedModel internal constructor(
         val deletedHere = env.api.posts.deletedRecently()
         return posts.filter {
             (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) &&
-                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors &&
+                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors && !isUndoneReblog(it.key) &&
                 listOf(it.key, it.subject.key).none { key -> key in deleted || key in deletedHere }
         }
     }

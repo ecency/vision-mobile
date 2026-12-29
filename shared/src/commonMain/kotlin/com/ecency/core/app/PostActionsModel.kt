@@ -337,9 +337,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             }
             PostMenuItem.PIN_COMMUNITY, PostMenuItem.UNPIN_COMMUNITY -> if (user == null) PostMenuEffect.Login else run(item, post) {
                 val community = post.community ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.postActions.notACommunityPost, false))
-                env.communities.pinPost(community, post.author, post.permlink, item == PostMenuItem.PIN_COMMUNITY, asUser = user)
+                val pin = item == PostMenuItem.PIN_COMMUNITY
+                env.communities.pinPost(community, post.author, post.permlink, pin, asUser = user)
                 env.ui.toast(SUCCESSFUL)
-                changed(post.key)
+                changed(post.key, pinned = pin)
             }
             PostMenuItem.PIN_REPLY, PostMenuItem.UNPIN_REPLY -> if (user == null) PostMenuEffect.Login else run(item, post) {
                 val parent = env.api.posts.getPost(post.parentAuthor.orEmpty(), post.parentPermlink.orEmpty(), user, true)
@@ -403,9 +404,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 val text = ModNotes.notes(notes.orEmpty()) ?: return
                 run(item, post) {
                     val community = post.community ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.postActions.notACommunityPost, false))
-                    env.communities.mutePost(community, post.author, post.permlink, text, item == PostMenuItem.MUTE_POST, asUser = user)
+                    val mute = item == PostMenuItem.MUTE_POST
+                    env.communities.mutePost(community, post.author, post.permlink, text, mute, asUser = user)
                     env.ui.toast(SUCCESSFUL)
-                    changed(post.key)
+                    changed(post.key, muted = mute)
                 }
             }
             else -> Unit
@@ -463,9 +465,9 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         if (me != user) throw AppException(AppError(ErrorKind.CANCELLED, L.native.postActions.theAccountChanged, false))
     }
 
-    private suspend fun changed(key: PostKey) {
+    private suspend fun changed(key: PostKey, muted: Boolean? = null, pinned: Boolean? = null) {
         env.api.posts.invalidate(key)
-        env.emit(AppEvent.PostChanged(key))
+        env.emit(AppEvent.PostChanged(key, muted, pinned))
     }
 
     /** Runs [block] once per post at a time; an error that escapes becomes RN's "Fail!" alert. */

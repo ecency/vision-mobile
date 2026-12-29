@@ -42,8 +42,12 @@ sealed interface AppEvent {
     /** A reply was broadcast under [root]; its discussion should show it. */
     data class CommentPosted(val root: PostKey, val comment: PostKey) : AppEvent
 
-    /** [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. */
-    data class PostChanged(val key: PostKey) : AppEvent
+    /**
+     * [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. What a moderator set
+     * in its community ([muted], [pinned]; null for what was not touched) shows in the lists without a read, which could
+     * still answer with the state before.
+     */
+    data class PostChanged(val key: PostKey, val muted: Boolean? = null, val pinned: Boolean? = null) : AppEvent
 
     /** [key] was deleted from this device: lists drop it, its screen goes back. */
     data class PostDeleted(val key: PostKey) : AppEvent

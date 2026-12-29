@@ -1,6 +1,8 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.FakeTransport
+import com.ecency.core.api.model.ModerationReason
+import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.Fixtures.entry
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.Sent
@@ -602,6 +604,70 @@ class FeedxTest {
         assertFalse(quick.current.actionRunning)
         assertNull(app.env.ui.current.toast)
         quick.close()
+    }
+
+    /** What a moderator does to a post in a list shows on its card at once, and its menu offers the way back. */
+    @Test
+    fun aPostAModeratorMutesOrPinsShowsItInTheList() = runTest {
+        val app = TestApp(this, handler = reads(team = """[["${TestApp.USER}","mod",""]]"""))
+        signedIn(app)
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive-100001"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        fun card() = feed.current.items.single { it.author == "bob" }
+        fun held() = feed.post(card())!!
+        suspend fun offered() = app.env.postActions.menu(held(), PostMenuContext())
+        assertFalse(card().isMuted || card().isPinned)
+
+        app.env.postActions.confirm(PostMenuItem.MUTE_POST, held(), TestApp.USER, "off topic")
+        testScheduler.advanceUntilIdle()
+        assertTrue(card().isMuted)
+        assertEquals(ModerationReason.MOD_MUTED, held().moderationReason)
+        assertNotNull(card().mutedText)
+        assertTrue(PostMenuItem.UNMUTE_POST in offered() && PostMenuItem.MUTE_POST !in offered())
+        app.env.postActions.confirm(PostMenuItem.UNMUTE_POST, held(), TestApp.USER, "fine")
+        testScheduler.advanceUntilIdle()
+        assertFalse(card().isMuted)
+        assertNull(card().mutedText)
+
+        app.env.postActions.select(PostMenuItem.PIN_COMMUNITY, held())
+        testScheduler.advanceUntilIdle()
+        assertTrue(card().isPinned)
+        assertTrue(PostMenuItem.UNPIN_COMMUNITY in offered() && PostMenuItem.PIN_COMMUNITY !in offered())
+        app.env.postActions.select(PostMenuItem.UNPIN_COMMUNITY, held())
+        testScheduler.advanceUntilIdle()
+        assertFalse(card().isPinned)
+        assertEquals(listOf("one", "two"), feed.current.items.map { it.key.permlink }, "nothing else changed")
+        feed.close()
+    }
+
+    /** A reblog taken back leaves the reader's own blog at once, also while a node still lists it; nobody else's list. */
+    @Test
+    fun aReblogTakenBackLeavesTheOwnBlog() = runTest {
+        val base = reads(reblogged = listOf(TestApp.USER))
+        val app = TestApp(this, handler = { req ->
+            if (req.method == "bridge.get_account_posts") FakeTransport.result(req, "[${entry(TestApp.USER, "one")},${entry("bob", "two")}]") else base(req)
+        })
+        signedIn(app)
+        val own = app.env.feedModel(FeedSource.Account(TestApp.USER, AccountPostsSort.BLOG))
+        val other = app.env.feedModel(FeedSource.Account("carol", AccountPostsSort.BLOG))
+        for (f in listOf(own, other)) f.start()
+        testScheduler.advanceUntilIdle()
+        fun FeedModel.rows() = current.items.map { it.key.permlink }
+        assertEquals(listOf("one", "two"), own.rows())
+        app.env.postActions.select(PostMenuItem.UNDO_REBLOG, own.post(own.current.items.last())!!)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one"), own.rows())
+        own.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one"), own.rows(), "a node that still lists it")
+        assertEquals(listOf("one", "two"), other.rows())
+        // reblogged again: it is back with the next read
+        app.env.recentReblogs.changed(TestApp.USER, PostKey("bob", "two"), reblogged = true)
+        own.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one", "two"), own.rows())
+        for (f in listOf(own, other)) f.close()
     }
 
     @Test
