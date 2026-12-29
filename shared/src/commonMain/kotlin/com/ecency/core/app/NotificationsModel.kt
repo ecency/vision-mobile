@@ -204,8 +204,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /**
      * With the Unread chip, a page that brought no unread row (or an empty view) is followed by the next page by
      * itself, since nothing on screen would ask for it. It stops at the end, once the unread rows shown reach the
-     * server's unread count, and at [WINDOW_PAGES] pages (so no unread row leaves memory for it); scrolling goes on
-     * from there as usual.
+     * server's unread count, and at [WINDOW_PAGES] pages; scrolling goes on from there ([loadMore]).
      */
     private fun fillUnread() {
         val s = current
@@ -241,6 +240,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         sync()
         val s = current
         if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.moreError != null || s.items.isEmpty()) return
+        // with the Unread chip the end of the list may be on screen all the time: nothing more is asked once every
+        // unread row is shown (a count of 0 beside unread rows was not read), nor beyond the window after a page without one
+        if (s.unreadOnly) {
+            val lastPage = s.items.takeLast(pageSizes.lastOrNull() ?: 0)
+            if (s.unread in 1..s.shown.size || s.pages >= WINDOW_PAGES && lastPage.all { it.read }) return
+        }
         load(reset = false)
     }
 
@@ -277,9 +282,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 var dropCount = 0
                 // RN `maxPages`: older pages keep coming, the page loaded first leaves memory
                 while (pageSizes.size > WINDOW_PAGES) dropCount += pageSizes.removeFirst()
+                // with the Unread chip only its read rows leave: an unread one would be gone from the view
+                val staying = if (current.unreadOnly) current.items.take(dropCount).filter { !it.read } else emptyList()
+                if (staying.isNotEmpty()) pageSizes[0] += staying.size
                 setState { s ->
                     s.copy(
-                        items = if (reset) fresh else (s.items + fresh).drop(dropCount),
+                        items = if (reset) fresh else staying + (s.items + fresh).drop(dropCount),
                         isLoading = false, isRefreshing = false, isLoadingMore = false, loaded = true, error = null, moreError = null,
                         // only an empty page, or one of rows already seen, is the end (RN asks for the first page again there)
                         endReached = fresh.isEmpty(),

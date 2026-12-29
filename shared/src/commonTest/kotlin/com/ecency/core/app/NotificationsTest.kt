@@ -949,9 +949,44 @@ class NotificationsTest {
         // the two unread rows of the count are on screen: nothing more is asked by itself
         f.idle()
         assertEquals(3, f.backend.of("notifications").size)
-        // scrolling on asks for one page; one without unread rows goes no further: every unread row is shown
+        // nor when the end of the list is on screen, as it always is with so few rows
+        f.model.loadMore(); f.idle()
+        assertEquals(3, f.backend.of("notifications").size)
+        // a count of nothing beside unread rows says nothing about them: the list goes on
+        f.backend.unread[alice] = 0
+        f.model.refreshUnread(); f.idle()
         f.model.loadMore(); f.idle()
         assertEquals(listOf("", "r3", "r6", "r7"), f.backend.of("notifications").map { it.text("since") })
+    }
+
+    /** A few unread rows leave the end of the list on screen, where every page that arrives asks for the next one. */
+    @Test
+    fun unreadRowsStayWhenTheEndOfTheUnreadViewIsAlwaysOnScreen() = runTest {
+        val f = NotificationFixture(this)
+        val read = { from: Int, to: Int -> (from..to).map { FakeNotificationsBackend.vote("r$it", read = 1) } }
+        // the count names more unread rows than there are (it counts every kind, the menu may show one)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("u1"), FakeNotificationsBackend.vote("u2")) + read(1, 27) +
+            listOf(FakeNotificationsBackend.vote("u3")) + read(28, 80)
+        f.backend.unread[alice] = 9
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        repeat(40) { f.model.loadMore(); f.idle() }
+        assertEquals(listOf("u1", "u2", "u3"), f.model.current.shown.map { it.id })
+        assertTrue(f.backend.of("notifications").size <= NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")
+    }
+
+    @Test
+    fun aLongUnreadViewGoesOnAsItIsScrolled() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..45).map { FakeNotificationsBackend.vote("u$it") } + (1..30).map { FakeNotificationsBackend.vote("r$it", read = 1) }
+        f.backend.unread[alice] = 45
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        repeat(40) { f.model.loadMore(); f.idle() }
+        assertEquals((1..45).map { "u$it" }, f.model.current.shown.map { it.id })
+        assertEquals(15, f.backend.of("notifications").size)
     }
 
     @Test
