@@ -340,11 +340,15 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
                 owned.done(id)
                 val order = lastOrder
                 scope.launch {
-                    // no node lists the order before it is in a block
-                    delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS)
-                    val open = runCatching { env.walletApi.openOrders(user ?: return@launch) }.getOrNull()
-                    // a list that could not be read does not say that the swap went through
-                    val pending = open == null || open.any { it.orderId == order }
+                    // no node lists the order before it is in a block, and a node a block behind lists it only at the second
+                    // look. A list that could not be read does not say that the swap went through
+                    var pending = false
+                    repeat(2) {
+                        if (pending) return@repeat
+                        delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS)
+                        val open = runCatching { env.walletApi.openOrders(user ?: return@launch) }.getOrNull()
+                        pending = open == null || open.any { it.orderId == order }
+                    }
                     // a "New Swap" in the meantime started another form: this outcome is not its
                     setState { if (it.actionId != id) it else it.copy(outcome = if (pending) TradeOutcome.PENDING else TradeOutcome.SUCCESSFUL) }
                 }

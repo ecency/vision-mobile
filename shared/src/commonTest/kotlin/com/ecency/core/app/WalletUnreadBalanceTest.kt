@@ -122,6 +122,21 @@ class WalletUnreadBalanceTest {
         assertEquals(listOf(AssetLayer.CHAIN), w.env.wallet.current.all.filter { it.symbol == "BNB" }.map { it.layer })
     }
 
+    /** The account's profile says that its BNB is the coin: an answer without it does not make the token of that name the coin. */
+    @Test
+    fun aTokenNamedLikeAChosenCoinDoesNotReplaceItWhenTheAnswerLacksTheCoin() = runTest {
+        val lacking = WalletWorld.PORTFOLIO.replace(""""symbol":"BNB","layer":"chain"""", """"symbol":"BNB","layer":"nope"""").replace(""""wallets":[""", """"wallets":[${engine("BNB")}""")
+        val w = opened(portfolio())
+        val total = w.env.wallet.current.totalText
+        w.answer(lacking)
+        w.env.wallet.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("0.500", w.row("BNB").balanceText)
+        assertEquals(AssetLayer.CHAIN, w.row("BNB").item.layer)
+        assertEquals(total, w.env.wallet.current.totalText)
+        assertTrue(opened(lacking).env.wallet.current.all.none { it.symbol == "BNB" }, "nor in the first answer")
+    }
+
     @Test
     fun aTokenWithoutAPriceKeepsItsBalanceAndItsLastPrice() = runTest {
         for (none in listOf("0", "null")) {

@@ -681,7 +681,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 readAt = stamp
                 val key = user to currency.code
                 val selection = tokens?.let(::selectionFor) ?: current.selection
-                served = if (refresh && servedFor == key) merged(served, items, selection) else items
+                val coins = tokens?.filter { it.show && it.type == "CHAIN" }?.map { it.symbol }
+                served = if (refresh && servedFor == key) merged(served, items, selection, coins)
+                else items.filterNot { it.layer == AssetLayer.ENGINE && it.symbol in coins.orEmpty() }
                 servedFor = key
                 askForUnread(items)
                 // the chain read only moves forward: one without a head time, or from a node behind the last, is set
@@ -719,16 +721,19 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
      * (POINTS alone after quick claims) never drops a row or the total's share of it, while a token turned off in Manage
      * Assets (the enabled-only portfolio leaves it out) or one a whole answer no longer has goes, with its value and any
      * stale pending reward. A balance that could not be read keeps the last one, and one without a price the last price.
-     * A full load ([retry], the first load, a currency or account change) replaces.
+     * A coin of another chain that the profile still names ([coins]; null: the profile could not be read) stays as well, and
+     * no side chain token of its name takes its place. A full load ([retry], the first load, a currency or account change)
+     * replaces.
      */
-    private fun merged(old: List<PortfolioItem>, fresh: List<PortfolioItem>, selection: List<String>): List<PortfolioItem> {
+    private fun merged(old: List<PortfolioItem>, fresh: List<PortfolioItem>, selection: List<String>, coins: List<String>?): List<PortfolioItem> {
         val bySymbol = fresh.associateBy { it.symbol }
         val partial = DEFAULT_ASSETS.any { bySymbol[it]?.unread != false }
         val kept = old.mapNotNull { last ->
-            // in a partial answer a side chain token may have the symbol of the coin that is missing
-            val now = bySymbol[last.symbol]?.takeUnless { partial && it.layer != last.layer }
+            val stays = last.symbol in selection && (partial || last.layer == AssetLayer.CHAIN && coins?.contains(last.symbol) != false)
+            // a side chain token may have the symbol of the coin that is missing
+            val now = bySymbol[last.symbol]?.takeUnless { (partial || stays) && it.layer != last.layer }
             when {
-                now == null -> last.takeIf { partial && it.symbol in selection }
+                now == null -> last.takeIf { stays }
                 now.layer != last.layer -> now
                 now.unread -> last
                 else -> now.copy(fiatRate = now.fiatRate ?: last.fiatRate)

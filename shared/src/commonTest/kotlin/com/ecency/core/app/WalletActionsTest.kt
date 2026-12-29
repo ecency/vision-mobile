@@ -1032,8 +1032,8 @@ class WalletActionsTest {
             val w = world(this)
             w.rpc["condenser_api.get_order_book"] = { """{"bids":[{"hbd":2500,"hive":10000,"real_price":"0.25"}],"asks":[{"hbd":2600,"hive":10000,"real_price":"0.26"}]}""" }
             w.rpc["condenser_api.get_ticker"] = { """{"lowest_ask":"0.26"}""" }
-            // the order is in a block, and in the list, 2 seconds after it was sent
-            w.rpc["condenser_api.get_open_orders"] = { open(if (testScheduler.currentTime >= sentAt + 2_000) 1 else 0) }
+            // the order is in a block, and in the list, 2 seconds after it was sent; a node a block behind has it at 5
+            w.rpc["condenser_api.get_open_orders"] = { open(if (testScheduler.currentTime >= sentAt + 5_000) 2 else if (testScheduler.currentTime >= sentAt + 2_000) 1 else 0) }
             val m = w.env.tradeModel("HIVE")
             try {
                 m.start()
@@ -1042,7 +1042,7 @@ class WalletActionsTest {
                 m.next()
                 sentAt = testScheduler.currentTime
                 m.confirm()
-                testScheduler.advanceTimeBy(4_000)
+                testScheduler.advanceTimeBy(8_000)
                 testScheduler.runCurrent()
                 assertTrue(m.current.finished)
                 return m.current.outcome
@@ -1052,6 +1052,7 @@ class WalletActionsTest {
         }
         val own = TradeModel.orderId(TestApp.NOW)
         assertEquals(TradeOutcome.PENDING, outcome { block -> if (block == 0) "[]" else order(own) })
+        assertEquals(TradeOutcome.PENDING, outcome { block -> if (block < 2) "[]" else order(own) }, "from a node a block behind")
         assertEquals(TradeOutcome.SUCCESSFUL, outcome { block -> if (block == 0) "[]" else order(17) })
         assertEquals(TradeOutcome.PENDING, outcome { throw IllegalStateException("node down") })
     }

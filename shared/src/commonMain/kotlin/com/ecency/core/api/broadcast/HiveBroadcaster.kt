@@ -134,7 +134,7 @@ class HiveBroadcaster(
 
     /** The block reference for a new transaction (SDK getTransactionReference). */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun reference(): TxReference = mapped(null) { referenceInternal() }
+    suspend fun reference(): TxReference = mapped(null) { referenceInternal().first }
 
     /** Builds and signs; no network beyond [reference]. Validates operations and size. */
     @Throws(EcencyException::class, CancellationException::class)
@@ -408,20 +408,26 @@ class HiveBroadcaster(
     /**
      * The chain's head for a new transaction, and from its time whether the device's clock is wrong ([clockOffset]): the
      * chain's decides whether a transaction has expired (SDK chain-clock). A head ahead of the device's time says that this is
-     * slow. One from long ago comes from a node that stopped or says that the device's clock is fast: other nodes tell which.
+     * slow. One from long ago comes from a node that stopped or says that the device's clock is fast: other nodes tell which,
+     * and while none answers, what was known of the clock stays. With it that offset, for the send that asked.
      */
-    private suspend fun head(): ChainHead {
+    private suspend fun head(): Pair<ChainHead, Long> {
         fun ahead(of: ChainHead) = if (of.time.isEmpty()) 0 else ChainTime.toEpochSeconds(of.time) * 1000 - nowMillis()
         val first = api.chainHead()
         val heads = if (ahead(first) < -FAST_CLOCK_MILLIS) api.chainHeads() else emptyList()
         val head = (heads + first).maxBy { it.time }
         val ahead = ahead(head)
-        clockOffset = if (ahead > SLOW_CLOCK_MILLIS || ahead < -FAST_CLOCK_MILLIS && heads.size > 1) ahead else 0
-        return head
+        val offset = when {
+            ahead > SLOW_CLOCK_MILLIS || ahead < -FAST_CLOCK_MILLIS && heads.size > 1 -> ahead
+            ahead < -FAST_CLOCK_MILLIS -> clockOffset
+            else -> 0
+        }
+        clockOffset = offset
+        return head to offset
     }
 
-    private suspend fun referenceInternal(): TxReference {
-        val head = head()
+    private suspend fun referenceInternal(): Pair<TxReference, Long> {
+        val (head, offset) = head()
         var refNum = head.headBlockNumber
         var refId = head.headBlockId
         try {
@@ -436,13 +442,13 @@ class HiveBroadcaster(
             // not reported: an older reference block is an optimisation
             // Keep the head block; the transaction is only more likely to hit a lagging node.
         }
-        return referenceOf(refNum, refId)
+        return referenceOf(refNum, refId) to offset
     }
 
     private suspend fun signInternal(operations: List<Operation>, key: PrivateKey): SignedTransaction {
         if (operations.isEmpty()) throw BroadcastException.InvalidOperation("a transaction needs at least one operation")
-        val ref = referenceInternal()
-        val expiration = ChainTime.fromEpochSeconds((nowMillis() + clockOffset + expirationMillis) / 1000)
+        val (ref, offset) = referenceInternal()
+        val expiration = ChainTime.fromEpochSeconds((nowMillis() + offset + expirationMillis) / 1000)
         val tx = Transaction(ref.refBlockNum, ref.refBlockPrefix, expiration, operations)
         val signed = SignedTransaction(tx, listOf(tx.sign(key, chainId).toHex()))
         if (signed.size > MAX_TRANSACTION_SIZE) throw BroadcastException.TooLarge(signed.size)
