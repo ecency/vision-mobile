@@ -106,7 +106,7 @@ class ListenTest {
     }
 
     /** The post as the app shows it once it is listed. */
-    private fun World.takenDown() = post().copy(title = "", body = "Content is not available", updated = "", isTakenDown = true)
+    private fun World.takenDown() = post().copy(title = "", body = "This post is not available.", updated = "", isTakenDown = true)
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
 
@@ -282,7 +282,7 @@ class ListenTest {
     fun aPostThatLooksTheSameOnceItIsTakenDownLosesItsBar() = runTest {
         val w = World(this)
         w.status = { HttpResult(200, READY) }
-        val same = w.post(body = "Content is not available").copy(updated = "")
+        val same = w.post(body = "This post is not available.").copy(updated = "")
         val m = w.model(same)
         assertTrue(m.current.showsPlayer)
         m.start(same.copy(isTakenDown = true))
