@@ -266,6 +266,8 @@ class HiveRpcClientTest {
         val errors = listOf(
             -32603 to "Internal Error", 1000 to "Request Timeout", 1050 to "Response Timeout", 1100 to "Upstream response error",
             -32601 to "Method not found", -32602 to "Unable to parse endpoint data", -32000 to "Server error", 0 to "",
+            // the request ran out of time there, not the transaction on the chain
+            -32000 to "upstream request expired", 1000 to "Request expired",
         )
         for ((code, message) in errors) {
             val answer: (Sent) -> HttpResult = { FakeTransport.error(it, code, message, """{"error_id":"5f0e","request":"the same transaction"}""") }
@@ -293,6 +295,8 @@ class HiveRpcClientTest {
             Triple(-32003, "Account: spike-voter has 12 RC, needs 3400 RC. Please wait to transact, or power up HIVE.", "null"),
             Triple(-32000, "Duplicate transaction check failed", "null"),
             Triple(-32000, "transaction expiration exception:(now < trx.expiration)", "null"),
+            Triple(-32000, "transaction expiration exception", "null"),
+            Triple(-32000, "transaction tapos exception", "null"),
             // an exception this app has no words for is still hived's: only its answers carry the exception's stack
             Triple(-32000, "some new exception:", stack),
         )

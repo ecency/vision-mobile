@@ -135,7 +135,7 @@ enum class ChainRefusal(private val pattern: Regex) {
          * on; the error codes do not tell the two apart (hived uses -32000 to -32003 for its refusals, proxies too).
          */
         fun isHiveds(error: com.ecency.core.api.rpc.RpcErrorException): Boolean =
-            HIVED_LEAD.containsMatchIn(error.rpcMessage) || stack(error.data) != null || of(error) != null || BroadcastException.isExpiredOrTapos(error)
+            HIVED_LEAD.containsMatchIn(error.rpcMessage) || stack(error.data) != null || of(error) != null
 
         /**
          * The `format` strings of a node error's `data.stack` (hived's assertion texts, `${...}` placeholders kept),
@@ -160,7 +160,13 @@ enum class ChainRefusal(private val pattern: Regex) {
 
         private val ASSERT_LEAD = Regex("^.*?Assert Exception:[^:\\s][^:]*:\\s")
 
-        /** How hived's own refusals start when no pattern above names them. */
-        private val HIVED_LEAD = Regex("^\\s*Assert Exception|Duplicate transaction", RegexOption.IGNORE_CASE)
+        /**
+         * hived's own words when no pattern above names them. An expiry only as hived writes it: "request expired" is a proxy's,
+         * about the time the request had.
+         */
+        private val HIVED_LEAD = Regex(
+            "^\\s*Assert Exception|Duplicate transaction|transaction (expiration|tapos) exception|trx\\.expiration",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }
