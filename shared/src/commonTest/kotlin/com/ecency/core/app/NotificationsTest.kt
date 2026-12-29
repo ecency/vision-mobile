@@ -1034,6 +1034,29 @@ class NotificationsTest {
         assertEquals(listOf("n1", "n2"), f.model.current.shown.map { it.id })
     }
 
+    /** The mark was refused after such rows arrived: they are unread again, as the ones that were on screen. */
+    @Test
+    fun aRefusedMarkGivesTheRowsThatArrivedMeanwhileBackToo() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("n1"), FakeNotificationsBackend.vote("n2"))
+        f.backend.unread[alice] = 2
+        f.backend.markStatus = 500
+        f.start()
+        val page = CompletableDeferred<Unit>()
+        val mark = CompletableDeferred<Unit>()
+        f.app.authBackend.gate = { request -> if (request.url.endsWith("/notifications")) page.await() else if (request.url.endsWith("/mark")) mark.await() }
+        f.model.show()
+        f.step()
+        f.model.markAllRead()
+        f.step()
+        page.complete(Unit)
+        f.step()
+        assertEquals(listOf(true, true), f.model.current.items.map { it.read })
+        mark.complete(Unit)
+        f.idle()
+        assertEquals(listOf(false, false), f.model.current.items.map { it.read })
+    }
+
     @Test
     fun markAllDoesNothingOffline() = runTest {
         val f = NotificationFixture(this)

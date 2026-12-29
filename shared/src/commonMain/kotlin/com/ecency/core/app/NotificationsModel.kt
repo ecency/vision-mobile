@@ -147,6 +147,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         unreadJob = null
         pageSizes.clear()
         seenIds.clear()
+        readLate.clear()
         setState { NotificationsState(account = user, filter = it.filter, showImages = it.showImages, unreadOnly = it.unreadOnly) }
         env.badges.setNotifications(0)
     }
@@ -249,7 +250,10 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val since = if (reset) "" else current.items.lastOrNull()?.id ?: return
         listJob?.cancel()
         markedMeanwhile.clear()
-        if (reset) readAt = env.freshness.stamp()
+        if (reset) {
+            readAt = env.freshness.stamp()
+            readLate.clear()
+        }
         setState {
             it.copy(
                 isLoading = reset && it.items.isEmpty(), isRefreshing = reset && it.items.isNotEmpty(), isLoadingMore = !reset,
@@ -414,7 +418,14 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /** What was marked read (null: everything) since the rows that are on their way were asked for: they still say unread. */
     private val markedMeanwhile = mutableSetOf<String?>()
 
-    private fun asMarked(row: NotificationRow) = if (!row.read && (null in markedMeanwhile || row.id in markedMeanwhile)) row.copy(read = true) else row
+    /** The rows [asMarked] showed as read, and for which mark: a refused one gives them back. */
+    private val readLate = mutableMapOf<String, String?>()
+
+    private fun asMarked(row: NotificationRow): NotificationRow {
+        if (row.read || (null !in markedMeanwhile && row.id !in markedMeanwhile)) return row
+        readLate[row.id] = if (null in markedMeanwhile) null else row.id
+        return row.copy(read = true)
+    }
 
     /**
      * The swipe on a row (and its accessibility action): marks one unread row read without opening it (SDK
@@ -498,7 +509,9 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 ErrorReports.handled(e, "notifications.markRead")
                 if (gen != generation) return@launch
                 markedMeanwhile -= id
-                setState { s -> s.copy(items = s.items.map { if (it.id in wasUnread) it.copy(read = false) else it }) }
+                val back = wasUnread + readLate.filterValues { it == id }.keys
+                readLate -= back
+                setState { s -> s.copy(items = s.items.map { if (it.id in back) it.copy(read = false) else it }) }
                 setUnread(before.unread)
                 env.ui.toast(L.alert.fail)
                 refreshUnread()
