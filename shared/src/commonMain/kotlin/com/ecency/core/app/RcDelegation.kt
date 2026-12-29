@@ -104,6 +104,9 @@ data class RcDelegateState(
 
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
 
+    /** The sheet may go ([maySheetClose]). */
+    val closable: Boolean get() = maySheetClose(phase)
+
     private val ready: Boolean get() = from != null && available != null && !busy && actionId == null
 
     val reviewEnabled: Boolean get() = ready && amountRc != null && problem == null

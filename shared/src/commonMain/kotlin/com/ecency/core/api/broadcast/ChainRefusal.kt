@@ -129,16 +129,27 @@ enum class ChainRefusal(private val pattern: Regex) {
         }
 
         /**
+         * Whether hived itself wrote [error], so that it is the chain's word on what was sent: an assertion, a refusal known here, "Duplicate
+         * transaction", an expired transaction, or any other exception of its own (only those carry a `stack` in `data`). A
+         * proxy in front of a node answers with errors of its own ("Internal Error", "Request Timeout"), also after it passed the request
+         * on; the error codes do not tell the two apart (hived uses -32000 to -32003 for its refusals, proxies too).
+         */
+        fun isHiveds(error: com.ecency.core.api.rpc.RpcErrorException): Boolean =
+            HIVED_LEAD.containsMatchIn(error.rpcMessage) || stack(error.data) != null || of(error) != null || BroadcastException.isExpiredOrTapos(error)
+
+        /**
          * The `format` strings of a node error's `data.stack` (hived's assertion texts, `${...}` placeholders kept),
          * never the rest of `data`: its frames can carry the transaction, so a post's own title or body would decide.
          */
-        fun formats(data: String?): List<String> {
-            if (data.isNullOrBlank()) return emptyList()
-            val json = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(data) }.getOrNull() ?: return emptyList()
-            val stack = (json as? kotlinx.serialization.json.JsonObject)?.get("stack") as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-            return stack.mapNotNull { frame ->
-                ((frame as? kotlinx.serialization.json.JsonObject)?.get("format") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
-            }
+        fun formats(data: String?): List<String> = stack(data).orEmpty().mapNotNull { frame ->
+            ((frame as? kotlinx.serialization.json.JsonObject)?.get("format") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        }
+
+        /** The frames of a hived exception in a node error's `data`; null when there is none. */
+        private fun stack(data: String?): kotlinx.serialization.json.JsonArray? {
+            if (data.isNullOrBlank()) return null
+            val json = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(data) }.getOrNull()
+            return (json as? kotlinx.serialization.json.JsonObject)?.get("stack") as? kotlinx.serialization.json.JsonArray
         }
 
         /** [message] without hived's `Assert Exception:<condition>: ` lead, so the human words are what is quoted. */
@@ -148,5 +159,8 @@ enum class ChainRefusal(private val pattern: Regex) {
         }
 
         private val ASSERT_LEAD = Regex("^.*?Assert Exception:[^:\\s][^:]*:\\s")
+
+        /** How hived's own refusals start when no pattern above names them. */
+        private val HIVED_LEAD = Regex("^\\s*Assert Exception|Duplicate transaction", RegexOption.IGNORE_CASE)
     }
 }

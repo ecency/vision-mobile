@@ -46,12 +46,12 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         val listed = request["params"] as? JsonArray
         fun text(key: String): String? = (named?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
         fun firstPage() = text("start_author").isNullOrEmpty()
-        // broadcasts: refused as the chain refuses one (a JSON-RPC error), never like an unreachable node, which
-        // could mean the transaction landed and would leave the send undecided
+        // broadcasts: refused as the chain refuses one (hived's assertion), never like an unreachable node or a failing
+        // proxy, which could mean the transaction landed and would leave the send undecided
         if (method.endsWith(".broadcast_transaction") || method.endsWith(".broadcast_transaction_synchronous")) {
             return HttpResult(200, buildJsonObject {
                 put("jsonrpc", "2.0")
-                put("error", buildJsonObject { put("code", -32000); put("message", "demo transport: broadcasts are not available offline") })
+                put("error", buildJsonObject { put("code", -32000); put("message", "Assert Exception:false: demo transport: broadcasts are not available offline") })
                 put("id", id)
             }.toString())
         }

@@ -32,7 +32,9 @@ object Memo {
 
     /**
      * [memo] is an encrypted memo's text (`#`, then base58 of two keys, nonce, check and cipher), not a plain `#` memo:
-     * two compressed keys, then a cipher text whose length prefix matches what follows and fills whole AES blocks.
+     * two compressed keys, then a cipher text whose length prefix matches what follows and fills whole AES blocks. A text
+     * longer than any memo ([Base58.MAX_LENGTH]) is none, which is the safe side: a link's or a page's plain `#` memo is
+     * refused ([hasPlainHashMemo]).
      */
     fun isEncrypted(memo: String): Boolean {
         if (!memo.startsWith("#") || memo.length < MIN_ENCODED || memo.any { it.isWhitespace() }) return false

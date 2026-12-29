@@ -260,6 +260,62 @@ class HiveRpcClientTest {
         }
     }
 
+    @Test
+    fun anErrorOfTheProxyInFrontOfANodeIsNoVerdictOnABroadcast() = runTest {
+        // a proxy's own errors: it may have passed the transaction on before it gave up
+        val errors = listOf(
+            -32603 to "Internal Error", 1000 to "Request Timeout", 1050 to "Response Timeout", 1100 to "Upstream response error",
+            -32601 to "Method not found", -32602 to "Unable to parse endpoint data", -32000 to "Server error", 0 to "",
+        )
+        for ((code, message) in errors) {
+            val answer: (Sent) -> HttpResult = { FakeTransport.error(it, code, message, """{"error_id":"5f0e","request":"the same transaction"}""") }
+            // the next node gets the same transaction
+            val transport = FakeTransport { if (it.node == NODES[0]) answer(it) else FakeTransport.result(it, "{}") }
+            clientWith(transport).broadcast("condenser_api.broadcast_transaction", buildJsonArray { add(JsonPrimitive("signed")) }, Long.MAX_VALUE)
+            assertEquals(listOf(NODES[0], NODES[1]), transport.sent.map { it.node }, "$code $message")
+            assertEquals(1, transport.sent.map { it.params.toString() }.toSet().size)
+            // past the deadline no other node is asked, and the send stays in doubt
+            val late = FakeTransport { answer(it) }
+            val e = assertFailsWith<NodeFailureException>("$code $message") {
+                clientWith(late, now = { 1_000_000 }).broadcast("condenser_api.broadcast_transaction", buildJsonArray {}, failoverUntilMillis = 0)
+            }
+            assertTrue(e.mayHaveReachedNode, "$code $message")
+            assertEquals(1, late.sent.size)
+        }
+    }
+
+    @Test
+    fun hivedsOwnRefusalEndsABroadcastAtOnce() = runTest {
+        val stack = """{"code":13,"name":"some new exception","stack":[{"context":{},"format":"","data":{}}]}"""
+        val refusals = listOf(
+            Triple(-32003, "Assert Exception:amount.amount > 0: Cannot transfer a negative amount", "null"),
+            Triple(-32000, "missing required active authority:Missing Active Authority spike-voter", "null"),
+            Triple(-32003, "Account: spike-voter has 12 RC, needs 3400 RC. Please wait to transact, or power up HIVE.", "null"),
+            Triple(-32000, "Duplicate transaction check failed", "null"),
+            Triple(-32000, "transaction expiration exception:(now < trx.expiration)", "null"),
+            // an exception this app has no words for is still hived's: only its answers carry the exception's stack
+            Triple(-32000, "some new exception:", stack),
+        )
+        for ((code, message, data) in refusals) {
+            val transport = FakeTransport { FakeTransport.error(it, code, message, data) }
+            val e = assertFailsWith<RpcErrorException>(message) {
+                clientWith(transport).broadcast("condenser_api.broadcast_transaction", buildJsonArray {}, Long.MAX_VALUE)
+            }
+            assertEquals(message, e.rpcMessage)
+            assertEquals(1, transport.sent.size, message)
+        }
+    }
+
+    @Test
+    fun aNullErrorBesideAResultIsAResult() = runTest {
+        val transport = FakeTransport { HttpResult(200, """{"jsonrpc":"2.0","result":{"ok":1},"error":null,"id":${it.id}}""") }
+        assertEquals("""{"ok":1}""", clientWith(transport).broadcast("condenser_api.broadcast_transaction", buildJsonArray {}, Long.MAX_VALUE).toString())
+        assertEquals("""{"ok":1}""", clientWith(transport).call("condenser_api.get_config").toString())
+        // null for both is still no reply
+        val neither = FakeTransport { HttpResult(200, """{"jsonrpc":"2.0","error":null,"id":${it.id}}""") }
+        assertFailsWith<AllNodesFailedException> { clientWith(neither).call("condenser_api.get_config") }
+    }
+
     /** A node without the bridge v2 reads: hivemind's exact assert for each `_v2` method, the v1 post otherwise. */
     private fun v1OnlyNode(): FakeTransport = FakeTransport { req ->
         if (req.method.endsWith("_v2")) {

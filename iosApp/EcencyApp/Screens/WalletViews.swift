@@ -260,9 +260,11 @@ struct JournalNoticeView: View {
     }
 }
 
-/// A send that may already have gone through: "check your wallet" with a spinner, never a retry button.
+/// A send that may already have gone through: "check your wallet" with a spinner, never a retry button. In a [sheet]
+/// Close is there while the chain is asked too (a screen has its back button, which asks first).
 struct SendPhaseView: View {
     let phase: SendPhase?
+    var sheet = false
     let onClose: () -> Void
     @Environment(\.appTheme) private var theme
 
@@ -271,12 +273,16 @@ struct SendPhaseView: View {
             ProgressView().frame(maxWidth: .infinity).accessibilityIdentifier("sending")
         } else if let checking = phase as? SendPhaseChecking {
             VStack(alignment: .leading, spacing: 8) {
-                HStack { ProgressView().accessibilityIdentifier("check-spinner"); Text(copy.CHECKING).bold() }
-                Text(checking.message).font(.footnote)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { ProgressView().accessibilityIdentifier("check-spinner"); Text(copy.CHECKING).bold() }
+                    Text(checking.message).font(.footnote)
+                }
+                .foregroundStyle(theme.text)
+                .accessibilityElement(children: .combine).announces(checking.message, attempt: ObjectAttempt(checking)).accessibilityIdentifier("check-wallet")
+                if sheet { Button(UiCopy.shared.CLOSE, action: onClose).buttonStyle(.borderless).accessibilityIdentifier("check-close") }
             }
-            .foregroundStyle(theme.text).padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 10))
-            .accessibilityElement(children: .combine).announces(checking.message, attempt: ObjectAttempt(checking)).accessibilityIdentifier("check-wallet")
         } else if let unconfirmed = phase as? SendPhaseUnconfirmed {
             VStack(alignment: .leading, spacing: 8) {
                 Text(unconfirmed.message).font(.footnote).foregroundStyle(theme.text)
@@ -409,6 +415,7 @@ struct AssetDetailsView: View {
                         if s.isLoading || s.isLoadingMore { ProgressView() }
                         else if s.historyFailed { Text(copy.ACTIVITIES_FAILED).accessibilityIdentifier("history-failed") }
                         else if s.isEmpty { Text(copy.NO_ACTIVITIES).accessibilityIdentifier("history-empty") }
+                        else if s.showsLoadMore { Button { model.loadMore() } label: { Text(UiCopy.shared.LOAD_MORE).foregroundStyle(theme.accentText) }.accessibilityIdentifier("history-more") }
                     }
                     .font(.footnote).foregroundStyle(theme.secondary).listStateRow()
                 }
@@ -431,7 +438,7 @@ struct AssetDetailsView: View {
             Button(copy.CONFIRM) { model.confirmPrompt() }.accessibilityIdentifier("details-confirm")
             Button(copy.CANCEL, role: .cancel) { model.dismissPrompt() }
         } message: {
-            if let p = s.prompt as? DetailsPromptDeleteRecurrent { Text(RecurrentCopy.shared.unsubscribe(username: p.schedule.to)) } else { Text(L.Native.Ios.Wallet.cancelOrder) }
+            if let p = s.prompt as? DetailsPromptDeleteRecurrent { Text(p.question) } else { Text(L.Native.Ios.Wallet.cancelOrder) }
         }
         .themedSheet(item: Binding(get: { sheet.map(IdentifiedSheet.init) }, set: { sheet = $0?.sheet })) { item in
             switch item.sheet {
@@ -657,7 +664,7 @@ struct RecurrentSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(list, id: \.to) { r in
+            List(list, id: \.key) { r in
                 AdaptiveStack {
                     VStack(alignment: .leading) {
                         HStack(spacing: 4) {
@@ -672,7 +679,7 @@ struct RecurrentSheet: View {
                         Text(RecurrentCopy.shared.remaining(executions: r.remainingExecutions)).font(.caption).foregroundStyle(theme.secondary)
                     }
                     Button { onDelete(r) } label: { Image(appIcon: .close).foregroundStyle(theme.dangerText).tapTarget() }.buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.DELETE)
-                        .accessibilityIdentifier("recurrent-delete-\(r.to)")
+                        .accessibilityIdentifier("recurrent-delete-\(r.key)")
                 }
                 .themedCardRow()
             }

@@ -113,10 +113,36 @@ class WalletGoldenVectorTest {
         listOf("\"7\"", "-1", "4294967296", "1.5", "1e3").forEach { bad ->
             assertFailsWith<BroadcastException.InvalidOperation>(bad) { OperationJson.decode(op(bad)) }
         }
-        val withPair = Json.parseToJsonElement(
-            """["recurrent_transfer",{"from":"a","to":"b","amount":"1.000 HIVE","memo":"","recurrence":24,"executions":2,"extensions":[[1,{"pair_id":1}]]}]""",
-        ) as JsonArray
-        assertFailsWith<BroadcastException.InvalidOperation> { OperationJson.decode(withPair) }
+    }
+
+    private fun recurrent(extensions: String) = Json.parseToJsonElement(
+        sdkOps(vector("recurrent_transfer_delete")).single().toString().replace("\"extensions\":[]", "\"extensions\":$extensions"),
+    ) as JsonArray
+
+    /**
+     * A recurrent transfer's pair id: which of several schedules to one person. The SDK vectors have none, so these
+     * bytes and this id are what @ecency/sdk and @hiveio/wax (hived's own code) both give for that vector with pair id 3.
+     */
+    @Test
+    fun aRecurrentTransfersPairIdSerializesLikeTheSdkAndHived() {
+        val sent = recurrent("""[{"type":1,"value":{"pair_id":3}}]""")
+        // hived tells it in two more forms (find the app's own transaction again), and a link may use them
+        listOf(sent, recurrent("""[[1,{"pair_id":3}]]"""), recurrent("""[{"type":"recurrent_transfer_pair_id","value":{"pair_id":3}}]""")).forEach { json ->
+            val t = runCatching { tx(listOf(OperationJson.decode(json))) }.getOrNull()
+            assertEquals("3930d368b7c8c0e2c46a01310b7370696b652d766f746572066563656e63790000000000000000035342440000000000db02020001010300", t?.serialize()?.toHex(), "$json")
+            assertEquals("0eb601d3b42b01cfe672824af917ba814a55f550", t?.id(), "$json")
+            // broadcast as {type, value}: hived reads this extension in no other JSON form
+            assertEquals(sent, t?.operations?.single()?.let(OperationJson::encode), "$json")
+        }
+        assertEquals(recurrent("[]"), runCatching { OperationJson.encode(OperationJson.decode(recurrent("""[{"type":1,"value":{"pair_id":0}}]"""))) }.getOrNull(), "0 is the plain one")
+    }
+
+    @Test
+    fun aRecurrentTransferWithAnotherExtensionIsRefused() {
+        listOf(
+            """[[2,{"pair_id":1}]]""", """[[1,{"pair_id":256}]]""", """[[1,{"pair_id":-1}]]""", """[[1,{"pair_id":"1"}]]""", """[[1,{"pair_id":1,"x":1}]]""", "[[1,{}]]", "[[1]]",
+            """[[1,{"pair_id":1}],[1,{"pair_id":2}]]""", """[{"type":2,"value":{"pair_id":1}}]""", """[{"type":1,"value":{"pair_id":1},"x":1}]""", "[1]", "{}", "1",
+        ).forEach { bad -> assertFailsWith<BroadcastException.InvalidOperation>(bad) { OperationJson.decode(recurrent(bad)) } }
     }
 
     @Test

@@ -97,7 +97,17 @@ sealed class BroadcastException(message: String, cause: Throwable? = null) : Ece
             else -> Refused(refusal, cause)
         }
 
+        /**
+         * The node's message or its assertion texts say so ([ChainRefusal.formats]), never the rest of `data`: hived quotes the
+         * refused transaction there, and every transaction has an `expiration`.
+         */
         internal fun isExpiredOrTapos(e: RpcErrorException): Boolean =
-            has("${e.rpcMessage} ${e.data.orEmpty()}", "expiration|expired|tapos")
+            (ChainRefusal.formats(e.data) + e.rpcMessage).any { has(it, "expiration|expired|tapos") }
+
+        /**
+         * Refusals the same operations need not meet again later: the transaction expired or its reference block was not known yet, a
+         * cooldown is over; and an identical vote, which a new transaction finds on chain (our own, HiveBroadcaster).
+         */
+        internal fun mayPassLater(e: RpcErrorException): Boolean = isExpiredOrTapos(e) || from(e).let { it is CommentTooSoon || it is DuplicateVote }
     }
 }

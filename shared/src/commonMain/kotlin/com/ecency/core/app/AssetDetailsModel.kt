@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.broadcast.HiveBroadcaster
 import com.ecency.core.api.broadcast.WalletOps
 import com.ecency.core.api.wallet.AssetLayer
 import com.ecency.core.api.wallet.CoinActivity
@@ -11,6 +12,7 @@ import com.ecency.core.api.wallet.Vests
 import com.ecency.core.api.wallet.WalletHistory
 import com.ecency.core.auth.OperationAuthority
 import com.ecency.core.hive.ChainTime
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
 import kotlinx.coroutines.Job
@@ -82,7 +84,15 @@ data class AssetDetailsState(
     /** HIVE, HBD and HP have the balance analytics (RN). */
     val analyticsCoin: String? = null,
 ) {
-    val isEmpty: Boolean get() = !isLoading && !historyFailed && activities.isEmpty()
+    /** Nothing to show, and no older page that may have something. */
+    val isEmpty: Boolean get() = !isLoading && !isLoadingMore && !historyFailed && activities.isEmpty() && !showsLoadMore
+
+    /**
+     * A button under the rows: older pages exist and none is being read. Scrolling to the end reads on by itself, but a read
+     * whose pages held no row of the asset changes nothing on screen, so nothing asks again and the list would look complete.
+     */
+    val showsLoadMore: Boolean
+        get() = account != null && activitiesEnabled && !endReached && !historyFailed && !isLoading && !isLoadingMore && !isRefreshing
 
     /** Hive layer: web's history categories this asset has (#2747); empty elsewhere. */
     val categories: List<HistoryCategory> get() = if (filterable) WalletHistory.categoriesFor(symbol) else emptyList()
@@ -97,23 +107,34 @@ data class AssetDetailsState(
 sealed interface DetailsPrompt {
     data class CancelOrder(val orderId: Long) : DetailsPrompt
 
-    data class DeleteRecurrent(val schedule: RecurrentSchedule) : DetailsPrompt
+    data class DeleteRecurrent(val schedule: RecurrentSchedule) : DetailsPrompt {
+        val question: String get() = RecurrentCopy.unsubscribe(schedule.to, schedule.amount)
+    }
 }
 
 /**
  * RN assetDetailsScreen: the coin summary, the server's actions, pending requests (hive layer), the history (chain
  * history for HIVE, HBD and HP; Hive Engine history; Points history), the recurrent transfers (HIVE) and the order
  * cancel. Chain history pages arrive ascending: the list is deduped by index and ordered newest first
- * ([WalletHistory.order]); a page that filters down to nothing advances by itself up to [MAX_AUTO_ADVANCE] times.
+ * ([WalletHistory.order]); a page that adds no row is followed by the one after it, [MAX_AUTO_ADVANCE] times at most.
  */
 class AssetDetailsModel internal constructor(private val env: AppEnvironment, val symbol: String) :
     StateModel<AssetDetailsState>(AssetDetailsState(symbol), env.dispatchers) {
+    /** The history's read: one at a time. */
     private var job: Job? = null
+
+    /** The open requests' and schedules' read, beside the history: paging does not wait for it. */
+    private var requests: Job? = null
     private var nextStart: Long? = -1
     private var enginePage = 0
     private var raw = emptyList<CoinActivity>()
-    private var autoAdvanced = 0
     private var started = false
+
+    /**
+     * The schedules ended here, by their chain id, and until when: a node a block behind lists them once more. Past the
+     * end of the transaction a list that has one is right: no block took it.
+     */
+    private val ended = mutableMapOf<Long, Long>()
 
     /** When the history on screen began to be read ([Freshness.stamp]). */
     private var readAt = Long.MIN_VALUE
@@ -133,12 +154,12 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         scope.launch {
             env.wallet.state.collect { w ->
                 val item = w.item(symbol)
-                if (item != null && item != current.asset) setState { s -> s.withAsset(item, w.hivePerMVests) }
+                if (item != null) setState { s -> s.withAsset(item, w.hivePerMVests) }
             }
         }
         scope.launch {
             env.events.collect { e ->
-                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); setState { AssetDetailsState(symbol) } }
+                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); setState { AssetDetailsState(symbol) } }
                 if (e is AppEvent.WalletSent && e.username == current.account) readAfterSend()
             }
         }
@@ -233,19 +254,25 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     fun confirmPrompt() {
         val user = current.account ?: return
         when (val p = current.prompt) {
-            is DetailsPrompt.CancelOrder -> send(user, "order:${p.orderId}", listOf(WalletOps.limitOrderCancel(user, p.orderId)), null, null)
+            is DetailsPrompt.CancelOrder -> send(user, "order:${p.orderId}", listOf(WalletOps.limitOrderCancel(user, p.orderId)), {}, null)
             is DetailsPrompt.DeleteRecurrent -> {
-                val sym = Vests.symbol(p.schedule.amount).ifEmpty { "HIVE" }
-                // RN useDeleteRecurrentTransferMutation: amount 0, the schedule's recurrence (at least 24 h), 2 executions
-                val op = WalletOps.recurrentTransfer(user, p.schedule.to, "0.000 $sym", TransferCopy.deletionMemo(p.schedule.memo), maxOf(24, p.schedule.recurrence), 2)
-                send(user, "recurrent:${p.schedule.to}", listOf(op), RecurrentCopy.DELETE_SUCCESS) { e -> RecurrentCopy.deleteFailed(e) }
+                val s = p.schedule
+                val sym = Vests.symbol(s.amount).ifEmpty { "HIVE" }
+                // RN useDeleteRecurrentTransferMutation: amount 0, the schedule's recurrence (at least 24 h), 2 executions.
+                // With the schedule's pair id, which names the one that ends.
+                val op = WalletOps.recurrentTransfer(user, s.to, "0.000 $sym", TransferCopy.deletionMemo(s.memo), maxOf(24, s.recurrence), 2, s.pairId)
+                send(user, "recurrent:${s.key}", listOf(op), {
+                    env.ui.toast(RecurrentCopy.DELETE_SUCCESS)
+                    ended[s.id] = env.nowMillis() + HiveBroadcaster.EXPIRATION_MILLIS
+                    showRecurrent(current.recurrent)
+                }) { e -> RecurrentCopy.deleteFailed(e) }
             }
             null -> Unit
         }
         setState { it.copy(prompt = null) }
     }
 
-    private fun send(user: String, key: String, ops: List<com.ecency.core.hive.Operation>, success: String?, failure: ((String) -> String)?) {
+    private fun send(user: String, key: String, ops: List<com.ecency.core.hive.Operation>, success: () -> Unit, failure: ((String) -> String)?) {
         val json = WalletOps.ops(ops)
         val actionId = env.idempotencyKey()
         setState { it.copy(busyKey = key) }
@@ -255,9 +282,10 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
                 setState { it.copy(busyKey = null) }
                 when (val p = final.phase) {
                     is SendPhase.Done -> {
-                        success?.let(env.ui::toast)
-                        if (key.startsWith("recurrent:")) setState { s -> s.copy(recurrent = s.recurrent.filterNot { it.to == key.removePrefix("recurrent:") }).withAsset(s.asset, env.wallet.current.hivePerMVests) }
+                        success()
                         scope.launch { kotlinx.coroutines.delay(1_000); loadPending(user) }
+                        // the balances, the history and the schedules again once the chain had time to take it
+                        env.wallet.refreshLater()
                     }
                     is SendPhase.Failed -> env.ui.toast(failure?.invoke(p.error.text) ?: WalletCopy.operationFailed(WalletCopy.label(SigningModel.operationName(json)), p.error.text), p.error)
                     is SendPhase.Unconfirmed -> env.ui.toast(p.message)
@@ -271,7 +299,6 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         job?.cancel()
         nextStart = -1
         enginePage = 0
-        autoAdvanced = 0
         raw = emptyList()
         readAt = env.freshness.stamp()
         setState { it.copy(isLoading = !refresh, isRefreshing = refresh, historyFailed = false, endReached = false, activities = if (refresh) it.activities else emptyList()) }
@@ -280,15 +307,20 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
             val user = env.session.current.username ?: return@launch
             setState { it.copy(account = user) }
             val layer = layer()
-            if (layer == AssetLayer.HIVE) {
-                launch { loadPending(user) }
-                if (symbol == "HIVE") launch { loadRecurrent(user) }
-            }
+            if (layer == AssetLayer.HIVE) loadRequests(user)
             if (layer == AssetLayer.CHAIN) {
                 setState { it.copy(activitiesEnabled = false, isLoading = false, isRefreshing = false) }
                 return@launch
             }
             page(first = true, layer = layer)
+        }
+    }
+
+    private fun loadRequests(user: String) {
+        requests?.cancel()
+        requests = scope.launch {
+            launch { loadPending(user) }
+            if (symbol == "HIVE") launch { loadRecurrent(user) }
         }
     }
 
@@ -310,29 +342,30 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         }
     }
 
-    /** The next page of [user]'s history on [l] into [raw]; true when it was the last. */
+    /** The next rows of [user]'s history on [l] into [raw]; true when its last page was read. */
     private suspend fun fetch(user: String, l: AssetLayer): Boolean = when (l) {
         AssetLayer.POINTS -> {
             raw = env.walletApi.pointHistory(user, current.pointType).map(WalletHistory::groomPoints)
             true
         }
         AssetLayer.ENGINE -> {
-            val rows = env.walletApi.engineHistory(user, symbol, PAGE, PAGE * enginePage).mapNotNull(WalletHistory::groomEngine)
+            val rows = env.walletApi.engineHistory(user, symbol, PAGE, PAGE * enginePage)
             enginePage++
-            raw = WalletHistory.orderEngine(raw + rows)
+            raw = WalletHistory.orderEngine(raw + rows.mapNotNull(WalletHistory::groomEngine))
             rows.isEmpty()
         }
         AssetLayer.HIVE -> {
             val ops = WalletHistory.resolveOps(symbol, current.filter)
             val perMVests = env.wallet.current.hivePerMVests.takeIf { it > 0 } ?: env.walletApi.hivePerMVests()
-            while (true) {
+            val before = raw.size
+            // the chain filters by operation, the page then by asset: one of only HBD transfers adds no row to HIVE. RN
+            // went on by itself only while the list was empty, so a list with rows ended at such a page
+            for (page in 0..MAX_AUTO_ADVANCE) {
                 val start = nextStart ?: break
                 val rows = env.walletApi.history(user, start, PAGE, ops)
                 nextStart = WalletHistory.nextStart(rows)
                 raw = WalletHistory.order(raw + WalletHistory.page(rows, symbol, ops, perMVests))
-                // RN: while nothing at all shows, the next page is fetched by itself, at most 5 times per list
-                if (raw.isNotEmpty() || nextStart == null || autoAdvanced >= MAX_AUTO_ADVANCE) break
-                autoAdvanced++
+                if (raw.size > before) break
             }
             nextStart == null
         }
@@ -350,19 +383,15 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         env.wallet.refreshQuietly()
         job = scope.launch {
             val layer = layer()
-            if (layer == AssetLayer.HIVE) {
-                launch { loadPending(user) }
-                if (symbol == "HIVE") launch { loadRecurrent(user) }
-            }
+            if (layer == AssetLayer.HIVE) loadRequests(user)
             if (layer == AssetLayer.CHAIN || !current.activitiesEnabled) {
                 readAt = stamp
                 return@launch
             }
-            val kept = Cursor(nextStart, enginePage, raw, autoAdvanced)
+            val kept = Cursor(nextStart, enginePage, raw)
             nextStart = -1
             enginePage = 0
             raw = emptyList()
-            autoAdvanced = 0
             try {
                 var end = fetch(user, layer)
                 while (!end && raw.size < shown) end = fetch(user, layer)
@@ -375,7 +404,6 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
                 nextStart = kept.nextStart
                 enginePage = kept.enginePage
                 raw = kept.raw
-                autoAdvanced = kept.autoAdvanced
             }
         }
     }
@@ -401,7 +429,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     }
 
     /** Where the history's paging stood, put back when a quiet refresh failed. */
-    private class Cursor(val nextStart: Long?, val enginePage: Int, val raw: List<CoinActivity>, val autoAdvanced: Int)
+    private class Cursor(val nextStart: Long?, val enginePage: Int, val raw: List<CoinActivity>)
 
     /** RN usePendingRequestsQuery: savings withdrawals, conversions and open orders that name the symbol, soonest first. */
     private suspend fun loadPending(user: String) {
@@ -428,11 +456,16 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private fun sortTime(t: String): Long = runCatching { ChainTime.toEpochSeconds(t.take(19)) }.getOrDefault(Long.MAX_VALUE)
 
     private suspend fun loadRecurrent(user: String) {
+        val asked = env.nowMillis()
         val list = runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull() ?: return
         if (current.account != user) return
+        ended.values.removeAll { it < asked }
         // RN: the HIVE summary counts HIVE schedules only
-        setState { it.copy(recurrent = list.filter { r -> Vests.symbol(r.amount) == "HIVE" }).withAsset(it.asset, env.wallet.current.hivePerMVests) }
+        showRecurrent(list.filter { r -> Vests.symbol(r.amount) == "HIVE" })
     }
+
+    private fun showRecurrent(list: List<RecurrentSchedule>) =
+        setState { it.copy(recurrent = list.filterNot { r -> r.id in ended }).withAsset(it.asset, env.wallet.current.hivePerMVests) }
 
     private fun AssetDetailsState.withAsset(item: PortfolioItem?, hivePerMVests: Double): AssetDetailsState {
         item ?: return this
@@ -474,7 +507,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         /** RN ACTIVITIES_FETCH_LIMIT. */
         const val PAGE = 100
 
-        /** RN MAX_AUTO_ADVANCE_PAGES. */
+        /** RN MAX_AUTO_ADVANCE_PAGES: how many more pages one read goes on for while none of them adds a row. */
         const val MAX_AUTO_ADVANCE = 5
 
         /** Reads of the history after the account's own send: the first, and one more when a node lagged. */
@@ -492,7 +525,9 @@ object RecurrentCopy {
 
     fun remaining(executions: Int) = L.native.plurals.recurrent.remainingExecutions(executions = executions)
 
-    fun unsubscribe(username: String) = L.recurrent.unsubscribeConfirmation(username = username)
+    /** The question before a schedule ends. Names the amount too, as one person can have several schedules. */
+    fun unsubscribe(username: String, amount: String) =
+        "${L.recurrent.unsubscribeConfirmation(username = username)}\n${TransferCopy.AMOUNT}: ${Bidi.inUi(amount)}"
 
     fun deleteFailed(error: String) = L.recurrent.deleteFailed(error = error)
 

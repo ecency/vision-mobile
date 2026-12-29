@@ -3,6 +3,20 @@ import SwiftUI
 import XCTest
 @testable import EcencyApp
 
+/// The demo's answers, but no node knows the account while [down].
+private final class NoAccountTransport: NSObject, RpcTransport {
+    var down = true
+    private(set) var unknown = 0
+    private let demo = FakeHiveTransport()
+
+    func post(url: String, body: String, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
+        guard down, body.contains("condenser_api.get_accounts") else { return demo.post(url: url, body: body, completionHandler: completionHandler) }
+        unknown += 1
+        let id = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])?["id"] ?? 0
+        completionHandler(HttpResult(status: 200, body: #"{"jsonrpc":"2.0","id":\#(id),"result":[]}"#), nil)
+    }
+}
+
 /// The wallet as Swift sees the shared core: screens, kinds, copy, the demo data the fake transport serves.
 @MainActor
 final class WalletTests: XCTestCase {
@@ -44,6 +58,50 @@ final class WalletTests: XCTestCase {
         XCTAssertTrue(broadcast.body.contains("\"error\"") && !broadcast.body.contains("\"result\""), "nothing a demo run does can reach a chain: \(broadcast.body)")
     }
 
+    /// Tokens that could not be read leave nothing to search: the search field comes with the list.
+    func testManageAssetsHasASearchFieldOnlyWithItsList() throws {
+        let store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.assets")
+        try store.wipe()
+        defer { try? store.wipe() }
+        let vault = KeyVault(store: store)
+        try vault.save(account: VaultAccount(
+            username: "spike-alice", authType: .postingKey,
+            postingKey: PrivateKey.companion.fromLogin(username: "spike-alice", password: FakeHiveTransport.password, role: .posting).toWif(),
+            activeKey: nil, memoKey: nil, accessToken: "demo-access-spike-alice", hiveAuthKey: nil, hiveAuthToken: nil, hiveAuthExpiry: 0
+        ))
+        try vault.setCurrentUsername(username: "spike-alice")
+        let transport = NoAccountTransport()
+        let env = AppEnvironment(
+            api: try EcencyApi(nodes: ["https://fake-hive.invalid"], transport: transport),
+            vault: KeyVaultAsync(vault: vault),
+            renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
+            dispatchers: AppDispatchers.companion.platform(),
+            proxyBase: ImageProxy.companion.DEFAULT_BASE,
+            debugKeyImport: true,
+            nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) },
+            security: SecurityConfig.companion.DEFAULT,
+            legacy: nil,
+            auth: DemoAuthServices.shared.create(nowMillis: { KotlinLong(value: 0) }, waitMillis: 1000)
+        )
+        env.session.start()
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for down in [false, true] {
+            transport.down = down
+            window.rootViewController = UIHostingController(rootView: ThemedRoot { NavigationStack { ManageAssetsView(env: env) } })
+            let end = Date().addingTimeInterval(10)
+            while (down ? transport.unknown == 0 : !Self.hasSearchField(window)) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            // what came of the read is on the screen
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            XCTAssertEqual(Self.hasSearchField(window), !down, down ? "an error" : "the list")
+        }
+    }
+
+    private static func hasSearchField(_ view: UIView) -> Bool {
+        view is UISearchTextField || view.subviews.contains(where: hasSearchField)
+    }
+
     func testHistoryCategoriesAndPointTypesAsSwiftSeesThem() {
         XCTAssertEqual(WalletHistory.shared.categoriesFor(symbol: "HP").map(\.name), ["ALL", "STAKE", "REWARDS"])
         XCTAssertEqual(HistoryCategory.interest.opsFor(symbol: "HBD"), ["interest"])
@@ -74,7 +132,7 @@ final class WalletTests: XCTestCase {
         XCTAssertEqual(LocaleFormat.shared.time(epochMillis: 0).isEmpty, false)
         XCTAssertEqual(WalletCopy.shared.extraLabel(dataKey: "powering_down_hive_power", subValue: "144h"), "Unstaking (144h)")
         let entry = JournalEntry(account: "spike-alice", actionId: "a", txId: String(repeating: "ab", count: 20), expiration: "2026-10-06T12:00:00",
-                                 operation: "transfer_to_vesting", outcome: .notSent)
+                                 operation: "transfer_to_vesting", outcome: .notSent, taken: false, payment: nil)
         XCTAssertEqual(entry.message, "Your power up from @spike-alice did not go through. Nothing was sent; you can start it again.")
     }
 

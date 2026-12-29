@@ -44,11 +44,14 @@ class BroadcastTest {
     /** Test clock; starts at [now]. */
     private var clock = now
 
-    /** Whether database_api.find_comments reports the reply as existing. */
-    private var contentExists = false
+    /** The post or reply database_api.find_comments finds, as the operation that wrote it (null: there is none). */
+    private var onChain: Comment? = null
 
     /** What transaction_status_api.find_transaction answers (null: a node error); expired by default. */
     private var txStatus: String? = "expired_irreversible"
+
+    /** Its answers before [txStatus], one per lookup. */
+    private val txStatusesFirst = ArrayDeque<String>()
 
     private val statusLookups = mutableListOf<String>()
 
@@ -59,8 +62,10 @@ class BroadcastTest {
         FakeTransport { req ->
             when (req.method) {
                 "database_api.find_comments" -> {
-                    val (author, permlink) = com.ecency.core.app.TestApp.commentAsked(req)
-                    com.ecency.core.app.TestApp.comments(req, if (contentExists) """{"author":"$author","permlink":"$permlink"}""" else null)
+                    val asked = com.ecency.core.app.TestApp.commentAsked(req)
+                    // json_metadata comes back as the text that was sent
+                    val post = onChain?.takeIf { it.author to it.permlink == asked }?.let { OperationJson.encode(it)[1].toString() }
+                    com.ecency.core.app.TestApp.comments(req, post)
                 }
                 "condenser_api.get_dynamic_global_properties" -> FakeTransport.result(
                     req,
@@ -70,7 +75,7 @@ class BroadcastTest {
                 "condenser_api.broadcast_transaction" -> onBroadcast(req)
                 "transaction_status_api.find_transaction" -> {
                     statusLookups += req.params.jsonObject.getValue("transaction_id").jsonPrimitive.content
-                    txStatus?.let { FakeTransport.result(req, """{"status":"$it"}""") } ?: HttpResult(500, "")
+                    (txStatusesFirst.removeFirstOrNull() ?: txStatus)?.let { FakeTransport.result(req, """{"status":"$it"}""") } ?: HttpResult(500, "")
                 }
                 else -> HttpResult(500, "")
             }
@@ -315,7 +320,7 @@ class BroadcastTest {
         assertFailsWith<BroadcastException.Network> { b.comment(draft, key) }
         val sentBefore = transport.broadcasts().size
         clock += 120_000
-        contentExists = true // it did land
+        onChain = draft.operations.filterIsInstance<Comment>().single() // it did land
         b.comment(draft, key)
         assertEquals(sentBefore, transport.broadcasts().size, "nothing re-sent: comment_options would now fail")
         assertEquals(1, transport.sent.count { it.method == "database_api.find_comments" })
@@ -335,6 +340,97 @@ class BroadcastTest {
         }
         assertEquals(listOf(draft.permlink), ops.toSet().toList())
         assertEquals(2, transport.broadcasts().map { it.params.toString() }.toSet().size, "re-signed after expiry")
+    }
+
+    private val oldPost = Comment("", "ecency", "bob", "my-post", "Title", "the old text", """{"tags":["ecency"],"app":"ecency"}""")
+
+    /** Sends [ops], loses every answer, and waits until the transaction can only be looked up. */
+    private suspend fun lostSend(b: HiveBroadcaster, ops: List<com.ecency.core.hive.Operation>): String {
+        val id = assertFailsWith<BroadcastException.Network> { b.broadcastIdempotent("edit", ops, key) }.pending!!.signed!!.id
+        clock += 120_000
+        return id
+    }
+
+    /** The post under edit is always on chain: that it exists says nothing about the edit. */
+    @Test
+    fun anEditIsPublishedOnlyWhenItsTransactionWentInOrTheChainShowsItsText() = runTest {
+        val edits = mapOf(
+            "the text" to oldPost.copy(body = "a new text"),
+            "the title" to oldPost.copy(title = "New title"),
+            "the place" to oldPost.copy(parentPermlink = "hive-125125"),
+            "the metadata" to oldPost.copy(jsonMetadata = """{"tags":["ecency"],"app":"ecency","pinned_reply":"alice/re-bob"}"""),
+            "a patch" to oldPost.copy(body = "@@ -1,12 +1,16 @@\n the \n+very \n old text\n"),
+        )
+        for ((what, edit) in edits) for (status in listOf("expired_irreversible", "unknown", "within_irreversible_block")) {
+            clock = now
+            onChain = oldPost
+            var down = true
+            val transport = chain { req -> if (down) awaitCancellation() else FakeTransport.result(req, "null") }
+            val b = broadcaster(transport)
+            val first = lostSend(b, listOf(edit))
+            down = false
+            txStatus = status
+            val before = transport.broadcasts().size
+            val again = runCatching { b.broadcastIdempotent("edit", listOf(edit), key) }
+            val case = "$what, $status: $again"
+            when (status) {
+                "expired_irreversible" -> {
+                    assertEquals(before + 1, transport.broadcasts().size, "sent again: $case")
+                    assertTrue(again.isSuccess && again.getOrThrow().txId != first, case)
+                }
+                "unknown" -> {
+                    assertTrue((again.exceptionOrNull() as? BroadcastException.Network)?.undecided == true, case)
+                    assertEquals(before, transport.broadcasts().size, case)
+                }
+                else -> {
+                    assertEquals(first, again.getOrNull()?.txId, case)
+                    assertEquals(before, transport.broadcasts().size, case)
+                }
+            }
+        }
+        // the chain shows exactly what the edit writes: done, the transaction is not asked about
+        clock = now
+        val edit = edits.getValue("the text")
+        val transport = chain { awaitCancellation() }
+        val b = broadcaster(transport)
+        val first = lostSend(b, listOf(edit))
+        onChain = edit
+        statusLookups.clear()
+        assertEquals(first, b.broadcastIdempotent("edit", listOf(edit), key).txId)
+        assertTrue(statusLookups.isEmpty())
+    }
+
+    @Test
+    fun aRefusedResendOfAnEditIsNoSuccessBecauseThePostExists() = runTest {
+        onChain = oldPost
+        txStatus = "unknown"
+        var attempts = 0
+        val transport = chain { req ->
+            if (attempts++ < 3) awaitCancellation()
+            FakeTransport.error(req, -32003, "Assert Exception:rc_plugin: Account: bob has 0 RC, needs 5 RC. Please wait to transact, or power up HIVE.")
+        }
+        val b = broadcaster(transport)
+        val edit = listOf(oldPost.copy(body = "a new text"))
+        assertFailsWith<BroadcastException.Network> { b.broadcastIdempotent("edit", edit, key) }
+        clock += 5_000
+        assertTrue(assertFailsWith<BroadcastException.Network> { b.broadcastIdempotent("edit", edit, key) }.undecided)
+        // ruled out: the refusal of the new transaction is the answer
+        clock += 120_000
+        txStatus = "expired_irreversible"
+        assertFailsWith<BroadcastException.InsufficientResourceCredits> { b.broadcastIdempotent("edit", edit, key) }
+    }
+
+    /** A post's text on chain says nothing about what else its transaction carries. */
+    @Test
+    fun aPaymentSentTogetherWithAPostIsDecidedByItsTransactionAlone() = runTest {
+        onChain = oldPost
+        val transport = chain { awaitCancellation() }
+        val b = broadcaster(transport)
+        val ops = listOf(oldPost, com.ecency.core.hive.Transfer("bob", "ecency", Asset.parse("1.000 HIVE"), ""))
+        val first = lostSend(b, ops)
+        txStatus = "unknown"
+        assertTrue(assertFailsWith<BroadcastException.Network> { b.broadcastIdempotent("edit", ops, key) }.undecided)
+        assertEquals(listOf(first), statusLookups)
     }
 
     @Test
@@ -360,7 +456,7 @@ class BroadcastTest {
             assertEquals(firstTx, e.pending!!.signed!!.id)
         }
         // it is in: success with the earlier id, nothing re-sent
-        for (status in listOf("within_mempool", "within_reversible_block", "within_irreversible_block")) {
+        for (status in listOf("within_reversible_block", "within_irreversible_block")) {
             txStatus = status
             val p = b.prepare(listOf(transfer), key)
             val e = assertFailsWith<BroadcastException.Network> { down = true; p.send() }.also { down = false }
@@ -375,6 +471,80 @@ class BroadcastTest {
         val result = b.broadcastIdempotent("t1", listOf(transfer), key)
         assertTrue(result.txId != firstTx)
         assertTrue(firstTx in statusLookups)
+    }
+
+    /** A node that holds a transaction may be cut off from the others: only a block says that it is in. */
+    @Test
+    fun aTransactionThatStillWaitsAtANodeIsDecidedByTheNextBlocks() = runTest {
+        for (then in listOf("within_reversible_block", "expired_irreversible", "within_mempool")) {
+            clock = now
+            var down = true
+            val transport = chain { req -> if (down) awaitCancellation() else FakeTransport.result(req, "null") }
+            val b = broadcaster(transport)
+            val first = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act-$then", listOf(transferOp), key) }.pending!!.signed!!.id
+            clock += 120_000
+            down = false
+            statusLookups.clear()
+            txStatusesFirst += listOf("within_mempool", "within_mempool")
+            txStatus = then
+            val before = transport.broadcasts().size
+            val heads = transport.methods().count { it == "condenser_api.get_dynamic_global_properties" }
+            when (then) {
+                "within_reversible_block" -> {
+                    assertEquals(first, b.broadcastAction("act-$then", listOf(transferOp), key).txId)
+                    assertEquals(before, transport.broadcasts().size, "nothing sent again")
+                }
+                "expired_irreversible" -> assertTrue(b.broadcastAction("act-$then", listOf(transferOp), key).txId != first, "it never got in: a new one")
+                else -> {
+                    val e = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act-$then", listOf(transferOp), key) }
+                    assertTrue(e.undecided && e.pending!!.mayHaveLanded)
+                    assertEquals(first, e.pending!!.signed!!.id)
+                    assertEquals(before, transport.broadcasts().size, "nothing sent again")
+                    assertEquals(heads, transport.methods().count { it == "condenser_api.get_dynamic_global_properties" }, "not expired: no head read")
+                }
+            }
+            assertTrue(statusLookups.size in 3..5, "asked while a few blocks went by: ${statusLookups.size}")
+        }
+    }
+
+    /** One node after the other, whatever they answer: the app says "not sent" or "refused" only when none of them can have it. */
+    @Test
+    fun aSendIsInDoubtAsSoonAsOneNodeMayHaveIt() = runTest {
+        val answers = mapOf<String, suspend FakeTransport.(Sent) -> HttpResult>(
+            "no answer in time" to { awaitCancellation() },
+            "the connection broke" to { throw IllegalStateException("connection reset by peer") },
+            "a gateway error" to { HttpResult(502, "") },
+            "a page" to { HttpResult(200, "<html></html>") },
+            "the proxy is out of order" to { FakeTransport.error(it, -32603, "Internal Error") },
+            "nobody listens" to { throw IllegalStateException("Failed to connect to ${it.node} (Connection refused)") },
+            "too many requests" to { HttpResult(429, "") },
+            "hived refuses" to { FakeTransport.error(it, -32003, "Assert Exception:balance: Account does not have sufficient funds for transfer.") },
+        )
+        val neverThere = setOf("nobody listens", "too many requests")
+        for (one in answers.keys) for (two in answers.keys) {
+            val transport = chain { req -> answers.getValue(when (req.node) { NODES[0] -> one; NODES[1] -> two; else -> "nobody listens" })(req) }
+            val e = assertFailsWith<BroadcastException> { broadcaster(transport).broadcast(listOf(transferOp), key) }
+            val case = "$one, then $two: $e"
+            if (one == "hived refuses" || one in neverThere && two == "hived refuses") {
+                assertEquals(ChainRefusal.INSUFFICIENT_FUNDS, (e as? BroadcastException.Refused)?.refusal, case)
+            } else {
+                assertEquals(one !in neverThere || two !in neverThere, (e as? BroadcastException.Network)?.pending?.mayHaveLanded, case)
+            }
+            assertEquals(1, distinct(transport), case)
+        }
+    }
+
+    /** Offline from the start, the app cannot read the chain's head: nothing is signed, so it is a plain failure on both platforms. */
+    @Test
+    fun aPhoneThatWasOfflineBeforeSignsNothing() = runTest {
+        val sent = mutableListOf<String>()
+        val offline = FakeTransport { req ->
+            sent += req.method
+            throw IllegalStateException("Error Domain=NSURLErrorDomain Code=-1009 \"The Internet connection appears to be offline.\"")
+        }
+        val e = assertFailsWith<BroadcastException.Network> { broadcaster(offline).broadcast(listOf(transferOp), key) }
+        assertTrue(e.pending!!.signed == null && !e.pending!!.mayHaveLanded && !e.undecided)
+        assertEquals(setOf("condenser_api.get_dynamic_global_properties"), sent.toSet())
     }
 
     private val transferOp = com.ecency.core.hive.Transfer("spike-voter", "ecency", Asset.parse("1.000 HIVE"), "")
@@ -595,6 +765,269 @@ class BroadcastTest {
                 runCatching { b.broadcastAction("act-$status", listOf(transferOp), key) }
             }
             assertEquals(1, distinct(transport), "$status: never a second signature")
+        }
+    }
+
+    @Test
+    fun aRefusalOfTheNewTransactionIsTheAnswerOnceTheEarlierOneIsRuledOut() = runTest {
+        var attempts = 0
+        val transport = chain { req ->
+            if (attempts++ < 3) awaitCancellation()
+            txStatus = "unknown" // the new transaction has not expired: the chain cannot say anything about it yet
+            FakeTransport.error(req, -32003, "Assert Exception:Account does not have sufficient funds for transfer.")
+        }
+        val b = broadcaster(transport)
+        val first = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }
+        val firstTx = first.pending!!.signed!!.id
+        clock += 120_000
+        val e = assertFailsWith<BroadcastException> { b.broadcastAction("act", listOf(transferOp), key) }
+        assertEquals(ChainRefusal.INSUFFICIENT_FUNDS, (e as? BroadcastException.Refused)?.refusal, "refused, not in doubt: $e")
+        assertEquals(listOf(firstTx), statusLookups, "only the earlier transaction was ever in doubt")
+        assertEquals(2, distinct(transport), "signed anew once")
+    }
+
+    @Test
+    fun aPhoneThatWentOfflineUnderASendAsksTheChainBeforeSigningAgain() = runTest {
+        fun ios(code: Int, text: String) = IllegalStateException("Exception in http request: Error Domain=NSURLErrorDomain Code=$code \"$text\" UserInfo={}")
+        fun mayHaveArrived(e: Exception) = (com.ecency.core.api.rpc.HiveRpcClient.classifyTransportError("n", "m", 1_000, e) as com.ecency.core.api.rpc.NodeFailureException).mayHaveReachedNode
+        assertTrue(mayHaveArrived(ios(-1009, "The Internet connection appears to be offline.")))
+        assertTrue(mayHaveArrived(ios(-1005, "The network connection was lost.")))
+        // these come up while connecting only
+        assertTrue(!mayHaveArrived(ios(-1003, "A server with the specified hostname could not be found.")))
+        assertTrue(!mayHaveArrived(ios(-1004, "Could not connect to the server.")))
+
+        val transport = chain { throw ios(-1009, "The Internet connection appears to be offline.") }
+        val b = broadcaster(transport)
+        val first = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }
+        clock += 120_000
+        txStatus = "within_reversible_block"
+        assertEquals(first.pending!!.signed!!.id, b.broadcastAction("act", listOf(transferOp), key).txId, "it had arrived")
+        assertEquals(1, distinct(transport))
+    }
+
+    @Test
+    fun aNewTransactionThatNeverLeftThePhoneMeansNothingWasSent() = runTest {
+        for (failing in listOf("chain head", "broadcast")) {
+            var phase = "timeouts"
+            val inner = chain { req ->
+                when (phase) {
+                    "timeouts" -> awaitCancellation()
+                    else -> throw IllegalStateException("Failed to connect to ${req.node} (Connection refused)")
+                }
+            }
+            val transport = FakeTransport { req ->
+                if (phase == "chain head" && req.method == "condenser_api.get_dynamic_global_properties") HttpResult(503, "") else inner.post(req.node, req.body)
+            }
+            val b = broadcaster(transport)
+            val first = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act-$failing", listOf(transferOp), key) }
+            assertTrue(first.pending!!.mayHaveLanded)
+            clock += 120_000
+            phase = failing
+            val e = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act-$failing", listOf(transferOp), key) }
+            assertEquals(false, e.pending!!.mayHaveLanded, "$failing: the chain ruled the earlier one out, the new one never left")
+            assertEquals(false, e.undecided, failing)
+        }
+    }
+
+    @Test
+    fun aRefusalThatOnlyQuotesTheTransactionsExpirationIsNoExpiry() = runTest {
+        // hived's error data quotes the refused transaction, and every transaction has an `expiration`
+        val quoted = """{"code":10,"name":"assert_exception","message":"Assert Exception","stack":[""" +
+            """{"context":{},"format":"Account does not have sufficient funds for transfer.","data":{}},""" +
+            """{"context":{},"format":"","data":{"trx":{"ref_block_num":1,"expiration":"2026-10-06T12:00:00","operations":[]}}}]}"""
+        var attempts = 0
+        val transport = chain { req ->
+            if (attempts++ < 3) awaitCancellation()
+            FakeTransport.error(req, -32003, "Assert Exception:Account does not have sufficient funds for transfer.", quoted)
+        }
+        val b = broadcaster(transport)
+        assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }
+        clock += 5_000
+        assertFailsWith<BroadcastException.Refused> { b.broadcastAction("act", listOf(transferOp), key) }
+        assertEquals(1, distinct(transport), "no new signature for a refusal a new signature cannot cure")
+        // hived's own assertion text still says it expired
+        fun refusal(format: String) = com.ecency.core.api.rpc.RpcErrorException("m", "n", -32003, "Assert Exception", """{"stack":[{"format":"$format"}]}""")
+        assertTrue(BroadcastException.isExpiredOrTapos(refusal("(now < trx.expiration) ")))
+        assertTrue(!BroadcastException.isExpiredOrTapos(refusal("Body is empty")))
+    }
+
+    @Test
+    fun anErrorNobodyRecognisesIsLookedUpAndEndsTheSendWithItsTextNeverWithANewSignature() = runTest {
+        // every node sits behind a proxy that answers with an error of its own
+        val transport = chain { FakeTransport.error(it, -32603, "Internal Error", """{"error_id":"5f0e"}""") }
+        val b = broadcaster(transport)
+        txStatus = "unknown"
+        val first = assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }
+        assertTrue(first.pending!!.mayHaveLanded, "the proxy may have passed it on")
+        assertEquals(NODES, transport.broadcasts().map { it.node }, "the same transaction went on to the next nodes")
+        clock += 120_000
+        // the chain cannot say yet: undecided, nothing new
+        assertTrue(assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }.undecided)
+        // it did not land: the answer the nodes gave is the end
+        txStatus = "expired_irreversible"
+        val end = assertFailsWith<BroadcastException.Rejected> { b.broadcastAction("act", listOf(transferOp), key) }
+        assertEquals("Internal Error", end.message)
+        assertEquals(1, distinct(transport), "one signature only")
+    }
+
+    @Test
+    fun aTransactionAProxyPassedOnBeforeItsErrorIsDoneNotSignedAgain() = runTest {
+        for ((code, message) in listOf(-32603 to "Internal Error", 1000 to "Request Timeout", 1050 to "Response Timeout", 1100 to "Upstream response error")) {
+            clock = now
+            statusLookups.clear()
+            txStatus = "within_reversible_block"
+            // the first proxy passed it on and lost the answer; the next node knows the transaction already
+            val transport = chain { req ->
+                if (req.node == NODES[0]) FakeTransport.error(req, code, message) else FakeTransport.error(req, -32003, "Assert Exception:Duplicate transaction check failed")
+            }
+            val result = broadcaster(transport).broadcastAction("act-$code", listOf(transferOp), key)
+            assertEquals(1, distinct(transport), message)
+            assertEquals(listOf(result.txId), statusLookups, message)
+        }
+    }
+
+    @Test
+    fun aRefusalBehindAnErrorNobodyRecognisesEndsTheSendOnceTheChainRuledItOut() = runTest {
+        // the first proxy always fails with an error of its own, the next node refuses for good
+        val transport = chain { req ->
+            if (req.node == NODES[0]) FakeTransport.error(req, -32603, "Internal Error")
+            else FakeTransport.error(req, -32000, "missing required active authority:Missing Active Authority spike-voter")
+        }
+        val b = broadcaster(transport)
+        assertTrue(assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }.pending!!.mayHaveLanded)
+        clock += 120_000
+        assertFailsWith<BroadcastException.MissingAuthority> { b.broadcastAction("act", listOf(transferOp), key) }
+        assertEquals(1, distinct(transport), "not signed again to hear the same")
+    }
+
+    @Test
+    fun aRefusalAfterALostAnswerIsAskedAgainWithANewTransactionOnceTheEarlierOneIsRuledOut() = runTest {
+        // no answer from the first node, "insufficient funds" from a node behind; a minute later both know the balance
+        var round = 1
+        val transport = chain { req ->
+            when {
+                round == 2 -> FakeTransport.result(req, "null")
+                req.node == NODES[0] -> awaitCancellation()
+                else -> FakeTransport.error(req, -32003, "Assert Exception:Account does not have sufficient funds for transfer.")
+            }
+        }
+        val b = broadcaster(transport)
+        assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(transferOp), key) }
+        clock += 120_000
+        round = 2
+        b.broadcastAction("act", listOf(transferOp), key)
+        assertEquals(2, distinct(transport))
+    }
+
+    @Test
+    fun aRefusalThatPassesLaterIsNoEndBehindAnErrorNobodyRecognises() = runTest {
+        for (passing in listOf("You may only comment once every 3 seconds.", "Your current vote on this comment is identical to this vote.", "(now < trx.expiration)")) {
+            clock = now
+            var round = 1
+            val transport = chain { req ->
+                when {
+                    round == 2 -> FakeTransport.result(req, "null")
+                    req.node == NODES[0] -> FakeTransport.error(req, -32603, "Internal Error")
+                    else -> FakeTransport.error(req, -32003, "Assert Exception:$passing")
+                }
+            }
+            val b = broadcaster(transport)
+            val op = com.ecency.core.hive.Vote("spike-voter", "ecency", "p", 10000)
+            assertFailsWith<BroadcastException.Network>(passing) { b.broadcastIdempotent("v", listOf(op), key) }
+            clock += 120_000
+            round = 2
+            b.broadcastIdempotent("v", listOf(op), key)
+            assertEquals(2, distinct(transport), passing)
+        }
+    }
+
+    /**
+     * One answer got lost, in the try before ([sameTry] false) or from the first server of this one. The next server has the
+     * transaction and says so, as [answer]; [status] is what the chain says about it. Later transactions are accepted.
+     */
+    private suspend fun afterALostAnswer(op: com.ecency.core.hive.Operation, sameTry: Boolean, answer: String, status: String): Pair<FakeTransport, Result<com.ecency.core.api.broadcast.BroadcastResult>> {
+        clock = now
+        statusLookups.clear()
+        txStatus = status
+        var attempts = 0
+        var first: String? = null
+        val transport = chain { req ->
+            val tx = req.params.toString()
+            if (first == null) first = tx
+            if (attempts++ < (if (sameTry) 1 else NODES.size)) awaitCancellation()
+            // its expiration is over by the time the chain rules it out
+            if (tx == first && status == "expired_irreversible") clock += 120_000
+            when {
+                tx == first && answer == "duplicate" -> FakeTransport.error(req, -32003, "Assert Exception:Duplicate transaction check failed")
+                else -> FakeTransport.result(req, "null")
+            }
+        }
+        val b = broadcaster(transport)
+        if (!sameTry) assertFailsWith<BroadcastException.Network> { b.broadcastAction("act", listOf(op), key) }
+        clock += 5_000
+        return transport to runCatching { b.broadcastAction("act", listOf(op), key) }
+    }
+
+    private val lostAnswers = listOf(true, false).flatMap { sameTry -> listOf("accepted", "duplicate").map { sameTry to it } }
+
+    /** A server that has the transaction may be cut off from the others: after a lost answer only a block says that a payment is in. */
+    @Test
+    fun aPaymentWhoseAnswerWasLostIsSentOnceABlockHasIt() = runTest {
+        for ((sameTry, answer) in lostAnswers) {
+            val case = "same try $sameTry, $answer"
+            for (status in listOf("within_mempool", "unknown")) {
+                val (transport, result) = afterALostAnswer(transferOp, sameTry, answer, status)
+                val e = assertIs<BroadcastException.Network>(result.exceptionOrNull(), "$case, $status")
+                assertTrue(e.undecided && e.pending!!.mayHaveLanded, "$case, $status")
+                assertEquals(1, distinct(transport), "$case, $status")
+            }
+            afterALostAnswer(transferOp, sameTry, answer, "within_reversible_block").let { (transport, result) ->
+                assertEquals(statusLookups.single(), result.getOrThrow().txId, case)
+                assertEquals(1, distinct(transport), case)
+            }
+            // no block ever took it: the same payment goes out as a new transaction, once
+            afterALostAnswer(transferOp, sameTry, answer, "expired_irreversible").let { (transport, result) ->
+                assertTrue(result.getOrThrow().txId != statusLookups.single(), case)
+                assertEquals(2, distinct(transport), case)
+            }
+        }
+    }
+
+    @Test
+    fun aVoteOrReplyWhoseAnswerWasLostIsDoneAsSoonAsAServerHasIt() = runTest {
+        val ops = listOf(com.ecency.core.hive.Vote("spike-voter", "ecency", "p", 10000), Comment("ecency", "p", "spike-voter", "re-ecency-p", "", "hi", "{}"))
+        for (op in ops) for ((sameTry, answer) in lostAnswers) {
+            val (transport, result) = afterALostAnswer(op, sameTry, answer, "unknown")
+            assertTrue(result.isSuccess, "same try $sameTry, $answer: ${result.exceptionOrNull()}")
+            assertEquals(1, distinct(transport))
+            assertTrue(statusLookups.isEmpty(), "nothing to wait for")
+        }
+    }
+
+    /** A second tap is a new try: what the servers said about the first one is not its answer. */
+    @Test
+    fun aVoteTappedAgainAfterAnErrorNobodyRecognisesIsSent() = runTest {
+        val vote = listOf(com.ecency.core.hive.Vote("spike-voter", "ecency", "p", 10000))
+        val refusals = listOf(-32603 to "Internal Error", -32003 to "Assert Exception:rc_plugin: Account: spike-voter has 0 RC, needs 5 RC. Please wait to transact, or power up HIVE.")
+        for ((code, message) in refusals) {
+            clock = now
+            var fine = false
+            val transport = chain { req ->
+                when {
+                    fine -> FakeTransport.result(req, "null")
+                    req.node == NODES[0] -> FakeTransport.error(req, -32603, "Internal Error")
+                    else -> FakeTransport.error(req, code, message)
+                }
+            }
+            val b = broadcaster(transport)
+            val first = assertFailsWith<BroadcastException.Network>(message) { b.broadcastIdempotent("v", vote, key) }.pending!!.signed!!.id
+            clock += 120_000
+            fine = true
+            val before = transport.broadcasts().size
+            val second = runCatching { b.broadcastIdempotent("v", vote, key) }
+            assertEquals(null, second.exceptionOrNull(), message)
+            assertTrue(second.getOrThrow().txId != first, "the chain ruled the first one out: signed anew")
+            assertEquals(1, transport.broadcasts().size - before, message)
         }
     }
 

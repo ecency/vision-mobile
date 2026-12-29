@@ -43,7 +43,7 @@ data class ProMembership(val active: Boolean, val expiresMillis: Long?)
 /** An internal market order still open (get_open_orders). */
 data class OpenOrder(val orderId: Long, val created: String, val expiration: String, val base: String, val quote: String, val forSale: Long)
 
-/** A recurrent transfer schedule (find_recurrent_transfers). */
+/** A recurrent transfer schedule (find_recurrent_transfers). [pairId] tells several to one person apart; 0 is the plain one. */
 data class RecurrentSchedule(
     val id: Long,
     val to: String,
@@ -52,7 +52,11 @@ data class RecurrentSchedule(
     val recurrence: Int,
     val remainingExecutions: Int,
     val triggerDate: String,
-)
+    val pairId: Int = 0,
+) {
+    /** What the chain knows an account's schedule by. */
+    val key: String get() = if (pairId == 0) to else "$to:$pairId"
+}
 
 /** A power down route (get_withdraw_routes outgoing); [percent] in chain units (10000 is 100%). */
 data class WithdrawRoute(val toAccount: String, val percent: Int, val autoVest: Boolean)
@@ -214,7 +218,7 @@ class WalletApi(
             val o = e.obj() ?: return@mapNotNull null
             RecurrentSchedule(
                 o["id"].asLong() ?: 0, o.str("to") ?: return@mapNotNull null, o.str("amount").orEmpty(), o.str("memo").orEmpty(),
-                o.int("recurrence") ?: 24, o.int("remaining_executions") ?: 0, o.str("trigger_date").orEmpty(),
+                o.int("recurrence") ?: 24, o.int("remaining_executions") ?: 0, o.str("trigger_date").orEmpty(), o.int("pair_id") ?: 0,
             )
         }
     }

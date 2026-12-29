@@ -1,7 +1,9 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.broadcast.Amounts
 import com.ecency.core.api.broadcast.BroadcastException
+import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.Dec
 import com.ecency.core.api.broadcast.WalletOps
 import com.ecency.core.api.rpc.HttpResult
@@ -11,16 +13,19 @@ import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -214,6 +219,62 @@ class WalletDeltaFixesTest {
         assertTrue(failed.error.message != BroadcastException.UNDECIDED_MESSAGE, failed.error.message)
     }
 
+    /** A send whose wallet has to sign in first: whatever goes wrong there, nothing was given to sign. */
+    @Test
+    fun aWalletSignInThatFailsBeforeASendIsADefiniteFailure() = runTest {
+        val key = AuthType.POSTING_KEY
+        val failures = listOf<Pair<String, (WalletWorld, String) -> Unit>>(
+            "The request expired before the wallet app answered. Please try again." to { _, _ -> },
+            "The request was rejected in the wallet app." to { w, link -> w.app.relay.rejectAuth(link) },
+            "Your wallet app refused this: boom" to { w, _ -> w.app.relay.push(buildJsonObject { put("cmd", "auth_err"); put("uuid", "auth-1"); put("error", "boom") }) },
+            "Could not reach the HiveAuth server. Please try again." to { w, _ -> w.app.relay.drop() },
+            // the wallet said yes and the relay still passes nothing on
+            "Could not reach the HiveAuth server. Please try again." to { w, link -> w.app.relay.staysUnknown = true; w.app.relay.approveSignIn(link) },
+        )
+        for (authType in listOf(AuthType.HIVE_AUTH, key)) for ((message, fail) in failures) {
+            val w = hiveAuthWorld(this)
+            if (authType == key) KeyVault(w.app.store).save(VaultAccount(w.user, key, postingKey = AppTestKeys.wif(w.user, KeyRole.POSTING)))
+            w.app.relay.noSession = true
+            val done = CompletableDeferred<WalletSend>()
+            w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1") { done.complete(it) }
+            repeat(12) { testScheduler.runCurrent() }
+            if (authType == key) w.env.signing.chooseUpgrade(com.ecency.core.auth.AuthUpgradeChoice.HIVEAUTH)
+            repeat(12) { testScheduler.runCurrent() }
+            val link = (w.env.signing.current.prompt as? SigningPrompt.HiveAuthBroadcast)?.link
+            assertNotNull(link, "$authType, $message: the wallet signs in")
+            fail(w, link)
+            testScheduler.advanceUntilIdle()
+            val failed = assertIs<SendPhase.Failed>(done.await().phase)
+            assertEquals(message, failed.error.message, "$authType")
+            assertFalse(failed.error.undecided, "$authType, $message")
+        }
+    }
+
+    /** The account's own way to sign is a key, but this request is in a wallet app: what holds for a HiveAuth account holds here. */
+    @Test
+    fun aKeyAccountsRequestInAWalletMayHaveBeenSigned() = runTest {
+        for (relayError in listOf(false, true)) {
+            val w = hiveAuthWorld(this)
+            KeyVault(w.app.store).save(VaultAccount(w.user, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(w.user, KeyRole.POSTING)))
+            val done = CompletableDeferred<WalletSend>()
+            w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1") { done.complete(it) }
+            repeat(12) { testScheduler.runCurrent() }
+            w.env.signing.chooseUpgrade(com.ecency.core.auth.AuthUpgradeChoice.HIVEAUTH)
+            repeat(12) { testScheduler.runCurrent() }
+            val link = assertNotNull((w.env.signing.current.prompt as? SigningPrompt.HiveAuthBroadcast)?.link)
+            w.app.relay.approveSignIn(link)
+            repeat(12) { testScheduler.runCurrent() }
+            assertEquals(1, signRequests(w))
+            val key = w.app.relay.linked(link)["key"].let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+            if (relayError) w.app.relay.push(buildJsonObject { put("cmd", "sign_err"); put("uuid", "sign-1"); put("error", CryptoJsCipher.encrypt("timeout", key)) })
+            testScheduler.advanceUntilIdle() // else the wallet never answers before the request expires
+            val failed = assertIs<SendPhase.Failed>(done.await().phase)
+            assertEquals(BroadcastException.UNDECIDED_MESSAGE, failed.error.message, "relay error: $relayError")
+            assertTrue(failed.error.undecided)
+            assertFalse(failed.retryable)
+        }
+    }
+
     @Test
     fun aHiveAuthSignatureThatWasNotBroadcastIsAFailureNotASuccess() = runTest {
         val w = hiveAuthWorld(this)
@@ -294,6 +355,231 @@ class WalletDeltaFixesTest {
     }
 
     @Test
+    fun onceTheChainRuledAnUndecidedSendOutTheNewOnesFailureEndsIt() = runTest {
+        for (ending in listOf("refused", "never left the phone")) {
+            val w = WalletWorld(this)
+            val start = testScheduler.currentTime
+            val base = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            w.app.clock = { base + testScheduler.currentTime - start }
+            w.env.api.broadcaster.nowMillis = { w.app.clock() }
+            // the first transaction's answer is lost
+            w.broadcastAnswer = { throw IllegalStateException("connection reset by peer") }
+            w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1")
+            testScheduler.advanceTimeBy(45_000)
+            testScheduler.runCurrent()
+            assertIs<SendPhase.Checking>(w.env.walletSends.phase("a1"), ending)
+            assertEquals(1, w.env.sendJournal.current.entries.size, ending)
+            // the chain rules it out; about the new one it cannot say anything yet
+            val first = w.app.broadcasts().first().params.toString()
+            w.statusAnswer = { if (w.app.broadcasts().any { b -> b.params.toString() != first }) "\"unknown\"" else "\"expired_irreversible\"" }
+            w.broadcastAnswer = {
+                if (ending == "refused") FakeTransport.error(it, -32003, "Assert Exception:Account does not have sufficient funds for transfer.")
+                else throw IllegalStateException("Failed to connect to ${it.node} (Connection refused)")
+            }
+            testScheduler.advanceTimeBy(60_000)
+            testScheduler.runCurrent()
+            val failed = assertIs<SendPhase.Failed>(w.env.walletSends.phase("a1"), "$ending: said at once, not checked for another quarter of an hour")
+            assertEquals(ending == "never left the phone", failed.retryable, ending)
+            if (ending == "refused") assertEquals(ChainRefusal.INSUFFICIENT_FUNDS.message, failed.error.message)
+            assertEquals(2, w.app.broadcasts().map { it.params.toString() }.toSet().size, "$ending: signed anew once")
+            assertTrue(w.env.sendJournal.current.entries.isEmpty(), "$ending: nothing is left to look up")
+        }
+    }
+
+    // ---- a second equal payment while the first is not confirmed ----
+
+    /** A wallet with one transfer on its way ("a1"): the network has not answered it yet. */
+    private fun TestScope.withOneUnderWay(ops: (WalletWorld) -> JsonArray = ::transferOps): Pair<WalletWorld, CompletableDeferred<Unit>> {
+        val w = WalletWorld(this)
+        w.app.clocksOnTestTime()
+        val answer = CompletableDeferred<Unit>()
+        w.broadcastAnswer = { answer.await(); FakeTransport.result(it, "{}") }
+        w.env.walletSends.send(w.user, ops(w), KeyRole.ACTIVE, "a1")
+        testScheduler.runCurrent()
+        assertEquals(1, w.app.broadcasts().size)
+        return w to answer
+    }
+
+    @Test
+    fun anEqualPaymentAsksFirstWhileOneIsNotConfirmed() = runTest {
+        val (w, answer) = withOneUnderWay()
+        // the same once more, confirmed on the form: nothing is signed before the question is answered
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a2")
+        testScheduler.runCurrent()
+        val asked = assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        assertEquals("The same transfer from @${w.user} is not confirmed yet. If you continue, both may go through.", asked.message)
+        assertEquals(1, w.app.broadcasts().size)
+        w.env.signing.cancel()
+        testScheduler.runCurrent()
+        assertNull(w.env.signing.current.prompt)
+        assertEquals(SendPhase.Cancelled, w.env.walletSends.phase("a2"))
+        assertEquals(SendPhase.Sending, w.env.walletSends.phase("a1"), "the first goes on")
+
+        // and once more: this time both are meant, said to the question that was in view for a moment
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a3")
+        testScheduler.runCurrent()
+        val again = assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        w.env.signing.sendAgain(again.id)
+        testScheduler.runCurrent()
+        assertEquals(1, w.app.broadcasts().size, "a tap that came too early counts for nothing")
+        w.app.lookAt(again.id)
+        w.env.signing.sendAgain(asked.id)
+        testScheduler.runCurrent()
+        assertEquals(1, w.app.broadcasts().size, "the answer to another question")
+        w.env.signing.sendAgain(again.id)
+        testScheduler.runCurrent()
+        assertNull(w.env.signing.current.prompt)
+        assertEquals(2, w.app.broadcasts().size)
+        // now two of them are not confirmed: the third asks once
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a4")
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        w.env.signing.cancel()
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertIs<SendPhase.Done>(w.env.walletSends.phase("a1"))
+        assertIs<SendPhase.Done>(w.env.walletSends.phase("a3"))
+
+        // all settled: the same transfer is a new one and asks nothing
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a5")
+        testScheduler.advanceUntilIdle()
+        assertIs<SendPhase.Done>(w.env.walletSends.phase("a5"))
+        assertEquals(3, w.app.broadcasts().size)
+    }
+
+    @Test
+    fun ofTwoEqualPaymentsConfirmedAtOnceTheSecondAsks() = runTest {
+        val alice = "spike-alice"
+        val answer = CompletableDeferred<Unit>()
+        // reads and signing off the main thread, as on a phone: neither send has started when both were confirmed
+        val app = appWithAccounts(this, separateIo = true, before = { if (it.method == "condenser_api.broadcast_transaction") answer.await(); null })
+        app.clocksOnTestTime()
+        KeyVault(app.store).save(VaultAccount(alice, AuthType.MASTER_PASSWORD, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE)))
+        val transfer = WalletOps.ops(listOf(WalletOps.transfer(alice, "spike-bob", "1.000 HIVE", "")))
+        app.env.walletSends.send(alice, transfer, KeyRole.ACTIVE, "a1")
+        app.env.walletSends.send(alice, transfer, KeyRole.ACTIVE, "a2")
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(app.env.signing.current.prompt)
+        assertEquals(1, app.broadcasts().size)
+        app.env.signing.cancel()
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+    }
+
+    /** No node said anything and the app still asks the chain: the same payment asks first. */
+    @Test
+    fun whileASendIsCheckedWithTheChainAnEqualPaymentAsks() = runTest {
+        val w = WalletWorld(this)
+        w.app.clocksOnTestTime()
+        w.broadcastAnswer = { awaitCancellation() }
+        w.statusAnswer = { "\"unknown\"" }
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1")
+        testScheduler.advanceTimeBy(3 * 60_000)
+        testScheduler.runCurrent()
+        assertIs<SendPhase.Checking>(w.env.walletSends.phase("a1"))
+        val signed = w.app.broadcasts().map { it.params.toString() }.distinct()
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a2")
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        w.env.signing.cancel()
+        testScheduler.runCurrent()
+        assertEquals(signed, w.app.broadcasts().map { it.params.toString() }.distinct(), "nothing else was signed")
+        w.statusAnswer = { "\"within_irreversible_block\"" }
+        testScheduler.advanceUntilIdle()
+        assertIs<SendPhase.Done>(w.env.walletSends.phase("a1"))
+    }
+
+    /** Nothing was sent, so the same payment confirmed anew is the only one; the first one's own retry is then the second. */
+    @Test
+    fun aPaymentThatNeverLeftThePhoneIsNoReasonToAsk() = runTest {
+        val w = WalletWorld(this)
+        w.app.clocksOnTestTime()
+        w.broadcastAnswer = { throw IllegalStateException("Failed to connect to ${it.node} (Connection refused)") }
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(assertIs<SendPhase.Failed>(w.env.walletSends.phase("a1")).retryable)
+        val answer = CompletableDeferred<Unit>()
+        w.broadcastAnswer = { answer.await(); FakeTransport.result(it, "{}") }
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a2")
+        testScheduler.runCurrent()
+        assertNull(w.env.signing.current.prompt)
+        assertEquals(SendPhase.Sending, w.env.walletSends.phase("a2"))
+        w.env.walletSends.retry("a1")
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        w.env.signing.cancel()
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertIs<SendPhase.Done>(w.env.walletSends.phase("a2"))
+    }
+
+    @Test
+    fun aPaymentThatOnlyDiffersInWhatIsMadeAnewEachTimeIsEqual() = runTest {
+        val me = WalletWorld.USER
+        fun swap(id: Long, min: String) = WalletOps.limitOrderCreate(me, "1.000 HIVE", min, true, "2026-10-06T12:1$id:00", id)
+        val equal = listOf(
+            WalletOps.transferFromSavings(me, me, "1.000 HIVE", "", 1) to WalletOps.transferFromSavings(me, me, "1.000 HIVE", "", 2),
+            WalletOps.convert(me, "1.000 HBD", 1) to WalletOps.convert(me, "1.000 HBD", 2),
+            swap(1, "0.250 HBD") to swap(2, "0.249 HBD"),
+            WalletOps.pointTransfer(me, "spike-bob", "5.000", "") to WalletOps.pointTransfer(me, "spike-bob", "5.000", ""),
+            // an encrypted memo reads differently every time
+            WalletOps.transfer(me, "spike-bob", "1.000 HIVE", "#" + "A".repeat(80)) to WalletOps.transfer(me, "spike-bob", "1.000 HIVE", "#" + "B".repeat(80)),
+        )
+        for ((first, second) in equal) {
+            val (w, answer) = withOneUnderWay { WalletOps.ops(listOf(first)) }
+            w.env.walletSends.send(w.user, WalletOps.ops(listOf(second)), KeyRole.ACTIVE, "a2")
+            testScheduler.runCurrent()
+            assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt, "$second")
+            w.env.signing.cancel()
+            answer.complete(Unit)
+            testScheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun anotherPaymentOrOneThatChangesNothingTwiceAsksNothing() = runTest {
+        val me = WalletWorld.USER
+        val transfer = WalletOps.transfer(me, "spike-bob", "1.000 HIVE", "")
+        val delegation = WalletOps.delegateVestingShares(me, "spike-bob", "1000.000000 VESTS")
+        val different = listOf(
+            transfer to WalletOps.transfer(me, "spike-bob", "1.001 HIVE", ""),
+            transfer to WalletOps.transfer(me, "spike-carol", "1.000 HIVE", ""),
+            transfer to WalletOps.transfer(me, "spike-bob", "1.000 HIVE", "for the book"),
+            transfer to WalletOps.transfer(me, "spike-bob", "1.000 HBD", ""),
+            transfer to WalletOps.transferToSavings(me, "spike-bob", "1.000 HIVE", ""),
+            // a delegation is a total: the same one again changes nothing
+            delegation to delegation,
+        )
+        for ((first, second) in different) {
+            val (w, answer) = withOneUnderWay { WalletOps.ops(listOf(first)) }
+            w.env.walletSends.send(w.user, WalletOps.ops(listOf(second)), KeyRole.ACTIVE, "a2")
+            testScheduler.runCurrent()
+            assertNull(w.env.signing.current.prompt, "$second")
+            assertEquals(2, w.app.broadcasts().size, "$second")
+            answer.complete(Unit)
+            testScheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun leavingTheAccountTakesTheQuestionWithIt() = runTest {
+        val (w, answer) = withOneUnderWay()
+        w.env.walletSends.send(w.user, transferOps(w), KeyRole.ACTIVE, "a2")
+        testScheduler.runCurrent()
+        val asked = assertIs<SigningPrompt.SendAgain>(w.env.signing.current.prompt)
+        w.app.lookAt(asked.id)
+        w.env.session.logout(w.user)
+        testScheduler.advanceUntilIdle()
+        assertNull(w.env.signing.current.prompt)
+        assertFalse(w.env.questions.isOpen, "no question is left behind")
+        w.env.signing.sendAgain(asked.id)
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.app.broadcasts().size)
+    }
+
+    @Test
     fun theJournalBacksOffItsLookupsAndSkipsTheHeadForUnknown() = runTest {
         val w = WalletWorld(this)
         w.app.store.putString(
@@ -310,6 +596,28 @@ class WalletDeltaFixesTest {
         assertEquals(listOf(5_000L, 10_000L, 20_000L, 30_000L, 30_000L), lookups.zipWithNext { a, b -> b - a }.take(5), "$lookups")
         assertEquals(before, heads(), "an unknown answer needs no head read")
         assertNull(w.env.sendJournal.current.entries.single().outcome)
+    }
+
+    @Test
+    fun theJournalSaysASendWentThroughOnlyOnceABlockHasIt() = runTest {
+        for ((then, outcome) in mapOf("within_reversible_block" to JournalOutcome.WENT_THROUGH, "expired_irreversible" to JournalOutcome.NOT_SENT)) {
+            val w = WalletWorld(this)
+            w.app.store.putString(
+                SendJournal.ENTRY,
+                """[{"account":"spike-voter","actionId":"a1","txId":"${"ab".repeat(20)}","expiration":"2026-10-06T12:01:00","operation":"transfer"}]""",
+            )
+            // a node still holds it: it may never get into a block
+            var status = "within_mempool"
+            w.statusAnswer = { "\"$status\"" }
+            w.env.sendJournal.start()
+            testScheduler.advanceTimeBy(1)
+            testScheduler.runCurrent()
+            assertNull(w.env.sendJournal.current.entries.single().outcome, then)
+            status = then
+            testScheduler.advanceTimeBy(WalletSends.lookupDelay(0) + 1)
+            testScheduler.runCurrent()
+            assertEquals(outcome, w.env.sendJournal.current.entries.single().outcome)
+        }
     }
 
     @Test

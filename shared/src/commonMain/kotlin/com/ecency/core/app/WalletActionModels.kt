@@ -436,14 +436,21 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
 
     private var started = false
 
+    /** The balance's read: a newer one drops the older, whose answer may be from before a purchase. */
+    private var balanceJob: Job? = null
+
+    /**
+     * The screen is shown: starts once, and coming back to it (from Get Points) reads the balance again (RN rcTopUp's
+     * useFocusEffect).
+     */
     fun start() {
-        if (started) return
+        if (started) return refreshBalance()
         started = true
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
             setState { it.copy(user = user, pricesLoading = true) }
-            launch { loadBalance(user) }
+            refreshBalance()
             when (current.kind) {
                 RedeemKind.PROMOTE -> setState { it.copy(prices = RedeemCopy.PROMOTE_PRICES, days = 1, pricesLoading = false) }
                 RedeemKind.BOOST_PLUS -> {
@@ -471,14 +478,16 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
             }
         }
         scope.launch { env.events.collect { e -> if (e is AppEvent.SessionChanged && e.username != current.user) setState { it.copy(closed = true) } } }
+        scope.launch { env.purchases.afterPointsBought(::refreshBalance) }
     }
 
-    /** RN: points again when the screen comes back (an in-app purchase may have added some). */
-    fun refreshBalance() { current.user?.let { u -> scope.launch { loadBalance(u) } } }
-
-    private suspend fun loadBalance(user: String) {
-        val points = runCatching { env.walletApi.points(user).first }.getOrNull() ?: return
-        setState { it.copy(balance = kotlin.math.round((points.replace(",", "").toDoubleOrNull() ?: 0.0) * 1000) / 1000) }
+    private fun refreshBalance() {
+        val user = current.user ?: return
+        balanceJob?.cancel()
+        balanceJob = scope.launch {
+            val points = runCatching { env.walletApi.points(user).first }.getOrNull() ?: return@launch
+            setState { it.copy(balance = kotlin.math.round((points.replace(",", "").toDoubleOrNull() ?: 0.0) * 1000) / 1000) }
+        }
     }
 
     private fun boostEnd(expires: String): Long? =
@@ -647,6 +656,9 @@ data class TipState(
 
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
 
+    /** The sheet may go ([maySheetClose]). */
+    val closable: Boolean get() = maySheetClose(phase)
+
     val sendEnabled: Boolean get() = user != null && amountValid && !busy && actionId == null
 }
 
@@ -739,6 +751,8 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
         val ops = WalletOps.ops(listOf(op))
         val actionId = env.idempotencyKey()
         setState { it.copy(confirming = false, actionId = actionId, phase = SendPhase.Sending) }
+        // the post counts a tip that went through, also when the chain said so after this sheet closed
+        env.walletSends.afterSuccess(actionId) { env.tipped.tryEmit(com.ecency.core.api.model.PostKey(s.author, s.permlink)) }
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId)
         owned.owns(actionId)
     }
@@ -746,7 +760,7 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
     private fun onPhase(id: String, phase: SendPhase) {
         setState { it.copy(phase = phase) }
         when (phase) {
-            is SendPhase.Done -> { owned.done(id); env.ui.toast(TipCopy.SUCCESS); env.wallet.refreshLater(); env.tipped.tryEmit(com.ecency.core.api.model.PostKey(current.author, current.permlink)); setState { it.copy(closed = true) } }
+            is SendPhase.Done -> { owned.done(id); env.ui.toast(TipCopy.SUCCESS); env.wallet.refreshLater(); setState { it.copy(closed = true) } }
             // the reason under RN's "Failed to send tip" (balance, missing key, a node refusal), as the other wallet sends do
             is SendPhase.Failed -> { owned.done(id); env.ui.toast("${TipCopy.ERROR}\n${phase.error.text}", phase.error); setState { it.copy(closed = true) } }
             is SendPhase.Cancelled -> { owned.done(id); setState { it.copy(actionId = null, phase = null) } }
@@ -765,6 +779,8 @@ data class ManageAssetsState(
     val available: List<SelectableAsset> = emptyList(),
     val query: String = "",
     val isLoading: Boolean = true,
+    /** The account's tokens could not be read: no lists and nothing to save until a [ManageAssetsModel.retry] reads them. */
+    val loadError: AppError? = null,
     val saving: Boolean = false,
     val error: String? = null,
     val closed: Boolean = false,
@@ -777,32 +793,58 @@ data class ManageAssetsState(
 /**
  * RN AssetsSelect: which Hive Engine and chain tokens the Wallet tab shows and in which order, saved on chain in
  * `profile.tokens` (account_update2 through the guarded profile write path), as RN: HIVE entries never written,
- * CHAIN entries kept with their `meta.show`, ENGINE entries in the selection order.
+ * CHAIN entries kept with their `meta.show`, ENGINE entries in the selection order. The tokens come from the guarded
+ * read ([ProfileWrites.checkedBase]) both times (beyond RN): at opening, where a read that failed or lost the profile is
+ * an error and never an empty selection, and at saving ([toWrite]).
  */
 class ManageAssetsModel internal constructor(private val env: AppEnvironment) : StateModel<ManageAssetsState>(ManageAssetsState(), env.dispatchers) {
+    /** The account's tokens as this screen showed them. */
     private var existing: List<ProfileToken> = emptyList()
     private var started = false
 
     fun start() {
         if (started) return
         started = true
+        load()
+    }
+
+    /** Reads the account's tokens again after a [ManageAssetsState.loadError]. */
+    fun retry() {
+        if (current.loadError != null) load()
+    }
+
+    private fun load() {
+        setState { it.copy(isLoading = true, loadError = null) }
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
             setState { it.copy(user = user) }
+            existing = try {
+                tokensOf(ProfileWrites.checkedBase(env, user).base.profile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // also a node that does not know the account: it is signed in, so another one may
+                setState { it.copy(isLoading = false, loadError = AppError.from(e, "manageAssets.load").copy(retryable = true)) }
+                return@launch
+            }
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
-            val account = runCatching { env.walletApi.account(user) }.getOrNull()
-            existing = account?.profileTokens.orEmpty()
             val selectable = all.filter { it.layer != AssetLayer.HIVE && it.layer != AssetLayer.POINTS }.map(::selectable).toMutableList()
             // RN: engine balances the portfolio did not list can still be picked
             runCatching { env.walletApi.engineBalances(user) }.getOrNull()?.keys?.forEach { sym ->
                 if (selectable.none { it.symbol == sym }) selectable += SelectableAsset(sym, sym, null, AssetLayer.ENGINE)
             }
-            val shown = existing.filter { it.show && it.type != "HIVE" && it.symbol != "SPK" }
-            val selected = shown.map { t -> selectable.firstOrNull { it.symbol == t.symbol } ?: SelectableAsset(t.symbol, t.symbol, null, if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE) }
+            // the profile says what an entry is, the balances only its name and logo: an engine token may have an external wallet's symbol
+            val selected = existing.filter { it.show && it.type != "HIVE" && it.symbol != "SPK" }.map { t ->
+                val known = selectable.firstOrNull { it.symbol == t.symbol }
+                SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE)
+            }
             setState { it.copy(selected = selected, available = selectable.filter { a -> selected.none { s -> s.symbol == a.symbol } }, isLoading = false) }
         }
     }
+
+    private fun tokensOf(profile: JsValue.Obj): List<ProfileToken> =
+        ProfileToken.fromMetadata(kotlinx.serialization.json.JsonPrimitive(JsValue.stringify(JsValue.Obj(mapOf("profile" to profile)))))
 
     private fun selectable(p: PortfolioItem) = SelectableAsset(p.symbol, p.name, p.iconUrl, p.layer)
 
@@ -827,29 +869,42 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
         s.copy(selected = list)
     }
 
+    /**
+     * The tokens to write over [fresh], the account's as just read: the external wallets with their own data (address), shown
+     * or not as picked here, then the picked Hive Engine tokens in their order. What this screen did not show, because it was
+     * added elsewhere since it opened, stays as it is; what was removed elsewhere is not written back.
+     */
+    private fun toWrite(fresh: List<ProfileToken>, selected: List<SelectableAsset>): JsValue.Arr {
+        fun picked(t: ProfileToken, layer: AssetLayer) = selected.any { it.symbol == t.symbol && it.layer == layer }
+        fun added(t: ProfileToken) = existing.none { it.symbol == t.symbol && it.type == t.type }
+        fun raw(t: ProfileToken) = t.raw?.let { JsValue.from(it) as? JsValue.Obj }?.copy() ?: engineEntry(t.symbol)
+        val chain = fresh.filter { it.type == "CHAIN" }.map { t ->
+            if (added(t)) return@map raw(t)
+            raw(t).also { entry ->
+                entry["meta"] = ((entry["meta"] as? JsValue.Obj)?.copy() ?: JsValue.Obj()).also { it["show"] = JsValue.Bool(picked(t, AssetLayer.CHAIN)) }
+            }
+        }
+        val engine = selected.filter { it.layer == AssetLayer.ENGINE }.map { engineEntry(it.symbol) }
+        val elsewhere = fresh.filter { it.type == "ENGINE" && added(it) && !picked(it, AssetLayer.ENGINE) }.map(::raw)
+        return JsValue.Arr(chain + engine + elsewhere)
+    }
+
+    private fun engineEntry(symbol: String) =
+        JsValue.Obj(mapOf("symbol" to JsValue.Str(symbol), "type" to JsValue.Str("ENGINE"), "meta" to JsValue.Obj(mapOf("show" to JsValue.Bool(true)))))
+
     fun confirm() {
         val s = current
         val user = s.user ?: return
-        if (s.saving) return
-        val chainSelected = s.selected.filter { it.layer == AssetLayer.CHAIN }.map { it.symbol }
-        val chain = existing.filter { it.type == "CHAIN" }.map { t ->
-            val raw = t.raw?.let { JsValue.from(it) as? JsValue.Obj }?.copy() ?: JsValue.Obj(mapOf("symbol" to JsValue.Str(t.symbol), "type" to JsValue.Str("CHAIN")))
-            val meta = (raw["meta"] as? JsValue.Obj)?.copy() ?: JsValue.Obj()
-            meta["show"] = JsValue.Bool(t.symbol in chainSelected)
-            raw["meta"] = meta
-            raw
-        }
-        val engine = s.selected.filter { it.layer == AssetLayer.ENGINE }.map {
-            JsValue.Obj(mapOf("symbol" to JsValue.Str(it.symbol), "type" to JsValue.Str("ENGINE"), "meta" to JsValue.Obj(mapOf("show" to JsValue.Bool(true)))))
-        }
-        val tokens = JsValue.Arr(chain + engine)
+        if (s.saving || s.isLoading || s.loadError != null) return
         setState { it.copy(saving = true, error = null) }
         scope.launch {
             try {
                 val checked = ProfileWrites.checkedBase(env, user)
-                ProfileWrites.broadcast(env, user, checked, JsValue.Obj(mapOf("tokens" to tokens)))
-                val newTokens = ProfileToken.fromMetadata(kotlinx.serialization.json.JsonPrimitive("{\"profile\":{\"tokens\":${JsValue.stringify(tokens)}}}"))
-                env.wallet.setSelection(newTokens)
+                // the whole profile, not only its tokens: one still in the old json_metadata moves along
+                val profile = checked.base.profile.copy()
+                profile["tokens"] = toWrite(tokensOf(profile), s.selected)
+                ProfileWrites.broadcast(env, user, checked, profile)
+                env.wallet.setSelection(user, tokensOf(profile))
                 env.wallet.refreshLater()
                 setState { it.copy(saving = false, closed = true) }
             } catch (e: CancellationException) {

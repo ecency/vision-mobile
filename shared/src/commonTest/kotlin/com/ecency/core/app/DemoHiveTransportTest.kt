@@ -1,9 +1,15 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.EcencyApi
+import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.AccountPostsSort
+import com.ecency.core.hive.KeyRole
+import com.ecency.core.hive.PrivateKey
+import com.ecency.core.secure.AuthType
+import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.VaultAccount
 import com.ecency.core.render.blocks.Block
 import com.ecency.core.render.blocks.Inline
 import com.ecency.core.render.blocks.LinkTarget
@@ -27,6 +33,25 @@ class DemoHiveTransportTest {
             assertEquals(200, r.status, method)
             assertTrue("\"error\"" in r.body && "\"id\":7" in r.body, "$method: ${r.body}")
         }
+    }
+
+    /** The owner key demo gives the seeded accounts a throwaway key; an account signed in with a key of its own keeps it. */
+    @Test
+    fun theOwnerKeyDemoLeavesAnAccountOfTheUserAlone() = runTest {
+        val app = TestApp(this) { FakeTransport.error(it, -32603, "down") }
+        val vault = KeyVault(app.store)
+        fun demoKey(role: KeyRole) = PrivateKey.fromLogin("spike-alice", DemoHiveTransport.PASSWORD, role).toWif()
+        val own = PrivateKey.fromSeed("a key of the user's own").toWif()
+        vault.save(VaultAccount("spike-alice", AuthType.POSTING_KEY, postingKey = demoKey(KeyRole.POSTING)))
+        vault.save(VaultAccount("spike-bob", AuthType.POSTING_KEY, postingKey = own))
+        vault.save(VaultAccount("spike-carol", AuthType.HIVE_SIGNER, accessToken = "token"))
+        vault.setCurrentUsername("spike-alice")
+        // the second time as after a relaunch: the seeded account has the demo's owner key already
+        repeat(2) {
+            DemoAuthServices.demoOwnerKey(app.env, "both")
+            assertEquals(listOf(demoKey(KeyRole.OWNER), own, null), listOf("spike-alice", "spike-bob", "spike-carol").map { vault.account(it)!!.postingKey })
+        }
+        assertEquals(listOf("spike-alice"), app.env.prefs.names(OwnerKeysModel.CHECK))
     }
 
     /** Delegate RC's reads (the iOS UI test draws them): 64 billion to delegate, no delegation yet. */
@@ -160,6 +185,34 @@ class DemoHiveTransportTest {
         // any other transaction is not known (an undecided send stays undecided)
         assertEquals("unknown", api.hive.transactionStatus("ab".repeat(20), null))
         assertNull(runCatching { api.hive.transactionOperations("ab".repeat(20)) }.getOrNull())
+    }
+
+    /** The debug argument for the question about a key the RN app kept: the accounts keep what they sign with. */
+    @Test
+    fun theDemoOfAKeyTheOldAppKeptGoesAsFarAsItsStepSays() = runTest {
+        fun demoKey(user: String, role: KeyRole) = PrivateKey.fromLogin(user, DemoHiveTransport.PASSWORD, role).toWif()
+        val own = PrivateKey.fromSeed("a key of the user's own").toWif()
+        for (step in listOf("oldapp", "oldapp-shown", "oldapp-copy", "oldapp-remove", "oldapp-both")) {
+            val app = TestApp(this) { demo.answer(it.body) }
+            val vault = KeyVault(app.store)
+            val inUse = mapOf("spike-alice" to demoKey("spike-alice", KeyRole.POSTING), "spike-bob" to demoKey("spike-bob", KeyRole.POSTING), "spike-carol" to own)
+            inUse.forEach { (user, key) -> vault.save(VaultAccount(user, AuthType.POSTING_KEY, postingKey = key)) }
+            vault.setCurrentUsername("spike-alice")
+            DemoAuthServices.demoOwnerKey(app.env, step)
+            app.env.rootPrompts
+            app.env.session.start()
+            app.env.appLock.start()
+            testScheduler.advanceUntilIdle()
+            val state = app.env.ownerKeys.current
+            assertEquals("spike-alice" to OwnerKeyKind.FROM_RN, state.question?.run { account to kind }, step)
+            assertEquals(step in setOf("oldapp-shown", "oldapp-copy", "oldapp-remove"), state.shown != null, step)
+            assertEquals(listOf(step == "oldapp-copy", step == "oldapp-remove"), listOf(state.copyAsks, state.removeAsks), step)
+            val asked = if (step == "oldapp-both") setOf("spike-alice", "spike-bob") else setOf("spike-alice")
+            for ((user, key) in inUse) {
+                val stored = vault.account(user)!!
+                assertEquals(key to if (user in asked) listOf(demoKey(user, KeyRole.OWNER)) else emptyList(), stored.postingKey to stored.keysToCheck, "$step: $user")
+            }
+        }
     }
 
     @Test

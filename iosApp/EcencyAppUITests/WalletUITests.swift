@@ -114,6 +114,35 @@ final class WalletUITests: XCTestCase {
         next.tap()
         XCTAssertTrue(app.buttons["transfer-confirm"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Continue transaction?"].exists)
+        // the question names what is signed
+        XCTAssertTrue(app.staticTexts["Amount: 1.500 HIVE\nTo: @spike-bob"].exists, app.alerts.firstMatch.debugDescription)
+    }
+
+    /// What a form refuses does not stay in its field: the field, the question and the signed amount are one.
+    func testAnAmountFieldShowsWhatTheFormKept() {
+        let app = launch(["-openScreen", "wallet:transfer,transfer,HIVE,hive,spike-bob"])
+        let amount = app.textFields["transfer-amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 30))
+        expectation(for: NSPredicate(format: "label CONTAINS '1234.567'"), evaluatedWith: app.buttons["transfer-balance"])
+        waitForExpectations(timeout: 20)
+        amount.focusAndType("2000") // more than the balance: the last digit is refused
+        amount.waitForValue("200")
+        amount.typeText(".12345") // three decimals are kept
+        amount.waitForValue("200.123")
+        let next = app.buttons["transfer-next"]
+        for _ in 0..<4 where !next.isHittable || (app.keyboards.firstMatch.exists && next.frame.maxY > app.keyboards.firstMatch.frame.minY - 4) { app.swipeUp() }
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Amount: 200.123 HIVE\nTo: @spike-bob"].waitForExistence(timeout: 10), app.alerts.firstMatch.debugDescription)
+    }
+
+    func testAPowerDownFieldShowsWhatTheFormKept() {
+        let app = launch(["-openScreen", "wallet:transfer,withdraw_vesting,HP,hive"])
+        let hp = app.textFields["power-down-hp"]
+        XCTAssertTrue(hp.waitForExistence(timeout: 30))
+        hp.focusAndType("1.2345")
+        hp.waitForValue("1.234")
+        hp.typeText("x") // no amount text
+        hp.waitForValue("1.234")
     }
 
     /// RN: with the app lock on, a wallet operation asks for the PIN first. Cancel signs nothing and keeps the form.
@@ -231,6 +260,46 @@ final class WalletUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["post-title"].waitForExistence(timeout: 20))
     }
 
+    /// Older pages without a row of the asset: the list says there is more, and a tap reads on until the older row shows.
+    func testAHistoryWithAQuietStretchOffersToGoOn() {
+        let app = launch(["-openScreen", "wallet:assetDetails,HBD"])
+        let rows = app.descendants(matching: .any)
+        XCTAssertTrue(rows.matching(NSPredicate(format: "identifier BEGINSWITH 'activity-1005_'")).firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        let more = app.buttons["history-more"].firstMatch
+        for _ in 0..<4 where !(more.waitForExistence(timeout: 3) && more.isHittable) { app.swipeUp() }
+        XCTAssertTrue(more.exists, "the list does not look complete: \(app.debugDescription)")
+        let older = rows.matching(NSPredicate(format: "identifier BEGINSWITH 'activity-990_'")).firstMatch
+        XCTAssertFalse(older.exists)
+        more.tap()
+        XCTAssertTrue(older.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(more.waitForNonExistence(timeout: 10), "that was the last page")
+    }
+
+    /// Two schedules to one person are two rows, and the question tells which one ends.
+    func testOneOfTwoSchedulesToAPersonIsNamedBeforeItEnds() {
+        let app = launch(["-openScreen", "wallet:assetDetails,HIVE"])
+        let summary = app.descendants(matching: .any)["summary-Total Recurrent Transfers"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 30), app.debugDescription)
+        summary.tap()
+        let second = app.buttons["recurrent-delete-spike-bob:1"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["recurrent-delete-spike-bob"].exists)
+        XCTAssertTrue(app.staticTexts["5.000 HIVE"].exists && app.staticTexts["1.500 HIVE"].exists, "each row shows its own amount")
+        second.tap()
+        XCTAssertTrue(app.alerts.firstMatch.staticTexts["Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE"].waitForExistence(timeout: 10), app.debugDescription)
+        app.alerts.firstMatch.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// The check-in and the login are one word in German: each way to earn shows once, with its own points.
+    func testThePointsScreenShowsEveryWayToEarnInGerman() {
+        let app = launch(["-openScreen", "wallet:assetDetails,POINTS", "-AppleLanguages", "(de)", "-AppleLocale", "de_DE"])
+        let row = app.descendants(matching: .any)["points-earn"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        let ways = row.buttons.allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(ways.count, 9, "\(ways)")
+        XCTAssertEqual(Set(ways).count, 9, "\(ways)")
+    }
+
     func testOtherWalletScreensOpen() {
         let cases: [(String, String, String)] = [
             ("wallet:transfer,delegate_vesting_shares,HP,hive,spike-bob", "delegate-hp", "delegate"),
@@ -238,6 +307,7 @@ final class WalletUITests: XCTestCase {
             ("wallet:trade,HIVE", "trade-from", "trade"),
             ("wallet:redeem,boost_plus,", "redeem-next", "redeem"),
             ("wallet:assetDetails,HP", "action-delegate_vesting_shares", "details-hp"),
+            ("wallet:assetsSelect", "selected-LEO", "assets"),
         ]
         for (screen, element, shot) in cases {
             let app = launch(["-openScreen", screen])

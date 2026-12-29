@@ -393,9 +393,6 @@ class HiveApi(val client: HiveRpcClient) {
             ?.get("operations") as? JsonArray)
 
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun contentExists(author: String, permlink: String): Boolean = content(author, permlink) != null
-
-    @Throws(EcencyException::class, CancellationException::class)
     suspend fun chainHead(): ChainHead {
         val props = client.call("condenser_api.get_dynamic_global_properties").obj()
         val number = props?.long("head_block_number")
@@ -467,4 +464,9 @@ data class ChainContent(
     val tags: List<String> = emptyList(),
     /** The whole `json_metadata` object, null when it cannot be read. */
     val metadata: kotlinx.serialization.json.JsonObject? = null,
-)
+) {
+    /** The chain shows exactly what [op] sets: its place, title, text and json_metadata. */
+    internal fun isAsSetBy(op: com.ecency.core.hive.Comment): Boolean =
+        parentAuthor == op.parentAuthor && parentPermlink == op.parentPermlink && title == op.title && body == op.body &&
+            metadata == SafeJson.parseOrNull(op.jsonMetadata)
+}

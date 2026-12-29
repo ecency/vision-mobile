@@ -36,12 +36,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -118,7 +118,11 @@ private fun Field(
         value = value, onValueChange = onChange, enabled = enabled, singleLine = true, label = { Text(label) },
         placeholder = { Text(placeholder) },
         textStyle = if (ltr) ltrFieldStyle() else androidx.compose.material3.LocalTextStyle.current,
-        keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
+        keyboardOptions = when {
+            number -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
+            ltr -> NameKeyboard
+            else -> KeyboardOptions.Default
+        },
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
     )
 }
@@ -279,15 +283,11 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
         }
     }
     when (val p = s.prompt) {
-        TransferPrompt.Confirm -> AlertDialog(
+        is TransferPrompt.Confirm -> ContinueQuestion(p.summary, "transferConfirm", model::confirm, model::dismissPrompt)
+        is TransferPrompt.ConfirmDeleteSchedule -> AlertDialog(
             onDismissRequest = model::dismissPrompt,
-            text = { Text(TransferCopy.INFORMATION) },
-            confirmButton = { TextButton(onClick = model::confirm, modifier = Modifier.testTag("transferConfirm")) { Text(WalletCopy.CONFIRM) } },
-            dismissButton = { TextButton(onClick = model::dismissPrompt) { Text(WalletCopy.CANCEL) } },
-        )
-        TransferPrompt.ConfirmDeleteSchedule -> AlertDialog(
-            onDismissRequest = model::dismissPrompt,
-            text = { Text(TransferCopy.DELETE_RECURRENT.trim() + "?") },
+            title = { Text(TransferCopy.DELETE_RECURRENT.trim() + "?") },
+            text = { Text(p.question, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = model::confirmDeleteSchedule, modifier = Modifier.testTag("deleteScheduleConfirm")) { Text(WalletCopy.CONFIRM) } },
             dismissButton = { TextButton(onClick = model::dismissPrompt) { Text(WalletCopy.CANCEL) } },
         )
@@ -301,9 +301,20 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
     }
 }
 
+/** RN "Continue transaction?" over the values that are signed; many names or a long memo scroll. */
+@Composable
+private fun ContinueQuestion(summary: String, confirmTag: String, onConfirm: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(TransferCopy.INFORMATION) },
+    text = { Text(summary, modifier = Modifier.verticalScroll(rememberScrollState()).testTag("continueSummary")) },
+    confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag(confirmTag)) { Text(WalletCopy.CONFIRM) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(WalletCopy.CANCEL) } },
+)
+
 @Composable
 private fun StakeAlert(prompt: StakePrompt?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     when (prompt) {
+        is StakePrompt.ConfirmPowerDown -> ContinueQuestion(prompt.summary, "stakeConfirm", onConfirm, onDismiss)
         is StakePrompt.Alert -> AlertDialog(onDismissRequest = onDismiss, title = { Text(prompt.title) }, text = { Text(prompt.message) }, confirmButton = { TextButton(onClick = onDismiss) { Text(UiCopy.OK) } })
         is StakePrompt.Review -> AlertDialog(
             onDismissRequest = onDismiss, title = { Text(StakeCopy.CONFIRM_TITLE) },
@@ -312,15 +323,12 @@ private fun StakeAlert(prompt: StakePrompt?, onConfirm: () -> Unit, onDismiss: (
             dismissButton = { TextButton(onClick = onDismiss) { Text(WalletCopy.CANCEL) } },
         )
         null -> Unit
-        else -> AlertDialog(
+        StakePrompt.ConfirmStop, is StakePrompt.ConfirmRemoveRoute -> AlertDialog(
             onDismissRequest = onDismiss,
             text = {
                 Text(
-                    when (prompt) {
-                        StakePrompt.ConfirmStop -> StakeCopy.STOP_INFORMATION
-                        is StakePrompt.ConfirmRemoveRoute -> "${StakeCopy.WITHDRAW_ACCOUNTS}: ${com.ecency.core.l10n.Bidi.inUi("@" + prompt.account)}?"
-                        else -> TransferCopy.INFORMATION
-                    },
+                    if (prompt is StakePrompt.ConfirmRemoveRoute) "${StakeCopy.WITHDRAW_ACCOUNTS}: ${com.ecency.core.l10n.Bidi.inUi("@" + prompt.account)}?"
+                    else StakeCopy.STOP_INFORMATION,
                 )
             },
             confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("stakeConfirm")) { Text(WalletCopy.CONFIRM) } },
@@ -613,6 +621,10 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
     LaunchedEffect(s.closed) { if (s.closed) onBack() }
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("manageAssets")) {
         TopBar(WalletCopy.MANAGE_ASSETS, onBack = onBack)
+        s.loadError?.let { error ->
+            ErrorBlock(error, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry)
+            return@Column
+        }
         OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("assetsSearch"))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             if (s.isLoading) LoadingBlock()
@@ -656,8 +668,8 @@ fun TipSheet(model: TipModel, onDismiss: () -> Unit) {
     LaunchedEffect(model) { model.start() }
     LaunchedEffect(s.closed) { if (s.closed) onDismiss() }
     ModalBottomSheet(
-        onDismissRequest = { if (!s.busy) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !s.busy }),
+        onDismissRequest = { if (s.closable) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || s.closable }),
         containerColor = colors.background,
     ) {
         // scrolls: with the keyboard up on a phone, or at a larger text size, Send stays reachable (user report:
@@ -685,7 +697,7 @@ fun TipSheet(model: TipModel, onDismiss: () -> Unit) {
             Field(TipCopy.AMOUNT, s.amount, model::setAmount, "tipAmount", enabled = !s.busy, number = true)
             Text(TipCopy.maxDecimals(s.selected.precision), color = colors.darkGray, fontSize = 12.sp)
             if (s.user == null) Warning(TipCopy.LOGIN_REQUIRED, "tipLogin")
-            SendPhasePanel(s.phase, onClose = onDismiss)
+            SendPhasePanel(s.phase, onClose = onDismiss, sheet = true)
             if (!s.busy) PrimaryButton(TipCopy.SEND, s.sendEnabled, "tipSend", model::send)
         }
     }
@@ -709,8 +721,8 @@ fun RcDelegateSheet(model: com.ecency.core.app.RcDelegateModel, onDismiss: () ->
     LaunchedEffect(model) { model.start() }
     LaunchedEffect(s.closed) { if (s.closed) onDismiss() }
     ModalBottomSheet(
-        onDismissRequest = { if (!s.busy) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !s.busy }),
+        onDismissRequest = { if (s.closable) onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || s.closable }),
         containerColor = colors.background,
     ) {
         // scrolls: at the largest text on a short window, or with the keyboard up, Delegate and Remove stay reachable
@@ -729,7 +741,7 @@ fun RcDelegateSheet(model: com.ecency.core.app.RcDelegateModel, onDismiss: () ->
                     else Text(RcDelegateCopy.MINIMUM, color = colors.darkGray, fontSize = 12.sp)
                 }
             }
-            SendPhasePanel(s.phase, onClose = onDismiss)
+            SendPhasePanel(s.phase, onClose = onDismiss, sheet = true)
             if (!s.busy) {
                 PrimaryButton(RcDelegateCopy.DELEGATE, s.reviewEnabled, "rcDelegateReview", model::review)
                 if (s.canRemove) {
@@ -770,7 +782,7 @@ private fun FavoritesSheet(model: com.ecency.core.app.TransferFavoritesModel, on
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     OutlinedTextField(
                         value = s.addName, onValueChange = model::setAddName, placeholder = { Text(TransferFavoritesCopy.USERNAME) }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                        keyboardOptions = NameKeyboard,
                         modifier = Modifier.weight(1f).testTag("favoritesAddName"),
                     )
                     IconButton(
@@ -779,7 +791,7 @@ private fun FavoritesSheet(model: com.ecency.core.app.TransferFavoritesModel, on
                     ) { Glyph(AppIcon.CHECK, colors.blueText, 22.dp, description = TransferFavoritesCopy.CONFIRM_ADD) }
                 }
             }
-            OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(TransferFavoritesCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("favoritesSearch"))
+            OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(TransferFavoritesCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("favoritesSearch"))
             if (s.isLoading) LoadingBlock()
             s.error?.let { ErrorBlock(it, onRetry = model::start) }
             if (!s.isLoading && s.error == null && s.visible.isEmpty()) Text(TransferFavoritesCopy.EMPTY, color = colors.darkGray, modifier = Modifier.padding(10.dp).testTag("favoritesEmpty"))

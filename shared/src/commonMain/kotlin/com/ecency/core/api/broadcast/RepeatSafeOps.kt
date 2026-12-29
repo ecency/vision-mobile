@@ -2,11 +2,21 @@ package com.ecency.core.api.broadcast
 
 import com.ecency.core.hive.AccountUpdate2
 import com.ecency.core.hive.AccountUpdatePosting
+import com.ecency.core.hive.CollateralizedConvert
 import com.ecency.core.hive.Comment
 import com.ecency.core.hive.CommentOptions
+import com.ecency.core.hive.Convert
+import com.ecency.core.hive.CreateProposal
 import com.ecency.core.hive.CustomJson
 import com.ecency.core.hive.DeleteComment
+import com.ecency.core.hive.LimitOrderCreate
+import com.ecency.core.hive.LimitOrderCreate2
 import com.ecency.core.hive.Operation
+import com.ecency.core.hive.RecurrentTransfer
+import com.ecency.core.hive.Transfer
+import com.ecency.core.hive.TransferFromSavings
+import com.ecency.core.hive.TransferToSavings
+import com.ecency.core.hive.TransferToVesting
 import com.ecency.core.hive.Vote
 
 /**
@@ -28,5 +38,20 @@ object RepeatSafeOps {
             is CustomJson -> op.requiredAuths.isEmpty() && op.id in CUSTOM_JSON_IDS
             else -> false
         }
+    }
+
+    /**
+     * Operations that pay, move or lock an amount each time they go through, so that two equal ones do it twice. The
+     * others set something to a given value (a delegation is a total), end something that is then gone, or are refused
+     * the second time (a claim).
+     */
+    fun paysEachTime(op: Operation): Boolean = when (op) {
+        is Transfer, is TransferToVesting, is TransferToSavings, is TransferFromSavings, is Convert, is CollateralizedConvert,
+        is LimitOrderCreate, is LimitOrderCreate2, is CreateProposal -> true
+        // amount 0 ends the schedule
+        is RecurrentTransfer -> op.amount.units != 0L
+        // Points and Hive Engine tokens
+        is CustomJson -> op.requiredAuths.isNotEmpty()
+        else -> false
     }
 }

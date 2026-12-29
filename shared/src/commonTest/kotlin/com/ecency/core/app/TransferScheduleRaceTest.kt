@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -55,7 +56,7 @@ class TransferScheduleRaceTest {
         // typed after the question was asked
         m.setMemo("bob memo")
         m.deleteSchedule()
-        assertEquals(TransferPrompt.ConfirmDeleteSchedule, m.current.prompt)
+        assertEquals(TransferPrompt.ConfirmDeleteSchedule("spike-bob", "1.500 HIVE"), m.current.prompt)
         m.setMemo(wif)
         m.confirmDeleteSchedule()
         testScheduler.advanceUntilIdle()
@@ -71,7 +72,7 @@ class TransferScheduleRaceTest {
         testScheduler.advanceUntilIdle()
         m.setMemo("#private note")
         m.deleteSchedule()
-        assertEquals(TransferPrompt.ConfirmDeleteSchedule, m.current.prompt)
+        assertEquals(TransferPrompt.ConfirmDeleteSchedule("spike-bob", "1.500 HIVE"), m.current.prompt)
         m.confirmDeleteSchedule()
         testScheduler.advanceUntilIdle()
         val sent = w.app.broadcasts().single().params.toString()
@@ -178,7 +179,7 @@ class TransferScheduleRaceTest {
         m.setAmount("2")
         m.setExecutions("3")
         m.next()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         gate.complete(Unit) // bob's schedule lands while the confirmation shows
         testScheduler.advanceUntilIdle()
         assertEquals("2", m.current.amount, "the confirmation's amount changed under it")
@@ -212,7 +213,7 @@ class TransferScheduleRaceTest {
         testScheduler.advanceTimeBy(1_000)
         testScheduler.runCurrent()
         m.next()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         held.complete(Unit) // the precision lands while the confirmation shows
         testScheduler.advanceUntilIdle()
         m.confirm()
@@ -232,7 +233,7 @@ class TransferScheduleRaceTest {
         m.setAmount("1")
         testScheduler.advanceUntilIdle()
         m.next()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         m.setAmount("2") // a write while the confirmation shows
         m.setMemo("late")
         m.confirm()

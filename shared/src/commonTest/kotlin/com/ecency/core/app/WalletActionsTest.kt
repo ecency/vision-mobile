@@ -48,6 +48,81 @@ class WalletActionsTest {
         assertEquals(listOf("""["delegate_vesting_shares",{"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"1920000.000000 VESTS"}]"""), w.broadcastOpsJson())
     }
 
+    private val delegatedToBob =
+        """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]"""
+
+    /** RN fetchExistingDelegation: the amount preset from one person's delegation is not the next person's. */
+    @Test
+    fun anotherPersonIsNotOfferedTheFormerOnesDelegation() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { delegatedToBob }
+        val m = w.env.delegateModel("spike-bob")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.hp)
+        m.setHp("50") // the former person's new total, not the next one's either
+        m.setRecipient("spike-carol")
+        assertEquals("", m.current.hp, "at once, not only after the lookup")
+        testScheduler.advanceUntilIdle()
+        assertEquals("", m.current.hp)
+        assertFalse(m.current.reviewEnabled)
+        m.pickSuggestion("spike-bob")
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.hp)
+        m.pickSuggestion("spike-carol")
+        assertEquals("", m.current.hp)
+        testScheduler.advanceUntilIdle()
+        m.setHp("2")
+        m.review()
+        m.confirm()
+        testScheduler.advanceUntilIdle()
+        assertEquals("""["delegate_vesting_shares",{"delegator":"spike-voter","delegatee":"spike-carol","vesting_shares":"4000.000000 VESTS"}]""", w.broadcastOpsJson().single())
+    }
+
+    @Test
+    fun anAmountTypedBeforeTheCurrentDelegationIsReadStays() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { delegatedToBob }
+        val m = w.env.delegateModel("")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_vesting_delegations"] = gate
+        m.setRecipient("spike-bob")
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        m.setHp("25")
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("10.000", m.current.existingHp, "shown beside the field")
+        assertEquals("25", m.current.hp)
+        // typed first, the name after: the amount is the user's own and stays
+        m.setHp("30")
+        assertEquals("30", m.current.hp)
+        m.review()
+        m.confirm()
+        testScheduler.advanceUntilIdle()
+        assertEquals("""["delegate_vesting_shares",{"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"60000.000000 VESTS"}]""", w.broadcastOpsJson().single())
+    }
+
+    @Test
+    fun anAmountTypedBeforeTheNameStays() = runTest {
+        val w = world(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { delegatedToBob }
+        val m = w.env.delegateModel("")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.setHp("25")
+        m.setRecipient("spike-carol")
+        testScheduler.advanceUntilIdle()
+        assertEquals("25", m.current.hp)
+        m.setRecipient("spike-bob")
+        testScheduler.advanceUntilIdle()
+        assertEquals("25", m.current.hp)
+        m.setRecipient("spike-carol")
+        assertEquals("25", m.current.hp)
+    }
+
     @Test
     fun aDelegationGoesToTheRecipientTheReviewShowed() = runTest {
         val w = world(this)
@@ -849,7 +924,7 @@ class WalletActionsTest {
         m.setHp("130")
         assertEquals(com.ecency.core.l10n.LocaleFormat.toFixed(10.0, 3), m.current.weekly) // display: "10.000" in en-US
         m.next()
-        assertEquals(StakePrompt.ConfirmPowerDown("260000.000000"), m.current.prompt)
+        assertEquals("260000.000000", assertIs<StakePrompt.ConfirmPowerDown>(m.current.prompt).vests)
         m.confirm()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("""["withdraw_vesting",{"account":"spike-voter","vesting_shares":"260000.000000 VESTS"}]"""), w.broadcastOpsJson())

@@ -80,10 +80,10 @@ object WalletOps {
         return recipients(destinations).map { transfer(from, it, amount, memo) }
     }
 
-    fun recurrentTransfer(from: String, to: String, amount: String, memo: String, recurrence: Int, executions: Int): RecurrentTransfer {
+    fun recurrentTransfer(from: String, to: String, amount: String, memo: String, recurrence: Int, executions: Int, pairId: Int = 0): RecurrentTransfer {
         need("buildRecurrentTransferOp", from, to, amount)
         if (recurrence < 24) throw InvalidInputException("[buildRecurrentTransferOp] Recurrence must be at least 24 hours")
-        return op { RecurrentTransfer(from, to, asset(amount), memo, recurrence, executions) }
+        return op { RecurrentTransfer(from, to, asset(amount), memo, recurrence, executions, pairId) }
     }
 
     fun transferToSavings(from: String, to: String, amount: String, memo: String): TransferToSavings {
