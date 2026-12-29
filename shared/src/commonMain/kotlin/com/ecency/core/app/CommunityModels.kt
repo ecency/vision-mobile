@@ -419,7 +419,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
                 }
                 env.communities.setRole(name, account, role.value, asUser = me)
                 patched = patched + (account to role.value)
-                env.ui.toast(CommunityCopy.SUCCESSFUL)
+                tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = it.saving - account) }
                 rebuild()
             } catch (e: CancellationException) {
@@ -609,7 +609,7 @@ class CommunitySettingsModel(private val env: AppEnvironment, val name: String) 
         finish(env) {
             try {
                 env.communities.updateProps(name, s.form.props(), asUser = me)
-                env.ui.toast(CommunityCopy.SUCCESSFUL)
+                tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e

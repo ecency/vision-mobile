@@ -79,7 +79,7 @@ abstract class StateModel<S : Any>(initial: S, protected val dispatchers: AppDis
     /**
      * Runs a [write] the user asked for to its end: in the app's scope, so leaving the screen ([close]) does not stop it
      * and it neither gets lost nor goes out without a word. It keeps to the account it was asked of and says how it went
-     * where the user is by then: in [AppEnvironment.ui], a failure through [alertOrToast]. What it still puts into the
+     * where the user is by then: in [AppEnvironment.ui] ([tell]), a failure through [alertOrToast]. What it still puts into the
      * state of a closed model nobody sees.
      */
     internal fun finish(env: AppEnvironment, write: suspend CoroutineScope.() -> Unit): Job = env.background.launch(block = write)
@@ -93,6 +93,11 @@ abstract class StateModel<S : Any>(initial: S, protected val dispatchers: AppDis
         error.kind == ErrorKind.CANCELLED || env.session.current.username != user -> null
         isClosed -> null.also { env.ui.toast(L.native.profileSheet.fail(message = error.text), error) }
         else -> error
+    }
+
+    /** Says [text] about a write of [user] that ended; nothing when another account is signed in by now. */
+    internal fun tell(env: AppEnvironment, user: String?, text: String) {
+        if (env.session.current.username == user) env.ui.toast(text)
     }
 
     /** Stops all work but a write on its way ([finish]). The model must not be used afterwards. */

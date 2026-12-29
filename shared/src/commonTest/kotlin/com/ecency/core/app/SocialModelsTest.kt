@@ -703,6 +703,35 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** What became of a removed favourite is said to the account that removed it, not to the one that came in meanwhile. */
+    @Test
+    fun aRemovedFavouriteIsNotToldToAnotherAccount() = runTest {
+        for (status in listOf(200, 500)) {
+            val app = TestApp(this, handler = ProfileFixtures.chain())
+            val held = CompletableDeferred<Unit>()
+            app.authBackend.gate = { r -> if ("/favorites-delete" in r.url) held.await() }
+            app.authBackend.rest = { r ->
+                if ("/favorites?" in r.url) HttpResult(200, """[{"_id":"f1","account":"dave","timestamp":2}]""")
+                else if ("?format=wrapped" in r.url) HttpResult(200, "[]") else if ("/favorites-delete" in r.url) HttpResult(status, "{}") else null
+            }
+            com.ecency.core.secure.KeyVault(app.store)
+                .save(com.ecency.core.secure.VaultAccount("bob", com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF, accessToken = "token-bob"))
+            with(ProfileFixtures) { signIn(app) }
+            val model = app.env.bookmarksModel(1)
+            model.start()
+            testScheduler.advanceUntilIdle()
+            model.removeFavorite(model.current.favorites.items.single())
+            testScheduler.runCurrent()
+            app.env.session.switchTo("bob")
+            testScheduler.runCurrent()
+            app.env.ui.clear()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertNull(app.env.ui.current.toast, "$status")
+            model.close()
+        }
+    }
+
     /** The bookmarks' placeholder stays for the favourites too (RN): until then neither an error nor "Nothing here" beside it. */
     @Test
     fun theBookmarksPlaceholderStandsAlone() = runTest {

@@ -176,12 +176,12 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
         finish(env) {
             try {
                 block(user)
-                env.ui.toast(success)
+                tell(env, user, success)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "bookmarks.write")
-                env.ui.toast(L.alert.fail)
+                tell(env, user, L.alert.fail)
             }
         }
     }

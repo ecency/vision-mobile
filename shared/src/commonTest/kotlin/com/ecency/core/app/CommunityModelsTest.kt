@@ -695,6 +695,44 @@ class CommunityModelsTest {
         assertTrue(app.env.ui.current.toast?.text.orEmpty().startsWith("Fail!"), "${app.env.ui.current.toast?.text}")
     }
 
+    /** A change that went through after a switch to another account is not that one's: it hears nothing of it. */
+    @Test
+    fun aChangeOfOneAccountIsNotToldToAnother() = runTest {
+        val changes = listOf<suspend (TestApp) -> Unit>(
+            { app ->
+                val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+                model.start()
+                testScheduler.advanceUntilIdle()
+                model.setRole("spike-alice", CommunityRole.MUTED)
+            },
+            { app ->
+                val model = CommunitySettingsModel(app.env, "hive-100001")
+                model.start()
+                testScheduler.advanceUntilIdle()
+                model.update(model.current.form.copy(title = "New Title"))
+                model.save()
+            },
+        )
+        for ((i, change) in changes.withIndex()) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val answers = CommunityNode().handler()
+            val app = TestApp(this, handler = { req -> if (req.method == "condenser_api.broadcast_transaction") gate.await(); answers(req) })
+            com.ecency.core.secure.KeyVault(app.store)
+                .save(com.ecency.core.secure.VaultAccount("spike-admin", com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF))
+            signedIn(app)
+            change(app)
+            repeat(20) { testScheduler.runCurrent() }
+            val switching = launch { app.env.session.switchTo("spike-admin") }
+            repeat(20) { testScheduler.runCurrent() }
+            assertTrue(switching.isCompleted, "switched")
+            app.env.ui.clear()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, app.broadcasts().size, "sent by the account that asked ($i)")
+            assertNull(app.env.ui.current.toast, "$i")
+        }
+    }
+
     @Test
     fun settingsFollowHivemindsPropRules() {
         val ok = CommunitySettingsForm("Title", "About", "en", "", "", false)
