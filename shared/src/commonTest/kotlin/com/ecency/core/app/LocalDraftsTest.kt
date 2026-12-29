@@ -17,9 +17,13 @@ class LocalDraftsTest {
 
     /** The device refuses to delete. */
     private var stuck = false
+
+    /** Runs while an account's drafts are deleted. */
+    private var onClear: (account: String) -> Unit = {}
     private val storage = object : DraftStorage by disk {
         override fun clear(account: String) {
             check(!stuck)
+            onClear(account)
             disk.clear(account)
         }
 
@@ -77,6 +81,23 @@ class LocalDraftsTest {
         stuck = false
         wiped.write(bob)
         start(bob)
+        assertEquals(setOf(bob), writers())
+    }
+
+    @Test
+    fun whoSignsInWhileTheRestIsStillDeletedKeepsItsDrafts() = runTest {
+        val app = start(alice, bob)
+        stuck = true
+        app.env.session.logout(alice)
+        app.env.session.logout(bob)
+        stuck = false
+        onClear = { account ->
+            if (account == alice) {
+                app.env.localDrafts.returned(bob)
+                disk.write(bob, LocalDrafts.NEW_POST, "written since")
+            }
+        }
+        app.env.localDrafts.finishClears(emptyList())
         assertEquals(setOf(bob), writers())
     }
 
