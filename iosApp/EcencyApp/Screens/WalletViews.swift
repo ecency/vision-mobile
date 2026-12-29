@@ -748,7 +748,7 @@ struct DelegationsSheet: View {
             }
             .themedList()
             .overlay { if s.isLoading { ProgressView() } }
-            .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
+            .nameSearch(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
             .navigationTitle(s.title).navigationBarTitleDisplayMode(.inline)
         }
         .onAppear { model.start() }

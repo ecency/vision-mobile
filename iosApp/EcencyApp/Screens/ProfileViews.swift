@@ -797,7 +797,7 @@ struct FollowsScreen: View {
             }
         }
         .background(theme.background)
-        .searchable(text: $query)
+        .nameSearch(text: $query)
         .onChange(of: query) { _, q in model.search(query: q) }
         .screenTitle(state.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -1149,7 +1149,7 @@ struct AccountListScreen: View {
             .padding(.top, 16)
         }
         .background(theme.background)
-        .searchable(text: $query, prompt: "\(header) (\(users.count))")
+        .nameSearch(text: $query, prompt: "\(header) (\(users.count))")
         .screenTitle(header)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityElement(children: .contain)

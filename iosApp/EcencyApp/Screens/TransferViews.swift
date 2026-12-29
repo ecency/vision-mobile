@@ -663,7 +663,7 @@ struct ManageAssetsView: View {
             } else {
                 List { sections(s) }
                     .themedList()
-                    .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
+                    .nameSearch(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
             }
         }
         .overlay { if s.isLoading { ProgressView() } }
@@ -881,7 +881,7 @@ struct FavoritesSheet: View {
             }
                 .themedList()
                 .overlay { if s.isLoading { ProgressView() } }
-                .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: fcopy.SEARCH)
+                .nameSearch(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: fcopy.SEARCH)
                 .navigationTitle(fcopy.TITLE).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {

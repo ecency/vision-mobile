@@ -625,7 +625,7 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
             ErrorBlock(error, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry)
             return@Column
         }
-        OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("assetsSearch"))
+        OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("assetsSearch"))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             if (s.isLoading) LoadingBlock()
             Text(WalletCopy.SELECTED_ASSETS, color = colors.darkGray, fontWeight = FontWeight.Bold)

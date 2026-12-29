@@ -259,6 +259,16 @@ struct InlineErrorRow: View {
     }
 }
 
+extension View {
+    /// The search bar for account names and token symbols: the keyboard neither corrects nor capitalizes what is typed
+    /// (Android `NameKeyboard`), as a corrected name finds nobody.
+    func nameSearch(text: Binding<String>, prompt: String? = nil) -> some View {
+        searchable(text: text, prompt: prompt.map { Text($0) })
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+    }
+}
+
 /// RN FabButton's look, shared by the compose pen and the lists' scroll to top.
 enum FabMetrics {
     /// The circle: fixed, a text size never grows it (the glyph inside follows Dynamic Type up to xxxLarge).
