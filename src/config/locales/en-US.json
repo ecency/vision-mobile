@@ -3152,6 +3152,7 @@
     },
     "uploads": {
       "add_to_gallery": "Add to gallery",
+      "failed": "The picture could not be uploaded. Please try again.",
       "refused": "The image server does not accept uploads from this account."
     },
     "account_notice": {

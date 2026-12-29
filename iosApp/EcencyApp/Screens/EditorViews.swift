@@ -1488,7 +1488,7 @@ private struct CommunitySheet: View {
     }
 }
 
-/// "Fail!" for pictures that did not get through, where the user is: over the editor or the sheet that is open.
+/// Says which pictures did not get through, where the user is: over the editor or the sheet that is open.
 struct UploadFailedAlert: ViewModifier {
     @ObservedObject var uploads: Observed<UploadsState>
     var shown = true
@@ -1496,7 +1496,7 @@ struct UploadFailedAlert: ViewModifier {
     private var model: UploadsModel { uploads.model as! UploadsModel }
 
     func body(content: Content) -> some View {
-        content.alert(UiCopy.shared.FAIL, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
+        content.alert(UiCopy.shared.SOMETHING_WRONG, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
             // closing the message gives the pictures up, so only its own buttons do
             if uploads.state.canRetry { Button(UiCopy.shared.TRY_AGAIN) { model.retry() } }
             Button(uploads.state.canRetry ? EditorUiCopy.shared.DISCARD : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }

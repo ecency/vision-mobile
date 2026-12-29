@@ -385,7 +385,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     uploadState.alert?.let { text ->
         AlertDialog(
             // a tap beside it must not give a picture up
-            onDismissRequest = { if (!uploadState.canRetry) uploads.clearAlert() }, title = { Text(UiCopy.FAIL) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
+            onDismissRequest = { if (!uploadState.canRetry) uploads.clearAlert() }, title = { Text(UiCopy.SOMETHING_WRONG) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
             confirmButton = {
                 if (uploadState.canRetry) TextButton(onClick = uploads::retry, modifier = Modifier.testTag("uploadRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = uploads::clearAlert) { Text(UiCopy.OK) }
             },
