@@ -637,6 +637,8 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
             onPinned = { pinned = model.pinnedModel() }, onOptions = if (s.isGroup && s.join == null) ({ groupOptions = true }) else null,
         )
         if (s.showDmWarning) DmWarning(onDismiss = model::dismissDmWarning, onSettings = actions.onSettings)
+        // the messages stay, so nothing else on screen tells that they are not what the chat has now
+        s.refreshError?.let { NotLoaded(it, "refreshError", model::refresh) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             PullToRefreshBox(isRefreshing = s.isRefreshing, onRefresh = { scope.launch { model.refreshAndWait() } }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize().testTag("messages"), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
@@ -666,9 +668,11 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                         // place when the first page came in, so the conversation opened at its oldest end and asked at
                         // once for the page before (README "Chats")
                         if (s.items.isNotEmpty()) item(key = "footer") {
+                            val older = s.olderError
                             Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
                                 when {
                                     s.isLoading -> Spinner(size = 24.dp)
+                                    older != null -> NotLoaded(older, "olderError", model::retryOlder)
                                     !s.hasMore -> Text(ChatThreadModel.NO_MORE, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("noMore"))
                                 }
                             }
@@ -789,6 +793,16 @@ private fun HeaderChip(icon: AppIcon, count: String?, description: String, tag: 
 }
 
 /** In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work. */
+/** What of the conversation could not be read, on one line with Retry (iOS `chatNotLoaded`). */
+@Composable
+private fun NotLoaded(error: String, tag: String, onRetry: () -> Unit) {
+    val colors = LocalEcencyColors.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+        Text(error, color = colors.redText, fontSize = 13.sp, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("$tag:retry")) { Text(UiCopy.RETRY, color = colors.blueText, fontWeight = FontWeight.Bold) }
+    }
+}
+
 @Composable
 private fun JoinPrompt(notice: String, join: ChatJoin?, error: String?, onJoin: () -> Unit, modifier: Modifier) {
     val colors = LocalEcencyColors.current

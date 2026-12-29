@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -624,6 +625,33 @@ class ChatFlowsTest {
         waitFor("linkCard")
         val words = compose.onNodeWithTag("linkCard").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text }
         assertEquals(listOf("ECENCY.COM", "Fixture post", "A synthetic post for the demo."), words)
+    }
+
+    /** The messages stay when they cannot be read again, or not further back: the screen says so and offers Retry. */
+    @Test
+    fun messagesThatCannotBeReadAgainOrFurtherBackSaySo() {
+        node.chat.seedHistory("ch-ecency", 60)
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("unreadMarker")
+        node.chat.refusePages()
+        waitUntil {
+            compose.onNodeWithTag("messages").performScrollToKey("footer")
+            exists("olderError")
+        }
+        assertTrue(hasTextNode("Request failed (502)"))
+        assertFalse(exists("noMore"))
+        assertFalse("the newest messages are as they were read", exists("refreshError"))
+        // at the oldest end the list goes no further, so the swipe is a pull
+        compose.onNodeWithTag("messages").performTouchInput { swipeDown() }
+        waitFor("refreshError")
+        assertTrue(exists("messages") && exists("composer"))
+        compose.assertAccessible("messages that could not be read again")
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("refreshError:retry").performClick()
+        waitUntil { !exists("refreshError") && !exists("olderError") }
     }
 
     /** Opened by its id alone, as a link opens it: the reader is asked, and what they tap decides. */

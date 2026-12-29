@@ -34,6 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import com.ecency.core.l10n.L
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -1187,6 +1188,109 @@ class ChatThreadTest {
         }
     }
 
+    /** The messages stay, so a line above them says that they are not what the chat has now. */
+    @Test
+    fun aRefreshThatFailedIsSaidOverTheMessages() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            val shown = texts(m)
+            assertNull(m.current.refreshError)
+            f.before = { r -> if (r.method == "GET" && "/ch-ecency/posts" in r.url) HttpResult(502, "") else null }
+            m.refresh()
+            assertNull(m.current.refreshError, "not while it is read")
+            f.run(1)
+            assertEquals(shown, texts(m))
+            assertTrue(m.current.refreshError.orEmpty().startsWith("Request failed (502)"), "${m.current.refreshError}")
+            assertNull(m.current.olderError)
+            // the chat signs the reader in no more: its own words
+            f.before = { r ->
+                when {
+                    r.url.endsWith("/bootstrap") -> HttpResult(403, """{"error":"This name is reserved."}""")
+                    "/api/mattermost/" in r.url -> HttpResult(401, """{"error":"unauthorized"}""")
+                    else -> null
+                }
+            }
+            m.refresh()
+            f.run(1)
+            assertEquals("This name is reserved.", m.current.refreshError)
+            f.before = null
+            m.refresh()
+            f.run(1)
+            assertNull(m.current.refreshError)
+        } finally {
+            f.before = null
+            m.close()
+            f.run(1)
+        }
+    }
+
+    /** The end of the messages loaded so far says why it is the end, and is asked for again only by its Retry. */
+    @Test
+    fun aPageBeforeThatFailedHasItsOwnRetry() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.pageSize = 16
+        repeat(40) { f.chat.incoming("ch-ecency", "said $it"); f.run(1_000) }
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            val shown = texts(m)
+            var asked = 0
+            var down = true
+            f.before = { r -> if ("posts?before=" in r.url) { asked++; if (down) HttpResult(502, "") else null } else null }
+            m.loadMore()
+            f.run(1)
+            assertEquals(1, asked)
+            assertTrue(m.current.olderError.orEmpty().startsWith("Request failed (502)"), "${m.current.olderError}")
+            assertNull(m.current.refreshError, "the newest messages are as they were read")
+            assertEquals(shown, texts(m))
+            repeat(3) { m.loadMore(); f.run(1) }
+            assertEquals(1, asked, "the end of the list in view asks for nothing by itself now")
+            down = false
+            m.retryOlder()
+            f.run(1)
+            assertEquals(2, asked)
+            assertNull(m.current.olderError)
+            assertTrue(texts(m).size > shown.size)
+            // a refresh starts over: the page before can be asked for again
+            down = true
+            m.loadMore()
+            f.run(1)
+            assertNotNull(m.current.olderError)
+            m.refresh()
+            f.run(1)
+            assertNull(m.current.olderError)
+        } finally {
+            f.before = null
+            m.close()
+            f.run(1)
+        }
+    }
+
+    /** Older "joined" notices go into the row that is there already: nothing new comes into view, so nothing would ask for the page before. */
+    @Test
+    fun noticesThatAddNoRowDoNotEndTheHistory() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.pageSize = 16
+        repeat(40) { f.chat.joinNotice("ch-ecency", "spike-dave"); f.run(1_000) }
+        repeat(20) { f.chat.incoming("ch-ecency", "said $it"); f.run(1_000) }
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            // the oldest rows: four messages and the first notices
+            m.loadMore()
+            f.run(1)
+            assertIs<ChatJoinGroupItem>(m.current.items.last())
+            m.loadMore()
+            f.run(1)
+            assertTrue(texts(m).any { "Another" in it }, "${texts(m)}")
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** A 403 or 404 without a word of the chat comes from something on the way: a failure like any other, it says nothing about who is in the channel. */
     @Test
     fun aRefusalWithoutAWordOfTheChatIsAFailure() = runTest {
@@ -1248,7 +1352,7 @@ class ChatThreadTest {
                 assertNull(m.current.join, what)
                 assertEquals(shown, texts(m), what)
                 // a return reads quietly, as after any failure
-                assertEquals(said.takeIf { how != "a return" }, m.current.error, what)
+                assertEquals(said.takeIf { how != "a return" }, if (how == "a page before") m.current.olderError else m.current.refreshError, what)
                 assertFalse(m.current.isLoading || m.current.isRefreshing, what)
                 assertEquals(emptyList(), changes(f, "ch-ecency").filter { it.endsWith("/join") }, what)
             } finally {
@@ -2756,7 +2860,7 @@ class ChatThreadTest {
             f.before = { r -> if (r.url.contains("/posts") && r.url.contains("before=")) HttpResult(502, "") else null }
             m.openQuote(older)
             f.idle()
-            assertNotNull(m.current.error, "the older page failed")
+            assertNotNull(m.current.olderError, "the older page failed")
             f.before = null
             m.openQuote(older)
             f.idle()

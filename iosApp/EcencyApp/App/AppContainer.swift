@@ -606,6 +606,10 @@ final class AppContainer: ObservableObject {
             if options.fakeData, UserDefaults.standard.string(forKey: "demoChat") == "typing" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { DemoAuthServices.shared.chat?.typing(channelId: parts[1], who: "spike-bob") }
             }
+            // -demoChat unreadable: a moment after it opened no page of messages can be read any more (fake data only)
+            if options.fakeData, UserDefaults.standard.string(forKey: "demoChat") == "unreadable" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { DemoAuthServices.shared.chat?.refusePages() }
+            }
             #endif
         case let video? where video.hasPrefix("video:"):
             // -openScreen video:<embed url> (debug, as Android's `--es video`): the video sheet for that embed, checked

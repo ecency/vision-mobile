@@ -699,6 +699,8 @@ struct ChatThreadView: View {
             // in the pane its title and chips are in the pane's header (one header, not two)
             if !isInPane { header(s) }
             if s.showDmWarning { dmWarning }
+            // the messages stay, so nothing else on screen tells that they are not what the chat has now
+            if let error = s.refreshError { chatNotLoaded(error, id: "chat-refresh-error") { thread.refresh() } }
             messages(s)
             if let typing = s.typing {
                 Text("•••  \(typing)").scaledFont(12).foregroundStyle(theme.secondary)
@@ -870,7 +872,9 @@ struct ChatThreadView: View {
                             .onAppear { if item.rowId == s.items.last?.rowId { thread.loadMore() } }
                         }
                         Group {
-                            if s.isLoading { ProgressView().padding(16) } else if !s.hasMore && !s.items.isEmpty {
+                            if s.isLoading { ProgressView().padding(16) } else if let error = s.olderError, !s.items.isEmpty {
+                                chatNotLoaded(error, id: "chat-older-error") { thread.retryOlder() }
+                            } else if !s.hasMore && !s.items.isEmpty {
                                 Text(ChatThreadModel.companion.NO_MORE).scaledFont(12).foregroundStyle(theme.secondary).padding(16)
                                     .accessibilityIdentifier("chat-no-more")
                             }
@@ -897,6 +901,17 @@ struct ChatThreadView: View {
             .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-messages")
         }
+    }
+
+    /// What of the conversation could not be read, on one line with Retry (Android `NotLoaded`).
+    private func chatNotLoaded(_ error: String, id: String, retry: @escaping () -> Void) -> some View {
+        AdaptiveStack {
+            Text(error).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier(id)
+            Spacer(minLength: 0)
+            Button(action: retry) { Text(UiCopy.shared.RETRY).scaledFont(13, weight: .bold).foregroundStyle(theme.accentText).tapTarget() }
+                .accessibilityIdentifier("\(id)-retry")
+        }
+        .padding(.horizontal, 16)
     }
 
     /// In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work.

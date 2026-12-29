@@ -174,7 +174,10 @@ data class ChatThreadState(
     val isRefreshing: Boolean = false,
     val loaded: Boolean = false,
     val hasMore: Boolean = true,
+    /** Why the first page, the last refresh or a join failed; over messages it is [refreshError]. */
     val error: String? = null,
+    /** Why the page before the oldest message shown did not load: it stands there, with Retry ([ChatThreadModel.retryOlder]). */
+    val olderError: String? = null,
     /** The reader is not in this channel ([joinNotice]): nothing of it is shown, written or marked as read before they [ChatThreadModel.join]. */
     val join: ChatJoin? = null,
     /** The item that carries "New messages" above it. */
@@ -218,6 +221,9 @@ data class ChatThreadState(
     /** An alert to show once (an image the account cannot sign); the UI calls [ChatThreadModel.clearAlert]. */
     val alert: String? = null,
 ) {
+    /** The messages on screen could not be read again: a line above them says so, with Retry ([ChatThreadModel.refresh]). */
+    val refreshError: String? get() = error.takeIf { items.isNotEmpty() }
+
     val isDirect: Boolean get() = type == "D"
     val isGroup: Boolean get() = type == "G"
     val canPin: Boolean get() = isDirect || canModerate
@@ -946,11 +952,14 @@ class ChatThreadModel internal constructor(
 
     private fun visible(): Boolean = active && !env.appLock.current.hidesContent
 
-    /** The list reached its end (the oldest message): the page before. */
+    /** The list reached its end (the oldest message): the page before, unless that failed ([retryOlder]). */
     fun loadMore() {
         if (current.isRefreshing && nextPage.mustWait(loadJob, reload = current.items.isNotEmpty())) return
-        if (current.loaded && current.hasMore) load(refresh = false)
+        if (current.loaded && current.hasMore && current.olderError == null) load(refresh = false)
     }
+
+    /** The page before that failed ([ChatThreadState.olderError]), once more. */
+    fun retryOlder() = load(refresh = false)
 
     /**
      * The server does not let the reader read: nothing of the channel stays here, what is still asked about it is not
@@ -968,7 +977,7 @@ class ChatThreadModel internal constructor(
         setState {
             it.copy(
                 join = if (it.isDirect || it.isGroup) ChatJoin.REFUSED else ChatJoin.ASK, memberCount = 0, loaded = false, hasMore = true, isLoading = false, isRefreshing = false,
-                error = null, typing = null,
+                error = null, olderError = null, typing = null,
             )
         }
         rebuild()
@@ -1039,19 +1048,22 @@ class ChatThreadModel internal constructor(
         if (current.isLoading || current.isRefreshing || current.join == ChatJoin.JOINING) return
         if (!refresh && !current.hasMore) return
         val from = if (refresh) null else before?.id
-        setState { it.copy(isLoading = !refresh, isRefreshing = refresh, error = null) }
+        // the page before says nothing about the newest messages: that they could not be read again stays said
+        setState { it.copy(isLoading = !refresh, isRefreshing = refresh, error = if (from == null) null else it.error, olderError = null) }
         loadJob = scope.launch {
             try {
                 val (read, page) = ask(u, from, refresh) ?: return@launch
                 if (user == null) return@launch
                 // joined elsewhere since they were asked
                 if (current.join != null) setState { it.copy(join = null) }
+                val rows = current.items.size
                 val fits = land(u, read, page)
                 if (user == null) return@launch
                 setState { it.copy(isLoading = false, isRefreshing = false, loaded = true) }
                 rebuild()
-                // the thread started over meanwhile: the page before its end now, which the list asks for only when that end comes into view
-                if (!fits && from != null) loadMore()
+                // the list asks for the page before only when its end comes into view. Nothing new does when the thread
+                // started over meanwhile, or when all that came went into the "joined" row that was there
+                if (from != null && (!fits || current.items.size <= rows)) loadMore()
                 // a sign-in or a connection that failed on opening works now
                 if (from == null) connect()
                 lookUp(u, page.posts)
@@ -1062,7 +1074,8 @@ class ChatThreadModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 if (user == null) return@launch
-                setState { it.copy(isLoading = false, isRefreshing = false, loaded = it.join == null, error = ChatsModel.message(e, L.native.chatThread.unableToLoadMessages, "chatThread.load")) }
+                val why = ChatsModel.message(e, L.native.chatThread.unableToLoadMessages, "chatThread.load")
+                setState { it.copy(isLoading = false, isRefreshing = false, loaded = it.join == null, error = if (from == null) why else it.error, olderError = why.takeIf { from != null }) }
                 // owed, and read once the connection is up
                 if (nothingRead) missed = true
                 catchUp()
@@ -1906,7 +1919,7 @@ class ChatThreadModel internal constructor(
                 load(refresh = false)
                 loadJob?.join()
                 pages++
-                if (current.error != null) break
+                if (current.olderError != null) break
             }
             // the account left during the lookup: nothing to say for it
             if (user == null) return@launch

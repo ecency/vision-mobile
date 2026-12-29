@@ -188,6 +188,23 @@ final class ChatUITests: XCTestCase {
         XCTAssertFalse(notice.exists)
     }
 
+    /// The messages stay when they cannot be read again: a line above them says so and offers Retry.
+    func testMessagesThatCannotBeReadAgainSaySo() {
+        let app = launch(["-openScreen", "chat:ch-dm-alice:D", "-demoChat", "unreadable"])
+        XCTAssertTrue(any(app, prefix: "chat-message-").waitForExistence(timeout: 20))
+        let line = app.staticTexts["chat-refresh-error"]
+        // read again until the chat stops answering (a few seconds after the start)
+        for _ in 0..<6 where !line.exists {
+            let list = element(app, "chat-messages")
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            _ = line.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(line.exists, "the line above the messages")
+        XCTAssertTrue(line.label.contains("Request failed (502)"), line.label)
+        XCTAssertTrue(any(app, prefix: "chat-message-").exists, "the messages stay")
+        XCTAssertTrue(app.buttons["chat-refresh-error-retry"].isHittable)
+    }
+
     /// A group opened by its id, as a restored one is, that the reader is not in any more: it says so, and nobody joins a group.
     func testAGroupTheReaderIsNotInOffersNothing() {
         let app = launch(["-openScreen", "chat:ch-public:G"])
