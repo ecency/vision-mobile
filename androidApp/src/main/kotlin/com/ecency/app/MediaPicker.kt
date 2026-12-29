@@ -69,6 +69,9 @@ object MediaPickers {
         return kept.take(surface.maxItems)
     }
 
+    /** What [uri] is called where it was picked. */
+    fun nameOf(context: Context, uri: Uri): String? = nameAndSize(context.contentResolver, uri).first
+
     private fun nameAndSize(resolver: ContentResolver, uri: Uri): Pair<String?, Long?> = runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
             if (!c.moveToFirst()) return@use null to null

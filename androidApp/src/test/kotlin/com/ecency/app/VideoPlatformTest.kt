@@ -55,6 +55,15 @@ class VideoPlatformTest {
         assertNull(EditorVideos.describe(context, Uri.fromFile(File(context.cacheDir, "missing.mp4"))))
     }
 
+    /** The file of a recording, or of a picked video's copy, has a name only the app needs. */
+    @Test
+    fun aVideoIsNotCalledByTheNameTheAppGaveItsFile() = runBlocking {
+        val uri = EditorVideos.newCaptureUri(context)
+        EditorImages.captureFile(context, uri)!!.writeBytes(ByteArray(1234))
+        assertEquals("recording.mp4", EditorVideos.describe(context, uri, recorded = true)!!.source.name)
+        assertEquals("holiday.mp4", EditorVideos.describe(context, uri, name = "holiday.mp4")!!.source.name)
+    }
+
     @Test
     fun framesAreJpegsWithTheirSize() {
         val image = EditorVideos.jpeg(Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888), "thumbnail-1.jpg")

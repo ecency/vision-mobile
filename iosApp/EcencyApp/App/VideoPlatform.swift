@@ -74,7 +74,8 @@ enum EditorVideos {
     }
 
     static func describe(_ url: URL, name: String?, recorded: Bool = false) async -> PickedVideo? {
-        let safe = UploadNames.shared.safe(name: name ?? url.lastPathComponent)
+        // a recording's file has a name of ours, which says nothing (Android: the same name)
+        let safe = UploadNames.shared.safe(name: recorded ? "recording.\(url.pathExtension.lowercased())" : name ?? url.lastPathComponent)
         guard let source = FileVideoSource(url: url, name: safe) else { return nil }
         let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
         let millis: KotlinLong? = seconds.isFinite && seconds > 0 ? KotlinLong(value: Int64(seconds * 1000)) : nil

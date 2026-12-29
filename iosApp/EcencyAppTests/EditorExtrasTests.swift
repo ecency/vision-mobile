@@ -178,6 +178,16 @@ final class EditorExtrasTests: XCTestCase {
         XCTAssertNil(described)
     }
 
+    /// The file of a recording has a name only the app needs.
+    func testARecordingIsNotCalledByTheNameOfItsFile() async throws {
+        let lent = try temp().appendingPathComponent("trim.6F1B.MOV")
+        try Data(repeating: 7, count: 2000).write(to: lent)
+        let kept = try XCTUnwrap(EditorVideos.keep(lent, suggestedName: nil))
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
+        let recorded = await EditorVideos.describe(kept, name: nil, recorded: true)
+        XCTAssertEqual(try XCTUnwrap(recorded).source.name, "recording.mov")
+    }
+
     func testThePreviewIsMutedPausesAndIsReleased() throws {
         let url = try temp().appendingPathComponent("clip.mp4")
         try Data(repeating: 1, count: 100).write(to: url)

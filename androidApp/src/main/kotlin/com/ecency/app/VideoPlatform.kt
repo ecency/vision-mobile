@@ -42,14 +42,17 @@ class UriVideoSource(context: Context, private val uri: Uri, override val name: 
 
 /** What the editor's video upload needs from the platform: the picked file's facts and a few frames of it. */
 object EditorVideos {
-    /** Name, size and duration of a picked video; null when the provider gives no usable size. Off the main thread. */
-    suspend fun describe(context: Context, uri: Uri, recorded: Boolean = false): PickedVideo? = withContext(Dispatchers.IO) {
-        var name: String? = null
+    /**
+     * Name, size and duration of a picked video; null when the provider gives no usable size. Off the main thread.
+     * [name]: the video's own, when [uri] is the app's copy of it.
+     */
+    suspend fun describe(context: Context, uri: Uri, recorded: Boolean = false, name: String? = null): PickedVideo? = withContext(Dispatchers.IO) {
+        var stored: String? = null
         var size = -1L
         runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
-                    name = c.getString(0)
+                    stored = c.getString(0)
                     size = if (c.isNull(1)) -1 else c.getLong(1)
                 }
             }
@@ -67,7 +70,9 @@ object EditorVideos {
         }.getOrNull()
         val appContext = context.applicationContext
         // the upload model lets go of the video when it is done with it: a recording of ours is deleted then
-        PickedVideo(UriVideoSource(context, uri, com.ecency.core.app.UploadNames.safe(name ?: "video.mp4"), size), duration, uri.toString(), recorded) {
+        // a recording's file has a name of ours, which says nothing (iOS: the same name)
+        val shown = if (recorded) "recording.mp4" else com.ecency.core.app.UploadNames.safe(name ?: stored ?: "video.mp4")
+        PickedVideo(UriVideoSource(context, uri, shown, size), duration, uri.toString(), recorded) {
             EditorImages.deleteIfCapture(appContext, uri)
         }
     }
@@ -75,10 +80,10 @@ object EditorVideos {
     /**
      * A picked or recorded video into [model]: its facts, then its frames. A video that cannot be read or is not
      * taken (a short over 60 seconds) leaves no recording behind. False when the model did not take it. [recorded]: it
-     * comes from "Record Video". [asked]: [VideoUploadModel.asked] when the picker closed.
+     * comes from "Record Video". [asked]: [VideoUploadModel.asked] when the picker closed. [name]: as for [describe].
      */
-    suspend fun adopt(context: Context, model: VideoUploadModel, uri: Uri, recorded: Boolean = false, asked: Int = model.asked): Boolean {
-        val video = describe(context, uri, recorded)
+    suspend fun adopt(context: Context, model: VideoUploadModel, uri: Uri, recorded: Boolean = false, asked: Int = model.asked, name: String? = null): Boolean {
+        val video = describe(context, uri, recorded, name)
         if (video == null) {
             EditorImages.deleteIfCapture(context.applicationContext, uri)
             model.pickFailed()
