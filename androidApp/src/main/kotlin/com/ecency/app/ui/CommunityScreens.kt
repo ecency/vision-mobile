@@ -192,33 +192,38 @@ fun EqualOrScrollingTabs(count: Int, selected: Int, modifier: Modifier = Modifie
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
         val share = maxWidth / count
         val scroll = rememberScrollState()
-        // where each tab sits in the row, to scroll only the row to the selected one (bringIntoView would also scroll
-        // the lists around the row: a community's pinned tabs pulled its feed back to the details card)
-        val spans = remember(count) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
-        // the spans are measured from the left; right to left the scroll runs from the row's right edge (as ProfileTabs)
-        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-        LaunchedEffect(selected, spans[selected], scroll.viewportSize, scroll.maxValue, rtl) {
-            val span = spans[selected] ?: return@LaunchedEffect
-            val viewport = scroll.viewportSize
-            if (viewport <= 0) return@LaunchedEffect
-            val content = scroll.maxValue + viewport
-            val start = if (rtl) content - span.last else span.first
-            val end = if (rtl) content - span.first else span.last
-            when {
-                start < scroll.value -> scroll.animateScrollTo(start)
-                end > scroll.value + viewport -> scroll.animateScrollTo(end - viewport)
-            }
-        }
+        val inView = rememberTabInView(scroll, count, selected)
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
-            for (i in 0 until count) {
-                tab(
-                    i,
-                    Modifier.widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
-                        .onPlaced { spans[i] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } },
-                )
-            }
+            for (i in 0 until count) tab(i, inView(i).widthIn(min = share).width(androidx.compose.foundation.layout.IntrinsicSize.Max))
         }
     }
+}
+
+/**
+ * Keeps the [selected] tab of a row that scrolls by [scroll] whole in view; each tab draws with the modifier this gives
+ * for its index. Only the row scrolls (bringIntoView would also scroll the lists around it: a community's pinned tabs
+ * pulled its feed back to the details card). [tabs]: which tabs the row has; [side]: the room inside the row beside them.
+ */
+@Composable
+fun rememberTabInView(scroll: androidx.compose.foundation.ScrollState, tabs: Any, selected: Int, side: androidx.compose.ui.unit.Dp = 0.dp): (Int) -> Modifier {
+    // where each tab sits in the row
+    val spans = remember(tabs) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
+    // measured from the left; right to left the scroll runs from the row's right edge (as ProfileTabs)
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val beside = with(androidx.compose.ui.platform.LocalDensity.current) { side.roundToPx() }
+    LaunchedEffect(selected, spans[selected], scroll.viewportSize, scroll.maxValue, rtl) {
+        val span = spans[selected] ?: return@LaunchedEffect
+        val viewport = scroll.viewportSize
+        if (viewport <= 0) return@LaunchedEffect
+        val content = scroll.maxValue + viewport - 2 * beside
+        val start = if (rtl) content - span.last else span.first
+        val end = (if (rtl) content - span.first else span.last) + 2 * beside
+        when {
+            start < scroll.value -> scroll.animateScrollTo(start)
+            end > scroll.value + viewport -> scroll.animateScrollTo(end - viewport)
+        }
+    }
+    return { i -> Modifier.onPlaced { spans[i] = it.positionInParent().x.toInt().let { x -> x..x + it.size.width } } }
 }
 
 /** RN TabBar: equal tabs with an underline under the selected one; [ids] name the tabs' test tags (not the copy). */

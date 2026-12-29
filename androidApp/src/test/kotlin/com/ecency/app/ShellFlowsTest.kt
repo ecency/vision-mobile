@@ -252,6 +252,35 @@ class ShellFlowsTest {
         assertFalse(exists("comingSoon"))
     }
 
+    /** The chosen feed shows whole in its row, also the last one on a small phone. */
+    @Test
+    @Config(qualifiers = "w320dp-h700dp")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theChosenFeedTabIsScrolledIntoView() {
+        node.signIn()
+        env.prefs.putString(com.ecency.core.app.WavesTabsModel.TAGS_KEY, "photography,gardening")
+        launch(fontScale = 1.3f)
+        waitFor("headerUser")
+        fun shownWhole(tag: String): Boolean {
+            val tab = compose.onNodeWithTag(tag).fetchSemanticsNode()
+            return kotlin.math.abs(tab.boundsInRoot.width - tab.size.width) <= 1f
+        }
+        val homeTabs = tags("tab:")
+        for (tag in listOf(homeTabs.last(), homeTabs.first())) {
+            compose.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.waitForIdle()
+            assertTrue("$tag of $homeTabs", shownWhole(tag))
+        }
+        compose.onNodeWithTag("bottomTab:WAVES").performClick()
+        waitFor("wavesScreen")
+        val waveTabs = tags("waves:tab:")
+        for (tag in listOf(waveTabs.last(), waveTabs.first())) {
+            compose.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.waitForIdle()
+            assertTrue("$tag of $waveTabs", shownWhole(tag))
+        }
+    }
+
     /** Owner request: the same QR, search and perks buttons, left to right, on every tab's header; perks signed in only. */
     @Test
     fun everyTabHeaderShowsQrSearchAndPerksInOrder() {
