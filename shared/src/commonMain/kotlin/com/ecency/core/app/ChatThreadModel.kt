@@ -1362,14 +1362,15 @@ class ChatThreadModel internal constructor(
             // Mattermost also announces a post whose reactions changed as edited, and that post may carry none: it keeps
             // the ones it has (reaction events add and remove them). An edit older than the one shown (a page brought
             // it first) changes nothing.
-            is ChatEvent.Edited -> if (e.post.userId != viewer) change(e.post.id) {
+            // The reader's own edits and reactions are told as everybody's: they may have been made on another device.
+            is ChatEvent.Edited -> change(e.post.id) {
                 if (it.editAt > e.post.editAt) it else if (e.post.reactions.isEmpty()) e.post.copy(reactions = it.reactions) else e.post
             }
             is ChatEvent.Deleted -> drop(e.postId)
-            is ChatEvent.ReactionAdded -> if (e.reaction.userId != viewer) changeReactions(e.reaction.postId) { list ->
+            is ChatEvent.ReactionAdded -> changeReactions(e.reaction.postId) { list ->
                 if (list.any { it.userId == e.reaction.userId && it.emojiName == e.reaction.emojiName }) list else list + e.reaction
             }
-            is ChatEvent.ReactionRemoved -> if (e.reaction.userId != viewer) changeReactions(e.reaction.postId) { list ->
+            is ChatEvent.ReactionRemoved -> changeReactions(e.reaction.postId) { list ->
                 list.filter { !(it.userId == e.reaction.userId && it.emojiName == e.reaction.emojiName) }
             }
             is ChatEvent.Typing -> if (e.userId != viewer) typing(e.userId)

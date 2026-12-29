@@ -733,6 +733,47 @@ class ChatThreadTest {
         }
     }
 
+    /** The reader edits a message, reacts and takes a reaction back on another device: an open conversation follows, as it does for everybody else. */
+    @Test
+    fun whatTheReaderDoesOnAnotherDeviceShowsHere() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = thread(f, "ch-ecency", "O", "Ecency")
+        try {
+            m.setActive(true)
+            f.run(1)
+            m.setText("from this phone")
+            m.send()
+            f.run(1_000)
+            fun shown(text: String) = m.current.items.filterIsInstance<ChatMessageItem>().single { text in it.post.message }
+            val own = shown("from this phone")
+            assertTrue(own.own)
+            f.chat.edit("ch-ecency", own.id, "edited on the website")
+            f.run(1)
+            assertEquals(own.id, shown("edited on the website").id)
+            assertTrue(shown("edited on the website").edited)
+
+            val other = asked(m)
+            fun hearts() = m.current.items.filterIsInstance<ChatMessageItem>().single { it.id == other.id }.reactions.filter { it.emojiName == "heart" }
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER")
+            f.run(1)
+            assertEquals(1, hearts().single().count)
+            assertTrue(hearts().single().reacted)
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER", back = true)
+            f.run(1)
+            assertTrue(hearts().isEmpty())
+            // made here, told by the connection too: once
+            m.react(other, "heart")
+            f.run(1)
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER")
+            f.run(1)
+            assertEquals(1, hearts().single().count)
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** The card belongs to the link in the text: it never comes over a message box the link has left. */
     @Test
     fun theLinkCardDoesNotComeBackAfterTheMessageWasSent() = runTest {
