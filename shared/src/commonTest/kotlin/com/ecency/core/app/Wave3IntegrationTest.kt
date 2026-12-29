@@ -326,7 +326,7 @@ class Wave3IntegrationTest {
     @Test
     fun aStuckDiskHoldsALogoutOrAWipeForABoundedTimeOnly() = runTest {
         val main = StandardTestDispatcher(testScheduler)
-        val drafts = LocalDrafts(InMemoryDraftStorage(), AppDispatchers(main, main, Stuck))
+        val drafts = LocalDrafts(InMemoryDraftStorage(), AppDispatchers(main, main, Stuck)) { InMemoryPrefs() }
         assertFalse(drafts.clearAll(), "not cleared, and said so")
         assertEquals(LocalDrafts.CLEAR_BOUND_MILLIS, currentTime)
         assertFalse(drafts.clear(alice))

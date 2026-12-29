@@ -961,7 +961,7 @@ class AppEnvironment(
         override fun write(account: String, slot: String, value: String?) = draftStorage.write(account, slot, value)
         override fun clear(account: String) = draftStorage.clear(account)
         override fun clearAll() = draftStorage.clearAll()
-    }, dispatchers) }
+    }, dispatchers) { prefs } }
 
     /** The image host transport; refuses everything until an app sets one ([create] sets Ktor's). */
     var imageTransport: com.ecency.core.api.ecency.ImageUploadTransport = com.ecency.core.api.ecency.ImageUploadTransport.refusing()

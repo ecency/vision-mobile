@@ -3917,7 +3917,7 @@ class EditorModelTest {
     fun aNewerLocalCopyWinsOverTheServerDraftAndDeadPlaceholdersAreSwept() = runTest {
         val w = World(this)
         w.drafts += Json.parseToJsonElement("""{"_id":"d7","title":"Server","body":"server body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
-        LocalDrafts(w.storage, w.app.env.dispatchers).save(
+        LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }.save(
             user, LocalDrafts.draft("d7"),
             LocalDraft(title = "Local", body = "typed offline\n![](Uploading... a.jpg)\nmore", tags = listOf("a"), updated = TestApp.NOW, caret = 5),
         )
@@ -3951,7 +3951,7 @@ class EditorModelTest {
         w.drafts += Json.parseToJsonElement("""{"_id":"t1","title":"Template","body":"scaffold","tags":"","modified":"2026-10-06T11:30:00.000Z","meta":{"postTemplate":true,"templateName":"Weekly"}}""").jsonObject
         w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
         w.schedules += Json.parseToJsonElement("""{"_id":"s1","title":"Later","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}""").jsonObject
-        LocalDrafts(w.storage, w.app.env.dispatchers).save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Unsynced", updated = TestApp.NOW))
+        LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Unsynced", updated = TestApp.NOW))
         val m = w.app.env.draftsModel(0)
         m.start()
         testScheduler.advanceUntilIdle()
@@ -4819,7 +4819,7 @@ class EditorModelTest {
     fun aRecoveryCopyFromAnOlderVersionOfThePostIsOfferedNotApplied() = runTest {
         val w = World(this)
         w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", "version two, edited elsewhere").replace("\"updated\":\"2026-10-01T00:00:00\"", "\"updated\":\"2026-10-03T00:00:00\"")
-        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers)
+        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }
         drafts.save(user, LocalDrafts.edit(user, "golden-post"), LocalDraft(title = "Title", body = "version one plus my unsaved words", updated = 1, baseUpdated = "2026-10-01T00:00:00"))
         val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
         assertEquals("version two, edited elsewhere", m.current.body, "the live post, not the stale copy")
@@ -4883,7 +4883,7 @@ class EditorModelTest {
     @Test
     fun logoutAndWipeRemoveLocalDrafts() = runTest {
         val w = World(this)
-        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers)
+        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }
         drafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "mine", updated = 1))
         drafts.save(user, LocalDrafts.reply("alice", "root"), LocalDraft(body = "reply", updated = 1))
         drafts.save(user, LocalDrafts.edit(user, "p"), LocalDraft(body = "recovery", updated = 1))

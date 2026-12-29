@@ -234,7 +234,7 @@ data class LocalDraft(
  * Local drafts by account and slot. The account is part of every key, so one account's draft can never show
  * up for another (RN keys its id-less draft `DEFAULT_USER_DRAFT_ID_<username>` for the same reason).
  */
-class LocalDrafts(private val storage: DraftStorage, private val dispatchers: AppDispatchers) {
+class LocalDrafts(private val storage: DraftStorage, private val dispatchers: AppDispatchers, private val prefs: () -> Prefs) {
     suspend fun load(account: String, slot: String): LocalDraft? = withContext(dispatchers.io) {
         runCatching { LocalDraft.decode(storage.read(account, slot)) }.getOrNull()
     }
@@ -351,17 +351,36 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { gate.withLock { listed(account, PAID_SLOTS) } + PAID_UNLISTED }.getOrNull()
     }
 
-    /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time. */
+    /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time: done again later ([finishClears]). */
     suspend fun clear(account: String): Boolean {
         departed(listOf(account))
-        return bounded { storage.clear(account) }
+        return bounded(account) { storage.clear(account) }
     }
 
-    /** The wipe: every account's drafts go. False when it failed or did not finish in time. */
+    /** The wipe: every account's drafts go. False as for [clear]. */
     suspend fun clearAll(): Boolean {
         departed(null)
-        return bounded { storage.clearAll() }
+        return bounded(EVERYBODY) { storage.clearAll() }
     }
+
+    /**
+     * Deletes what an earlier sign-out or wipe could not: at the start, and before an account signs in. The drafts of
+     * [signedIn], the accounts of this device, stay.
+     */
+    suspend fun finishClears(signedIn: List<String>) {
+        for (who in left()) when {
+            // it signed in while this ran
+            who !in left() -> Unit
+            who in signedIn || (who == EVERYBODY && signedIn.isNotEmpty()) -> settled(who)
+            who == EVERYBODY -> clearAll()
+            else -> clear(who)
+        }
+    }
+
+    /** The accounts that left and whose drafts may still be here, [EVERYBODY] after a wipe. */
+    private fun left(): List<String> = prefs().names(LEFT)
+
+    private fun settled(vararg who: String) = prefs().putNames(LEFT, left() - who.toSet())
 
     private val gate = Mutex()
 
@@ -390,6 +409,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     fun returned(account: String) {
         gone = gone - account
         if (allGone) back = back + account
+        settled(account, EVERYBODY)
     }
 
     internal fun hasLeft(account: String): Boolean = account in gone || (allGone && account !in back)
@@ -398,16 +418,25 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
     /**
      * Runs [block] on the IO dispatcher and waits for it at most [CLEAR_BOUND_MILLIS]: a logout or a wipe never
-     * hangs on a stuck disk. The delete itself is not abandoned, it finishes whenever the disk answers.
+     * hangs on a stuck disk. The delete itself is not abandoned, it finishes whenever the disk answers. [who] left is
+     * noted until it is done, also over the end of the app.
      */
-    private suspend fun bounded(block: () -> Unit): Boolean {
+    private suspend fun bounded(who: String, block: () -> Unit): Boolean {
+        prefs().putNames(LEFT, if (who == EVERYBODY) listOf(who) else left() + who)
         val work = clears.async { gate.withLock { runCatching(block).isSuccess } }
-        return withTimeoutOrNull(CLEAR_BOUND_MILLIS) { work.await() } ?: false
+        val done = withTimeoutOrNull(CLEAR_BOUND_MILLIS) { work.await() } ?: false
+        if (done) settled(who)
+        return done
     }
 
     companion object {
         /** The longest a logout or a wipe waits for the drafts to be deleted. */
         const val CLEAR_BOUND_MILLIS = 5_000L
+
+        private const val LEFT = "drafts.left"
+
+        /** Every account, without a name. */
+        private const val EVERYBODY = "*"
 
         /** The id-less new post (RN DEFAULT_USER_DRAFT_ID + username). */
         const val NEW_POST = "new"
