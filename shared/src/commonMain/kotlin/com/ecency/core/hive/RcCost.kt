@@ -159,11 +159,11 @@ object RcCost {
      */
     fun precheck(rcAccount: JsonObject?, stats: JsonObject?, params: JsonObject?, op: RcComment, options: RcCommentOptions?, nowMillis: Long): RcPrecheck {
         if (rcAccount == null || stats == null || stats["ops"].obj() == null) return RcPrecheck()
-        // calculateRCMana: regenerated since the last update, not capped at the maximum (as the SDK)
+        // calculateRCMana: regenerated since the last update, up to the maximum however long the account rested
         val maxMana = rcAccount["max_rc"].number()
         val manabar = rcAccount["rc_manabar"].obj()
         val delta = nowMillis / 1000.0 - (manabar?.get("last_update_time")?.number() ?: Double.NaN)
-        val currentMana = (manabar?.get("current_mana")?.number() ?: Double.NaN) + (delta * maxMana) / MANA_REGENERATION_SECONDS
+        val currentMana = minOf((manabar?.get("current_mana")?.number() ?: Double.NaN) + (delta * maxMana) / MANA_REGENERATION_SECONDS, maxMana)
         val resourceParams = params?.get("resource_params").obj()
         val sizeInfo = params?.get("size_info").obj()
         if (resourceParams == null || sizeInfo == null || stats["pool"] !is JsonArray || stats["share"] !is JsonArray) return RcPrecheck(currentMana = currentMana)
