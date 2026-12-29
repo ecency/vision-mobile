@@ -359,8 +359,9 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                         }
                     }
                 }
-                if (state.pending.isNotEmpty()) {
+                if (state.pending.isNotEmpty() || state.requestsUnread) {
                     item(key = "pendingTitle") { SectionTitle(WalletCopy.PENDING_REQUESTS) }
+                    if (state.requestsUnread) item(key = "requestsUnread") { Box(Modifier.padding(horizontal = 16.dp)) { ReadFailedRow(WalletCopy.REQUESTS_UNREAD, "requestsUnread", model::retryRequests) } }
                     items(state.pending, key = { "p:" + it.key + it.textKey }) { row -> ActivityRow(env, host, row, state.expanded, model, pending = true, busy = state.busyKey == "order:${row.trxIndex}", push = push, decrypted = state.decryptedMemos[row.key]) }
                 }
                 if (state.activitiesEnabled) {

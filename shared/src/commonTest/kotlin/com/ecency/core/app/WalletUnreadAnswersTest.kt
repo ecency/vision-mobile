@@ -143,6 +143,50 @@ class WalletUnreadAnswersTest {
         assertTrue(m.current.nextEnabled)
     }
 
+    // ---- open requests ----
+
+    private val savings = """[{"id":1,"from":"spike-voter","to":"spike-voter","memo":"","request_id":7,"amount":"1.000 HIVE","complete":"2026-10-09T00:00:00"}]"""
+
+    /** The account has none of these; [missing] is not answered. */
+    private fun noRequests(w: WalletWorld, missing: String) =
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "get_open_orders", "find_recurrent_transfers")
+            .filter { it != missing }.forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+
+    private fun TestScope.details(w: WalletWorld): AssetDetailsModel {
+        w.env.wallet.start()
+        return w.env.assetDetailsModel("HIVE").also { it.start(); settle() }
+    }
+
+    @Test
+    fun openRequestsThatCouldNotBeReadAreNotNone() = runTest {
+        for (missing in listOf("get_savings_withdraw_from", "get_collateralized_conversion_requests", "get_open_orders", "find_recurrent_transfers")) {
+            val w = WalletWorld(this)
+            noRequests(w, missing)
+            assertTrue(details(w).current.requestsUnread, missing)
+        }
+        val w = WalletWorld(this)
+        noRequests(w, "")
+        assertFalse(details(w).current.requestsUnread)
+    }
+
+    @Test
+    fun openRequestsAreReadAgainOnRetryAndStay() = runTest {
+        val w = WalletWorld(this)
+        noRequests(w, "get_savings_withdraw_from")
+        val m = details(w)
+        w.rpc["condenser_api.get_savings_withdraw_from"] = { savings }
+        m.retryRequests()
+        settle()
+        assertFalse(m.current.requestsUnread)
+        assertEquals(listOf("withdraw_savings"), m.current.pending.map { it.textKey })
+        // read once, they stay while a later read fails
+        w.rpc.remove("condenser_api.get_savings_withdraw_from")
+        m.refresh()
+        settle()
+        assertFalse(m.current.requestsUnread)
+        assertEquals(listOf("withdraw_savings"), m.current.pending.map { it.textKey })
+    }
+
     // ---- known scam accounts ----
 
     private val scamList = "raw.githubusercontent.com"

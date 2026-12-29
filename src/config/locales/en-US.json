@@ -2543,6 +2543,7 @@
       "leave_title": "Still sending",
       "leave_message": "This is still being sent or checked with the network. You can leave this screen: the app tells you when it is done.",
       "stay": "Stay",
+      "requests_unread": "Some of your pending requests or scheduled transfers could not be read.",
       "collateralized_convert_request": "Collateralized Convert Request",
       "op_transfer": "transfer",
       "op_power_up": "power up",

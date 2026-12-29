@@ -84,6 +84,7 @@ object WalletCopy {
     val SAVINGS: String get() = L.wallet.savings
     val ESTIMATED_VALUE: String get() = L.wallet.estimatedValue
     val PENDING_REQUESTS: String get() = L.wallet.pendingRequests
+    val REQUESTS_UNREAD: String get() = L.native.wallet.requestsUnread
     val ACTIVITIES: String get() = L.wallet.activities
     val NO_ACTIVITIES: String get() = L.wallet.noActivities
     val ACTIVITIES_FAILED: String get() = L.wallet.activitiesFailed

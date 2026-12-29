@@ -406,8 +406,9 @@ struct AssetDetailsView: View {
                 }
                 .listRowSeparator(.hidden).themedRow().accessibilityIdentifier("points-earn")
             }
-            if !s.pending.isEmpty {
+            if !s.pending.isEmpty || s.requestsUnread {
                 Section(copy.PENDING_REQUESTS) {
+                    if s.requestsUnread { ReadFailedRow(text: copy.REQUESTS_UNREAD, id: "requests-unread") { model.retryRequests() } }
                     ForEach(s.pending, id: \.key) { row in ActivityRowView(row: row, pending: true, expanded: s.expanded.contains(row.key), busy: s.busyKey == "order:\(row.trxIndex ?? 0)", model: model, decrypted: s.decryptedMemos[row.key]) }
                 }
                 .themedRow().paneRowInsets()

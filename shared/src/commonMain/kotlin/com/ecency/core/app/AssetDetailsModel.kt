@@ -59,6 +59,8 @@ data class AssetDetailsState(
     val aprText: String? = null,
     val actions: List<AssetAction> = emptyList(),
     val pending: List<CoinActivity> = emptyList(),
+    /** Open requests or schedules that no read has answered yet: [pending] and [recurrent] may lack some. */
+    val requestsUnread: Boolean = false,
     val activities: List<CoinActivity> = emptyList(),
     val activitiesEnabled: Boolean = true,
     val isLoading: Boolean = false,
@@ -129,6 +131,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private var raw = emptyList<CoinActivity>()
     private var started = false
 
+    /** The schedules answered once: a later failed read keeps what that one had. */
+    private var schedulesRead = false
+
     /**
      * The schedules ended and the orders cancelled here, by their chain id, and until when: a node a block behind lists them
      * once more. Past the end of the transaction a list that has one is right: no block took it.
@@ -138,6 +143,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     /** The open requests by kind, each as its last good read had them: a failed read is not "none". */
     private val open = mutableMapOf<String, List<CoinActivity>>()
+
+    /** The kinds of open requests, and the schedules, whose first good read is still to come after a failed one. */
+    private val unread = mutableSetOf<String>()
 
     /** When the history on screen began to be read ([Freshness.stamp]). */
     private var readAt = Long.MIN_VALUE
@@ -162,7 +170,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         }
         scope.launch {
             env.events.collect { e ->
-                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
+                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); unread.clear(); schedulesRead = false; ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
                 if (e is AppEvent.WalletSent && e.username == current.account) readAfterSend()
             }
         }
@@ -172,6 +180,12 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     fun refresh() {
         env.wallet.refresh()
         load(refresh = true)
+    }
+
+    fun retryRequests() {
+        val user = current.account ?: return
+        setState { it.copy(requestsUnread = false) }
+        loadRequests(user)
     }
 
     fun loadMore() {
@@ -324,7 +338,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private fun loadRequests(user: String) {
         requests?.cancel()
         requests = scope.launch {
-            launch { loadPending(user) }
+            // none of them is in Hive Power
+            if (symbol != "HP") launch { loadPending(user) }
             if (symbol == "HIVE") launch { loadRecurrent(user) }
         }
     }
@@ -441,13 +456,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         val api = env.walletApi
         val asked = env.nowMillis()
         suspend fun read(kind: String, rows: suspend () -> List<CoinActivity>) {
-            open[kind] = try {
-                rows()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return ErrorReports.quiet(e, "assetDetails.requests")
-            }
+            open[kind] = request(kind, known = kind in open, rows) ?: return
         }
         kotlinx.coroutines.coroutineScope {
             launch {
@@ -486,6 +495,21 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         showPending()
     }
 
+    /** One read of [kind], null when it failed. That is said unless an earlier one is [known]: its rows stay then. */
+    private suspend fun <T : Any> request(kind: String, known: Boolean, read: suspend () -> T): T? {
+        val answer = try {
+            read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "assetDetails.requests")
+            null
+        }
+        if (answer != null || known) unread -= kind else unread += kind
+        setState { it.copy(requestsUnread = unread.isNotEmpty()) }
+        return answer
+    }
+
     private fun showPending() = setState {
         val rows = open.values.flatten().filterNot { r -> r.cancelable && r.trxIndex in cancelled }
         it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
@@ -495,8 +519,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     private suspend fun loadRecurrent(user: String) {
         val asked = env.nowMillis()
-        val list = runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull() ?: return
+        val list = request(SCHEDULES, known = schedulesRead) { env.walletApi.recurrentTransfers(user) } ?: return
         if (current.account != user) return
+        schedulesRead = true
         ended.values.removeAll { it < asked }
         // RN: the HIVE summary counts HIVE schedules only
         showRecurrent(list.filter { r -> Vests.symbol(r.amount) == "HIVE" })
@@ -543,6 +568,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     }
 
     companion object {
+        private const val SCHEDULES = "schedules"
+
         /** RN ACTIVITIES_FETCH_LIMIT. */
         const val PAGE = 100
 
