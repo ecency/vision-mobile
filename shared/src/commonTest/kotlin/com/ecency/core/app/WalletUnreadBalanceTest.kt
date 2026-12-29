@@ -134,7 +134,15 @@ class WalletUnreadBalanceTest {
         assertEquals("0.500", w.row("BNB").balanceText)
         assertEquals(AssetLayer.CHAIN, w.row("BNB").item.layer)
         assertEquals(total, w.env.wallet.current.totalText)
-        assertTrue(opened(lacking).env.wallet.current.all.none { it.symbol == "BNB" }, "nor in the first answer")
+        val first = opened(lacking)
+        assertTrue(first.env.wallet.current.all.none { it.symbol == "BNB" }, "nor in the first answer")
+        first.env.wallet.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        assertTrue(first.env.wallet.current.all.none { it.symbol == "BNB" }, "nor in the ones after it")
+        first.answer(portfolio())
+        first.env.wallet.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("0.500", first.row("BNB").balanceText)
     }
 
     @Test

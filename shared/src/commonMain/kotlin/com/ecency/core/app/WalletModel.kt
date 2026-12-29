@@ -671,7 +671,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                     landed to runCatching { api.account(user) }.getOrNull()
                 }
                 val globals = async { runCatching { api.chainGlobals() }.getOrNull() }
-                val items = api.portfolio(user, currency.code, onlyEnabled = true)
+                val answer = api.portfolio(user, currency.code, onlyEnabled = true)
                 // a failed account read keeps the selection shown (the profile's tokens), never the defaults alone
                 val (landed, chain) = accountJob.await()
                 val tokens = chain?.profileTokens
@@ -682,8 +682,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 val key = user to currency.code
                 val selection = tokens?.let(::selectionFor) ?: current.selection
                 val coins = tokens?.filter { it.show && it.type == "CHAIN" }?.map { it.symbol }
-                served = if (refresh && servedFor == key) merged(served, items, selection, coins)
-                else items.filterNot { it.layer == AssetLayer.ENGINE && it.symbol in coins.orEmpty() }
+                // a side chain token named like a coin the profile names is not that coin, also while the answer lacks it
+                val items = answer.filterNot { it.layer == AssetLayer.ENGINE && it.symbol in coins.orEmpty() }
+                served = if (refresh && servedFor == key) merged(served, items, selection, coins) else items
                 servedFor = key
                 askForUnread(items)
                 // the chain read only moves forward: one without a head time, or from a node behind the last, is set
@@ -721,8 +722,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
      * (POINTS alone after quick claims) never drops a row or the total's share of it, while a token turned off in Manage
      * Assets (the enabled-only portfolio leaves it out) or one a whole answer no longer has goes, with its value and any
      * stale pending reward. A balance that could not be read keeps the last one, and one without a price the last price.
-     * A coin of another chain that the profile still names ([coins]; null: the profile could not be read) stays as well, and
-     * no side chain token of its name takes its place. A full load ([retry], the first load, a currency or account change)
+     * A coin of another chain that the profile still names ([coins]; null: the profile could not be read) stays as well: an
+     * answer lists each of them, an empty one with 0, so one that is missing was not read. No side chain token of its name
+     * takes its place. A full load ([retry], the first load, a currency or account change)
      * replaces.
      */
     private fun merged(old: List<PortfolioItem>, fresh: List<PortfolioItem>, selection: List<String>, coins: List<String>?): List<PortfolioItem> {

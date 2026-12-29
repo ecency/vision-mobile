@@ -987,6 +987,9 @@ class NotificationsTest {
         f.start()
         f.model.show(); f.idle()
         f.model.toggleUnreadOnly(); f.idle()
+        // the only row on screen asks once, when it appears: the pages after that follow by themselves
+        f.model.loadMore(); f.idle()
+        assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
         repeat(60) { f.model.loadMore(); f.idle() }
         assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
         assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")

@@ -207,12 +207,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /**
      * With the Unread chip, a page that brought no unread row (or an empty view) is followed by the next page by
      * itself, since nothing on screen would ask for it. It stops at the end, once the unread rows shown reach the
-     * server's unread count, and at [WINDOW_PAGES] pages; scrolling goes on from there ([loadMore]).
+     * server's unread count, and after [WINDOW_PAGES] pages in a row without an unread row.
      */
     private fun fillUnread() {
         val s = current
         if (!s.unreadOnly || !active || listJob?.isActive == true || !s.loaded || s.error != null || s.moreError != null || s.endReached || s.items.isEmpty()) return
-        if (s.pages >= WINDOW_PAGES || s.shown.size >= s.unread) return
+        if (pagesWithoutUnread >= WINDOW_PAGES || s.shown.size >= s.unread) return
         load(reset = false)
     }
 
@@ -245,7 +245,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.moreError != null || s.items.isEmpty()) return
         // with the Unread chip the end of the list may be on screen all the time: nothing more is asked once every
         // unread row is shown (a count of 0 beside unread rows was not read), nor after a window of pages without one
-        if (s.unreadOnly && (s.unread in 1..s.shown.size || s.pages >= WINDOW_PAGES && pagesWithoutUnread >= WINDOW_PAGES)) return
+        if (s.unreadOnly && (s.unread in 1..s.shown.size || pagesWithoutUnread >= WINDOW_PAGES)) return
         load(reset = false)
     }
 
@@ -387,6 +387,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 val seen = mutableSetOf<String>()
                 val rows = mutableListOf<NotificationRow>()
                 var pages = 0
+                var withoutUnread = 0
                 var end = false
                 while (pages < wanted) {
                     val page = env.notificationsApi.notifications(user, filter.apiValue, rows.lastOrNull()?.id.orEmpty())
@@ -399,11 +400,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                         break
                     }
                     sizes.addLast(fresh.size)
+                    withoutUnread = if (fresh.any { !it.read }) 0 else withoutUnread + 1
                     rows += fresh
                 }
                 pageSizes.clear()
                 pageSizes.addAll(sizes)
-                pagesWithoutUnread = 0
+                pagesWithoutUnread = withoutUnread
                 seenIds.clear()
                 seenIds.addAll(seen)
                 readAt = stamp
