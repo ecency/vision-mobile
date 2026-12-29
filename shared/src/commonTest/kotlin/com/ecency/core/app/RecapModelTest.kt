@@ -132,6 +132,32 @@ class RecapModelTest {
         assertEquals(listOf("key-1-abcdef", "key-2-abcdef"), w.paid.map { it["idempotency_key"]!!.jsonPrimitive.content })
     }
 
+    /** Paid once: the post opened again shows its summary, also after a restart, until "Try again" asks for a new one. */
+    @Test
+    fun aSummaryThatWasPaidForIsThereWhenThePostOpensAgain() = runTest {
+        val device = InMemoryDraftStorage()
+        val w = World(this, storage = device)
+        w.recap().apply { summarize(); w.idle(); close() }
+        assertEquals("A short summary.", w.recap().current.summary)
+        val restarted = World(this, storage = device)
+        val m = restarted.recap()
+        assertEquals("A short summary.", m.current.summary)
+        assertFalse(m.current.unresolved)
+        assertNull(restarted.recap("Another text. $longBody").current.summary, "of this text, not of the edited post")
+        assertEquals(1, w.paid.size + restarted.paid.size)
+        // a new one is a new request
+        m.tryAgain()
+        restarted.idle()
+        assertNull(restarted.recap().current.summary)
+        m.summarize()
+        restarted.idle()
+        assertEquals(1, restarted.paid.size)
+        // and it is the payer's alone
+        val other = restarted.app.env.recapModel("alice", "p", "es-ES")
+        restarted.switchTo("spike-bob", other)
+        assertNull(other.current.summary)
+    }
+
     @Test
     fun aShortBalanceIsRefusedBeforeAnythingIsSent() = runTest {
         val w = World(this)
@@ -165,13 +191,11 @@ class RecapModelTest {
         assertNull(m.current.summary, "the other account never sees the payer's summary")
         assertEquals(7.0, m.current.balance, "nor the payer's balance")
         assertFalse(m.current.running)
-        // back as the payer: the run is still open, and "Check again" fetches it with the same key
+        // back as the payer: it waits there, with nothing asked again
         w.switchTo(user, m)
-        assertTrue(m.current.unresolved)
-        m.summarize()
-        w.idle()
         assertEquals("A short summary.", m.current.summary)
-        assertEquals(listOf("key-1-abcdef", "key-1-abcdef"), w.paid.map { it["idempotency_key"]!!.jsonPrimitive.content })
+        assertFalse(m.current.unresolved)
+        assertEquals(listOf("key-1-abcdef"), w.paid.map { it["idempotency_key"]!!.jsonPrimitive.content })
     }
 
     @Test

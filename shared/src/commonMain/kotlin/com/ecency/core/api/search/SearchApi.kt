@@ -12,6 +12,7 @@ import com.ecency.core.api.model.string
 import com.ecency.core.api.model.stringList
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
+import com.ecency.core.l10n.L
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -93,6 +94,7 @@ class SearchApi(
     private val host: String = DEFAULT_HOST,
     /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
     private val parseOn: CoroutineContext = EmptyCoroutineContext,
+    private val takedowns: com.ecency.core.api.ecency.Takedowns? = null,
 ) {
     /** One page; [scrollId] from the previous page continues it. [since] is "YYYY-MM-DDTHH:MM:SS". */
     @Throws(EcencyException::class, CancellationException::class)
@@ -117,11 +119,15 @@ class SearchApi(
         val o = json as? JsonObject
         val results = o?.get("results").arr() ?: throw SearchApiException(result.status, "unexpected response")
         return SearchPage(
-            hits = results.mapNotNull(SearchHit::fromJson),
+            hits = results.mapNotNull(SearchHit::fromJson).map(::shown),
             total = o?.long("hits") ?: 0,
             scrollId = o?.str("scroll_id")?.takeIf { it.isNotEmpty() },
         )
     }
+
+    /** A hit that is taken down keeps its place, with the notice for its text (SDK maskDmcaSearchResult). */
+    private fun shown(hit: SearchHit): SearchHit =
+        if (takedowns?.hidesPost(hit.author, hit.permlink) == true) hit.copy(title = "", snippet = L.post.removedHint, imageUrl = "") else hit
 
     /**
      * @ecency/sdk getSearchPathQueryOptions: `POST {host}/search-api/search-path` with `{q}`, the `author/permlink`
@@ -139,7 +145,7 @@ class SearchApi(
         }
         if (result.status !in 200..299) throw SearchApiException(result.status, "search path failed")
         val paths = (withContext(parseOn) { SafeJson.parseOrNull(result.body) } as? kotlinx.serialization.json.JsonArray)
-            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }?.distinct()
             ?: throw SearchApiException(result.status, "unexpected response")
         return paths.ifEmpty { listOf(q) }
     }

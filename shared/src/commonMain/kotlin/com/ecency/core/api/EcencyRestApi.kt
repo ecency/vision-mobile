@@ -96,6 +96,8 @@ class EcencyRestApi(
     val pollsHost: String = "https://poll.ecency.com",
     /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
     private val parseOn: CoroutineContext = EmptyCoroutineContext,
+    /** Posts left out of [similarEntries], and whose history is not asked for. */
+    private val takedowns: com.ecency.core.api.ecency.Takedowns? = null,
 ) {
     // ---- public ----
 
@@ -148,6 +150,7 @@ class EcencyRestApi(
             if (out.size >= 4) break
             val a = r.string("author") ?: continue
             val p = r.string("permlink") ?: continue
+            if (takedowns?.hidesPost(a, p) == true) continue
             val entryTags = r.list("tags").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             // the nsfw tag in any case and spacing, as the feeds read it (NsfwMode.isNsfw)
             if (p == permlink || entryTags.any { it.trim().equals("nsfw", ignoreCase = true) } || !seen.add(a)) continue
@@ -162,6 +165,7 @@ class EcencyRestApi(
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun commentHistory(author: String, permlink: String): List<JsonObject> {
+        if (takedowns?.hidesPost(author, permlink) == true) return emptyList()
         val o = post("$host/private-api/comment-history", buildJsonObject {
             put("author", author)
             put("permlink", permlink)

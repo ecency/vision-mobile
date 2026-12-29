@@ -73,7 +73,6 @@ class YearRecapModelTest {
         vault.setCurrentUsername(alice)
         app.authBackend.rest = { r ->
             routes(r) ?: when {
-                r.url == "https://ecency.com/dmca/dmca-posts.json" -> HttpResult(200, """{"posts":[]}""")
                 r.url.endsWith("/private-api/recap/owner") -> {
                     val code = Json.parseToJsonElement(r.body!!).jsonObject["code"]!!.jsonPrimitive.content
                     ownerAnswer(code.removePrefix("access-"))
@@ -663,12 +662,12 @@ class YearRecapModelTest {
     }
 
     @Test
-    fun theDmcaListIsReadOnceAndLeavesListedPostsOutOfTopPosts() = runTest {
+    fun aPostThatIsTakenDownIsLeftOutOfTopPosts() = runTest {
         val app = app()
+        assertEquals(1, recap(app, writer).current.recap!!.topPosts.size)
         routes = { r -> if (r.url == "https://ecency.com/dmca/dmca-posts.json") HttpResult(200, """{"posts":["@recap-writer/a-walk"]}""") else null }
+        app.env.takedowns.check()
         assertTrue(recap(app, writer).current.recap!!.topPosts.isEmpty())
-        recap(app, writer)
-        assertEquals(1, app.authBackend.sent.count { it.url.endsWith("/dmca-posts.json") })
     }
 
     private companion object {

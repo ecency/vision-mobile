@@ -79,7 +79,7 @@ data class Discussion(
         private fun flatten(byKey: Map<PostKey, Post>, keys: List<PostKey>, level: Int): List<CommentNode> {
             if (level > MAX_THREAD_LEVEL) return emptyList()
             val out = mutableListOf<CommentNode>()
-            for (key in keys) {
+            for (key in keys.distinct()) {
                 val comment = byKey[key] ?: continue
                 val cut = level == MAX_THREAD_LEVEL && (comment.replies.isNotEmpty() || comment.children > 0)
                 out += CommentNode(comment, level, hasHiddenReplies = cut)
@@ -185,7 +185,7 @@ class PostRepository(
         if (key in deletedRecently()) return@guarded null
         val cacheKey = CacheKey(key, observer.orEmpty())
         // a delete may land while the cache is read
-        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else it }
+        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else api.shown(it) }
         // hivemind lags a post published here a moment ago: its local copy stands in meanwhile
         val post = if (!verify) api.post(author, permlink, observer) else try {
             api.postVerified(author, permlink, observer)
@@ -214,7 +214,7 @@ class PostRepository(
         val rootKey = PostKey(author, permlink)
         val resolvedObserver = observer?.takeIf { it.isNotBlank() } ?: defaultObserver
         val cacheKey = CacheKey(rootKey, resolvedObserver)
-        val fetched = (if (refresh) null else discussions.get(cacheKey))
+        val fetched = (if (refresh) null else discussions.get(cacheKey)?.map(api::shown))
             ?: (api.discussion(author, permlink, resolvedObserver) ?: emptyList()).also { discussions.put(cacheKey, it) }
         val (entries, pendingKeys, sendingKeys) = mergeLocal(rootKey, fetched)
         Discussion.build(rootKey, entries, sort, botAuthors, onTop = pendingKeys).let { d -> d.copy(sending = sendingKeys.filterTo(HashSet()) { it in d.pending }) }

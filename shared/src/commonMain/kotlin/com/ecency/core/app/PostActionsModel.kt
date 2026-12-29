@@ -73,7 +73,7 @@ object PostFooter {
     internal fun canEdit(shown: Post, user: String?): Boolean {
         val post = shown.crossPostOriginal ?: shown
         val isComment = post.depth > 0 || !post.parentAuthor.isNullOrEmpty()
-        return isComment && user != null && user == post.author && shown.crossPostOriginal == null
+        return isComment && user != null && user == post.author && shown.crossPostOriginal == null && !post.isTakenDown
     }
 
     /** The menu's delete rule: hived refuses a delete with replies or a positive vote, and once paid out. */
@@ -242,7 +242,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 PostMenuItem.DELETE -> canDelete
                 // an own reply or wave (a top post has the Edit button of its screen); the chain takes edits at any time
                 PostMenuItem.EDIT -> PostFooter.canEdit(shown, user)
-                PostMenuItem.CROSS_POST -> community != null
+                PostMenuItem.CROSS_POST -> community != null && !post.isTakenDown
                 else -> true
             }
         }
@@ -341,6 +341,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             PostMenuItem.PIN_REPLY, PostMenuItem.UNPIN_REPLY -> if (user == null) PostMenuEffect.Login else run(item, post) {
                 val parent = env.api.posts.getPost(post.parentAuthor.orEmpty(), post.parentPermlink.orEmpty(), user, true)
                     ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.postActions.parentPostNotFound, false))
+                // the pin writes the parent again: the notice that stands for its text would be saved over it
+                if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
                 broadcast(user, PostActionOps.pinReply(parent, if (item == PostMenuItem.PIN_REPLY) post else null))
                 env.ui.toast(SUCCESSFUL)
                 changed(parent.key)

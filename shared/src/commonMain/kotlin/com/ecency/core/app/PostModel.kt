@@ -42,6 +42,8 @@ data class PostState(
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val notFound: Boolean = false,
+    /** With [notFound]: nothing under the author's name is shown ([com.ecency.core.api.ecency.Takedowns.hidesAccount]). */
+    val takenDown: Boolean = false,
     /** Loading the post failed. */
     val error: AppError? = null,
     val comments: List<CommentItem> = emptyList(),
@@ -64,7 +66,10 @@ data class PostState(
      * reader's own). The screen shows this card's hint in place of the body until revealed ([MutedReveals]); null shows it.
      */
     val bodyCover: PostCard? = null,
-)
+) {
+    /** What a screen without a post says ([notFound]). */
+    val missingText: String get() = if (takenDown) L.post.removedHint else ReadingUiCopy.THIS_POST_DOES_NOT
+}
 
 /**
  * A post and its discussion. The post usually comes from the feed's cache at once; its body is
@@ -198,17 +203,13 @@ class PostModel internal constructor(
     private fun loadPost(refresh: Boolean) {
         postLoads++
         postJob?.cancel()
+        if (env.takedowns.hidesAccount(key.author)) return showMissing(takenDown = true)
         setState { it.copy(isLoading = it.post == null, isRefreshing = refresh && it.post != null, error = null) }
         postJob = scope.launch {
             try {
                 val post = env.api.posts.getPostVerified(key.author, key.permlink, env.session.current.username, refresh)
                 if (post == null) {
-                    // deleted while open: only "not found" shows, never the old post under it (#3704)
-                    commentsJob?.cancel()
-                    moderationJob?.cancel()
-                    read = null
-                    bodyJob?.cancel()
-                    setState { PostState(key = it.key, notFound = true, commentSort = it.commentSort) }
+                    showMissing(takenDown = false)
                     return@launch
                 }
                 postReads++
@@ -220,6 +221,15 @@ class PostModel internal constructor(
                 setState { it.copy(isLoading = false, isRefreshing = false, error = AppError.from(e, "post.loadPost")) }
             }
         }
+    }
+
+    /** Deleted or taken down while open: only the notice shows, never the old post under it (#3704). */
+    private fun showMissing(takenDown: Boolean) {
+        commentsJob?.cancel()
+        moderationJob?.cancel()
+        read = null
+        bodyJob?.cancel()
+        setState { PostState(key = it.key, notFound = true, takenDown = takenDown, commentSort = it.commentSort) }
     }
 
     /** The account, post and load last looked up: one lookup per load of the post, a refresh asks again. */
@@ -367,6 +377,7 @@ class PostModel internal constructor(
 
     private fun loadComments(refresh: Boolean) {
         commentsJob?.cancel()
+        if (env.takedowns.hidesAccount(key.author)) return
         setState { it.copy(commentsLoading = true, commentsError = null) }
         val moderation = watchModeration()
         val load = ++loads

@@ -118,6 +118,8 @@ data class Post(
     val totalPayout: Double = assetAmount(pendingPayoutValue) + assetAmount(authorPayoutValue) + assetAmount(curatorPayoutValue),
     /** Why the app would de-emphasize this entry (the SDK's getContentModerationReason), or null. */
     val moderationReason: ModerationReason? = null,
+    /** Taken down: a notice stands for its text ([com.ecency.core.api.ecency.Takedowns.shown]), which nothing may write back over the real one. */
+    val isTakenDown: Boolean = false,
 ) {
     val key: PostKey get() = PostKey(author, permlink)
 

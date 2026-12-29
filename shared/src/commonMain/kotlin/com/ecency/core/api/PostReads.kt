@@ -27,7 +27,7 @@ suspend fun HiveApi.rebloggedBy(author: String, permlink: String): List<String> 
             add(JsonPrimitive(author))
             add(JsonPrimitive(permlink))
         },
-    ).arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: it.obj()?.str("account") }
+    ).arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: it.obj()?.str("account") }.distinct()
 }
 
 /** The account's raw posting_json_metadata (fresh, never cached): the base for profile updates. */
