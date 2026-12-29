@@ -1048,8 +1048,13 @@ class ProfileFlowsTest {
         val before = generateSequence { activity.nextStartedActivity }.map { it.action }.toList()
         assertFalse("the camera waits for the answer: $before", android.provider.MediaStore.ACTION_IMAGE_CAPTURE in before)
         compose.runOnUiThread { compose.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(answer)) }
-        compose.waitForIdle()
-        return generateSequence { activity.nextStartedActivity }.map { it.action }.toList()
+        val started = mutableListOf<String?>()
+        compose.await("the answer was taken") {
+            idleMain()
+            generateSequence { activity.nextStartedActivity }.forEach { started += it.action }
+            started.isNotEmpty() || env.ui.state.value.toast != null
+        }
+        return started
     }
 
     /** The app declares the camera for the scanner, so Android opens the camera app for it only once it is allowed. */
