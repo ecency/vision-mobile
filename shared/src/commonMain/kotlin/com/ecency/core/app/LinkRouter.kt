@@ -35,8 +35,8 @@ sealed interface Route {
     /** http(s) only; the UI opens it in Custom Tabs / SFSafariViewController. */
     data class ExternalBrowser(val url: String) : Route
 
-    /** An allowlisted player URL for the video sheet. */
-    data class VideoPlayer(val embedUrl: String) : Route
+    /** An allowlisted player URL for the video sheet; [thumbnail] as in [LinkTarget.Video]. */
+    data class VideoPlayer(val embedUrl: String, val thumbnail: String? = null) : Route
 
     /**
      * A `hive://` or `ecency://` link in a body (RN isHiveUri: linkProcessor.handleLink), or this app's own login link
@@ -74,7 +74,7 @@ object LinkRouter {
             SafeTarget.embed(url)?.let { Route.VideoPlayer(it) }
         } ?: unsafe("video")
         is LinkTarget.Video -> SafeTarget.embed(target.embedUrl)?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?.let { Route.VideoPlayer(it) } ?: unsafe("video")
+            ?.let { Route.VideoPlayer(VideoBox.url(it), target.thumbnail) } ?: unsafe("video")
         is LinkTarget.External -> external(target.url)
         is LinkTarget.AppUri -> appLink(target.uri)
         // a link to another post with a fragment opens that post (at its top)

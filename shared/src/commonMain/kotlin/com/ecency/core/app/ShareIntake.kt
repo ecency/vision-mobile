@@ -39,6 +39,8 @@ data class ShareState(
     val navigation: ShareNavigation? = null,
     /** How many images are waiting (the sheet can say so). */
     val images: Int = 0,
+    /** Goes up when a share was picked as a post: the new post that is open already asks [ShareModel.takeForEditor] again. */
+    val forEditor: Int = 0,
 )
 
 /** RN en-US share_intent.* */
@@ -96,7 +98,7 @@ class ShareModel internal constructor(private val env: AppEnvironment) : StateMo
         content = cleaned
         receivedAt = env.nowMillis()
         claimed = null
-        setState { ShareState(images = cleaned.images.size) }
+        setState { ShareState(images = cleaned.images.size, forEditor = it.forEditor) }
         present()
     }
 
@@ -124,11 +126,11 @@ class ShareModel internal constructor(private val env: AppEnvironment) : StateMo
         claimedAt = env.nowMillis()
         when (target ?: ShareTarget.BLOG) {
             ShareTarget.BLOG -> setState {
-                ShareState(navigation = ShareNavigation.Editor(AppScreen.Editor(EditorArgs(EditorKind.NEW_POST))))
+                ShareState(navigation = ShareNavigation.Editor(AppScreen.Editor(EditorArgs(EditorKind.NEW_POST))), forEditor = it.forEditor + 1)
             }
             ShareTarget.WAVE -> {
                 env.waves.requestCompose(c.text)
-                setState { ShareState(navigation = ShareNavigation.Wave) }
+                setState { ShareState(navigation = ShareNavigation.Wave, forEditor = it.forEditor) }
             }
         }
     }
@@ -141,7 +143,7 @@ class ShareModel internal constructor(private val env: AppEnvironment) : StateMo
         if (env.session.current.username == null) clear()
     }
 
-    /** The new post editor of [owner] opened: the shared content, once (null when there is none for it). */
+    /** The new post editor of [owner] opened, or was open when the share came: the shared content, once (null when there is none for it). */
     fun takeForEditor(owner: String?): SharedContent? = take(owner)
 
     /** The wave composer of [owner] opened: the shared images (the text went through [WavesService.requestCompose]). */
@@ -161,7 +163,7 @@ class ShareModel internal constructor(private val env: AppEnvironment) : StateMo
         waiting = null
         content = null
         claimed = null
-        setState { ShareState() }
+        setState { ShareState(forEditor = it.forEditor) }
     }
 
     companion object {

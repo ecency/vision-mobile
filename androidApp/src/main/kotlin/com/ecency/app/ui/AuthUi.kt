@@ -88,12 +88,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.ecency.core.app.AuthUiCopy
+import com.ecency.core.app.RootPrompt
 import com.ecency.core.app.UiCopy
 
 /** Debug launch options the root reads once (screenshots). */
 object DebugLaunch {
-    @Volatile var openAccounts = false
-
     /** `--ez demoScrollTop true`: the lists' scroll to top button shows at once (recordings; it otherwise needs 5000 dp). */
     @Volatile var demoScrollTop = false
 
@@ -227,7 +226,8 @@ fun AuthOverlays(env: AppEnvironment, host: AppHost, onOpenLogin: () -> Unit, on
     SigningPrompts(env, host)
     LinkPrompts(env, host, onOpenLogin, onOpenSignup, onOpenScreen, onSignedIn)
     val session by env.session.state.collectAsState()
-    session.expiredSession?.let { name ->
+    val root by env.rootPrompts.state.collectAsState()
+    session.expiredSession?.takeIf { root.prompt == RootPrompt.SESSION_EXPIRED }?.let { name ->
         AlertDialog(
             onDismissRequest = env.session::dismissExpiredSession,
             title = { Text(AccountCopy.WARNING) },

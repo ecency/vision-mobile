@@ -6,9 +6,8 @@ import android.content.pm.ActivityInfo
  * The orientation the activity asks for (README "Android tablets", issue #3772): portrait on a phone sized display,
  * any orientation on a large one (a tablet, an unfolded foldable), from the display's smallest side, not the window's:
  * a tablet in split screen or a free window is still a tablet. RN locked an Android tablet held sideways at launch to
- * landscape (`useInitApplication.tsx`, `isAndroidTablet`); here the tablet turns freely. Read on every create: a
- * resize, a fold or a move to another display changes the screen size, which recreates the activity (the manifest
- * handles only locale and layout direction changes itself).
+ * landscape (`useInitApplication.tsx`, `isAndroidTablet`); here the tablet turns freely. Read on every create, and
+ * again when the configuration changes: a fold or a move to another display gives another display.
  */
 internal object DisplayOrientation {
     /** The smallest width, in dp, from which a display is a large screen (Android's own sw600dp). */

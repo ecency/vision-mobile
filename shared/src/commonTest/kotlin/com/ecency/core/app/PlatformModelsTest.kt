@@ -194,6 +194,7 @@ class PlatformModelsTest {
         assertEquals("hello\nhttps://example.com", taken.text)
         assertEquals(listOf("content://photos/1", "content://photos/2"), taken.images)
         assertNull(share.takeForEditor(alice), "once")
+        assertEquals(1, share.current.forEditor, "an open new post hears of it")
     }
 
     @Test
@@ -204,6 +205,7 @@ class PlatformModelsTest {
         testScheduler.advanceUntilIdle()
         share.choose(ShareTarget.WAVE)
         assertEquals(ShareNavigation.Wave, share.current.navigation)
+        assertEquals(0, share.current.forEditor)
         assertEquals("a wave", app.env.waves.takeComposeText())
         assertEquals(listOf("content://photos/1"), share.takeImagesForWave(alice))
         assertTrue(share.takeImagesForWave(alice).isEmpty())

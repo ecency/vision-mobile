@@ -276,6 +276,25 @@ class RecapFlowsTest {
         assertTrue(exists("recap-tab-content"))
     }
 
+    /** Right to left the forward button is on the left, and so is the third that turns forward. */
+    @Test
+    fun rightToLeftTheStorysThirdsTurnTheOtherWay() {
+        com.ecency.core.l10n.L10n.setLanguage("ar")
+        try {
+            openRecapTab("spike-alice")
+            awaitPages()
+            compose.onNodeWithTag("recap-play", useUnmergedTree = true).performClick()
+            waitFor("recap-story")
+            fun tap(at: Float) = compose.onNodeWithTag("recap-story-page", useUnmergedTree = true).performTouchInput { click(Offset(width * at, height * 0.5f)) }
+            tap(0.08f)
+            compose.await("the left third turns forward") { hasTextNode(position(1, 6)) }
+            tap(0.92f)
+            compose.await("the right third turns back") { hasTextNode(position(0, 6)) }
+        } finally {
+            com.ecency.core.l10n.L10n.setLanguage(com.ecency.core.l10n.L10n.SOURCE)
+        }
+    }
+
     @Test
     fun theSwitchSendsAndShowsTheSavedValue() {
         openRecapTab("spike-alice")
