@@ -28,15 +28,23 @@ class ProTest {
     private class Rig(val app: TestApp, val store: FakeStore) {
         val env get() = app.env
         val orders: List<AuthHttpRequest> get() = app.authBackend.sent.filter { it.url.endsWith("/private-api/purchase-order") }
-        val rosterReads: Int get() = app.authBackend.sent.count { it.url.endsWith("/private-api/pro-members") }
+        /** How often Ecency was asked for [user]'s own membership. */
+        fun statusReads(user: String): Int = app.authBackend.sent.count { it.url.endsWith("/private-api/points") && "\"$user\"" in it.body.orEmpty() }
     }
 
-    /** The Pro roster Ecency answers; an accepted Pro order adds its account when [deliverOnOrder]. */
+    /**
+     * The members, as each account's own status says at once; an accepted Pro order adds its account when
+     * [deliverOnOrder]. The public list answers the same, or an old copy of it ([oldList], its cache).
+     */
     private val roster = mutableSetOf<String>()
+    private var oldList: Set<String>? = null
     private var deliverOnOrder = true
     private var orderAnswer = HttpResult(201, "{}")
 
-    /** Each account's `pro` object in the Points API's answer. */
+    /** The Points API gives no answer. */
+    private var statusDown = false
+
+    /** Each account's `pro` object in the Points API's answer, where it is not simply on the [roster] or not. */
     private val proStatus = mutableMapOf<String, String>()
 
     /** Each account's posting_json_metadata profile (`name`, `about`), for the blog form's prefill. */
@@ -66,8 +74,9 @@ class ProTest {
         }
     }
 
-    private fun TestScope.rig(signedIn: String? = alice, prefs: Prefs = InMemoryPrefs(), held: List<StorePurchase> = emptyList(), purchasesFirst: Boolean = false): Rig {
+    private fun TestScope.rig(signedIn: String? = alice, prefs: Prefs = InMemoryPrefs(), held: List<StorePurchase> = emptyList(), purchasesFirst: Boolean = false, now: Long = TestApp.NOW): Rig {
         val app = accounts()
+        app.now = now
         val vault = KeyVault(app.store)
         listOf(bob, alice).forEach { vault.save(VaultAccount(it, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(it, com.ecency.core.hive.KeyRole.POSTING), accessToken = "access-$it")) }
         vault.setCurrentUsername(signedIn)
@@ -77,11 +86,12 @@ class ProTest {
                     val o = Json.parseToJsonElement(r.body!!).jsonObject
                     if (it.status in 200..299 && deliverOnOrder && o["product"]?.jsonPrimitive?.content == PurchaseSkus.PRO) roster += o["user"]!!.jsonPrimitive.content
                 }
-                r.url.endsWith("/private-api/pro-members") -> HttpResult(200, """{"members":[${roster.joinToString(",") { "\"$it\"" }}],"count":${roster.size}}""")
+                r.url.endsWith("/private-api/pro-members") -> (oldList ?: roster).let { list -> HttpResult(200, """{"members":[${list.joinToString(",") { "\"$it\"" }}],"count":${list.size}}""") }
                 // the Points API's answer carries the membership (Ecency's `pro: {active, expires}`)
+                statusDown && r.url.endsWith("/private-api/points") -> HttpResult(503, "")
                 r.url.endsWith("/private-api/points") -> {
                     val user = Json.parseToJsonElement(r.body!!).jsonObject["username"]!!.jsonPrimitive.content
-                    val pro = proStatus[user] ?: """{"active":false,"expires":null}"""
+                    val pro = proStatus[user] ?: """{"active":${user in roster},"expires":null}"""
                     HttpResult(200, """{"username":"$user","points":"10.000","unclaimed_points":"0.000","pro":$pro}""")
                 }
                 // the free blog (#3636): the hosting API's lookup and Ecency's claim
@@ -165,13 +175,15 @@ class ProTest {
         roster += alice
         proStatus[alice] = """{"active":true,"expires":"2027-07-27T00:00:00+00:00"}"""
         val r = rig()
-        // the first end date read is held back
+        // the end date reads from before the extension are held back
         val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var extended = false
         var held = false
-        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points") && !held) { held = true; first.await() } }
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points") && !extended) { held = true; first.await() } }
         val m = pro(r)
         assertTrue(held)
         // an extension is bought meanwhile: the end date is read again and answers at once
+        extended = true
         proStatus[alice] = """{"active":true,"expires":"2028-07-27T00:00:00+00:00"}"""
         m.open()
         m.buy()
@@ -288,13 +300,14 @@ class ProTest {
     }
 
     @Test
-    fun aPurchaseIsOrderedForTheSignedInAccountThenActivatesOnceTheRosterHasIt() = runTest {
+    fun aPurchaseIsOrderedForTheSignedInAccountThenActivatesOnceItsOwnStatusSaysSo() = runTest {
         deliverOnOrder = false
+        oldList = emptySet()
         val r = rig()
         val m = pro(r)
         m.open()
         m.buy()
-        // not advanceUntilIdle: it would run every roster poll at once
+        // not advanceUntilIdle: it would run every later look at once
         testScheduler.runCurrent()
         assertEquals(listOf(PurchaseSkus.PRO), r.store.sheets)
         val order = Json.parseToJsonElement(r.orders.single().body!!).jsonObject
@@ -302,36 +315,301 @@ class ProTest {
         assertEquals("1999pro", order["product"]!!.jsonPrimitive.content)
         assertEquals(alice, order["user"]!!.jsonPrimitive.content, "the logged-in account, no gifting")
         assertEquals(1, r.store.finished.size, "consumed after Ecency accepted the order")
-        // the roster has not caught up yet: activating, and it is read again past the 5 minute cache
+        // Ecency delivers the order some seconds later: activating, and nothing offers Pro meanwhile
         assertTrue(m.current.activating)
         assertFalse(m.current.showBuy)
-        val reads = r.rosterReads
+        assertEquals(ProCopy.ACTIVATING, m.current.cardText)
+        // delivered: the account's own status says so at once, the public list only when its cache ran out
         roster += alice
-        testScheduler.advanceTimeBy(ProMembersModel.ACTIVATION_POLL_MILLIS + 1)
-        testScheduler.runCurrent()
-        assertTrue(r.rosterReads > reads)
-        assertTrue(m.current.member)
+        proStatus[alice] = """{"active":true,"expires":"2027-07-27T00:00:00+00:00"}"""
+        testScheduler.advanceTimeBy(5_001)
+        assertTrue(m.current.member, "the public list is behind")
         assertTrue(m.current.succeeded)
         assertEquals(ProCopy.SUCCESS_TITLE, m.current.successTitle)
-        assertTrue(r.env.proMembers.isPro(alice), "the badge's roster too")
-        // no more reads once the account is on it
-        val after = r.rosterReads
-        testScheduler.advanceTimeBy(ProMembersModel.ACTIVATION_POLL_MILLIS * 3)
+        assertTrue(r.env.proMembers.isPro(alice), "the badges too")
+        assertEquals(kotlin.time.Instant.parse("2027-07-27T00:00:00Z").toEpochMilliseconds(), m.current.expiresMillis)
+        // no more reads once it is a member
+        val after = r.statusReads(alice)
         testScheduler.advanceUntilIdle()
-        assertEquals(after, r.rosterReads)
+        assertEquals(after, r.statusReads(alice))
+        // the badge on the buyer's own profile, which looks at the public list
+        val profile = r.env.profileModel(alice, "").also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertTrue(profile.current.isPro)
+        profile.close()
         m.close()
     }
 
     @Test
-    fun theRosterIsReadABoundedNumberOfTimesWhenTheAccountNeverShows() = runTest {
+    fun aMembershipThatNeverShowsIsAskedForABoundedNumberOfTimes() = runTest {
         deliverOnOrder = false
         val r = rig()
         val m = pro(r)
-        val before = r.rosterReads
+        val before = r.statusReads(alice)
+        val start = testScheduler.currentTime
         m.buy()
         testScheduler.advanceUntilIdle()
-        assertEquals(ProMembersModel.ACTIVATION_POLLS, r.rosterReads - before)
-        assertTrue(m.current.activating, "still activating: the order was accepted, the roster is behind")
+        assertTrue(r.statusReads(alice) - before in 5..12, "asked ${r.statusReads(alice) - before} times")
+        assertTrue(testScheduler.currentTime - start in 120_000L..600_000L, "given up after ${testScheduler.currentTime - start} ms")
+        assertTrue(m.current.activating, "still activating: the order was accepted")
+        m.close()
+    }
+
+    /** The order took longer than every look: the next opening of the sheet, or the return to the app, looks again. */
+    @Test
+    fun aMembershipThatComesLateShowsWhenTheSheetOpensAgainOrTheAppComesBack() = runTest {
+        for (again in listOf("sheet", "app")) {
+            roster.clear()
+            deliverOnOrder = false
+            oldList = emptySet()
+            val r = rig()
+            val m = pro(r)
+            m.open()
+            m.buy()
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.activating, again)
+            roster += alice
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.activating, "$again: nothing asks by itself any more")
+            if (again == "sheet") {
+                m.dismiss()
+                m.open()
+            } else {
+                r.env.purchases.onForeground()
+            }
+            testScheduler.runCurrent()
+            assertTrue(m.current.succeeded, "$again: still activating")
+            m.close()
+        }
+    }
+
+    /** One round of looks per account, however often the sheet opens or the app comes back meanwhile. */
+    @Test
+    fun lookingAgainWhileARoundIsUnderWayAsksNothingMore() = runTest {
+        deliverOnOrder = false
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        val before = r.statusReads(alice)
+        repeat(3) {
+            m.dismiss()
+            m.open()
+            r.env.purchases.onForeground()
+            testScheduler.runCurrent()
+        }
+        assertEquals(before, r.statusReads(alice))
+        m.close()
+    }
+
+    @Test
+    fun aFailedLookIsNoAnswerAndTheNextOneCounts() = runTest {
+        deliverOnOrder = false
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        roster += alice
+        var fails = 1
+        val served = r.app.authBackend.rest!!
+        r.app.authBackend.rest = { req -> if (req.url.endsWith("/private-api/points") && fails-- > 0) HttpResult(500, "") else served(req) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.succeeded)
+        m.close()
+    }
+
+    /** The payment is remembered over a restart: the app never offers Pro as if nothing had been paid. */
+    @Test
+    fun aPaidMembershipIsStillActivatingAfterARestart() = runTest {
+        deliverOnOrder = false
+        oldList = emptySet()
+        val prefs = InMemoryPrefs()
+        val first = rig(prefs = prefs)
+        val m = pro(first)
+        m.buy()
+        testScheduler.runCurrent()
+        assertTrue(m.current.activating)
+        m.close()
+        // the app is closed and started again before the order was delivered
+        val again = rig(prefs = prefs)
+        val m2 = pro(again)
+        assertTrue(m2.current.activating, "nothing says that the payment arrived")
+        assertFalse(m2.current.showBuy)
+        assertEquals(ProCopy.ACTIVATING, m2.current.cardText)
+        assertTrue(again.orders.isEmpty(), "nothing is ordered a second time")
+        roster += alice
+        again.env.purchases.onForeground()
+        testScheduler.runCurrent()
+        assertTrue(m2.current.succeeded)
+        assertEquals(ProCopy.SUCCESS_TITLE, m2.current.successTitle)
+        // seen: a third start shows the member, and no purchase
+        m2.open()
+        m2.dismiss()
+        testScheduler.runCurrent()
+        m2.close()
+        val m3 = pro(rig(prefs = prefs))
+        assertTrue(m3.current.member, "a member is offered Pro again while the public list is behind")
+        assertFalse(m3.current.purchased)
+        assertEquals(ProCopy.MEMBER, m3.current.cardText)
+        m3.close()
+    }
+
+    /** A member who paid for 12 more months is not asked to again after a restart, until that was seen. */
+    @Test
+    fun aPaidExtensionIsRememberedOverARestart() = runTest {
+        roster += alice
+        val prefs = InMemoryPrefs()
+        val m = pro(rig(prefs = prefs))
+        m.buy()
+        testScheduler.runCurrent()
+        assertEquals(ProCopy.EXTENDING, m.current.successBody)
+        m.close()
+        val again = pro(rig(prefs = prefs))
+        assertTrue(again.current.succeeded)
+        assertEquals(ProCopy.EXTENDING, again.current.successBody)
+        assertFalse(again.current.showBuy)
+        again.dismiss()
+        assertTrue(again.current.showBuy)
+        again.close()
+        val seen = pro(rig(prefs = prefs))
+        assertFalse(seen.current.purchased)
+        seen.close()
+    }
+
+    /** Paid on the web or on another phone: the account's own status counts, however old the public list is. */
+    @Test
+    fun aMemberThePublicListDoesNotShowYetIsAMember() = runTest {
+        roster += alice
+        oldList = emptySet()
+        proStatus[alice] = """{"active":true,"expires":"2027-07-27T00:00:00+00:00"}"""
+        val r = rig()
+        val m = pro(r)
+        assertTrue(m.current.member)
+        assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+        assertEquals(kotlin.time.Instant.parse("2027-07-27T00:00:00Z").toEpochMilliseconds(), m.current.expiresMillis)
+        m.close()
+    }
+
+    /** A payment no membership came of within a day: the app stops saying that it is activating, over a restart too. */
+    @Test
+    fun aPaymentOlderThanADayIsGivenUp() = runTest {
+        deliverOnOrder = false
+        val day = 24 * 60 * 60 * 1000L
+        val prefs = InMemoryPrefs()
+        val open = rig()
+        val r = rig(prefs = prefs)
+        val m = pro(open)
+        listOf(m, pro(r)).forEach { it.buy() }
+        testScheduler.advanceUntilIdle()
+        // the app that stays open
+        open.app.now += day - 1
+        open.env.purchases.onForeground()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.activating, "within the day")
+        open.app.now += 1
+        open.env.purchases.onForeground()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.activating)
+        assertTrue(m.current.canBuy)
+        // the app that starts again
+        assertTrue(pro(rig(prefs = prefs, now = TestApp.NOW + day - 1)).current.activating, "within the day")
+        assertTrue(pro(rig(prefs = prefs, now = TestApp.NOW + day)).current.canBuy)
+        assertNull(prefs.getString("purchases.proPaid"))
+        m.close()
+    }
+
+    /** The phone's clock alone ends nothing: without an answer nobody knows that the payment came to nothing. */
+    @Test
+    fun anOldPaymentIsGivenUpOnlyOnceEcencyAnswered() = runTest {
+        deliverOnOrder = false
+        oldList = emptySet()
+        for (days in listOf(2, -2)) for (delivered in listOf(false, true)) {
+            roster.clear()
+            val prefs = InMemoryPrefs()
+            val bought = pro(rig(prefs = prefs))
+            bought.buy()
+            testScheduler.advanceUntilIdle()
+            bought.close()
+            statusDown = true
+            val r = rig(prefs = prefs, now = TestApp.NOW + days * 24 * 60 * 60 * 1000L)
+            val m = pro(r)
+            assertTrue(m.current.activating, "$days days later, no answer: Pro is offered as if nothing had been paid")
+            statusDown = false
+            if (delivered) roster += alice
+            r.env.purchases.onForeground()
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.purchased, "$days $delivered")
+            assertEquals(delivered, m.current.member)
+            assertTrue(m.current.canBuy)
+            assertNull(prefs.getString("purchases.proPaid"))
+            m.close()
+        }
+    }
+
+    /** A wipe takes the remembered payment along, in memory and stored, and nobody asks about the account any more. */
+    @Test
+    fun aWipeForgetsThePaidAccount() = runTest {
+        deliverOnOrder = false
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        assertTrue(m.current.activating)
+        r.env.resetAfterWipe()
+        testScheduler.runCurrent()
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        assertTrue(r.env.proPurchases.current.isEmpty())
+        assertEquals(emptyList(), r.env.prefs.keys().filter { it.startsWith("purchases.") })
+        assertEquals(asked, r.statusReads(alice))
+        m.close()
+    }
+
+    /** The answer about the buyer lands after a switch to another account: only the buyer is a member. */
+    @Test
+    fun anAnswerAfterAnAccountSwitchIsTheBuyers() = runTest {
+        deliverOnOrder = false
+        oldList = emptySet()
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        roster += alice
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points") && alice in req.body.orEmpty()) answer.await() }
+        testScheduler.advanceTimeBy(5_001)
+        r.env.session.switchTo(bob)
+        testScheduler.runCurrent()
+        assertEquals(bob, m.current.account)
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(r.env.proMembers.isPro(alice))
+        assertFalse(m.current.member || m.current.purchased, "bob's sheet shows alice's membership")
+        assertTrue(m.current.canBuy)
+        r.env.session.switchTo(alice)
+        testScheduler.runCurrent()
+        assertTrue(m.current.succeeded, "alice sees it when she is back")
+        m.close()
+    }
+
+    /** The public list, asked for before the purchase, answers after the membership showed: the member stays one. */
+    @Test
+    fun aLateAnswerOfThePublicListTakesNoMembershipBack() = runTest {
+        oldList = emptySet()
+        val r = rig()
+        val list = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/pro-members")) list.await() }
+        val m = r.env.proModel().also { it.start() }
+        testScheduler.runCurrent()
+        m.buy()
+        testScheduler.advanceTimeBy(5_001)
+        assertTrue(m.current.succeeded)
+        // from here on the account's own status answers nothing: it would only repair what the list broke
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points")) kotlinx.coroutines.awaitCancellation() }
+        list.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.succeeded)
+        assertTrue(r.env.proMembers.isPro(alice))
         m.close()
     }
 
@@ -349,6 +627,46 @@ class ProTest {
         m.dismiss()
         assertFalse(m.current.open)
         assertFalse(m.current.purchased, "a finished purchase starts over next time")
+        m.close()
+    }
+
+    /** Ecency took it and the account closed the welcome. The store, which could not finish it then, lists it at the next look. */
+    @Test
+    fun aPurchaseTheAccountSawIsFinishedWithoutAnotherWord() = runTest {
+        val r = rig()
+        r.store.finishError = StoreError(StoreError.SERVICE_ERROR, "finish failed")
+        val m = pro(r)
+        m.buy()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.succeeded)
+        m.open()
+        m.dismiss()
+        assertFalse(m.current.purchased)
+        r.store.finishError = null
+        r.env.purchases.recover()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, r.store.finished.size)
+        assertEquals(1, r.orders.size)
+        assertFalse(m.current.purchased, "told once")
+        assertTrue(m.current.canBuy)
+        m.close()
+    }
+
+    /** The other way round: the membership does not show yet, and what the account reads about it stays. */
+    @Test
+    fun aPurchaseTheAccountStillWaitsForStaysActivatingWhenItIsFinishedLater() = runTest {
+        deliverOnOrder = false
+        val r = rig()
+        r.store.finishError = StoreError(StoreError.SERVICE_ERROR, "finish failed")
+        val m = pro(r)
+        m.buy()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.activating)
+        r.store.finishError = null
+        r.env.purchases.recover()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, r.store.finished.size)
+        assertTrue(m.current.activating)
         m.close()
     }
 
@@ -405,7 +723,7 @@ class ProTest {
         assertEquals("1999pro", order["product"]!!.jsonPrimitive.content)
         assertEquals(bob, order["user"]!!.jsonPrimitive.content)
         assertEquals(listOf(held.token), r.store.finished)
-        assertTrue(r.env.proMembers.isPro(bob), "the roster is read again after a recovered Pro purchase")
+        assertTrue(r.env.proMembers.isPro(bob), "bob's membership is asked for after a recovered Pro purchase")
     }
 
     @Test
@@ -535,21 +853,16 @@ class ProTest {
     @Test
     fun twoAccountsActivateTogetherWithoutDroppingEachOther() = runTest {
         val r = rig()
-        r.env.proMembers.activate(alice)
-        r.env.proMembers.activate(bob)
-        testScheduler.runCurrent()
+        r.env.proPurchases.update(alice, ProProgress.DELIVERED)
+        r.env.proPurchases.update(bob, ProProgress.DELIVERED)
         roster += alice
-        testScheduler.advanceTimeBy(ProMembersModel.ACTIVATION_POLL_MILLIS + 1)
-        testScheduler.runCurrent()
+        testScheduler.advanceTimeBy(5_001)
         assertTrue(r.env.proMembers.isPro(alice))
+        assertFalse(r.env.proMembers.isPro(bob))
         roster += bob
-        testScheduler.advanceTimeBy(ProMembersModel.ACTIVATION_POLL_MILLIS + 1)
-        testScheduler.runCurrent()
+        testScheduler.advanceUntilIdle()
         assertTrue(r.env.proMembers.isPro(bob), "alice's activation did not end bob's")
-        val reads = r.rosterReads
-        testScheduler.advanceTimeBy(ProMembersModel.ACTIVATION_POLL_MILLIS * 5)
-        testScheduler.runCurrent()
-        assertEquals(reads, r.rosterReads, "no reads once both are on it")
+        assertEquals(1, r.statusReads(alice), "no reads once it is a member")
     }
 
     private fun user(r: Rig, i: Int = 0) = Json.parseToJsonElement(r.orders[i].body!!).jsonObject["user"]!!.jsonPrimitive.content
@@ -614,7 +927,7 @@ class ProTest {
         p.started(alice, extending = false)
         assertEquals(ProProgress.PENDING, p.of(alice)?.progress)
         roster += bob
-        r.env.proMembers.activate(bob)
+        r.env.proMembers.ensureLoaded()
         testScheduler.runCurrent()
         p.update(bob, ProProgress.DELIVERED)
         assertEquals(true, p.of(bob)?.extending, "bob was a member: an extension")

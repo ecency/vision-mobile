@@ -3,9 +3,12 @@ package com.ecency.app
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import coil3.ImageLoader
@@ -156,12 +159,65 @@ class PurchaseFlowsTest {
         compose.await("the success toast") { env.ui.current.toast?.text == PurchaseCopy.POINTS_SUCCESS }
     }
 
+    /** RN rcTopUp's useFocusEffect: the form stays open under Get Points and reads the balance when it shows again. */
+    @Test
+    fun pointsBoughtFromTheTopUpAreThereWhenItShowsAgain() {
+        val points = java.util.concurrent.atomic.AtomicReference("20.000")
+        val base = node.auth.rest!!
+        node.auth.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/points") -> HttpResult(200, """{"points":"${points.get()}","unclaimed_points":"0"}""")
+                r.url.endsWith("/private-api/rc-delegation-price") -> HttpResult(200, """[{"duration":1,"price":100}]""")
+                else -> base(r)
+            }
+        }
+        signIn()
+        val navigator = Navigator(NavState().push(AppScreen.Redeem("rc_topup")))
+        launch(navigator)
+        fun buyPoints() {
+            waitFor("insufficient")
+            compose.onNodeWithTag("redeemNext").assertIsNotEnabled()
+            compose.onNodeWithText(com.ecency.core.app.RedeemCopy.BUY_POINTS).performClick()
+            waitFor("product-199points")
+        }
+        fun back(balance: String) {
+            points.set(balance)
+            compose.runOnUiThread { navigator.pop() }
+            compose.await("the balance $balance") { exists("redeemBalance") && balance in text("redeemBalance") }
+        }
+        // nothing bought here (a gift, the website): only coming back tells
+        buyPoints()
+        back("50.000")
+        buyPoints()
+        click("buy-199points")
+        compose.await("the success toast") { env.ui.current.toast?.text == PurchaseCopy.POINTS_SUCCESS }
+        back("250.000")
+        assertFalse(exists("insufficient"))
+        compose.onNodeWithTag("redeemNext").assertIsEnabled()
+    }
+
     @Test
     fun aPurchaseLinkAsksToConfirmForTheLinkedAccount() {
         signIn()
         launch(Navigator(NavState().push(AppScreen.GetPoints("spike-bob", "999points"))))
         waitFor("storeConfirmBody")
         assertEquals("Buying 1200 POINTS for spike-bob at USD 9.99", text("storeConfirmBody"))
+        compose.onNodeWithTag("storeConfirm").performClick()
+        compose.await("the order") { orders().isNotEmpty() }
+        assertEquals("spike-bob", order().getValue("user").jsonPrimitive.content)
+    }
+
+    /** A boost for another account: the tap asks, the store opens after the yes. */
+    @Test
+    fun aBoostForTheLinkedAccountAsksBeforeTheStoreOpens() {
+        signIn()
+        launch(Navigator(NavState().push(AppScreen.AccountBoost("spike-bob"))))
+        waitFor("product-999boosts")
+        click("buy-999boosts")
+        compose.await("the question") { exists("storeConfirmBody") }
+        val body = text("storeConfirmBody")
+        assertTrue(body, body.startsWith("Buying Boost+  |  ") && body.endsWith(" HP for spike-bob at USD 9.99"))
+        assertTrue("nothing is ordered before the yes", orders().isEmpty())
         compose.onNodeWithTag("storeConfirm").performClick()
         compose.await("the order") { orders().isNotEmpty() }
         assertEquals("spike-bob", order().getValue("user").jsonPrimitive.content)
@@ -176,11 +232,18 @@ class PurchaseFlowsTest {
         click("buy-freePoints")
         compose.await("the spin game") { navigator.top.screen == AppScreen.SpinGame }
         waitFor("product-499spins")
-        val statusesBefore = node.auth.requests.count { it.url.endsWith("/get-game") }
         click("buy-499spins")
         compose.await("the order") { orders().isNotEmpty() }
         assertEquals("499spins", order().getValue("product").jsonPrimitive.content)
-        compose.await("the status asked again") { node.auth.requests.count { it.url.endsWith("/get-game") } > statusesBefore }
+        compose.await("a word about it") { env.ui.current.toast?.text == PurchaseCopy.DELIVERED }
+        assertTrue(exists("buy-499spins"))
+        // Ecency adds the spins some seconds later: they show on the open screen
+        game = """{"status":3,"key":"pack-key","remaining":5}"""
+        compose.await("the spins") {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            exists("spinButton")
+        }
+        assertEquals("5", text("spinCount"))
     }
 
     @Test

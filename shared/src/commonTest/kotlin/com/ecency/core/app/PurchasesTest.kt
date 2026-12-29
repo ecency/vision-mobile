@@ -181,6 +181,12 @@ class PurchasesTest {
 
     private fun AuthHttpRequest.json(): JsonObject = Json.parseToJsonElement(body!!).jsonObject
 
+    /** Buys on a screen aimed at another account: its question answered with yes. */
+    private fun StoreScreenModel.buyForTheOther(productId: String) {
+        buy(productId)
+        confirm()
+    }
+
     private fun TestScope.screen(r: Rig, kind: StoreScreenKind, username: String = "", productId: String = ""): StoreScreenModel =
         r.env.storeScreenModel(kind, username, productId).also {
             it.start()
@@ -827,7 +833,7 @@ class PurchasesTest {
         var complete: (() -> Unit)? = null
         r.store.onSheet = { id -> complete = { r.store.deliver(r.store.paid(id)) } }
         val link = screen(r, StoreScreenKind.POINTS, username = bob)
-        link.buy("999points")
+        link.buyForTheOther("999points")
         testScheduler.advanceUntilIdle()
         assertEquals(2, r.store.sheets.size, "the accepted one is no earlier purchase: bob's sheet opens")
         // StoreKit hands alice's transaction back re-signed (Transaction.updates) while bob's sheet is up
@@ -861,7 +867,7 @@ class PurchasesTest {
         answers = mutableListOf(HttpResult(500, ""))
         val r = rig(platform = PurchaseService.APP_STORE)
         val link = screen(r, StoreScreenKind.POINTS, username = bob)
-        link.buy("999points")
+        link.buyForTheOther("999points")
         testScheduler.advanceUntilIdle()
         val p = r.store.held.single()
         assertEquals(bob, PurchaseService.Intents.find(r.env.prefs, "999points", r.env.purchases.orderKey(p))!!.target.user)
@@ -878,7 +884,7 @@ class PurchasesTest {
         // the sheet completes but the app dies before the order
         r.store.onSheet = { id -> r.store.held += r.store.paid(id) }
         val model = screen(r, StoreScreenKind.POINTS, username = bob)
-        model.buy("999points")
+        model.buyForTheOther("999points")
         testScheduler.advanceUntilIdle()
         assertTrue(r.orders.isEmpty())
         val held = r.store.held.toList()
@@ -899,7 +905,7 @@ class PurchasesTest {
         val r = rig()
         // a link purchase for bob: paid, the order failed, the pack waits on the device
         val forBob = screen(r, StoreScreenKind.POINTS, username = bob)
-        forBob.buy("999points")
+        forBob.buyForTheOther("999points")
         testScheduler.advanceUntilIdle()
         assertEquals(setOf(bob), r.orders.map { it.json()["user"]!!.jsonPrimitive.content }.toSet())
         forBob.close()
@@ -928,7 +934,7 @@ class PurchasesTest {
         own.close()
         // a link for bob, same pack, while alice's payment is pending: no second purchase, alice's target stays
         val link = screen(r, StoreScreenKind.POINTS, username = bob)
-        link.buy("999points")
+        link.buyForTheOther("999points")
         testScheduler.advanceUntilIdle()
         assertEquals(1, r.store.sheets.size)
         assertEquals(StoreAlert(PurchaseCopy.WARNING, PurchaseCopy.earlierPending(alice)), link.current.alert)
@@ -1121,6 +1127,53 @@ class PurchasesTest {
         testScheduler.advanceUntilIdle()
         assertNull(model.current.confirm, "asked once")
         model.close()
+    }
+
+    /** The store opens only once the buyer has read who gets the pack and said yes. */
+    @Test
+    fun aPurchaseForSomebodyElseIsAskedAboutAtEveryTap() = runTest {
+        for ((kind, tapped, price) in listOf(
+            Triple(StoreScreenKind.POINTS, "4999points", "USD 49.99"), Triple(StoreScreenKind.ACCOUNT_BOOST, PurchaseSkus.BOOST, "USD 9.99"),
+        )) {
+            val r = rig()
+            val model = screen(r, kind, username = bob)
+            assertNull(model.current.confirm, "nothing was tapped yet")
+            model.buy(tapped)
+            testScheduler.advanceUntilIdle()
+            assertTrue(r.store.sheets.isEmpty(), "$kind: no store sheet before the answer")
+            assertEquals("Confirm Purchase @spike-bob", model.current.confirm?.title, "$kind")
+            // the pack as its button names it: "5500 POINTS", "Boost+  |  .. HP"
+            val pack = model.current.rows.first { it.productId == tapped }.title
+            assertTrue(pack == "5500 POINTS" || pack.startsWith("Boost+"), pack)
+            assertEquals("Buying $pack for spike-bob at $price", model.current.confirm?.body)
+
+            // a no buys nothing, and the next tap asks again
+            model.dismissConfirm()
+            testScheduler.advanceUntilIdle()
+            assertTrue(r.store.sheets.isEmpty())
+            model.buy(tapped)
+            assertEquals(bob, model.current.confirm?.username, "$kind")
+            model.confirm()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(tapped), r.store.sheets)
+            assertEquals(bob, r.orders.single().json()["user"]!!.jsonPrimitive.content, "the account the question named")
+            assertNull(model.current.confirm)
+            model.close()
+        }
+    }
+
+    /** The wallet and Perks open the screens with the own name: that is no purchase for somebody else. */
+    @Test
+    fun aPurchaseForOneselfIsNotAskedAbout() = runTest {
+        for (username in listOf("", alice)) {
+            val r = rig()
+            val model = screen(r, StoreScreenKind.POINTS, username = username)
+            model.buy("999points")
+            testScheduler.advanceUntilIdle()
+            assertNull(model.current.confirm, username)
+            assertEquals(alice, r.orders.single().json()["user"]!!.jsonPrimitive.content)
+            model.close()
+        }
     }
 
     @Test
@@ -1575,10 +1628,24 @@ class PurchasesTest {
         assertTrue(spin.current.showProducts)
         val pack = screen(r, StoreScreenKind.SPINS)
         pack.buy(PurchaseSkus.SPINS)
-        testScheduler.advanceUntilIdle()
-        assertEquals(2, statusCalls, "RN fetchData={statusCheck}")
+        testScheduler.advanceTimeBy(2_001)
+        assertEquals(2, statusCalls, "RN fetchData={statusCheck}, once the spins can be there")
         spin.close()
         pack.close()
+    }
+
+    /** Ecency delivers these from a queue, some seconds after the payment: the buyer gets a word at once. */
+    @Test
+    fun aPaidSpinPackOrBoostSaysSo() = runTest {
+        for ((kind, product) in listOf(StoreScreenKind.SPINS to PurchaseSkus.SPINS, StoreScreenKind.ACCOUNT_BOOST to PurchaseSkus.BOOST)) {
+            val r = rig()
+            val model = screen(r, kind)
+            model.buy(product)
+            testScheduler.runCurrent()
+            assertEquals(listOf(product), r.store.sheets)
+            assertEquals("Purchase successful. It will show up shortly.", r.env.ui.current.toast?.text)
+            model.close()
+        }
     }
 
     @Test

@@ -52,5 +52,13 @@ final class PerksUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["25 Points"].exists)
         XCTAssertEqual(app.staticTexts["spin-count"].label, "0")
         shot("spin-none-left")
+        // a paid pack: a word at once, and its spins on this screen
+        app.buttons["buy-499spins"].tap()
+        let toast = app.staticTexts["toast"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 10))
+        XCTAssertEqual(toast.label, "Purchase successful. It will show up shortly.")
+        shot("spin-pack-paid")
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["spin-count"].label, "5")
     }
 }

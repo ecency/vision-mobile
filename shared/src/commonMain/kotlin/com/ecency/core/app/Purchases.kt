@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -110,6 +112,7 @@ object PurchaseCopy {
     // not RN: RN shows a pending payment as paid and a recorded order as a plain success
     val PENDING: String get() = L.native.purchase.pending
     val PROCESSING: String get() = L.native.purchase.processing
+    val DELIVERED: String get() = L.native.purchase.delivered
 }
 
 /** A purchase Ecency holds for review (422 `receipt_held`): its order number, for support. */
@@ -214,6 +217,20 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
     private val mutableOutcomes = MutableSharedFlow<PurchaseOutcome>(extraBufferCapacity = 32)
     val outcomes: SharedFlow<PurchaseOutcome> = mutableOutcomes.asSharedFlow()
 
+    /**
+     * Runs [read] for each Points pack delivered from now on, at once and [POINTS_CREDIT_LOOKS] later: Ecency credits a
+     * pack from a queue, some seconds after it took the order.
+     */
+    internal suspend fun afterPointsBought(read: () -> Unit) =
+        outcomes.filter { it is PurchaseOutcome.Delivered && it.productId in PurchaseSkus.POINTS }.collectLatest {
+            read()
+            POINTS_CREDIT_LOOKS.forEach { wait -> delay(wait); read() }
+        }
+
+    /** When Ecency took the last order of a 5 spins pack in this run (steady clock): a spin game opened after it looks for the spins too. */
+    internal var spinsPaidAt: Long? = null
+        private set
+
     /** Swift: every outcome from now on, on the main thread. */
     fun watchOutcomes(onEach: (PurchaseOutcome) -> Unit): Closeable = Closeable(env.background.launch { outcomes.collect { onEach(it) } })
 
@@ -256,6 +273,8 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         // the notices of an earlier run, kept while the store or Ecency cannot be reached (#3612 review)
         heldKeys.putAll(Marks.heldNotices(env.prefs).filterValues { !Marks.heldDismissed(env.prefs, it.held.order) })
         publishHeld()
+        // and the Pro purchases of an earlier run
+        env.proPurchases.lookAgain()
         env.store.setListener(listener)
         env.background.launch {
             connect()
@@ -270,6 +289,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
                 if (it is AppEvent.DataWiped) {
                     heldKeys.clear()
                     publishHeld()
+                    env.proPurchases.forget()
                 }
             }
         }
@@ -277,7 +297,9 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
 
     /** The app came back: purchases that completed meanwhile (a settled pending payment) are delivered. Main thread. */
     fun onForeground() {
-        if (!started || env.nowMillis() - lastRecoveryMillis < FOREGROUND_RECOVERY_MILLIS) return
+        if (!started) return
+        env.proPurchases.lookAgain()
+        if (env.nowMillis() - lastRecoveryMillis < FOREGROUND_RECOVERY_MILLIS) return
         env.background.launch { recover() }
     }
 
@@ -513,7 +535,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             // On the App Store the key is the transaction id, so a re-signed receipt of the same transaction (a new
             // jwsRepresentation) is not a new order: Ecency dedupes on the receipt's hash only.
             if (isAccepted(p)) {
-                delivered(p, fromBuy)
+                delivered(p, fromBuy, again = true)
                 return
             }
             // from now on this purchase keeps the target it was bought for, whatever a later buy saves; a purchase that
@@ -569,12 +591,10 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         }
     }
 
-    private suspend fun delivered(p: StorePurchase, fromBuy: Boolean) {
-        // a Pro purchase: the roster is read again past its cache until the account is on it (README "Ecency Pro")
-        if (p.productId == PurchaseSkus.PRO) creditedUser(p)?.let {
-            env.proPurchases.update(it, ProProgress.DELIVERED)
-            env.proMembers.activate(it)
-        }
+    /** [again]: Ecency took it before. Its Pro account heard of it then, and may have closed the welcome. */
+    private suspend fun delivered(p: StorePurchase, fromBuy: Boolean, again: Boolean = false) {
+        if (p.productId == PurchaseSkus.PRO && !again) creditedUser(p)?.let { env.proPurchases.update(it, ProProgress.DELIVERED) }
+        if (p.productId == PurchaseSkus.SPINS) spinsPaidAt = env.security.monotonicMillis()
         Intents.removeKey(env.prefs, orderKey(p))
         clearHeld(orderKey(p))
         finish(p)
@@ -815,6 +835,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         const val HELD_DISMISSED = "purchases.heldDismissed"
         const val HELD_NOTICES = "purchases.heldNotices"
         const val UNVERIFIED_REPORTED = "purchases.unverifiedReported"
+        const val PRO_PAID = "purchases.proPaid"
         private const val MAX = 64
         private const val ONCE_MAX = 16
 
@@ -852,6 +873,24 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             if (prefs.getString(HELD_NOTICES) != json) prefs.putString(HELD_NOTICES, json)
         }
 
+        /** The Pro purchases Ecency took that their account has not seen finished yet, by account ([ProPurchases]). */
+        fun proPaid(prefs: Prefs): Map<String, ProPurchase> {
+            val o = prefs.getString(PRO_PAID)?.let { SafeJson.parseOrNull(it, 3) }.obj() ?: return emptyMap()
+            return o.entries.mapNotNull { (user, v) ->
+                val e = v.obj() ?: return@mapNotNull null
+                user to ProPurchase(ProProgress.DELIVERED, extending = e.long("x") == 1L, e.long("t") ?: 0)
+            }.toMap()
+        }
+
+        /** Remembers [user]'s [paid] purchase; null: there is none any more. */
+        fun saveProPaid(prefs: Prefs, user: String, paid: ProPurchase?) {
+            val before = proPaid(prefs)
+            val all = if (paid == null) before - user else before + (user to paid)
+            if (all == before) return
+            val json = buildJsonObject { all.forEach { (u, p) -> put(u, buildJsonObject { put("t", p.atMillis); if (p.extending) put("x", 1) }) } }
+            prefs.putString(PRO_PAID, if (all.isEmpty()) null else json.toString())
+        }
+
         /** True the first time the unverified purchase [hash] is reported. */
         fun tellUnverified(prefs: Prefs, hash: String): Boolean = once(prefs, UNVERIFIED_REPORTED, hash)
 
@@ -887,6 +926,9 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         /** An order without a known outcome is asked again after this long, at most [MAX_RECHECKS] times a run. */
         const val RECHECK_MILLIS = 30_000L
         const val MAX_RECHECKS = 3
+
+        /** The waits between looks for a bought Points pack in the balance: the queue's usual seconds, and a slow store check. */
+        val POINTS_CREDIT_LOOKS = listOf(8_000L, 22_000L)
 
         /** How long a synthetic pending purchase (Ask to Buy) blocks a second purchase without the store reporting it. */
         const val SYNTHETIC_PENDING_MILLIS = 48L * 60 * 60 * 1000

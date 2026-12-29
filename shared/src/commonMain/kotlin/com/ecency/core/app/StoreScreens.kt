@@ -22,7 +22,7 @@ data class StoreRow(val productId: String, val title: String, val price: String,
 /** RN `Alert.alert(title, body)`. */
 data class StoreAlert(val title: String, val body: String)
 
-/** RN `_handleQrPurchase`'s confirmation sheet. */
+/** RN `_handleQrPurchase`'s confirmation sheet: a purchase for [username], the account a link chose. */
 data class StoreConfirm(val productId: String, val username: String, val title: String, val body: String)
 
 data class StoreScreenState(
@@ -42,7 +42,7 @@ data class StoreScreenState(
 /**
  * RN boostScreen, accountBoostScreen and the spin game's pack, over [PurchaseService]. [username] is the screen's
  * parameter (a link or the QR flow buys for someone else); [productId] with it opens RN's confirmation sheet once the
- * products are in.
+ * products are in, and so does every tap that buys for another account than the signed-in one ([buy]).
  */
 class StoreScreenModel internal constructor(
     private val env: AppEnvironment,
@@ -84,19 +84,19 @@ class StoreScreenModel internal constructor(
             if (error != null && !error.isUserCancelled) setState { it.copy(alert = StoreAlert(PurchaseCopy.CONNECTION_ISSUES, error.message)) }
             val rows = rows(products)
             setState { it.copy(loading = false, rows = rows) }
-            val product = products.firstOrNull { it.productId == productId }
-            if (!confirmShown && product != null && username.isNotEmpty()) {
+            if (!confirmShown && username.isNotEmpty() && products.any { it.productId == productId }) {
                 confirmShown = true
-                setState {
-                    it.copy(
-                        confirm = StoreConfirm(
-                            product.productId, username, PurchaseCopy.confirmTitle(username),
-                            PurchaseCopy.confirmBody(PurchaseSkus.title(product.title), username, "${product.currency} ${product.price}"),
-                        ),
-                    )
-                }
+                ask(productId)
             }
         }
+    }
+
+    /** RN `_handleQrPurchase`'s question: what is bought (as its button names it), for whom and at what price. */
+    private fun ask(productId: String) {
+        val product = env.purchases.current.products[productId] ?: return
+        val pack = current.rows.firstOrNull { it.productId == productId }?.title ?: return
+        val body = PurchaseCopy.confirmBody(pack, username, "${product.currency} ${product.price}")
+        setState { it.copy(confirm = StoreConfirm(productId, username, PurchaseCopy.confirmTitle(username), body)) }
     }
 
     private fun rows(products: List<StoreProduct>): List<StoreRow> {
@@ -110,19 +110,22 @@ class StoreScreenModel internal constructor(
         }
     }
 
-    /** RN `_buyItem`. */
-    fun buy(productId: String) {
+    /** RN `_buyItem`. For another account than the signed-in one the question comes first. */
+    fun buy(productId: String) = buy(productId, asked = false)
+
+    private fun buy(productId: String, asked: Boolean) {
         if (current.processing) return
         if (productId == PurchaseSkus.FREE_POINTS) return setState { it.copy(openSpinGame = true) }
         if (env.session.current.username == null) return setState { it.copy(alert = StoreAlert(PurchaseCopy.NOT_LOGGED_IN, PurchaseCopy.NOT_LOGGED_IN_DESC)) }
         if (productId !in kind.skus) return
+        if (!asked && target != env.session.current.username) return ask(productId)
         env.purchases.buy(productId, PurchaseTarget(user = target))
     }
 
     fun confirm() {
         val c = current.confirm ?: return
         setState { it.copy(confirm = null) }
-        buy(c.productId)
+        buy(c.productId, asked = true)
     }
 
     fun dismissConfirm() = setState { it.copy(confirm = null) }
@@ -135,7 +138,8 @@ class StoreScreenModel internal constructor(
     private fun onOutcome(o: PurchaseOutcome) {
         val points = kind == StoreScreenKind.POINTS
         when (o) {
-            is PurchaseOutcome.Delivered -> if (points) env.ui.toast(PurchaseCopy.POINTS_SUCCESS)
+            // the spins and the boost come some seconds later (beyond RN)
+            is PurchaseOutcome.Delivered -> env.ui.toast(if (points) PurchaseCopy.POINTS_SUCCESS else PurchaseCopy.DELIVERED)
             is PurchaseOutcome.Earlier -> setState {
                 it.copy(alert = StoreAlert(PurchaseCopy.WARNING, if (o.pending) PurchaseCopy.earlierPending(o.target) else PurchaseCopy.earlierPurchase(o.target)))
             }
