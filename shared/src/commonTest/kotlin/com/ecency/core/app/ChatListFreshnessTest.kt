@@ -376,6 +376,40 @@ class ChatThreadRootsTest {
         m.close()
     }
 
+    /** The reader is taken out while the first quote is looked up, and joins again: the quotes after it are looked up then. */
+    @Test
+    fun quotesNotLookedUpBeforeARefusalAreLookedUpAfterTheJoin() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val answers = page(mapOf("root-a" to HttpResult(200, post("root-a", "spike-bob", "Root a", 90_000)), "root-b" to HttpResult(200, post("root-b", "spike-bob", "Root b", 95_000))))
+        var refused = false
+        f.before = { r -> if (refused && r.method == "GET" && r.url.endsWith("/channels/ch-ecency/posts")) HttpResult(403, """{"error":"forbidden"}""") else answers(r) }
+        val first = CompletableDeferred<Unit>()
+        val asked = mutableListOf<String>()
+        f.app.authBackend.gate = { r -> if ("/posts/root-" in r.url) { asked += r.url.substringAfterLast('/'); first.await() } }
+        val up = CompletableDeferred<Unit>()
+        f.app.relay.chat = HasSocketFactory { up.await(); f.chat.socket() }
+        val m = f.env.chat.threadModel("ch-ecency", "O")
+        try {
+            m.start()
+            m.setActive(true)
+            f.run(1)
+            assertEquals(listOf("root-b"), asked)
+            // live: the newest page is read again, and refused
+            refused = true
+            up.complete(Unit)
+            f.run(1)
+            assertEquals(ChatJoin.ASK, m.current.join)
+            refused = false
+            first.complete(Unit)
+            m.join()
+            f.run(1)
+            assertEquals(listOf("Root a", "Root b"), listOf("reply-1", "reply-2").map { m.reply(it).quote?.text })
+        } finally {
+            m.close()
+        }
+    }
+
     /** The newest page is read again once the conversation is live: what the first one is still looking up is not asked for twice. */
     @Test
     fun whatTheFirstPageLooksUpIsAskedForOnce() = runTest {

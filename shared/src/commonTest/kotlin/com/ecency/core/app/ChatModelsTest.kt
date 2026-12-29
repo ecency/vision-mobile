@@ -1294,6 +1294,27 @@ class ChatThreadTest {
         }
     }
 
+    /** Taken out of it after the list was read: opening it from the list does not try to join either. */
+    @Test
+    fun aDirectMessageOrAGroupThatRefusesWhenItOpensIsNotJoined() = runTest {
+        for ((id, type) in listOf("ch-dm-alice" to "D", "ch-group" to "G")) {
+            val f = ChatFixture(this)
+            f.start()
+            f.env.chat.hint(id, ChatHint(ChatChannel(id, type = type), "x", emptyMap()), ChatFixture.USER)
+            f.before = { r -> if ("/$id/" in r.url) HttpResult(403, """{"error":"forbidden"}""") else null }
+            val m = f.env.chat.threadModel(id, type).also { it.setActive(true); it.start(); f.run(1) }
+            try {
+                assertEquals(emptyList(), changes(f, id).filter { it.endsWith("/join") }, type)
+                assertEquals(ChatJoin.REFUSED, m.current.join, type)
+                assertNull(m.current.error, type)
+            } finally {
+                f.before = null
+                m.close()
+                f.run(1)
+            }
+        }
+    }
+
     /** Between the tap on Join and the first page the reader leaves, or the connection drops: what is said then shows too. */
     @Test
     fun whatIsSaidBeforeTheFirstPageAfterAJoinShows() = runTest {

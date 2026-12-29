@@ -546,9 +546,10 @@ class ChatThreadModel internal constructor(
 
     /**
      * Opened from the reader's own list, the search or a profile, which hand over its type: joined by itself when the
-     * server does not let the reader read ([ask]). A link names any channel: they are asked ([ChatJoin]).
+     * server does not let the reader read ([ask]). A link names any channel: they are asked ([ChatJoin]). Nobody joins
+     * a direct message or a group ([askToJoin]).
      */
-    private val joinsByItself: Boolean = hinted && type.isNotEmpty()
+    private val joinsByItself: Boolean = hinted && type.isNotEmpty() && !current.isDirect && !current.isGroup
 
     /** What stands for a name not known yet: the channel's id (RN), or "Channel" for one the reader was asked to join. */
     private var noName = channelId
@@ -1100,23 +1101,26 @@ class ChatThreadModel internal constructor(
         // two pages can be looked up at once (the first one and the catch-up after it): a root is on its way once
         val missing = ids.filter { rootsAsked.add(it) }
         if (missing.isEmpty()) return
-        for (id in missing) {
-            if (rootsUnavailable) break
-            try {
-                env.chat.call(u) { env.chat.api.post(it.token, channelId, id) }?.let { roots[it.id] = it }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                when ((e as? ChatApiException)?.status) {
-                    // not reported: the server has no such route
-                    405 -> rootsUnavailable = true
-                    // not reported: the root was deleted
-                    404 -> goneRoots += id
-                    else -> ErrorReports.quiet(e, "chatThread.roots")
+        try {
+            for (id in missing) {
+                if (rootsUnavailable) break
+                try {
+                    env.chat.call(u) { env.chat.api.post(it.token, channelId, id) }?.let { roots[it.id] = it }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    when ((e as? ChatApiException)?.status) {
+                        // not reported: the server has no such route
+                        405 -> rootsUnavailable = true
+                        // not reported: the root was deleted
+                        404 -> goneRoots += id
+                        else -> ErrorReports.quiet(e, "chatThread.roots")
+                    }
                 }
-            } finally {
-                rootsAsked -= id
             }
+        } finally {
+            // also those not asked for yet when the page is given up
+            rootsAsked -= missing.toSet()
         }
         if (user == null) return
         rebuild()
