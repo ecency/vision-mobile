@@ -157,6 +157,26 @@ class ManageAssetsTest {
         assertEquals(listOf(leo), w.writtenTokens())
     }
 
+    @Test
+    fun aTokenRemovedElsewhereIsNotWrittenBackUnlessItIsPickedHere() = runTest {
+        val pizza = """{"symbol":"PIZZA","type":"ENGINE","meta":{"show":true}}"""
+        val w = world(this, "$leo,$pizza,$bnb".let { "[$it]" })
+        val m = w.opened(this)
+        w.chainTokens("$pizza,$bnb")
+        m.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb, pizza), w.writtenTokens())
+        // one that was listed as hidden and is picked here is this screen's own change
+        val w2 = world(this, "[${leo.replace("true", "false")},$bnb]")
+        val m2 = w2.opened(this)
+        m2.toggle("LEO")
+        assertTrue(m2.current.selected.any { it.symbol == "LEO" })
+        w2.chainTokens(bnb)
+        m2.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb, leo), w2.writtenTokens())
+    }
+
     /** The balances list a Hive Engine token of the same symbol: the external wallet stays the one that is shown. */
     @Test
     fun anExternalWalletStaysOneWhenATokenHasItsSymbol() = runTest {

@@ -535,7 +535,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             // On the App Store the key is the transaction id, so a re-signed receipt of the same transaction (a new
             // jwsRepresentation) is not a new order: Ecency dedupes on the receipt's hash only.
             if (isAccepted(p)) {
-                delivered(p, fromBuy, again = true)
+                delivered(p, fromBuy)
                 return
             }
             // from now on this purchase keeps the target it was bought for, whatever a later buy saves; a purchase that
@@ -550,7 +550,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             }
             when (val result = post(order)) {
                 OrderResult.Accepted -> {
-                    Marks.accept(env.prefs, hash)
+                    taken(p, hash)
                     delivered(p, fromBuy)
                 }
                 OrderResult.Duplicate -> {
@@ -562,7 +562,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
                             fingerprint = listOf("iap", "order-409"),
                         ),
                     )
-                    Marks.accept(env.prefs, hash)
+                    taken(p, hash)
                     delivered(p, fromBuy)
                 }
                 OrderResult.Unknown -> stillProcessing(p, fromBuy, hash)
@@ -591,9 +591,16 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         }
     }
 
-    /** [again]: Ecency took it before. Its Pro account heard of it then, and may have closed the welcome. */
-    private suspend fun delivered(p: StorePurchase, fromBuy: Boolean, again: Boolean = false) {
-        if (p.productId == PurchaseSkus.PRO && !again) creditedUser(p)?.let { env.proPurchases.update(it, ProProgress.DELIVERED) }
+    /**
+     * Ecency has the order. A paid Pro is saved before the mark: with the mark it is not posted again, and its account,
+     * which may have closed the welcome since, hears nothing more of it.
+     */
+    private fun taken(p: StorePurchase, hash: String) {
+        if (p.productId == PurchaseSkus.PRO) creditedUser(p)?.let { env.proPurchases.update(it, ProProgress.DELIVERED) }
+        Marks.accept(env.prefs, hash)
+    }
+
+    private suspend fun delivered(p: StorePurchase, fromBuy: Boolean) {
         if (p.productId == PurchaseSkus.SPINS) spinsPaidAt = env.security.monotonicMillis()
         Intents.removeKey(env.prefs, orderKey(p))
         clearHeld(orderKey(p))

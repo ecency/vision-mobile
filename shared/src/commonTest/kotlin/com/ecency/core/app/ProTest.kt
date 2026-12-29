@@ -454,6 +454,34 @@ class ProTest {
         m3.close()
     }
 
+    /** The app ends right after it noted that Ecency took the order: nothing else of that moment was written. */
+    @Test
+    fun aPaymentWhoseAppEndedWithTheOrdersAnswerIsActivatingAfterTheRestart() = runTest {
+        deliverOnOrder = false
+        val saved = InMemoryPrefs()
+        val prefs = object : Prefs by saved {
+            var ended = false
+            override fun putString(key: String, value: String?) {
+                if (!ended) saved.putString(key, value)
+                if (key == PurchaseService.Marks.ACCEPTED) ended = true
+            }
+        }
+        val first = rig(prefs = prefs)
+        first.store.finishError = StoreError(StoreError.SERVICE_ERROR, "the app is gone")
+        val m = pro(first)
+        m.buy()
+        testScheduler.runCurrent()
+        assertTrue(prefs.ended)
+        m.close()
+        val again = rig(prefs = saved, held = first.store.held.toList())
+        val m2 = pro(again)
+        assertTrue(again.orders.isEmpty(), "Ecency has the order")
+        assertEquals(1, again.store.finished.size)
+        assertTrue(m2.current.activating, "nothing says that the payment arrived")
+        assertFalse(m2.current.showBuy)
+        m2.close()
+    }
+
     /** A member who paid for 12 more months is not asked to again after a restart, until that was seen. */
     @Test
     fun aPaidExtensionIsRememberedOverARestart() = runTest {

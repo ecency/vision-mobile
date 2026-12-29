@@ -877,6 +877,8 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
     private fun toWrite(fresh: List<ProfileToken>, selected: List<SelectableAsset>): JsValue.Arr {
         fun picked(t: ProfileToken, layer: AssetLayer) = selected.any { it.symbol == t.symbol && it.layer == layer }
         fun added(t: ProfileToken) = existing.none { it.symbol == t.symbol && it.type == t.type }
+        fun removed(a: SelectableAsset) =
+            existing.any { it.type == "ENGINE" && it.symbol == a.symbol && it.show } && fresh.none { it.type == "ENGINE" && it.symbol == a.symbol }
         fun raw(t: ProfileToken) = t.raw?.let { JsValue.from(it) as? JsValue.Obj }?.copy() ?: engineEntry(t.symbol)
         val chain = fresh.filter { it.type == "CHAIN" }.map { t ->
             if (added(t)) return@map raw(t)
@@ -884,7 +886,7 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
                 entry["meta"] = ((entry["meta"] as? JsValue.Obj)?.copy() ?: JsValue.Obj()).also { it["show"] = JsValue.Bool(picked(t, AssetLayer.CHAIN)) }
             }
         }
-        val engine = selected.filter { it.layer == AssetLayer.ENGINE }.map { engineEntry(it.symbol) }
+        val engine = selected.filter { it.layer == AssetLayer.ENGINE && !removed(it) }.map { engineEntry(it.symbol) }
         val elsewhere = fresh.filter { it.type == "ENGINE" && added(it) && !picked(it, AssetLayer.ENGINE) }.map(::raw)
         return JsValue.Arr(chain + engine + elsewhere)
     }
