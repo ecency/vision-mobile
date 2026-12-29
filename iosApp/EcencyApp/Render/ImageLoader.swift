@@ -39,7 +39,8 @@ final class ImageLoader: @unchecked Sendable {
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 256 << 20)
+        // a folder of its own: without one it is the file of `URLCache.shared`, which is emptied when an account leaves
+        config.urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 256 << 20, directory: .cachesDirectory.appending(path: "pictures"))
         return URLSession(configuration: config)
     }()
 

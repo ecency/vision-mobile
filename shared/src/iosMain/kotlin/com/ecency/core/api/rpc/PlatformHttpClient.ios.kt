@@ -17,21 +17,23 @@ import platform.darwin.NSObject
 
 /*
  * NSURLSession's request timeout (60 s by default) is set explicitly above HiveRpcClient's own
- * per-attempt timeouts (10 s reads, 15 s broadcasts), which are the ones that must fire.
+ * per-attempt timeouts (10 s reads, 15 s broadcasts), which are the ones that must fire. No answer is kept: the system
+ * would write each to a file with the request's token, messages and e-mail addresses included (Android keeps none either).
  */
-private fun NSURLSessionConfiguration.setTimeouts() {
+private fun NSURLSessionConfiguration.setTimeoutsAndNoCache() {
     timeoutIntervalForRequest = 60.0
     timeoutIntervalForResource = 120.0
+    setURLCache(null)
 }
 
-/** Ktor's engine over a session set up as its own (no cookies), whose replies have an end ([EndedReplies]). */
+/** Ktor's engine over a session set up as its own (no cookies, no cache), whose replies have an end ([EndedReplies]). */
 actual fun platformHttpClient(): HttpClient = HttpClient(Darwin) {
     expectSuccess = false
     engine {
         val ktor = KtorNSURLSessionDelegate()
         val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
             setHTTPCookieStorage(null)
-            setTimeouts()
+            setTimeoutsAndNoCache()
         }
         usePreconfiguredSession(NSURLSession.sessionWithConfiguration(configuration, EndedReplies(ktor), delegateQueue = null), ktor)
     }
@@ -40,7 +42,7 @@ actual fun platformHttpClient(): HttpClient = HttpClient(Darwin) {
 /** Ktor's own session: a socket's messages have a limit of their own. */
 actual fun platformWebSocketClient(connectTimeoutMillis: Long): HttpClient = HttpClient(Darwin) {
     expectSuccess = false
-    engine { configureSession { setTimeouts() } }
+    engine { configureSession { setTimeoutsAndNoCache() } }
 }
 
 /**

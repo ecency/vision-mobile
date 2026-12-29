@@ -12,6 +12,8 @@ packages:
     url: https://github.com/getsentry/sentry-cocoa
     exactVersion: 8.58.4
 options:
+  # The packages' exact commits, Firebase's too: Xcode reads them from the generated project (docs/release-builds.md)
+  postGenCommand: mkdir -p EcencySpike.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp Package.resolved EcencySpike.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
   bundleIdPrefix: com.ecency
   deploymentTarget:
     iOS: "17.0"
@@ -174,6 +176,8 @@ targets:
     platform: iOS
     sources:
       - ShareExtension
+      # how a shared picture is saved, compiled into the app too for its tests
+      - path: EcencyApp/App/SharedPicture.swift
     info:
       path: ShareExtension/Info.plist
       properties:
