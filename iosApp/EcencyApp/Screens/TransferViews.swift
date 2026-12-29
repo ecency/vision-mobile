@@ -585,7 +585,9 @@ struct RedeemView: View {
                 if let until = s.boostedUntil { Text(rc.alreadyBoosted(date: until)).font(.footnote).foregroundStyle(theme.dangerText).announces(rc.alreadyBoosted(date: until), debounce: true) }
             }
             Section {
-                if s.pricesLoading { ProgressView() }
+                if s.pricesLoading { ProgressView() } else if s.readFailed {
+                    ReadFailedRow(text: ReadingUiCopy.shared.LOAD_FAILED_RETRY, id: "redeem-failed") { model.retry() }
+                }
                 Picker(rc.DAYS, selection: Binding(get: { s.days }, set: { model.setDays(days: $0) })) {
                     ForEach(s.prices, id: \.duration) { p in Text(Fmt.int(p.duration)).tag(p.duration) }
                 }

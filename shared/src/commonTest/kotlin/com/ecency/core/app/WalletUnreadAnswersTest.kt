@@ -253,6 +253,38 @@ class WalletUnreadAnswersTest {
         }
     }
 
+    // ---- what Points buy ----
+
+    @Test
+    fun aPriceThatCouldNotBeReadIsSaidWithRetry() = runTest {
+        val price = mapOf(RedeemKind.BOOST_PLUS to "/private-api/boost-plus-price", RedeemKind.RC_TOPUP to "/private-api/rc-delegation-price")
+        val refused = HttpResult(500, "")
+        // nothing is sold without a price
+        val reads = price.flatMap { (kind, url) -> listOf(Triple(kind, url, refused), Triple(kind, url, HttpResult(200, "[]"))) } + listOf(
+            Triple(RedeemKind.BOOST_PLUS, "/private-api/boosted-plus-account", refused),
+            Triple(RedeemKind.BOOST_PLUS, "/private-api/points", refused), Triple(RedeemKind.PROMOTE, "/private-api/points", refused),
+        )
+        for ((kind, missing, bad) in reads) {
+            val w = WalletWorld(this)
+            w.http["/private-api/points"] = { HttpResult(200, """{"points":"5000","unclaimed_points":"0"}""") }
+            price.values.forEach { w.http[it] = { HttpResult(200, """[{"duration":1,"price":100},{"duration":7,"price":1500}]""") } }
+            w.http["/private-api/boosted-plus-account"] = { HttpResult(200, "{}") }
+            val answer = w.http.getValue(missing)
+            w.http[missing] = { bad }
+            val m = w.env.redeemModel(kind, "spike-author/a-post")
+            m.start()
+            settle()
+            assertTrue(m.current.readFailed, "$kind $missing")
+            assertFalse(m.current.enabled, "$kind $missing")
+            w.http[missing] = answer
+            m.retry()
+            settle()
+            assertFalse(m.current.readFailed, "$kind $missing")
+            assertEquals(if (kind == RedeemKind.BOOST_PLUS) 7 else 1, m.current.days)
+            assertTrue(m.current.enabled, "$kind $missing")
+        }
+    }
+
     // ---- known scam accounts ----
 
     private val scamList = "raw.githubusercontent.com"

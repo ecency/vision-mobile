@@ -597,6 +597,7 @@ fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit
             }
             s.boostedUntil?.let { Warning(RedeemCopy.alreadyBoosted(it), "alreadyBoosted") }
             if (s.pricesLoading) LoadingBlock()
+            else if (s.readFailed) LoadFailedRow(model::retry, "redeem")
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 s.prices.forEach { p ->
                     val selected = p.duration == s.days

@@ -421,6 +421,10 @@ data class RedeemState(
     val days: Int = 0,
     val boostedUntil: String? = null,
     val pricesLoading: Boolean = false,
+    /** The prices, or whether a Boost+ runs already, could not be read. */
+    val pricesFailed: Boolean = false,
+    /** The balance could not be read, now or before. */
+    val balanceFailed: Boolean = false,
     val prompt: TradePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -429,6 +433,9 @@ data class RedeemState(
     val price: Double? get() = prices.firstOrNull { it.duration == days }?.price
 
     val priceText: String get() = price?.let { RedeemCopy.points(LocaleFormat.toFixed(it, 0)) } ?: "--"
+
+    /** Something the form cannot do without is missing: said with a Retry ([RedeemModel.retry]). */
+    val readFailed: Boolean get() = pricesFailed || balanceFailed
 
     val insufficient: Boolean get() = price != null && balance != null && price!! > balance
 
@@ -469,26 +476,9 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
-            setState { it.copy(user = user, pricesLoading = true) }
+            setState { it.copy(user = user) }
             refreshBalance()
-            when (current.kind) {
-                RedeemKind.PROMOTE -> setState { it.copy(prices = RedeemCopy.PROMOTE_PRICES, days = 1, pricesLoading = false) }
-                RedeemKind.BOOST_PLUS -> {
-                    val prices = runCatching { env.walletApi.prices(user, "boost-plus-price") }.getOrDefault(emptyList())
-                    val until = runCatching { env.walletApi.boostedUntil(user, user) }.getOrNull()
-                    val active = until?.let { boostEnd(it) }?.takeIf { it > env.nowMillis() }
-                    setState {
-                        it.copy(
-                            prices = prices, days = prices.firstOrNull { p -> p.duration == 7 }?.duration ?: prices.firstOrNull()?.duration ?: 0,
-                            boostedUntil = active?.let { m -> ChainTime.fromEpochSeconds(m / 1000).substringBefore('T') }, pricesLoading = false,
-                        )
-                    }
-                }
-                RedeemKind.RC_TOPUP -> {
-                    val prices = runCatching { env.walletApi.prices(user, "rc-delegation-price") }.getOrDefault(emptyList())
-                    setState { it.copy(prices = prices, days = prices.firstOrNull { p -> p.duration == 1 }?.duration ?: prices.firstOrNull()?.duration ?: 0, pricesLoading = false) }
-                }
-            }
+            loadPrices(user)
         }
         scope.launch {
             env.walletSends.state.collect { s ->
@@ -501,11 +491,54 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         scope.launch { env.purchases.afterPointsBought(::refreshBalance) }
     }
 
+    /** Reads again what is missing ([RedeemState.readFailed]). */
+    fun retry() {
+        val s = current
+        val user = s.user ?: return
+        if (s.balanceFailed) refreshBalance()
+        if (s.pricesFailed) scope.launch { loadPrices(user) }
+    }
+
+    private suspend fun loadPrices(user: String) {
+        val kind = current.kind
+        if (kind == RedeemKind.PROMOTE) return setState { it.copy(prices = RedeemCopy.PROMOTE_PRICES, days = 1) }
+        val boost = kind == RedeemKind.BOOST_PLUS
+        setState { it.copy(pricesLoading = true, pricesFailed = false) }
+        try {
+            val prices = env.walletApi.prices(user, if (boost) "boost-plus-price" else "rc-delegation-price")
+            // one that runs already refuses another: without that answer the form offers none
+            val until = if (boost) env.walletApi.boostedUntil(user, user) else null
+            val active = until?.let { boostEnd(it) }?.takeIf { it > env.nowMillis() }
+            val usual = if (boost) 7 else 1
+            setState {
+                it.copy(
+                    prices = prices, days = (prices.firstOrNull { p -> p.duration == usual } ?: prices.firstOrNull())?.duration ?: 0,
+                    boostedUntil = active?.let { m -> ChainTime.fromEpochSeconds(m / 1000).substringBefore('T') },
+                    // nothing is sold without a price: an empty list is no answer
+                    pricesLoading = false, pricesFailed = prices.isEmpty(),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "redeem.prices")
+            setState { it.copy(pricesLoading = false, pricesFailed = true) }
+        }
+    }
+
     private fun refreshBalance() {
         val user = current.user ?: return
         balanceJob?.cancel()
+        setState { it.copy(balanceFailed = false) }
         balanceJob = scope.launch {
-            val points = runCatching { env.walletApi.points(user).first }.getOrNull() ?: return@launch
+            val points = try {
+                env.walletApi.points(user).first
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "redeem.balance")
+                return@launch setState { it.copy(balanceFailed = it.balance == null) }
+            }
             setState { it.copy(balance = kotlin.math.round((points.replace(",", "").toDoubleOrNull() ?: 0.0) * 1000) / 1000) }
         }
     }

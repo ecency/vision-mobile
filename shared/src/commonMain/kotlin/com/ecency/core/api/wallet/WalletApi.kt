@@ -426,7 +426,8 @@ class WalletApi(
     @Throws(Exception::class)
     suspend fun boostedUntil(username: String, account: String): String? {
         val result = privateApi.post("boosted-plus-account", username, buildJsonObject { put("account", account) })
-        if (result.status !in 200..299) return null
+        // without a boost the server answers {}: anything else says nothing about one
+        if (result.status !in 200..299) throw result.failure()
         return SafeJson.parseOrNull(result.body).obj()?.str("expires")
     }
 
