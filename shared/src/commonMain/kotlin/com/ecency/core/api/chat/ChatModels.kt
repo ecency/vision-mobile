@@ -2,8 +2,11 @@ package com.ecency.core.api.chat
 
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.app.OfficialAccounts
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
+import com.ecency.core.render.blocks.SafeTarget
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -15,8 +18,8 @@ import kotlinx.serialization.json.doubleOrNull
 /*
  * The shapes Ecency's chat API (`/api/mattermost/...`, a relay in front of Mattermost) answers with, read the way
  * the RN app reads them (src/providers/chat/mattermost.ts, src/screens/chats). Every field comes from other people
- * (names, messages, group names, reactions): it is untrusted text. None of these readers throw; a field of the
- * wrong type reads as absent, as a missing field does in the RN app.
+ * (names, messages, group names, reactions): it is untrusted text. A field of the wrong type reads as absent, as a
+ * missing field does in the RN app; only an answer that is no list of channels or messages throws.
  */
 
 /** A JSON number (never a numeric string: RN checks `Number.isFinite`, which is false for "3"). */
@@ -28,6 +31,9 @@ internal fun JsonElement?.finiteNumber(): Double? {
 
 /** A JSON string, or null for anything else (RN `typeof x === 'string'`). */
 internal fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** A name or title someone chose, as chat shows it: in its own reading order ([Bidi.withoutControls]). */
+private fun JsonElement?.shownText(): String? = text()?.let(Bidi::withoutControls)
 
 /** Truthiness of a JSON value as JS sees it (`!!x`). */
 internal fun JsonElement?.truthy(): Boolean = when (val p = this) {
@@ -81,10 +87,10 @@ data class ChatUser(
             return ChatUser(
                 id = id,
                 username = o["username"].text(),
-                nickname = o["nickname"].text(),
-                firstName = o["first_name"].text(),
-                lastName = o["last_name"].text(),
-                name = o["name"].text(),
+                nickname = o["nickname"].shownText(),
+                firstName = o["first_name"].shownText(),
+                lastName = o["last_name"].shownText(),
+                name = o["name"].shownText(),
                 hiveProp = o["props"].obj()?.get("hive_username").text(),
             )
         }
@@ -115,7 +121,7 @@ data class ChatReaction(val emojiName: String, val userId: String, val postId: S
 
 /**
  * A message (Mattermost post). [type] is empty for a plain message, `system_*` for notices. The `props` the app
- * reads are named; [reactions] come from `metadata.reactions`, else `props.reactions` (RN).
+ * reads are named; [reactions] are read from `metadata.reactions`.
  */
 data class ChatPost(
     val id: String,
@@ -160,6 +166,14 @@ data class ChatPost(
     /** True when [parentId] or [parentUsername] or [parentMessage] came with the post (RN passes `post.props` as the preview). */
     val hasParentPreview: Boolean get() = parentId != null || parentUsername != null || parentMessage != null
 
+    /**
+     * [parentUsername] to show above the quote: an account name as it is, any other name checked as every chosen name
+     * is ([OfficialAccounts.impersonates]). Worked out once per post.
+     */
+    val safeParentUsername: String? by lazy {
+        parentUsername?.takeIf { SafeTarget.account(it.removePrefix("@")) != null || !OfficialAccounts.impersonates(it, it) }
+    }
+
     val isSystemJoin: Boolean get() = type in SYSTEM_JOIN_TYPES
 
     companion object {
@@ -172,8 +186,7 @@ data class ChatPost(
             val o = root["post"].obj() ?: root
             val id = o["id"].text()?.takeIf { it.isNotEmpty() } ?: return null
             val props = o["props"].obj()
-            val reactions = (o["metadata"].obj()?.get("reactions") as? JsonArray ?: props?.get("reactions") as? JsonArray)
-                ?.mapNotNull(ChatReaction::parse).orEmpty()
+            val reactions = (o["metadata"].obj()?.get("reactions") as? JsonArray)?.mapNotNull(ChatReaction::parse).orEmpty()
             val addedUserId = firstText(props?.get("addedUserId").text(), props?.get("userId").text(), props?.get("added_user_id").text(), props?.get("user_id").text())
             return ChatPost(
                 id = id,
@@ -191,15 +204,15 @@ data class ChatPost(
                 propsMessage = props?.get("message").text().orEmpty(),
                 text = o["text"].text().orEmpty(),
                 parentId = props?.get("parent_id").text(),
-                parentUsername = props?.get("parent_username").text(),
+                parentUsername = props?.get("parent_username").shownText(),
                 parentMessage = props?.get("parent_message").text(),
                 linkUrl = props?.get("link_url").text()?.takeIf { it.isNotEmpty() },
-                linkTitle = props?.get("link_title").text().orEmpty(),
-                linkSummary = props?.get("link_summary").text().orEmpty(),
+                linkTitle = props?.get("link_title").shownText().orEmpty(),
+                linkSummary = props?.get("link_summary").shownText().orEmpty(),
                 linkImage = props?.get("link_image").text().orEmpty(),
                 addedUserId = addedUserId,
                 addedUsername = firstText(props?.get("addedUsername").text(), props?.get("username").text()),
-                newHeader = props?.get("new_header").text()?.trim(),
+                newHeader = props?.get("new_header").shownText()?.trim(),
                 user = ChatUser.parse(o["user"]),
                 relayed = props?.get("override_username").truthy() || props?.get("from_webhook").truthy(),
             )
@@ -207,25 +220,25 @@ data class ChatPost(
 
         /**
          * RN normalizePosts: an array, `{posts: [...]}`, `{order, posts: {id: post}}` (in order), `{posts: {id: post}}`
-         * or `{items: [...]}`. Unreadable entries are skipped.
+         * or `{items: [...]}`. Unreadable entries are skipped. Anything else is a failed read ([rowsOrThrow]), where RN
+         * shows no messages.
          */
         fun parseList(e: JsonElement?): List<ChatPost> {
-            val list: List<JsonElement?> = when (e) {
+            val list: List<JsonElement>? = when (e) {
                 is JsonArray -> e
                 is JsonObject -> {
                     val posts = e["posts"]
                     val order = e["order"] as? JsonArray
                     when {
                         posts is JsonArray -> posts
-                        posts is JsonObject && order != null -> order.mapNotNull { id -> id.text()?.let { posts[it] } }
+                        posts is JsonObject && order != null -> order.map { id -> id.text()?.let { posts[it] } ?: JsonNull }
                         posts is JsonObject -> posts.values.toList()
-                        e["items"] is JsonArray -> e["items"] as JsonArray
-                        else -> emptyList()
+                        else -> e["items"] as? JsonArray
                     }
                 }
-                else -> emptyList()
+                else -> null
             }
-            return list.mapNotNull(::parse)
+            return list?.let(::JsonArray).rowsOrThrow(::parse)
         }
 
         /** RN sortPosts: newest first by `create_at` (stable for equal times). */
@@ -295,7 +308,7 @@ data class ChatChannel(
             return ChatChannel(
                 id = id,
                 name = o["name"].text().orEmpty(),
-                displayName = o["display_name"].text().orEmpty(),
+                displayName = o["display_name"].shownText().orEmpty(),
                 type = o["type"].text().orEmpty(),
                 header = o["header"].text().orEmpty(),
                 purpose = o["purpose"].text().orEmpty(),
@@ -308,7 +321,7 @@ data class ChatChannel(
                 isMuted = o["is_muted"].truthy(),
                 teammateId = o["teammate_id"].text()?.takeIf { it.isNotEmpty() },
                 directUser = ChatUser.parse(o["directUser"]),
-                groupName = o["group_name"].text(),
+                groupName = o["group_name"].shownText(),
                 groupOwner = o["group_owner"].truthy(),
                 groupUsers = (o["groupUsers"] as? JsonArray)?.mapNotNull(ChatUser::parse).orEmpty(),
                 unreadEligible = (o["unread_eligible"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull,
@@ -317,11 +330,11 @@ data class ChatChannel(
             )
         }
 
-        /** RN normalizeMattermostChannels: an array, or `{channels: [...]}`; anything else is none. */
-        fun parseList(e: JsonElement?): List<ChatChannel> {
-            val list = e as? JsonArray ?: (e as? JsonObject)?.get("channels") as? JsonArray ?: return emptyList()
-            return list.mapNotNull(::parse)
-        }
+        /**
+         * RN normalizeMattermostChannels: an array, or `{channels: [...]}`. Anything else is a failed read
+         * ([rowsOrThrow]), where RN shows no channels.
+         */
+        fun parseList(e: JsonElement?): List<ChatChannel> = ((e as? JsonObject)?.get("channels") ?: e).rowsOrThrow(::parse)
     }
 }
 

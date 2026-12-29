@@ -8,12 +8,15 @@ import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.ClientIdentity
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -64,7 +67,12 @@ class ChatApiException(
  * and the account's access token only ever go to a first-party https host ([ClientIdentity.isFirstPartyHost]);
  * with any other [base] nothing is sent at all.
  */
-class ChatApi(private val http: AuthHttp, base: String) {
+class ChatApi(
+    private val http: AuthHttp,
+    base: String,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+) {
     val base: String = canonicalBase(base) ?: base.trimEnd('/')
 
     /** Whether [base] may receive credentials; false makes every call fail before anything is sent. */
@@ -289,7 +297,7 @@ class ChatApi(private val http: AuthHttp, base: String) {
         }
         if (result.status !in 200..299) throw ChatApiException.of(result.status, result.body)
         if (result.body.isBlank()) return null
-        return SafeJson.parseOrNull(result.body)
+        return withContext(parseOn) { SafeJson.parseReplyOrNull(result.body) }
     }
 
     companion object {

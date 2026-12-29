@@ -5,6 +5,9 @@ import com.ecency.core.api.chat.ChatChannel
 import com.ecency.core.api.chat.ChatPost
 import com.ecency.core.api.chat.ChatReaction
 import com.ecency.core.api.chat.ChatUser
+import com.ecency.core.api.model.PostKey
+import com.ecency.core.render.ImageProxy
+import com.ecency.core.render.LinearScaling
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -19,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -163,11 +167,132 @@ class ChatFormatTest {
             val raw = case.s("raw")!!
             for ((key, mentions) in listOf("parsed" to true, "plain" to false)) {
                 val o = case[key]!!.jsonObject
-                assertEquals(ChatMessageContent(o.s("text")!!, o["images"]!!.strings()), ChatText.content(raw, mentions), "$key <$raw>")
+                // deliberate difference: a picture's address leaves the text whole, RN keeps one with a query beside its picture
+                val expected = o.s("text")!!.removePrefix("https://x.com/a.png?w=1 ")
+                assertEquals(ChatMessageContent(expected, o["images"]!!.strings()), ChatText.content(raw, mentions), "$key <$raw>")
             }
         }
         for (case in list("linkText")) assertEquals(case.s("text"), ChatText.linkText(case.s("url")!!))
         for (case in list("emojify")) assertEquals(case.s("out"), ChatEmoji.emojify(case.s("text")!!), "emojify <${case.s("text")}>")
+    }
+
+    @Test
+    fun aPictureLeavesTheTextWithItsWholeAddressAndTheMarkdownAroundIt() {
+        fun text(raw: String) = ChatText.content(raw).text
+        // whatever characters its address holds
+        val sized = "https://files.x.com/shot+1.png?format=match&mode=fit"
+        assertEquals(ChatMessageContent("look", listOf(sized)), ChatText.content("$sized look"))
+        assertEquals("", text("![shot]($sized)"))
+        assertEquals("new:", text("new: [shot]($sized)"))
+        // the brackets of the picture only: words before it stay, also ones in brackets of their own
+        assertEquals("[note] see", text("[note] see [the photo](https://x.com/a.png)"))
+        assertEquals("![no picture] but", text("![no picture] but ![this](https://x.com/a.png)"))
+        assertEquals("", text("![a [small] one](https://x.com/a.png)"))
+        assertEquals("a [b\nc]() d", text("a [b\nc](https://x.com/a.png) d"))
+        assertEquals("a link]() end", text("a link](https://x.com/a.png) end"))
+        // a picture that links to a picture
+        val linked = ChatText.content("[![small](https://x.com/s.png)](https://x.com/big.jpg) done")
+        assertEquals(ChatMessageContent("done", listOf("https://x.com/s.png", "https://x.com/big.jpg")), linked)
+        // one that links to a page leaves the link
+        assertEquals("[](https://x.com/page) done", text("[![small](https://x.com/s.png)](https://x.com/page) done"))
+        // the same picture twice, and an address another one starts with
+        assertEquals("a   b", text("a https://x.com/a.png https://x.com/a.png b"))
+        assertEquals("https://x.com/a", text("https://x.com/a https://x.com/a.png"))
+    }
+
+    /** A picture's own address is replaced by the picture; that of a page which names one stays, to read and to tap. */
+    @Test
+    fun anAddressThatOnlyNamesAPictureStaysInTheTextBesideIt() {
+        for (page in listOf(
+            "https://example.com/view?file=photo.jpg", "https://example.com/search?url=https://example.org/a.jpg",
+            "https://example.com/media?url=https%3A%2F%2Fexample.org%2Fa.jpeg", "https://example.com/open?picture=https://example.org/a.png&from=https://example.org/b",
+            "https://example.com/gallery#a.webp", "https://example.com/a.JPG/comments",
+        )) {
+            assertEquals(ChatMessageContent("source: $page as I said", listOf(page)), ChatText.content("source: $page as I said"))
+            assertEquals(ChatMessageContent(page, listOf(page)), ChatText.content(page), "a message of nothing else")
+            assertEquals(listOf(page), ChatText.spans(page).map { it.url })
+        }
+        // the picture's own address goes, whatever stands after its name, and the page's beside it stays
+        val picture = "https://example.com/A.JPG?w=640&h=480#top"
+        val page = "https://example.com/view?file=a.jpg"
+        assertEquals(ChatMessageContent("from $page", listOf(picture, page)), ChatText.content("$picture from $page"))
+        assertEquals("[the page]($page)", ChatText.content("![small]($picture) [the page]($page)").text)
+    }
+
+    @Test
+    fun aPictureIsAnAddressWithAPictureEndingAfterItsScheme() {
+        for (yes in listOf("https://x.com/A.PNG", "http://x.com/a.jpeg/view", "https://x.com/a.b.webp", "https://.gif", "ftp://x.com/https://x.com/a.heic")) {
+            assertEquals(listOf(yes), ChatText.extractImageUrls(yes), yes)
+        }
+        for (no in listOf("https://x.com/png", "https://x.com/a.pn", "ftp://x.com/a.png", "https://x.com/a.svg", "a.png")) {
+            assertEquals(emptyList(), ChatText.extractImageUrls(no), no)
+        }
+        // an address too long for the image proxy stays in the text, a link to tap
+        val long = "https://x.com/a.png?" + "b".repeat(ImageProxy.MAX_PROXIED_URL_LENGTH)
+        assertEquals(ChatMessageContent("see $long", emptyList()), ChatText.content("see $long"))
+        // what a card looks for: the first address that is no picture
+        assertEquals("https://x.com/page", ChatText.firstLink("https://x.com/a.png https://x.com/page https://x.com/b"))
+        assertNull(ChatText.firstLink("https://x.com/a.png"))
+    }
+
+    /** Embeddings, overrides and isolates: they set the reading direction of what stands after them. */
+    private val directions = (('\u202A'..'\u202E') + ('\u2066'..'\u2069')).joinToString("")
+
+    @Test
+    fun aMessageReadsInItsOwnOrder() {
+        val c = ChatText.content("${directions}see https://example.com/${directions}a, $directions@bob$directions and **${directions}b**")
+        assertEquals("see https://example.com/a, https://ecency.com/@bob and **b**", c.text)
+        assertEquals(listOf("https://example.com/a", "https://ecency.com/@bob"), ChatText.spans(c.text).mapNotNull { it.url })
+        assertEquals("https://example.com/a", ChatText.firstLink("https://example.com/${directions}a"))
+        assertEquals(listOf("https://example.com/a.png"), ChatText.content("https://example.com/${directions}a.png").images)
+        assertEquals("a".repeat(100) + "...", ChatText.quote(directions + "a".repeat(101)))
+        // the marks and joiners that words and emoji are written with stay
+        val written = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 \u200F\u05E9\u05DC\u05D5\u05DD\u200E \u061C\u0633\u0644\u0627\u0645 \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals(written, ChatText.content(written).text)
+        assertEquals(written, ChatText.quote(written))
+    }
+
+    @Test
+    fun namesAndTitlesOthersChoseReadInTheirOwnOrder() {
+        val d = directions
+        val user = ChatUser.parse(Json.parseToJsonElement("""{"id":"u","username":"bob","nickname":"${d}Bob$d","name":"B${d}obby","first_name":"R${d}ob","last_name":"${d}Ross"}"""))!!
+        assertEquals(listOf("Bob", "Bobby", "Rob", "Ross"), listOf(user.safeNickname, user.safeName, user.firstName, user.lastName))
+        val group = ChatChannel.parse(Json.parseToJsonElement("""{"id":"c","type":"G","name":"g","display_name":"${d}bob, carol","group_name":"Book$d club"}"""))!!
+        assertEquals("Book club", ChatGroups.title(group))
+        assertEquals("bob, carol", group.shownName)
+        val props = """{"link_url":"https://example.com/a","link_title":"${d}A title","link_summary":"Its$d summary","parent_username":"${d}bob","parent_message":"hi","new_header":"Film$d club"}"""
+        val post = ChatPost.parse(Json.parseToJsonElement("""{"id":"p","message":"${d}hi","props":$props}"""))!!
+        assertEquals(listOf("A title", "Its summary", "bob"), listOf(post.linkTitle, post.linkSummary, post.parentUsername))
+        assertEquals("Film club", ChatGroups.renamedName(post))
+        assertEquals("${d}hi", post.message, "the message itself is kept as sent")
+    }
+
+    /** RN LinkPreview: the site in capitals. The first line is the address's own site. */
+    @Test
+    fun aLinkCardSaysWhereItGoes() {
+        fun site(url: String, post: PostKey? = null) = ChatLinkCard(url, "Ecency", "", null, post).site
+        assertEquals("EXAMPLE.COM", site("https://www.example.com/a?b=c"))
+        assertEquals("NEWS.EXAMPLE.COM", site("HTTP://news.Example.com:8080/"))
+        assertEquals("ECENCY.COM", site("https://ecency.com/@spike-alice/fake-post-1"), "a post on Ecency")
+        // the site a tap opens, not what the address reads like
+        assertEquals("EXAMPLE.COM", site("https://ecency.com@example.com/@spike-alice/fake-post-1"))
+        assertEquals("ECENCY.COM.EXAMPLE.COM", site("https://ecency.com.example.com/"))
+        assertTrue(site("https://\u0435cency.com/").startsWith("XN--"), "an international name in its ASCII form")
+        // a post the app looked up itself
+        assertEquals("HIVE POST", site("https://ecency.com/@spike-alice/fake-post-1", PostKey("spike-alice", "fake-post-1")))
+        assertEquals("EXAMPLE.COM", site("https://ecency.com.${"a".repeat(3_000)}@example.com/${"b".repeat(3_000)}"), "a long address too")
+        assertEquals("LINK", site("https://ecency.com.${"a".repeat(3_000)}/"), "no such site can exist")
+        assertEquals("LINK", site("hive://sign/op/x"))
+        assertEquals("LINK", site("no address"))
+    }
+
+    /** Reactions are read from the message's metadata. */
+    @Test
+    fun reactionsAreReadFromTheMetadata() {
+        val r = """{"reactions":[{"emoji_name":"heart","user_id":"u-bob","post_id":"p"}]}"""
+        fun read(field: String) = ChatPost.parse(Json.parseToJsonElement("""{"id":"p","$field":$r}"""))!!.reactions.map { it.emojiName }
+        assertEquals(listOf("heart"), read("metadata"))
+        assertEquals(emptyList(), read("props"))
     }
 
     @Test
@@ -182,11 +307,92 @@ class ChatFormatTest {
         }
     }
 
+    /** linkify-it's tail rule read literally: what ends the address is judged again after every character that leaves it. */
+    private fun withoutTail(address: String): String {
+        fun more(close: Char, open: Char) = address.count { it == close } > address.count { it == open }
+        val leaves = when (address.lastOrNull()) {
+            '.', ',', ':', ';', '!', '?', '\'', '"' -> true
+            ')' -> more(')', '(')
+            ']' -> more(']', '[')
+            '}' -> more('}', '{')
+            else -> false
+        }
+        return if (leaves) withoutTail(address.dropLast(1)) else address
+    }
+
+    @Test
+    fun aLinkEndsBeforeTheBracketsAndMarksThatAreNotItsOwn() {
+        val rnd = Random(11)
+        repeat(20_000) {
+            val address = "https://x.co" + buildString { repeat(rnd.nextInt(14)) { append("()[]{}.,!/?a".random(rnd)) } }
+            // a host is read before the path: a bracket ends it there
+            val whole = address.takeWhile { it !in "()[]{},!" || '/' in address.substringBefore(it).drop(8) || '?' in address.substringBefore(it) }
+            assertEquals(withoutTail(whole), ChatText.links(address).firstOrNull()?.url, address)
+        }
+    }
+
+    /** What stands behind a scheme without a host is read on: a link can begin there. */
+    @Test
+    fun aLinkBehindASchemeWithoutAHostIsFound() {
+        for (broken in listOf("https:///", "http://.", "https://./a/", "ftp://-x/", "https://-/?u=", "http://#", "https://(", "https://_/a)")) {
+            assertEquals(listOf("https://x.co/a"), ChatText.links(broken + "https://x.co/a").map { it.url }, broken)
+        }
+    }
+
+    @Test
+    fun aLongMessageOfAddressesIsReadInStepWithItsLength() {
+        val shapes = mapOf<String, (Int) -> String>(
+            "no host, paths" to { n -> "https:///a".repeat(n) },
+            "addresses, brackets" to { n -> "https://x.co/a)))) ".repeat(n) },
+        )
+        for (n in listOf(50, 1_500)) for ((name, shape) in shapes) LinearScaling.assertLinear("links: $name", n, shape) { ChatText.links(it) }
+        LinearScaling.assertLinear("addresses, then names", 4_000, { n -> "ftp://a ".repeat(n) + "@a ".repeat(n) }) { ChatText.spans(it) }
+    }
+
+    @Test
+    fun aMarkIsClosedBehindAnAddressOfItsParagraph() {
+        fun url(text: String) = ChatText.spans(text).single { it.url != null }.url
+        assertEquals("https://x.co/a", url("one\n\n**two\n \tthree https://x.co/a**"))
+        assertEquals("https://x.co/a**", url("one\n\n**two\n \t\nthree https://x.co/a**"), "a blank line ends the paragraph")
+    }
+
+    @Test
+    fun everyAddressOfALongListLeavesItsMarksToTheText() {
+        // as long as a message with marks gets, one paragraph: the last address is read as the first
+        val lines = (1..118).map { "**https://ecency.com/hive-125125/@spike-alice/my-post-number-$it**" }
+        val text = lines.joinToString("\n")
+        assertTrue(text.length in 7_500..ChatText.MAX_MARKDOWN, "${text.length}")
+        val links = ChatText.spans(text).filter { it.url != null }
+        assertEquals(lines.map { it.trim('*') }, links.map { it.url })
+        assertTrue(links.all { it.bold })
+    }
+
+    /** An address leaves the mark behind it to the text while the message's budget lasts; the ones after that keep it. */
+    @Test
+    fun theMarksBehindAddressesAreReadWithinTheBudget() {
+        val urls = ChatText.spans("*a ftp://b.co/c* ".repeat(ChatText.MAX_MARKDOWN / 17)).mapNotNull { it.url }
+        assertEquals("ftp://b.co/c", urls.first())
+        assertEquals("ftp://b.co/c*", urls.last())
+        assertEquals(urls.sortedBy { it.length }, urls, "from one address on")
+        assertTrue(urls.count { it == urls.first() } > 200)
+        // each paragraph is read for itself
+        val parted = ChatText.spans("*a ftp://b.co/c*\n\n".repeat(ChatText.MAX_MARKDOWN / 18)).mapNotNull { it.url }
+        assertEquals(setOf("ftp://b.co/c"), parted.toSet())
+    }
+
+    /** A name inside an address is the address's own; one after any white space is a mention. */
+    @Test
+    fun aNameIsAMentionUnlessAnAddressHoldsIt() {
+        val spans = ChatText.spans("@bob https://x.co/@carol hive://a\u00A0@dan http://y.co/a_ @eve")
+        assertEquals(listOf("@bob", "@dan", "@eve"), spans.filter { it.bold }.map { it.text })
+        assertEquals(listOf("https://x.co/@carol", "hive://a", "http://y.co/a_"), spans.mapNotNull { it.url })
+    }
+
     @Test
     fun namesSortLikeLocaleCompare() {
         val expected = g["sorted"]!!.strings()
         assertEquals(expected, expected.reversed().sortedWith { a, b -> Collate.compare(a, b) })
-        assertEquals(expected, expected.shuffled(kotlin.random.Random(7)).sortedWith { a, b -> Collate.compare(a, b) })
+        assertEquals(expected, expected.shuffled(Random(7)).sortedWith { a, b -> Collate.compare(a, b) })
     }
 
     @Test

@@ -38,9 +38,10 @@ internal class ChatHint(val channel: ChatChannel?, val title: String, val users:
  * applicationContainer `_refreshUnreadChats`). One per app.
  *
  * Bootstrap: `POST /api/mattermost/bootstrap` with the account's Ecency access token (renewed once when the server
- * refuses it); one request at a time per account, the answer reused for 30 s; a logout or wipe voids every answer
- * still on the way, so a chat token never outlives its account. Tokens are kept in memory only and passed per call
- * ([ChatApi]); a request refused with 401 bootstraps again once.
+ * refuses it); one request at a time per account. A screen that opens or connects reuses an answer for 30 s; a call
+ * ([call]) uses the one there is, however old (RN keeps one per open conversation), until the server refuses it with
+ * 401: then it bootstraps again once. A logout or wipe voids every answer still on the way, so a chat token never
+ * outlives its account. Tokens are kept in memory only and passed per call ([ChatApi]).
  *
  * Badge: read when the account is loaded or unlocked, on foreground, after a channel was read; nothing is asked
  * while signed out, offline or while the lock hides content. A failed read keeps the last count. The badge and the
@@ -48,7 +49,7 @@ internal class ChatHint(val channel: ChatChannel?, val title: String, val users:
  */
 class ChatService internal constructor(private val env: AppEnvironment) {
     /** RN chatApi on `ECENCY_BACKEND_API` ([AppEnvironment.chatHost]). */
-    val api: ChatApi by lazy { ChatApi(env.auth.http, env.chatHost) }
+    val api: ChatApi by lazy { ChatApi(env.auth.http, env.chatHost, parseOn = env.dispatchers.render) }
 
     private class Cached(val session: ChatBootstrap, val expiresAt: Long)
 
@@ -157,17 +158,23 @@ class ChatService internal constructor(private val env: AppEnvironment) {
         }
     }
 
-    /** Runs [block] with [username]'s chat session; a 401 bootstraps again and runs it once more. */
+    /**
+     * Runs [block] with the chat session [username] has, whatever its age, so no action waits for a sign-in that is not
+     * needed. A 401 bootstraps again, once for all calls that had the refused session, and runs it once more.
+     */
     @Throws(Exception::class)
     suspend fun <T> call(username: String, block: suspend (ChatBootstrap) -> T): T {
-        val s = session(username)
+        val s = kept(username) ?: session(username)
         return try {
             block(s)
         } catch (e: ChatApiException) {
             if (e.status != 401) throw e
-            block(session(username, fresh = true))
+            block(kept(username)?.takeIf { it !== s } ?: session(username, fresh = true))
         }
     }
+
+    /** The session [username] has, whatever its age; null when there is none. */
+    internal suspend fun kept(username: String): ChatBootstrap? = withContext(env.dispatchers.main) { cache[username]?.session }
 
     /**
      * Accounts left the device ([AppEnvironment.accountsLeft]; null: all of them): their sessions, cached or on the

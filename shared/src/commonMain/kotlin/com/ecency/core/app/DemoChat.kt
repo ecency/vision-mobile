@@ -63,6 +63,9 @@ class DemoChat(private val nowMillis: () -> Long) {
     private var viewer = "spike-viewer"
     private val channels = mutableListOf<Room>()
     private val posts = mutableListOf<Post>()
+
+    /** Removed messages: on no page, but the pages before one of them are still given, as Mattermost does. */
+    private val removed = mutableListOf<Post>()
     private var seq = 0
     var privacy = "all"
 
@@ -263,11 +266,14 @@ class DemoChat(private val nowMillis: () -> Long) {
     private fun channelCall(request: AuthHttpRequest, id: String, rest: List<String>, m: String): HttpResult {
         val c = channels.firstOrNull { it.id == id } ?: return HttpResult(404, """{"error":"channel not found"}""")
         val what = rest[0]
+        // who is not in the channel can only join it, and nobody joins a direct message or a group
+        val allowed = if (what == "join") c.type == "O" else c.joined
+        if (!allowed) return HttpResult(403, """{"error":"forbidden"}""")
         return when {
             what == "join" -> {
                 c.joined = true
                 if ("VIEWER" !in c.members) c.members += "VIEWER"
-                ok(buildJsonObject { put("channel", channelJson(c)) })
+                ok(buildJsonObject { put("ok", true) })
             }
             what == "leave" || what == "members" && rest.getOrNull(1) == "me" -> {
                 c.joined = false
@@ -295,9 +301,9 @@ class DemoChat(private val nowMillis: () -> Long) {
             }
             what == "posts" && rest.size == 1 && m == "GET" -> {
                 val before = request.url.substringAfter("before=", "").substringBefore('&')
-                val all = posts.filter { it.channel == c.id }.sortedByDescending { it.at }
+                val all = (posts + removed).filter { it.channel == c.id }.sortedByDescending { it.at }
                 val from = if (before.isEmpty()) 0 else all.indexOfFirst { it.id == before } + 1
-                val page = if (from <= 0 && before.isNotEmpty()) emptyList() else all.drop(from).take(pageSize)
+                val page = if (from <= 0 && before.isNotEmpty()) emptyList() else all.drop(from).filter { it !in removed }.take(pageSize)
                 ok(buildJsonObject {
                     putJsonArray("order") { page.forEach { add(it.id) } }
                     putJsonObject("posts") { page.forEach { put(it.id, postJson(it)) } }
@@ -314,8 +320,8 @@ class DemoChat(private val nowMillis: () -> Long) {
             what == "posts" && rest.size == 1 && m == "POST" -> {
                 val b = body(request)
                 val pending = b["pendingPostId"].text().orEmpty()
-                // Mattermost dedupes creates on the pending post id: a retry gets the post it already made
-                posts.firstOrNull { pending.isNotEmpty() && it.channel == c.id && it.pendingId == pending }?.let { return ok(postJson(it)) }
+                // Mattermost dedupes creates on the pending post id: a retry gets the post it already made, for half a minute
+                posts.firstOrNull { pending.isNotEmpty() && it.channel == c.id && it.pendingId == pending && nowMillis() - it.at < PENDING_KEPT_MILLIS }?.let { return ok(postJson(it)) }
                 val p = Post("p${++seq}", c.id, "VIEWER", b["message"].text().orEmpty(), nowMillis(), rootId = b["rootId"].text().orEmpty(),
                     props = b["props"].obj() ?: JsonObject(emptyMap()), pendingId = pending)
                 posts += p
@@ -339,6 +345,7 @@ class DemoChat(private val nowMillis: () -> Long) {
             }
             rest.isEmpty() && m == "DELETE" -> {
                 posts.remove(p)
+                removed += p
                 ok(buildJsonObject { put("status", "OK") })
             }
             rest.firstOrNull() == "reactions" -> {
@@ -393,6 +400,14 @@ class DemoChat(private val nowMillis: () -> Long) {
         p.message = message
         p.editAt = nowMillis()
         emit("post_edited", channelId, buildJsonObject { put("post", postJson(p).toString()) })
+    }
+
+    /** Someone removes [postId]; the socket announces it (tests). */
+    fun remove(channelId: String, postId: String) {
+        val p = posts.firstOrNull { it.id == postId } ?: return
+        posts.remove(p)
+        removed += p
+        emit("post_deleted", channelId, buildJsonObject { put("post", postJson(p).toString()) })
     }
 
     /** The id of the newest message in [channelId] whose text is [message] (tests). */
@@ -456,10 +471,11 @@ class DemoChat(private val nowMillis: () -> Long) {
         emit("post_edited", channelId, buildJsonObject { put("post", json.toString()) })
     }
 
-    /** Someone else reacts to [postId] (demo runs and tests). */
-    fun react(channelId: String, postId: String, emoji: String, who: String = "spike-bob") {
-        posts.firstOrNull { it.id == postId }?.reactions?.add(emoji to who)
-        emit("reaction_added", channelId, buildJsonObject {
+    /** Someone else reacts to [postId], or takes that back (demo runs and tests). */
+    fun react(channelId: String, postId: String, emoji: String, who: String = "spike-bob", back: Boolean = false) {
+        val reactions = posts.firstOrNull { it.id == postId }?.reactions
+        if (back) reactions?.remove(emoji to who) else reactions?.add(emoji to who)
+        emit(if (back) "reaction_removed" else "reaction_added", channelId, buildJsonObject {
             put("reaction", buildJsonObject { put("emoji_name", emoji); put("user_id", userId(who)); put("post_id", postId) }.toString())
         })
     }
@@ -468,6 +484,7 @@ class DemoChat(private val nowMillis: () -> Long) {
         /** The server's COMMUNITY_CHANNEL_NAME_PATTERN. */
         private val COMMUNITY_NAME = Regex("^hive-[a-z0-9-]+$")
         const val PAGE = 30
+        private const val PENDING_KEPT_MILLIS = 30_000L
 
         /** A message of many lines (shown whole, never cut), added by [seedHistory]. */
         const val LONG_MESSAGE = "A long synthetic message. It goes on for a while so that it wraps over many lines on a phone. " +

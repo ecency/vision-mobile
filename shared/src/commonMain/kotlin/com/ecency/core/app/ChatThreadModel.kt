@@ -1,6 +1,8 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.chat.ChatApiException
+import com.ecency.core.api.chat.ChatBootstrap
 import com.ecency.core.api.chat.ChatPost
 import com.ecency.core.api.chat.ChatPostsPage
 import com.ecency.core.api.chat.ChatReaction
@@ -11,15 +13,19 @@ import com.ecency.core.api.ecency.ImageUploader
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.search.PostUrlParser
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.blocks.LinkTarget
 import com.ecency.core.render.blocks.SafeTarget
+import com.ecency.core.render.url.WebUrl
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
@@ -38,6 +44,16 @@ data class ChatQuote(val postId: String, val username: String?, val text: String
 data class ChatLinkCard(val url: String, val title: String, val summary: String, val image: String?, val post: PostKey? = null) {
     /** What a tap opens: the post the card shows, in the app (whichever frontend the link was on), else the link. */
     val openUrl: String get() = post?.let { "https://ecency.com/@${it.author}/${it.permlink}" } ?: url
+
+    private val host: String? by lazy {
+        WebUrl.parse(url)?.takeIf { it.scheme == "https" || it.scheme == "http" }?.hostname?.removePrefix("www.")?.uppercase()
+    }
+
+    /**
+     * The card's first line, where it goes (RN LinkPreview): the site of its address in capitals, or that it is a Hive
+     * post when the app read that post ([post]).
+     */
+    val site: String get() = if (post != null) L.native.chatThread.hivePost else host ?: L.native.chatThread.link
 }
 
 /** One row of a conversation (newest first, as RN's inverted list). */
@@ -64,8 +80,10 @@ data class ChatMessageItem(
     val authorOfficial: Boolean = false,
     /** The text as blocks (#3468); empty for a message that is only images. */
     val blocks: List<ChatBlock>,
-    /** Image urls of the message, through the image proxy. */
+    /** Image urls of the message, through the image proxy, each once: what the gallery shows. */
     val images: List<String>,
+    /** The first few of [images] at the size a bubble needs: what it draws. The last one stands for [moreImages] too. */
+    val shownImages: List<String>,
     val quote: ChatQuote?,
     val card: ChatLinkCard?,
     val reactions: List<ReactionPill>,
@@ -79,6 +97,17 @@ data class ChatMessageItem(
 
     /** The text as one run of spans ([ChatText.flatten], once per item): what a screen reader reads, and the links in it. */
     val spans: List<ChatSpan> = ChatText.flatten(blocks)
+
+    /** How many pictures only the gallery shows. */
+    val moreImages: Int get() = images.size - shownImages.size
+
+    companion object {
+        /** Pictures drawn in one bubble: each is loaded and kept in memory while the message is on screen. */
+        const val MAX_SHOWN_IMAGES = 4
+
+        /** The width a bubble's picture is asked for, in pixels: a 16:9 one still fills the 220 x 160 box at 3.5 pixels a point. */
+        const val SHOWN_IMAGE_WIDTH = 1024
+    }
 }
 
 /** "@name joined 2 hours ago" (RN SystemMessageItem); [account] opens the quick profile. */
@@ -126,6 +155,9 @@ enum class ChatMessageAction(private val labelText: () -> String, val destructiv
     val label: String get() = labelText()
 }
 
+/** A conversation the reader is not in and did not open from their own list: asked whether to join, joining, or one they cannot join. */
+enum class ChatJoin { ASK, JOINING, REFUSED }
+
 data class ChatThreadState(
     val account: String? = null,
     val channelId: String = "",
@@ -143,6 +175,8 @@ data class ChatThreadState(
     val loaded: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
+    /** The reader is not in this channel ([joinNotice]): nothing of it is shown, written or marked as read before they [ChatThreadModel.join]. */
+    val join: ChatJoin? = null,
     /** The item that carries "New messages" above it. */
     val unreadItemId: String? = null,
     /** An item to scroll to once (the first unread, a pinned message); the UI calls [ChatThreadModel.consumeScroll]. */
@@ -188,6 +222,14 @@ data class ChatThreadState(
     val isGroup: Boolean get() = type == "G"
     val canPin: Boolean get() = isDirect || canModerate
     val canSend: Boolean get() = text.isNotBlank() && !sending && !uploading
+
+    /** What stands in place of the messages and the composer while [join] is set (web ChannelJoinPrompt). */
+    val joinNotice: String?
+        get() = when (join) {
+            null -> null
+            ChatJoin.REFUSED -> L.native.chatThread.joinNoAccess
+            else -> L.native.chatThread.joinRequired
+        }
 }
 
 /**
@@ -205,33 +247,74 @@ class ChatThreadModel internal constructor(
 ) : StateModel<ChatThreadState>(ChatThreadState(channelId = channelId, type = type), env.dispatchers) {
     private val owner: String? = env.session.current.username
     private var posts: List<ChatPost> = emptyList()
+        set(value) {
+            if (value.firstOrNull()?.id != field.firstOrNull()?.id) newestHere = env.security.monotonicMillis()
+            field = value
+        }
+
+    /** Since when the newest of [posts] is here, on the clock nobody can set ([saidAfter]). */
+    private var newestHere = 0L
     private val roots = mutableMapOf<String, ChatPost>()
 
     /** Roots the server answered 404 for ([fetchRoots]): not asked for again. */
     private val goneRoots = mutableSetOf<String>()
 
+    /** Roots on their way ([fetchRoots]). */
+    private val rootsAsked = mutableSetOf<String>()
+
     /** The server answered 405 to a root read: no root is asked for again in this conversation ([fetchRoots]). */
     private var rootsUnavailable = false
 
+    /** What a message's [body] reads as: its blocks, its images through the proxy at [base] (all, and those the bubble draws), and the Hive post it links to. */
+    private class MessageText(
+        val body: String, val base: String, val blocks: List<ChatBlock>, val images: List<String>, val shownImages: List<String>, val link: Pair<String, PostKey>?,
+    )
+
     /**
-     * The blocks of each message by post id and text: a rebuild (every new message, reaction or typing user) parses
-     * only messages that are new or edited (RN memoizes per message too).
+     * What was read of each message, by post id: a rebuild (every new message, reaction or typing user) parses only
+     * messages that are new or edited (RN memoizes per message too).
      */
-    private val spanCache = HashMap<String, Pair<String, List<ChatBlock>>>()
+    private val spanCache = HashMap<String, MessageText>()
 
     internal var spanParses = 0
         private set
 
-    private fun blocksFor(id: String, text: String): List<ChatBlock> {
-        spanCache[id]?.let { (cached, blocks) -> if (cached == text) return blocks }
+    private fun kept(p: ChatPost): MessageText? = spanCache[p.id]?.takeIf { it.body == p.body && it.base == env.proxyBase }
+
+    private fun textOf(p: ChatPost): MessageText {
+        kept(p)?.let { return it }
         if (spanCache.size > SPAN_CACHE_MAX) spanCache.clear()
         spanParses++
-        return ChatText.blocks(text).also { spanCache[id] = text to it }
+        return read(p.body, env.proxyBase).also { spanCache[p.id] = it }
     }
+
+    private fun read(body: String, base: String): MessageText {
+        val content = ChatText.content(body)
+        val proxy = ImageProxy(base)
+        val pictures = content.images.associateBy { proxy.proxify(it) }
+        val shown = pictures.values.take(ChatMessageItem.MAX_SHOWN_IMAGES).map { proxy.proxify(it, width = ChatMessageItem.SHOWN_IMAGE_WIDTH) }
+        return MessageText(body, base, ChatText.blocks(content.text), pictures.keys.toList(), shown, hiveLink(body))
+    }
+
+    /** Reads the texts of a [page] on the render threads, for the [rebuild] that shows it. */
+    private suspend fun readTexts(page: List<ChatPost>) {
+        val base = env.proxyBase
+        val texts = dispatchers.rows(page.filter { !it.isSystemJoin && kept(it) == null }, "chatThread.text") { it.id to read(it.body, base) }
+        spanParses += texts.size
+        spanCache += texts
+    }
+
     private val lookup = mutableMapOf<String, ChatUser>()
     private var memberIds: List<String> = emptyList()
     private var onlineIds: List<String> = emptyList()
-    private var before: String? = null
+
+    /** The oldest message read so far, whether it is shown or not: the pages before it are still to come. */
+    private var before: ChatPost? = null
+
+    /** The first page is still to come, or it failed. */
+    private val nothingRead: Boolean get() = before == null && current.hasMore
+
+    /** When the reader was here last: the "New messages" marker stands above what came after it. */
     private var anchor: Long? = null
     private var lastMarked = 0L
     private var markedAny = false
@@ -239,6 +322,15 @@ class ChatThreadModel internal constructor(
     private var groupUsers: List<ChatUser> = emptyList()
     private var channelName: String = ""
     private var loadJob: Job? = null
+    private var catchUpJob: Job? = null
+    private var detailsJob: Job? = null
+
+    /** What stands around the messages ([loadDetails]) could not all be read: asked for again with the next newest page that comes. */
+    private var detailsOwed = false
+
+    /** The pinned messages as the chat listed them last, and what the reader pinned or took down since that was asked for: it is newer. */
+    private var pinnedIds = emptySet<String>()
+    private val ownPins = mutableMapOf<String, Boolean>()
     private var previewJob: Job? = null
     private var banJob: Job? = null
     private var sendBoundJob: Job? = null
@@ -246,8 +338,9 @@ class ChatThreadModel internal constructor(
     private var active = false
 
     /**
-     * The socket was down (inactive, behind the lock, or dropped) after the thread loaded: [catchUp] reads what it
-     * missed once the socket is up again. [missedFrom] is what the thread held when it went down.
+     * The socket was not up all the time since the newest page was asked for (still being made, inactive, behind the
+     * lock, or dropped): [catchUp] reads what it missed once the socket is up. [missedFrom] is what the thread held when
+     * it went down, or that page.
      */
     private var missed = false
     private var missedFrom: Set<String> = emptySet()
@@ -256,50 +349,212 @@ class ChatThreadModel internal constructor(
     private var catchingUp = false
     private var catchUpAgain = false
 
-    /** Bumped by every pull to refresh: a catch-up read that started before one is older than what it shows. */
-    private var refreshGen = 0
+    private fun markMissed() {
+        if (missed) return
+        missed = true
+        missedFrom = posts.map { it.id }.toSet() - sentOnly
+    }
 
-    /** What changed here in a message while a catch-up read was out: the read's older copy does not undo it. */
-    private enum class LiveChange { EDIT, REACTIONS, PIN }
-    private val changedDuringCatchUp = mutableMapOf<String, MutableSet<LiveChange>>()
+    // ---- the messages shown: [posts] changes only here, and when the thread is emptied ----
 
-    private fun changedLive(id: String, change: LiveChange) {
-        if (catchingUp) changedDuringCatchUp.getOrPut(id) { mutableSetOf() } += change
+    /**
+     * A page of messages on its way. The server read it at some moment after the ask, so whatever is told or done here
+     * since the ask is as new as the page or newer, in whichever order the two arrive ([merge]).
+     */
+    private class PageRead(
+        /** The message the page ends before; null for the newest page. */
+        val from: String?,
+        /** A pull to refresh: the thread starts over from this page. */
+        val refresh: Boolean,
+        /** What the thread held at the ask. */
+        val held: Set<String>,
+        /** What it held when the connection was last up all the time ([missedFrom]). */
+        val gap: Set<String>,
+        /**
+         * The connection was up at the ask: it brings what comes after the page; a drop meanwhile is noted by itself.
+         * Not beside the question to join, where the thread takes nothing from it ([onEvent]).
+         */
+        val live: Boolean,
+        /** Which read it is, in the order they were asked for. */
+        val asked: Int,
+    ) {
+        /** What was told or done to a message since the ask, in order, whether the thread holds that message or not. */
+        val since = mutableListOf<Pair<String, (ChatPost) -> ChatPost>>()
+    }
+
+    private val readsOut = mutableListOf<PageRead>()
+    private var readsAsked = 0
+
+    /** Which read ([PageRead.asked]) brought the newest page the thread has. */
+    private var newestRead = 0
+
+    /**
+     * Asks for the newest page, or the one [from] a message back; until it is here and its texts are read, what is told
+     * or done in the thread is kept for it. Null when the chat does not let the reader read: they are asked whether to
+     * join ([askToJoin]).
+     *
+     * RN joins by itself and reads again. So does the app, but only while it opens a conversation of the reader's own
+     * list, the search or a profile ([joinsByItself]): one who was in it and is not any more has left it or was taken
+     * out, and only their tap brings them back. A refusal without a word of the chat is no answer of the chat, and one of
+     * the sign-in (a banned account) is about the account, not the channel: both are failed reads.
+     */
+    private suspend fun ask(u: String, from: String?, refresh: Boolean): Pair<PageRead, ChatPostsPage>? {
+        val viewer = viewer(u)
+        var refused: ChatApiException? = null
+        suspend fun page(channel: String): Pair<PageRead, ChatPostsPage> {
+            val read = PageRead(from, refresh, posts.map { it.id }.toSet(), missedFrom, socket.connected && current.join == null, ++readsAsked)
+            readsOut += read
+            try {
+                val page = env.chat.call(u) {
+                    try {
+                        env.chat.api.posts(it.token, channel, from, viewer)
+                    } catch (e: ChatApiException) {
+                        refused = e
+                        throw e
+                    }
+                }
+                readTexts(page.posts)
+                return read to page
+            } finally {
+                readsOut -= read
+            }
+        }
+        return try {
+            page(channelId)
+        } catch (e: ChatApiException) {
+            if (e !== refused) throw e
+            if (joinsByItself && nothingRead && current.join == null) {
+                if (e.status !in setOf(401, 403, 404)) throw e
+                val joined = env.chat.call(u) { env.chat.api.join(it.token, channelId) }
+                page(joined?.id ?: channelId)
+            } else {
+                if (e.status !in setOf(403, 404) || !e.serverText) throw e
+                if (user != null) askToJoin()
+                null
+            }
+        }
+    }
+
+    /** A page is here: the people, the numbers and the rights that came with it, then its messages. False when those no longer fit ([merge]). */
+    private fun land(u: String, read: PageRead, page: ChatPostsPage): Boolean {
+        page.users.forEach { lookup[it.id] = it }
+        page.memberCount?.let { c -> setState { it.copy(memberCount = c) } }
+        page.onlineUserIds?.let { onlineIds = it }
+        applyRights(page, read.asked)
+        lastVisit(page.lastViewedAt)
+        val fits = merge(page.posts, read)
+        // with a newest page only: scrolling back does not ask for them again and again while they fail
+        if (detailsOwed && read.from == null) loadDetails(u)
+        // a send that waits for its answer, or lost it, is over once the thread has its message: with the same words the later one first
+        for ((id, sent) in inFlight.toList().asReversed()) posts.firstOrNull { it.id !in ended && sent.isIt(it, current.viewerId) }?.let { wentIn(id, it) }
+        return fits
+    }
+
+    /** The first [time] the chat gives for the reader's last visit counts. Once this visit is marked ([markViewed]) it would be this one. */
+    private fun lastVisit(time: Long?) {
+        if (anchor == null && lastMarked == 0L) anchor = time?.takeIf { it != 0L }
+    }
+
+    /** What the messages of a [page] name and do not bring: people, the messages they quote, the posts they link to. */
+    private suspend fun lookUp(u: String, page: List<ChatPost>) {
+        resolveUsers(u, posts.map { it.userId }.filter { it.isNotEmpty() && it !in lookup }.distinct())
+        fetchRoots(u, page.map { it.rootId }.filter { it.isNotEmpty() && posts.none { p -> p.id == it } && it !in roots && it !in goneRoots }.distinct())
+        fetchCards(page)
+    }
+
+    /** Messages removed while this thread was open: for good, a page read before that does not bring them back. */
+    private val deletedIds = mutableSetOf<String>()
+
+    /**
+     * The reader's messages from here that no page has brought yet. A page that is a moment behind does not take them
+     * away ([merge]), and what the thread held before them may still lack others' messages ([missedFrom]).
+     */
+    private val sentOnly = mutableSetOf<String>()
+
+    /** Something was told or done to message [id]: [how] changes the copy shown and the one a page on its way brings, which may have it already. */
+    private fun change(id: String, how: (ChatPost) -> ChatPost) {
+        readsOut.forEach { it.since += id to how }
+        posts = posts.map { if (it.id == id) how(it) else it }
+        rebuild()
+    }
+
+    /** Message [id] was removed. */
+    private fun drop(id: String) {
+        deletedIds += id
+        posts = posts.filter { it.id != id }
+        rebuild()
     }
 
     /**
-     * The read's [p], with what changed here while it was out: an edit keeps the edited copy (the server's, newer
-     * than the read) unless the read's is newer still; reactions and a pin keep only that field, so a newer text the
-     * read brings (edited elsewhere while away) is kept.
+     * A message was told or [sent]: it goes in its place by time, once. One from before the oldest message read is left
+     * to the pages before, which bring it with everything between. False when the thread has nothing new to show.
      */
-    private fun withLiveChanges(p: ChatPost, live: ChatPost?): ChatPost {
-        val changes = changedDuringCatchUp[p.id] ?: return p
-        live ?: return p
-        if (LiveChange.EDIT in changes && live.editAt >= p.editAt) return live
-        return p.copy(
-            reactions = if (LiveChange.REACTIONS in changes) live.reactions else p.reactions,
-            isPinned = if (LiveChange.PIN in changes) live.isPinned else p.isPinned,
-        )
+    private fun add(p: ChatPost, sent: Boolean = false): Boolean {
+        if (current.join != null || p.id in deletedIds || posts.any { it.id == p.id } || p.timestamp < (before?.timestamp ?: 0)) return false
+        if (sent) sentOnly += p.id
+        posts = (listOf(p) + posts).sortedByDescending { it.timestamp }
+        return true
     }
 
-    private fun markMissed() {
-        if (missed || !current.loaded) return
-        missed = true
-        missedFrom = posts.map { it.id }.toSet()
+    /**
+     * The messages of a page join the thread, as the server has them, with what was told or done to them since the ask
+     * on top. Of the messages shown that the page does not have, these stay: what came since the ask, what is older than
+     * the page, and the reader's own newest one for one page more ([sentOnly]). Any other would be on it, so it was removed.
+     * The thread starts over when nothing was read before, on a pull to refresh, and when more was missed than the page
+     * holds: what is older than the page goes then, as it would stand over a gap; the pages before bring it again.
+     * Two pages can be out at once. A newest page asked for before the one the thread has says nothing any more, nor
+     * does a page before a message where the thread no longer ends: false for these two.
+     */
+    private fun merge(page: List<ChatPost>, read: PageRead): Boolean {
+        if (if (read.from == null) read.asked < newestRead else read.from != before?.id) return false
+        val had = posts.map { it.id }.toSet()
+        val brought = page.map { it.id }.toSet()
+        val rows = page.filter { it.id !in deletedIds }.map { p -> read.since.fold(p) { now, (id, how) -> if (id == p.id) how(now) else now } }
+        val oldest = page.lastOrNull()?.timestamp ?: 0
+        val newest = page.firstOrNull()?.timestamp ?: 0
+        val startsOver = read.from == null && (read.refresh || before == null || brought.none { it in read.gap })
+        val stays = posts.filter { p ->
+            p.id !in brought && when {
+                read.from != null -> true
+                p.id !in read.held -> !startsOver || p.timestamp >= oldest
+                p.timestamp <= oldest -> !startsOver
+                else -> p.id in sentOnly && p.timestamp >= newest
+            }
+        }
+        posts = (stays + rows).distinctBy { it.id }.sortedByDescending { it.timestamp }
+        sentOnly -= brought
+        if (read.from == null) {
+            newestRead = read.asked
+            sentOnly -= read.held
+            // what is missed from now on is measured from this page
+            missedFrom = brought
+            if (!read.live) missed = true
+        }
+        if (read.from == null && !startsOver) return true
+        // a page before that adds nothing or ends where it began (a server that ignored it) ends the history
+        val more = if (startsOver) page.isNotEmpty() else brought.any { it !in had } && page.last().id != read.from
+        if (startsOver || page.isNotEmpty()) before = page.lastOrNull()
+        setState { it.copy(hasMore = more) }
+        return true
     }
-
-    /** Messages deleted while this thread was open: a page read before the deletion does not bring them back. */
-    private val deletedIds = mutableSetOf<String>()
 
     /** The list (or a profile) handed over what it knew about the channel. */
     private val hinted: Boolean = env.chat.hints[channelId]?.channel != null
+
+    /**
+     * Opened from the reader's own list, the search or a profile, which hand over its type: joined by itself when the
+     * server does not let the reader read ([ask]). A link names any channel: they are asked ([ChatJoin]).
+     */
+    private val joinsByItself: Boolean = hinted && type.isNotEmpty()
+
+    /** What stands for a name not known yet: the channel's id (RN), or "Channel" for one the reader was asked to join. */
+    private var noName = channelId
     private var dead = false
 
     /** A posts page has said what the viewer may do ([applyRights]): until then no "for moderators" notice. */
     private var rightsKnown = false
 
-    /** Posts reads in the order they were sent, and the latest whose rights stand: an older read landing late never overrides a newer one. */
-    private var rightsAsked = 0
+    /** The latest read whose rights stand ([PageRead.asked]): an older one landing late never overrides a newer one. */
     private var rightsHeld = 0
     private val repliedHere = mutableSetOf<String>()
     private val typingUntil = mutableMapOf<String, Long>()
@@ -312,7 +567,7 @@ class ChatThreadModel internal constructor(
         if (up) catchUp() else markMissed()
     }
 
-    // what the last send put on the wire, to recognise its echo (RN lastSent* refs)
+    // what the last send put on the wire, to recognise its echo (RN lastSent* refs) and the same message tapped again
     private var pendingId: String? = null
     private var pendingMessage: String? = null
     private var pendingRoot: String? = null
@@ -321,15 +576,41 @@ class ChatThreadModel internal constructor(
     private var pendingGen = 0
     /** Bumped by every send: only the latest one frees the button. */
     private var sendGen = 0
-    /** Pending post ids the server took (by echo or by answer): each counts once as sent, its echo is shown once. */
-    private val landed = mutableSetOf<String>()
 
     /** What a send took from the composer: on success those parts go, unless the user has replaced them since. */
     private class Captured(val message: String, val editing: String?, val replyTo: String?, val previewUrl: String?, val mentions: List<ChatMention>)
 
-    /** A create on the wire, by pending post id: its echo counts even after a later send took the pending fields. */
-    private class Flight(val gen: Int, val captured: Captured)
+    /**
+     * A create that is not known to be in the chat ([wentIn]), by pending post id: its echo counts even after a later
+     * send took the pending fields. One whose answer was [lost] stays, as it may be in: a page that has it says so
+     * ([isIt]). It goes when the chat refused it, and for a new message with the same words. [after]: [saidAfter] as it
+     * was first sent. [again]: a try before this one may have brought it in.
+     */
+    private class Flight(val gen: Int, val captured: Captured, val root: String, val after: Long, val again: Boolean) {
+        var lost = false
+
+        fun isIt(p: ChatPost, viewer: String?): Boolean =
+            p.timestamp > after && p.userId == viewer && p.rootId == root && p.message == captured.message
+    }
     private val inFlight = mutableMapOf<String, Flight>()
+
+    /** The messages that ended a send: each ends only one. */
+    private val ended = mutableSetOf<String>()
+
+    /**
+     * The server's time after which a message sent now is said: when the newest message here was said, and as much later
+     * as that one has been here, less [ECHO_WINDOW_MILLIS]. So the same words the reader said on another device while
+     * nothing was told here are not taken for it, however far the phone's clock is off.
+     *
+     * What this cannot tell apart: the same words said elsewhere within that half minute or later, or since a newest
+     * message that was old already when it was read. Before anything was read only the phone's clock says when it is: more
+     * than half a minute ahead of the server's, and a message whose answer was lost is not recognised; behind it, and one
+     * with the same words said that much earlier is taken for it.
+     */
+    private fun saidAfter(): Long {
+        val newest = posts.firstOrNull()?.timestamp ?: return if (nothingRead) env.nowMillis() - ECHO_WINDOW_MILLIS else 0
+        return newest + maxOf(0, env.security.monotonicMillis() - newestHere - ECHO_WINDOW_MILLIS)
+    }
 
     init {
         val hint = env.chat.hints[channelId]
@@ -357,8 +638,19 @@ class ChatThreadModel internal constructor(
                     markMissed()
                     socket.disconnect()
                 } else if (active) {
-                    connect()
+                    shown()
                 }
+            }
+        }
+        scope.launch {
+            // the network is back: a conversation that could not be read loads (as the chat list), one not live connects
+            var wasOnline = env.connectivity.current.online
+            env.connectivity.state.collect { c ->
+                val back = c.online && !wasOnline
+                wasOnline = c.online
+                if (!back || !visible()) return@collect
+                if (current.loaded && nothingRead) load(refresh = false)
+                connect()
             }
         }
         scope.launch {
@@ -374,15 +666,44 @@ class ChatThreadModel internal constructor(
 
     private val user: String? get() = owner.takeIf { !dead && env.session.current.username == it }
 
+    /** The account that can do something here: nobody while the question to join stands. */
+    private val member: String? get() = user.takeIf { current.join == null }
+
+    /**
+     * What the user did to a message (send, edit, reaction, deletion, pin) goes on when the conversation is left or the
+     * account changes, as RN's calls end after their screen is gone. It keeps the account it was made with; what it
+     * brought back is shown only while the conversation [isOpen], a failure is said either way ([failure]).
+     */
+    private fun write(block: suspend CoroutineScope.() -> Unit): Job = env.background.launch(block = block)
+
+    /** The reader's last tap on each reaction and pin of a message ([inTurn]). */
+    private val lastTaps = mutableMapOf<String, Job>()
+
+    /** [write], once the tap before on the same [thing] is answered: the chat gets on and off in the order of the taps, and the last one stays. */
+    private fun inTurn(thing: String, block: suspend CoroutineScope.() -> Unit) {
+        val before = lastTaps[thing]
+        lastTaps[thing] = write {
+            before?.join()
+            // nothing goes out beside the question to join, which may have come meanwhile
+            if (current.join == null) block()
+        }
+    }
+
+    /** The conversation is still on screen or under another screen, for the account it was opened with. */
+    private val isOpen: Boolean get() = user != null && scope.isActive
+
+    /** The text of a failed [write]: why, or what was not done ([fallback]) once nothing on screen says what it was about. */
+    private fun failure(e: Exception, fallback: String, where: String): String =
+        if (isOpen) ChatsModel.message(e, fallback, where) else AppError.from(e, where).copy(message = fallback).text
+
     /** The account left: nothing of this conversation is asked for or shown again. */
     private fun stop() {
         if (dead) return
         dead = true
-        loadJob?.cancel()
-        previewJob?.cancel()
-        quoteJob?.cancel()
+        listOf(loadJob, catchUpJob, detailsJob, previewJob, quoteJob, banJob).forEach { it?.cancel() }
         socket.disconnect()
         posts = emptyList()
+        pinnedIds = emptySet()
         roots.clear()
         goneRoots.clear()
         lookup.clear()
@@ -398,22 +719,40 @@ class ChatThreadModel internal constructor(
         val u = user ?: return
         scope.launch {
             try {
-                val session = env.chat.session(u)
-                session.user?.let { lookup[it.id] = it }
-                setState { it.copy(viewerId = session.userId) }
+                signedIn(env.chat.session(u))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // not reported: the first page reports the failure
-                // the first page reports the failure
             }
             if (user == null) return@launch
-            launch { loadMembers(u) }
-            launch { loadPinnedCount(u) }
-            // without the list's details (a conversation restored after the app was closed), and for a group always
-            if (current.isGroup || !hinted) launch { refreshChannel(u) }
+            loadDetails(u)
             load(refresh = false)
             if (active) connect()
+        }
+    }
+
+    /** The reader's chat id: it says which messages are their own (Edit, Remove). When the sign-in on opening failed, it comes with the first one that works. */
+    private suspend fun viewer(u: String): String? = current.viewerId ?: signedIn(env.chat.call(u) { it })
+
+    /** Who the chat says the reader is; nothing of an account that left meanwhile is kept. */
+    private fun signedIn(session: ChatBootstrap): String? {
+        if (isOpen) {
+            session.user?.let { lookup[it.id] = it }
+            setState { it.copy(viewerId = session.userId) }
+        }
+        return session.userId
+    }
+
+    /** What stands around the messages: who is in it, how many are pinned, its name and header. Asked again, it drops the answers from before. */
+    private fun loadDetails(u: String) {
+        detailsOwed = false
+        detailsJob?.cancel()
+        detailsJob = scope.launch {
+            launch { loadMembers(u) }
+            launch { loadPinnedCount(u) }
+            // without the list's details (a link, a conversation restored after the app was closed), and for a group always
+            if (current.isGroup || !hinted || current.type.isEmpty()) launch { refreshChannel(u) }
         }
     }
 
@@ -421,10 +760,7 @@ class ChatThreadModel internal constructor(
         try {
             val members = env.chat.call(u) { env.chat.api.members(it.token, channelId) }
             memberIds = members.map { it.userId }
-            val viewer = current.viewerId
-            if (anchor == null && viewer != null) {
-                members.firstOrNull { it.userId == viewer }?.lastViewedAt?.let { anchor = it; rebuild() }
-            }
+            current.viewerId?.let { viewer -> lastVisit(members.firstOrNull { it.userId == viewer }?.lastViewedAt) }
             if (memberIds.isNotEmpty()) {
                 val users = env.chat.call(u) { env.chat.api.usersByIds(it.token, memberIds) }
                 users.forEach { lookup[it.id] = it }
@@ -435,20 +771,24 @@ class ChatThreadModel internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            detailsOwed = true
             ErrorReports.quiet(e, "chatThread.members")
             // RN ignores member failures so the messages still show
         }
     }
 
     private suspend fun loadPinnedCount(u: String) {
+        ownPins.clear()
         try {
-            val pinned = env.chat.call(u) { env.chat.api.pinned(it.token, channelId) }
-            if (user != null) setState { it.copy(pinnedCount = pinned.size) }
+            val pinned = env.chat.call(u) { env.chat.api.pinned(it.token, channelId) }.map { it.id }
+            if (user == null) return
+            pinnedIds = pinned.filter { ownPins[it] != false }.toSet() + ownPins.filterValues { it }.keys
+            rebuild()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            detailsOwed = true
             ErrorReports.quiet(e, "chatThread.pinnedCount")
-            setState { it.copy(pinnedCount = 0) }
         }
     }
 
@@ -488,7 +828,7 @@ class ChatThreadModel internal constructor(
             }
             if (!hinted) {
                 channelName = if (c.isDirect) channelName.ifEmpty { c.directUser?.hiveName ?: c.shownName } else c.shownName
-                if (anchor == null) anchor = listOf(c.lastViewedAt, c.lastViewAt).firstOrNull { it != null && it != 0L }
+                lastVisit(listOf(c.lastViewedAt, c.lastViewAt).firstOrNull { it != null && it != 0L })
             }
             groupUsers = c.groupUsers
             groupUsers.forEach { x -> lookup.getOrPut(x.id) { x } }
@@ -498,6 +838,7 @@ class ChatThreadModel internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            detailsOwed = true
             ErrorReports.quiet(e, "chatThread.channel")
         }
     }
@@ -512,8 +853,8 @@ class ChatThreadModel internal constructor(
                 val viewer = s.viewerId
                 val other = if (viewer != null && memberIds.size == 2) memberIds.firstOrNull { it != viewer }?.let { lookup[it] } else null
                 official = s.isDirect && other?.isOfficial == true
-                if (other != null) firstText(other.safeNickname, other.safeName, other.username, other.hiveName) ?: channelName.ifEmpty { channelId }
-                else channelName.ifEmpty { channelId }
+                if (other != null) firstText(other.safeNickname, other.safeName, other.username, other.hiveName) ?: channelName.ifEmpty { noName }
+                else channelName.ifEmpty { noName }
             }
         }
         setState { it.copy(title = title, official = official) }
@@ -533,10 +874,12 @@ class ChatThreadModel internal constructor(
     /**
      * The socket is up again after a gap ([missed]): the newest page is read and merged, so messages sent while it was
      * down show without a pull to refresh. Waits for the socket (its up callback calls this) and for a page load that is
-     * running (it calls this when it ends); a message changed here while the read is out keeps its newer copy; a read
-     * that a pull to refresh overtook, or that ends while the thread is hidden or inactive, changes nothing and stays
-     * owed. When none of the page is in what the thread held before the gap (more was missed than a page holds), the
-     * thread starts again from that page, keeping what the socket delivered since.
+     * running (it calls this when it ends). The page counts whenever it lands, also while nobody looks ([merge]); only a
+     * read that fails stays owed.
+     *
+     * On opening this reads the newest page a second time. The first one is asked for before the connection is up, so
+     * that the messages do not wait for it, and the connection tells nothing of what was said before its hello: whether
+     * something was, only another read knows. A page asked for while the connection is up is not read again.
      */
     private fun catchUp() {
         val u = user ?: return
@@ -549,59 +892,25 @@ class ChatThreadModel internal constructor(
         if (!current.loaded || current.isLoading || current.isRefreshing) return
         missed = false
         catchingUp = true
-        changedDuringCatchUp.clear()
-        val gen = refreshGen
-        val before = missedFrom
-        scope.launch {
+        val gap = missedFrom
+        catchUpJob = scope.launch {
             try {
-                val asked = ++rightsAsked
-                val page = env.chat.call(u) { env.chat.api.posts(it.token, channelId, null, current.viewerId) }
+                val (read, page) = ask(u, null, refresh = false) ?: return@launch
                 if (user == null) return@launch
-                if (gen != refreshGen) {
-                    // a pull to refresh overtook it: read again after it (the refresh may have failed)
-                    missed = true
-                    missedFrom = before
-                    catchUpAgain = true
-                    return@launch
-                }
-                if (!visible() || current.isLoading || current.isRefreshing) {
-                    // owed: read again when the thread shows, or when the running load ends
-                    missed = true
-                    missedFrom = before
-                    return@launch
-                }
-                page.users.forEach { lookup[it.id] = it }
-                // a moderator given or taken while away (unless a newer page has spoken since)
-                applyRights(page, asked)
-                val now = posts.associateBy { it.id }
-                val read = page.posts.filter { it.id !in deletedIds }.map { p -> withLiveChanges(p, now[p.id]) }
-                val fresh = read.map { it.id }.toSet()
-                if (read.none { it.id in before }) {
-                    // a gap longer than a page: the thread starts again from it; what came live since stays
-                    val live = posts.filter { it.id !in before && it.id !in fresh }
-                    posts = (live + read).sortedByDescending { it.timestamp }
-                    this@ChatThreadModel.before = read.lastOrNull()?.id
-                    setState { it.copy(hasMore = read.isNotEmpty()) }
-                } else {
-                    // newest first, by time; a message the page holds again is the page's (edited since)
-                    posts = (posts.filter { it.id !in fresh } + read).sortedByDescending { it.timestamp }
-                }
+                setState { it.copy(error = null) }
+                land(u, read, page)
+                if (user == null) return@launch
                 rebuild()
-                resolveUsers(u, read.map { it.userId }.filter { it.isNotEmpty() && it !in lookup }.distinct())
-                val missingRoots = read.map { it.rootId }.filter { it.isNotEmpty() && posts.none { p -> p.id == it } && it !in roots && it !in goneRoots }.distinct()
-                fetchRoots(u, missingRoots)
-                fetchCards(read)
-                // marked read only while someone is looking
-                if (visible()) markViewed()
+                lookUp(u, page.posts)
+                markViewed()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 missed = true
-                missedFrom = before
+                missedFrom = gap
                 ErrorReports.quiet(e, "chatThread.catchUp")
             } finally {
                 catchingUp = false
-                changedDuringCatchUp.clear()
                 // never for a failed read (no retry loop): only a gap or return that came while it ran
                 if (catchUpAgain) {
                     catchUpAgain = false
@@ -618,48 +927,100 @@ class ChatThreadModel internal constructor(
         if (current.loaded && current.hasMore) load(refresh = false)
     }
 
+    /**
+     * The server does not let the reader read: nothing of the channel stays here, what is still asked about it is not
+     * waited for, and joining it is up to them. Nobody joins a direct message or a group: those are refused at once.
+     */
+    private fun askToJoin() {
+        listOf(loadJob, catchUpJob, detailsJob, quoteJob).forEach { it?.cancel() }
+        detailsOwed = true
+        posts = emptyList()
+        pinnedIds = emptySet()
+        before = null
+        lastMarked = 0
+        typingUntil.clear()
+        noName = L.chats.channel
+        setState {
+            it.copy(
+                join = if (it.isDirect || it.isGroup) ChatJoin.REFUSED else ChatJoin.ASK, memberCount = 0, loaded = false, hasMore = true, isLoading = false, isRefreshing = false,
+                error = null, typing = null,
+            )
+        }
+        rebuild()
+        refreshTitle()
+    }
+
+    /**
+     * The reader joins the channel ([ChatJoin.ASK]) and reads it. Leaving meanwhile does not take it back ([write]): the
+     * channel is then in their list, marked as read as after a join from the search (RN `_handleJoinChannel`).
+     */
+    fun join() {
+        val u = user ?: return
+        if (current.join != ChatJoin.ASK) return
+        // a read asked for before the join: its refusal says nothing any more
+        loadJob?.cancel()
+        setState { it.copy(join = ChatJoin.JOINING, isLoading = false, isRefreshing = false, error = null) }
+        write {
+            try {
+                env.chat.call(u) { env.chat.api.join(it.token, channelId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // a private, archived or removed channel is not offered again until it is read again; anything else can be tried again
+                val refused = e is ChatApiException && !e.isBan && e.status in setOf(400, 403, 404)
+                if (isOpen) setState { it.copy(join = if (refused) ChatJoin.REFUSED else ChatJoin.ASK) }
+                val text = when {
+                    saidBan(e) -> null
+                    refused -> L.native.chatThread.joinNoAccess.takeIf { !isOpen }
+                    else -> failure(e, ChatsModel.UNABLE_TO_JOIN, "chatThread.join")
+                }
+                when {
+                    text == null -> Unit
+                    isOpen -> setState { it.copy(error = text) }
+                    else -> env.ui.toast(text)
+                }
+                return@write
+            }
+            if (isOpen) {
+                // the list and the badge read the new channel when this is left
+                markedAny = true
+                setState { it.copy(join = null) }
+                loadDetails(u)
+                load(refresh = false)
+                return@write
+            }
+            try {
+                env.chat.call(u) { env.chat.api.markViewed(it.token, channelId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "chatThread.markRead")
+            }
+            env.chat.refreshUnread()
+        }
+    }
+
     private fun load(refresh: Boolean) {
         val u = user ?: return
-        if (current.isLoading || current.isRefreshing) return
+        if (current.isLoading || current.isRefreshing || current.join == ChatJoin.JOINING) return
         if (!refresh && !current.hasMore) return
-        val from = if (refresh) null else before
-        if (refresh) refreshGen++
+        val from = if (refresh) null else before?.id
         setState { it.copy(isLoading = !refresh, isRefreshing = refresh, error = null) }
         loadJob = scope.launch {
             try {
-                // the viewer decides which messages are own (Edit, Remove): a first session read in start() that failed
-                // must not leave it unknown for as long as the screen lives
-                val viewer = current.viewerId ?: env.chat.call(u) { it.userId }?.also { id -> setState { it.copy(viewerId = id) } }
-                val asked = ++rightsAsked
-                val page = try {
-                    env.chat.call(u) { env.chat.api.posts(it.token, channelId, from, viewer) }
-                } catch (e: ChatApiException) {
-                    // RN: not a member yet, join and read again
-                    if (e.status !in setOf(401, 403, 404)) throw e
-                    val joined = env.chat.call(u) { env.chat.api.join(it.token, channelId) }
-                    env.chat.call(u) { env.chat.api.posts(it.token, joined?.id ?: channelId, from, viewer) }
-                }
+                val (read, page) = ask(u, from, refresh) ?: return@launch
                 if (user == null) return@launch
-                page.users.forEach { lookup[it.id] = it }
-                page.memberCount?.let { c -> setState { it.copy(memberCount = c) } }
-                page.onlineUserIds?.let { onlineIds = it }
-                applyRights(page, asked)
-                // the read time the posts page carries, when neither the list nor the members gave one
-                if (anchor == null) page.lastViewedAt?.takeIf { it != 0L }?.let { anchor = it }
-                val had = posts.size
-                val cursor = before
-                posts = if (refresh) page.posts else (posts + page.posts).distinctBy { it.id }
-                page.posts.lastOrNull()?.let { before = it.id }
-                // an older page that adds nothing or keeps the cursor (a server that ignored it) ends the history
-                val more = page.posts.isNotEmpty() && (refresh || (posts.size > had && before != cursor))
-                // a gap still owed is measured from the newest page just read
-                if (refresh && missed) missedFrom = posts.map { it.id }.toSet()
-                setState { it.copy(isLoading = false, isRefreshing = false, loaded = true, hasMore = more) }
+                // joined elsewhere since they were asked
+                if (current.join != null) setState { it.copy(join = null) }
+                val fits = land(u, read, page)
+                if (user == null) return@launch
+                setState { it.copy(isLoading = false, isRefreshing = false, loaded = true) }
                 rebuild()
-                resolveUsers(u, posts.map { it.userId }.filter { it.isNotEmpty() && it !in lookup }.distinct())
-                val missingRoots = page.posts.map { it.rootId }.filter { it.isNotEmpty() && posts.none { p -> p.id == it } && it !in roots && it !in goneRoots }.distinct()
-                fetchRoots(u, missingRoots)
-                fetchCards(page.posts)
+                // the thread started over meanwhile: the page before its end now, which the list asks for only when that end comes into view
+                if (!fits && from != null) loadMore()
+                // a sign-in or a connection that failed on opening works now
+                if (from == null) connect()
+                lookUp(u, page.posts)
                 afterLoad()
                 // a catch-up that waited for this load
                 catchUp()
@@ -667,7 +1028,9 @@ class ChatThreadModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 if (user == null) return@launch
-                setState { it.copy(isLoading = false, isRefreshing = false, loaded = true, error = ChatsModel.message(e, L.native.chatThread.unableToLoadMessages, "chatThread.load")) }
+                setState { it.copy(isLoading = false, isRefreshing = false, loaded = it.join == null, error = ChatsModel.message(e, L.native.chatThread.unableToLoadMessages, "chatThread.load")) }
+                // owed, and read once the connection is up
+                if (nothingRead) missed = true
                 catchUp()
             }
         }
@@ -680,15 +1043,15 @@ class ChatThreadModel internal constructor(
      */
     private fun afterLoad() {
         val s = current
-        if (s.items.size < AUTO_FILL_ROWS && s.hasMore && posts.isNotEmpty()) {
-            scope.launch { load(refresh = false) }
-        }
+        // at once, so a catch-up waits for it (it is read once, after the pages before)
+        if (s.items.size < AUTO_FILL_ROWS && s.hasMore && posts.isNotEmpty()) load(refresh = false)
         markViewed()
     }
 
-    /** RN `_markChannelViewed` with the newest post's time; at most once per newer post. */
+    /** RN `_markChannelViewed` with the newest post's time, while someone looks at it; at most once per newer post. */
     private fun markViewed() {
         val u = user ?: return
+        if (!visible()) return
         val latest = posts.maxOfOrNull { it.timestamp } ?: return
         if (latest == 0L || latest <= lastMarked) return
         lastMarked = latest
@@ -727,8 +1090,11 @@ class ChatThreadModel internal constructor(
      * the rest of this conversation. Neither is reported; any other failure is, quietly.
      */
     private suspend fun fetchRoots(u: String, ids: List<String>) {
-        if (ids.isEmpty() || rootsUnavailable) return
-        for (id in ids) {
+        if (rootsUnavailable) return
+        // two pages can be looked up at once (the first one and the catch-up after it): a root is on its way once
+        val missing = ids.filter { rootsAsked.add(it) }
+        if (missing.isEmpty()) return
+        for (id in missing) {
             if (rootsUnavailable) break
             try {
                 env.chat.call(u) { env.chat.api.post(it.token, channelId, id) }?.let { roots[it.id] = it }
@@ -742,6 +1108,8 @@ class ChatThreadModel internal constructor(
                     404 -> goneRoots += id
                     else -> ErrorReports.quiet(e, "chatThread.roots")
                 }
+            } finally {
+                rootsAsked -= id
             }
         }
         if (user == null) return
@@ -751,8 +1119,10 @@ class ChatThreadModel internal constructor(
 
     /** RN HiveLinkPreview for messages without link props: the post a message links to, read from the chain. */
     private suspend fun fetchCards(page: List<ChatPost>) {
-        val keys = page.mapNotNull { hiveLink(it)?.second }.filter { it !in cards }.distinct().take(MAX_CARD_FETCHES)
+        val keys = page.filter { it.linkUrl == null }.mapNotNull { kept(it)?.link?.second }.filter { it !in cards }.distinct().take(MAX_CARD_FETCHES)
         if (keys.isEmpty()) return
+        // no card until it is read; a page looked up meanwhile does not ask for it again
+        keys.forEach { cards[it] = null }
         for (key in keys) {
             cards[key] = try {
                 env.api.posts.getPost(key.author, key.permlink, observer = null)?.let { p -> card(p, "") }
@@ -768,19 +1138,14 @@ class ChatThreadModel internal constructor(
 
     private suspend fun card(p: Post, url: String): ChatLinkCard? {
         if (p.title.isEmpty()) return null
-        val summary = p.metadata.description?.takeIf { it.isNotEmpty() } ?: withContext(env.dispatchers.render) { env.renderer.summary(p) }.take(150)
+        val summary = withContext(env.dispatchers.render) { env.renderer.summary(p) }.take(150)
         val image = withContext(env.dispatchers.render) { env.renderer.cardImage(p) }
-        return ChatLinkCard(url.ifEmpty { "https://ecency.com/@${p.author}/${p.permlink}" }, p.title, summary, image, p.key)
+        return ChatLinkCard(url.ifEmpty { "https://ecency.com/@${p.author}/${p.permlink}" }, Bidi.withoutControls(p.title), Bidi.withoutControls(summary), image, p.key)
     }
 
-    /** The first non-image url of a message without link props, when it is a Hive post. */
-    private fun hiveLink(post: ChatPost): Pair<String, PostKey>? {
-        if (post.linkUrl != null) return null
-        val body = post.body
-        val urls = ChatText.extractUrls(body)
-        if (urls.isEmpty()) return null
-        val images = ChatText.extractImageUrls(body)
-        val first = urls.firstOrNull { it !in images } ?: return null
+    /** The first non-image url of a message, when it is a Hive post. */
+    private fun hiveLink(body: String): Pair<String, PostKey>? {
+        val first = ChatText.firstLink(body) ?: return null
         val parsed = PostUrlParser.parse(first) ?: return null
         val author = parsed.author ?: return null
         val permlink = parsed.permlink ?: return null
@@ -817,7 +1182,7 @@ class ChatThreadModel internal constructor(
         // jumped to the oldest loaded message.
         var unread: String? = null
         anchor?.let { last -> for (item in out) if (item.timestamp > last) unread = item.id else break }
-        setState { it.copy(items = out, unreadItemId = unread, showDmWarning = dmWarning(viewer)) }
+        setState { it.copy(items = out, unreadItemId = unread, showDmWarning = dmWarning(viewer), pinnedCount = (pinnedIds - deletedIds).size) }
     }
 
     private fun joinItem(p: ChatPost, now: Long): ChatJoinItem {
@@ -837,11 +1202,11 @@ class ChatThreadModel internal constructor(
     private fun message(p: ChatPost, viewer: String?, now: Long, proxy: ImageProxy): ChatMessageItem {
         val author = lookup[p.userId] ?: p.user
         val name = firstText(author?.hiveName, author?.safeNickname, author?.username, author?.safeName, p.userId)
-        val content = ChatText.content(ChatText.body(p, lookup, now))
+        val text = textOf(p)
         val quote = if (p.rootId.isEmpty()) null else quoteFor(p)
         val card = p.linkUrl?.let { url ->
             ChatLinkCard(url, p.linkTitle, p.linkSummary, p.linkImage.takeIf { it.isNotEmpty() }?.let { proxy.proxify(it) })
-        } ?: hiveLink(p)?.let { (url, key) -> cards[key]?.copy(url = url) }
+        } ?: text.link?.let { (url, key) -> cards[key]?.copy(url = url) }
         return ChatMessageItem(
             id = p.id,
             post = p,
@@ -849,8 +1214,9 @@ class ChatThreadModel internal constructor(
             authorName = name,
             authorAccount = name?.lowercase()?.let { SafeTarget.account(it) },
             authorOfficial = OfficialAccounts.postedByOfficial(p, lookup),
-            blocks = blocksFor(p.id, content.text),
-            images = content.images.map { proxy.proxify(it) },
+            blocks = text.blocks,
+            images = text.images,
+            shownImages = text.shownImages,
             quote = quote,
             card = card,
             reactions = ChatReactions.pills(p.reactions, viewer),
@@ -863,7 +1229,11 @@ class ChatThreadModel internal constructor(
 
     /** RN `_renderReplyPreview`: the post's own parent props, else the fetched root message. */
     private fun quoteFor(p: ChatPost): ChatQuote? {
-        if (p.hasParentPreview) return ChatQuote(p.parentId ?: p.rootId, p.parentUsername, ChatText.quote(p.parentMessage.orEmpty()))
+        if (p.hasParentPreview) {
+            // a name that is not shown gives way to who wrote the quoted message
+            val name = p.safeParentUsername ?: p.parentUsername?.let { (posts.firstOrNull { q -> q.id == p.parentId } ?: roots[p.parentId])?.let { q -> lookup[q.userId]?.hiveName } }
+            return ChatQuote(p.parentId ?: p.rootId, name, ChatText.quote(p.parentMessage.orEmpty()))
+        }
         val root = roots[p.rootId] ?: posts.firstOrNull { it.id == p.rootId } ?: return null
         val name = lookup[root.userId]?.hiveName
         return ChatQuote(root.id, name, ChatText.quote(root.message))
@@ -889,8 +1259,7 @@ class ChatThreadModel internal constructor(
         if (active == on) return
         active = on
         if (on) {
-            // what was sent while the socket was closed is read once it is up again ([catchUp], issue #3701)
-            connect()
+            shown()
         } else {
             markMissed()
             socket.disconnect()
@@ -899,39 +1268,49 @@ class ChatThreadModel internal constructor(
         }
     }
 
+    /** Someone looks at the thread again: what stands there is read, and what was sent meanwhile comes once the socket is up ([catchUp], issue #3701). */
+    private fun shown() {
+        connect()
+        markViewed()
+    }
+
+    /**
+     * Opens the live connection while someone looks, unless there is one already (it retries by itself): on opening,
+     * return and unlock, after a newest page that loaded and when the network is back. So a conversation whose sign-in
+     * failed goes live with the first thing that works, as RN's hook connects once a session is there.
+     */
     private fun connect() {
         val u = user ?: return
-        if (!active || !started || env.appLock.current.hidesContent || socket.isActive) return
+        if (!visible() || !started || socket.isActive) return
         scope.launch {
-            try {
-                val session = env.chat.session(u)
-                if (!active || user == null || session.userId == null) return@launch
-                socket.connect(env.chat.api.websocketUrl(session.token), session.token)
+            val session = try {
+                env.chat.session(u)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatThread.connect")
+                // the one from before, if any: the socket retries by itself, and one the server refuses ends it
+                env.chat.kept(u)
             }
+            // nobody looks any more (away, locked, another account): the return connects
+            if (session?.userId == null || !visible() || user == null) return@launch
+            socket.connect(env.chat.api.websocketUrl(session.token), session.token)
         }
     }
 
     private fun onEvent(e: ChatEvent) {
-        if (e.channelId != channelId || user == null) return
+        // a page is read once the reader has joined: it brings what came before
+        if (e.channelId != channelId || user == null || current.join != null) return
         val viewer = current.viewerId
         when (e) {
             is ChatEvent.Posted -> posted(e.post, viewer)
             // Mattermost also announces a post whose reactions changed as edited, and that post may carry none: it keeps
-            // the ones it has (reaction events add and remove them)
-            is ChatEvent.Edited -> if (e.post.userId != viewer) {
-                changedLive(e.post.id, LiveChange.EDIT)
-                posts = posts.map { if (it.id == e.post.id) (if (e.post.reactions.isEmpty()) e.post.copy(reactions = it.reactions) else e.post) else it }
-                rebuild()
+            // the ones it has (reaction events add and remove them). An edit older than the one shown (a page brought
+            // it first) changes nothing.
+            is ChatEvent.Edited -> if (e.post.userId != viewer) change(e.post.id) {
+                if (it.editAt > e.post.editAt) it else if (e.post.reactions.isEmpty()) e.post.copy(reactions = it.reactions) else e.post
             }
-            is ChatEvent.Deleted -> {
-                deletedIds += e.postId
-                posts = posts.filter { it.id != e.postId }
-                rebuild()
-            }
+            is ChatEvent.Deleted -> drop(e.postId)
             is ChatEvent.ReactionAdded -> if (e.reaction.userId != viewer) changeReactions(e.reaction.postId) { list ->
                 if (list.any { it.userId == e.reaction.userId && it.emojiName == e.reaction.emojiName }) list else list + e.reaction
             }
@@ -954,26 +1333,11 @@ class ChatThreadModel internal constructor(
             kotlin.math.abs(post.createAt - pendingAt) < ECHO_WINDOW_MILLIS
         val echoed = if (pendingMatch) post.pendingPostId else pendingId.takeIf { fallbackMatch }
         if (echoed != null) {
-            // the echo proves the create landed even when its HTTP answer never comes (also for a send a later one
-            // superseded after the bound)
-            clearBan()
-            val flight = inFlight.remove(echoed)
-            val first = landed.add(echoed)
-            repliedHere += channelId
-            if (posts.none { it.id == post.id }) posts = listOf(post) + posts
-            if (first) flight?.let { finishComposer(it.captured) }
-            val latest = flight?.gen == sendGen
-            setState { it.copy(sending = if (latest) false else it.sending, sentVersion = if (first) it.sentVersion + 1 else it.sentVersion) }
-            if (pendingId == echoed) clearPending()
-            rebuild()
-            // the sent message is scrolled to, as on the answer's path (the thread may sit at the unread marker above)
-            if (first) setState { it.copy(scrollTo = post.id) }
+            wentIn(echoed, post)
             markViewed()
             return
         }
-        if (own && post.pendingPostId.isNotEmpty() && post.pendingPostId in landed) return
-        if (posts.none { it.id == post.id }) {
-            posts = listOf(post) + posts
+        if (add(post)) {
             rebuild()
             markViewed()
         }
@@ -981,10 +1345,8 @@ class ChatThreadModel internal constructor(
         if (u != null && post.userId.isNotEmpty() && post.userId !in lookup) scope.launch { resolveUsers(u, listOf(post.userId)) }
     }
 
-    private fun changeReactions(postId: String, change: (List<ChatReaction>) -> List<ChatReaction>) {
-        changedLive(postId, LiveChange.REACTIONS)
-        posts = posts.map { if (it.id == postId) it.copy(reactions = change(it.reactions)) else it }
-        rebuild()
+    private fun changeReactions(postId: String, reactions: (List<ChatReaction>) -> List<ChatReaction>) {
+        change(postId) { it.copy(reactions = reactions(it.reactions)) }
     }
 
     private fun typing(userId: String) {
@@ -1011,7 +1373,7 @@ class ChatThreadModel internal constructor(
         setState { it.copy(text = text) }
         updateMentions(text)
         val now = env.nowMillis()
-        if (text.isNotEmpty() && socket.connected && now - lastTypingSent >= TYPING_SEND_MILLIS) {
+        if (text.isNotEmpty() && socket.connected && member != null && now - lastTypingSent >= TYPING_SEND_MILLIS) {
             lastTypingSent = now
             socket.sendTyping(channelId)
         }
@@ -1066,9 +1428,7 @@ class ChatThreadModel internal constructor(
         }
         previewJob = scope.launch {
             delay(PREVIEW_DEBOUNCE_MILLIS)
-            val urls = ChatText.extractUrls(text)
-            val images = ChatText.extractImageUrls(text)
-            val first = urls.firstOrNull { it !in images }
+            val first = ChatText.firstLink(text)
             if (first == null) {
                 setState { it.copy(preview = null) }
                 return@launch
@@ -1135,6 +1495,47 @@ class ChatThreadModel internal constructor(
         }
     }
 
+    /**
+     * The message sent as [id] is in the chat, as [post] when it was said how it looks there. Its answer, its echo or a
+     * page proves it, whichever comes first, also after the bound, a failure or a later send: it counts as sent once,
+     * the composer lets go of it, and the thread goes to it (it may sit at the unread marker above).
+     */
+    private fun wentIn(id: String, post: ChatPost?) {
+        val flight = inFlight.remove(id) ?: return
+        // only a create shows that a ban is over (an edit is not checked by the server)
+        clearBan()
+        repliedHere += channelId
+        if (post != null) {
+            ended += post.id
+            add(post, sent = true)
+        }
+        // after a later send the composer holds what was typed since, also when it is the same words
+        if (pendingId == id) {
+            finishComposer(flight.captured)
+            clearPending()
+        }
+        rebuild()
+        // the tick and the freed button in one state
+        setState {
+            it.copy(
+                sentVersion = it.sentVersion + 1, sending = if (flight.gen == sendGen) false else it.sending,
+                scrollTo = if (posts.any { p -> p.id == post?.id }) post?.id else it.scrollTo,
+            )
+        }
+    }
+
+    /** [sent], when it is in the chat already: looked for in the newest page and those before, back to when it was first sent, [LOOK_BACK_PAGES] at most. */
+    private suspend fun lookFor(u: String, sent: Flight): ChatPost? {
+        val viewer = viewer(u)
+        var from: String? = null
+        repeat(LOOK_BACK_PAGES) {
+            val page = env.chat.call(u) { env.chat.api.posts(it.token, channelId, from, viewer) }.posts
+            page.firstOrNull { sent.isIt(it, viewer) }?.let { return it }
+            from = page.lastOrNull()?.takeIf { it.timestamp > sent.after }?.id ?: return null
+        }
+        return null
+    }
+
     private fun clearPending() {
         pendingId = null
         pendingMessage = null
@@ -1148,10 +1549,13 @@ class ChatThreadModel internal constructor(
      * RN `_handleSend`: an edit, or a new message (a reply with its quote, the link card as props). A send owns the
      * pending fields only while no later send took them, and the button only while it is the latest send: one that
      * ends after the 30 s bound never frees the button, clears the pending echo or wipes text typed since for a later
-     * send. A re-tap of the same message after the bound reuses its pending post id, so the server keeps one post.
+     * send. The same message tapped again, after the bound or a failure, is the same create, as the first one may have
+     * gone in: it goes out only when it is not there ([lookFor]), with the same pending post id, so the server keeps
+     * one post. When the chat answers but cannot give the pages, it goes out all the same, as in RN. A message the chat
+     * refused is not in: tapped again it is a new one. Leaving the conversation does not stop it ([write]).
      */
     fun send() {
-        val u = user ?: return
+        val u = member ?: return
         val trimmed = current.text.trim()
         if (trimmed.isEmpty() || current.sending) return
         val message = ChatEmoji.emojify(trimmed)
@@ -1159,16 +1563,19 @@ class ChatThreadModel internal constructor(
         val captured = Captured(message, editing, current.replyTo?.postId, current.preview?.url, current.mentions)
         val gen = ++sendGen
         setState { it.copy(sending = true, error = null) }
-        scope.launch {
+        write {
             var pid: String? = null
             fun ownsPending() = pid != null && pendingId == pid && pendingGen == gen
             try {
-                var first = true
                 if (editing != null) {
                     val updated = env.chat.call(u) { env.chat.api.edit(it.token, channelId, editing, message) }
-                    changedLive(editing, LiveChange.EDIT)
-                    posts = posts.map { if (it.id == editing) (updated ?: it).copy(message = message, editAt = maxOf(it.editAt, updated?.editAt ?: env.nowMillis())) else it }
-                    rebuild()
+                    if (!isOpen) return@write
+                    // only the text: the answer's copy of the message can be older than what the thread shows of it
+                    val at = updated?.editAt?.takeIf { it != 0L }
+                    val now = env.nowMillis()
+                    change(editing) { if (at != null && it.editAt > at) it else it.copy(message = message, editAt = maxOf(it.editAt, at ?: now)) }
+                    finishComposer(captured)
+                    setState { it.copy(sentVersion = it.sentVersion + 1, sending = if (gen == sendGen) false else it.sending) }
                 } else {
                     val reply = current.replyTo
                     val root = reply?.let { r -> posts.firstOrNull { it.id == r.postId }?.rootId?.ifEmpty { null } ?: r.postId }.orEmpty()
@@ -1186,8 +1593,6 @@ class ChatThreadModel internal constructor(
                             put("link_image", preview.image.orEmpty())
                         }
                     }
-                    // a re-tap of the message still in flight (after the bound) is the same create: the server
-                    // dedupes on the pending post id
                     val retry = pendingId?.takeIf { pendingMessage == message && pendingRoot == root }
                     val sendId = retry ?: "${current.viewerId ?: "user"}_${env.nowMillis()}_${randomSuffix()}"
                     pid = sendId
@@ -1197,59 +1602,71 @@ class ChatThreadModel internal constructor(
                     // a retry's own echo may come without its id: the fallback window starts again
                     pendingAt = env.nowMillis()
                     pendingGen = gen
-                    inFlight[sendId] = Flight(gen, captured)
+                    // a new message: a failed one with the same words is given up, or a page that has this one would end both
+                    if (retry == null) inFlight.values.removeAll { it.lost && it.root == root && it.captured.message == message }
+                    val sent = Flight(gen, captured, root, inFlight[sendId]?.after ?: saidAfter(), again = retry != null)
+                    inFlight[sendId] = sent
                     sendBoundJob?.cancel()
                     sendBoundJob = scope.launch {
                         delay(SEND_BOUND_MILLIS)
                         if (ownsPending()) setState { it.copy(sending = false) }
                     }
-                    val created = env.chat.call(u) { env.chat.api.send(it.token, channelId, message, root, props, sendId) }
-                    // only a create that landed shows the ban is over (an edit is not checked by the server)
-                    clearBan()
-                    first = landed.add(sendId)
-                    if (inFlight[sendId]?.gen == gen) inFlight.remove(sendId)
-                    if (created != null) {
-                        repliedHere += channelId
-                        if (first) {
-                            if (posts.none { it.id == created.id }) posts = ChatPost.sortNewestFirst(posts + created)
-                            rebuild()
-                            setState { it.copy(scrollTo = created.id) }
-                            resolveUsers(u, listOf(created.userId).filter { it.isNotEmpty() && it !in lookup })
-                        }
+                    val there = if (retry == null) null else try {
+                        lookFor(u, sent)
+                    } catch (e: EcencyHttpException) {
+                        // no answer at all: the message would not get through either
+                        if (e.status == 0) throw e
+                        ErrorReports.quiet(e, "chatThread.lookFor")
+                        null
                     }
+                    // a later tap took over while it was looked for, or it turned up
+                    if (there == null && inFlight[sendId] !== sent) return@write
+                    val created = there ?: env.chat.call(u) { env.chat.api.send(it.token, channelId, message, root, props, sendId) }
+                    if (!isOpen) return@write
+                    wentIn(sendId, created)
+                    if (created != null) resolveUsers(u, listOf(created.userId).filter { it.isNotEmpty() && it !in lookup })
                 }
-                // an echo that came first already finished the composer
-                if (first) finishComposer(captured)
-                if (ownsPending()) clearPending()
-                // the tick and the freed button in one state
-                setState { it.copy(sentVersion = if (first) it.sentVersion + 1 else it.sentVersion, sending = if (gen == sendGen) false else it.sending) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val id = pid
                 when {
-                    // the echo already proved it landed
-                    id != null && id in landed -> Unit
+                    // its echo or a page has it already
+                    id != null && id !in inFlight -> Unit
                     // a re-tap of the same message is still in flight and reports for both
                     id != null && pendingId == id && pendingGen != gen -> Unit
-                    else -> {
-                        val ban = (e as? ChatApiException)?.takeIf { it.isBan }
-                        val info = ban?.let { ChatBan.info(it.bannedUntil, it.reason, env.nowMillis()) }
-                        when {
-                            info != null -> showBan(info)
-                            ban != null -> env.ui.toast(ChatBan.GENERIC)
-                            else -> env.ui.toast(ChatsModel.message(e, L.native.chatThread.unableToSendYour, "chatThread.send"))
-                        }
-                    }
+                    !saidBan(e) -> env.ui.toast(failure(e, L.native.chatThread.unableToSendYour, "chatThread.send"))
                 }
-                if (ownsPending()) clearPending()
+                if (ownsPending()) sendBoundJob?.cancel()
+                val flight = inFlight[id]?.takeIf { it.gen == gen }
+                if (flight != null && !flight.again && isRefusal(e)) {
+                    inFlight.remove(id)
+                    if (ownsPending()) clearPending()
+                } else {
+                    flight?.lost = true
+                }
             } finally {
                 if (gen == sendGen) setState { it.copy(sending = false) }
             }
         }
     }
 
+    /** The chat itself said no: what was asked was not done. A failure on the way there or back says nothing about that. */
+    private fun isRefusal(e: Exception): Boolean = e is ChatApiException && e.serverText && e.status in 400..499 && e.status != 408
+
     private fun randomSuffix(): String = buildString { repeat(9) { append("0123456789abcdefghijklmnopqrstuvwxyz"[Random.nextInt(36)]) } }
+
+    /** [e] is a posting ban's answer to what the reader did: said in its notice, or in a toast once they have left. False for anything else. */
+    private fun saidBan(e: Exception): Boolean {
+        val ban = (e as? ChatApiException)?.takeIf { it.isBan } ?: return false
+        val info = ChatBan.info(ban.bannedUntil, ban.reason, env.nowMillis())
+        when {
+            info == null -> env.ui.toast(ChatBan.GENERIC)
+            isOpen -> showBan(info)
+            else -> env.ui.toast(ChatBan.notice(info, env.nowMillis()), UiMessage.ERROR_TOAST_MILLIS)
+        }
+        return true
+    }
 
     private fun showBan(info: ChatBanInfo) {
         banJob?.cancel()
@@ -1275,7 +1692,7 @@ class ChatThreadModel internal constructor(
 
     /** An image the platform picked: uploaded through the app's image pipeline, its url added to the text (RN `_handleAttachImage`). */
     fun attach(file: PickedImage) {
-        val u = user ?: return
+        val u = member ?: return
         if (current.uploading || current.sending) return
         setState { it.copy(uploading = true) }
         scope.launch {
@@ -1320,18 +1737,19 @@ class ChatThreadModel internal constructor(
 
     /** RN `_handleAddReaction`: adds, or removes the viewer's own; the list changes once the server agreed. */
     fun react(item: ChatMessageItem, emojiName: String) {
-        val u = user ?: return
+        val u = member ?: return
         val postId = item.post.id
-        scope.launch {
+        val tapped = posts.firstOrNull { it.id == postId } ?: item.post
+        inTurn("$postId $emojiName") {
             try {
-                // the chat account's id; read now when the session was not in yet (a tap never just does nothing)
-                val viewer = current.viewerId ?: env.chat.session(u).userId?.also { id -> setState { it.copy(viewerId = id) } }
-                    ?: throw IllegalStateException("no chat session")
-                val had = posts.firstOrNull { it.id == postId }?.reactions?.any { it.emojiName == emojiName && it.userId == viewer } == true
+                // read now when the session was not in yet: a tap never just does nothing
+                val viewer = viewer(u) ?: throw IllegalStateException("no chat session")
+                val had = tapped.reactions.any { it.emojiName == emojiName && it.userId == viewer }
                 env.chat.call(u) { env.chat.api.react(it.token, channelId, postId, emojiName, add = !had) }
                 changeReactions(postId) { list ->
-                    if (had) list.filter { !(it.emojiName == emojiName && it.userId == viewer) }
-                    else list + ChatReaction(emojiName, viewer, postId, env.nowMillis())
+                    // without the viewer's own first: the connection may have told of the message with it already
+                    val others = list.filter { !(it.emojiName == emojiName && it.userId == viewer) }
+                    if (had) others else others + ChatReaction(emojiName, viewer, postId, env.nowMillis())
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1344,37 +1762,36 @@ class ChatThreadModel internal constructor(
 
     /** RN `_handleRemovePost`, after the UI's "Remove message?" confirmation. */
     fun remove(item: ChatMessageItem) {
-        val u = user ?: return
-        scope.launch {
+        val u = member ?: return
+        write {
             try {
                 env.chat.call(u) { env.chat.api.delete(it.token, channelId, item.post.id) }
-                // as a deletion the socket tells: a read still out does not bring it back
-                deletedIds += item.post.id
-                posts = posts.filter { it.id != item.post.id }
-                rebuild()
+                drop(item.post.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                env.ui.toast(ChatsModel.message(e, L.native.chatThread.unableToRemoveMessage, "chatThread.remove"))
+                env.ui.toast(failure(e, L.native.chatThread.unableToRemoveMessage, "chatThread.remove"))
             }
         }
     }
 
     /** RN pin / unpin: "Success!" or "Error", the pinned count follows. */
     fun setPinned(postId: String, pinned: Boolean, onDone: (() -> Unit)? = null) {
-        val u = user ?: return
-        scope.launch {
+        val u = member ?: return
+        inTurn(postId) {
             try {
                 env.chat.call(u) { env.chat.api.setPinned(it.token, channelId, postId, pinned) }
-                changedLive(postId, LiveChange.PIN)
-                posts = posts.map { if (it.id == postId) it.copy(isPinned = pinned) else it }
-                rebuild()
-                setState { it.copy(pinnedCount = if (pinned) it.pinnedCount + 1 else maxOf(0, it.pinnedCount - 1)) }
+                if (!isOpen || current.join != null) return@inTurn
+                ownPins[postId] = pinned
+                pinnedIds = if (pinned) pinnedIds + postId else pinnedIds - postId
+                change(postId) { it.copy(isPinned = pinned) }
                 env.ui.toast(L.alert.success)
                 onDone?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // it may have gone in although its answer was lost: the pinned messages are counted again
+                detailsOwed = true
                 ErrorReports.handled(e, "chatThread.pin")
                 env.ui.toast(L.alert.error)
             }
@@ -1386,7 +1803,7 @@ class ChatThreadModel internal constructor(
     /**
      * The quote above a reply was tapped (an addition to RN, whose quote did nothing; owner request): the quoted
      * message is scrolled to and marked for [HIGHLIGHT_MILLIS]. One older than the loaded pages is looked for in the
-     * pages before, [QUOTE_PAGES] at most; one not found by then (removed, or very old) is said so.
+     * pages before, [LOOK_BACK_PAGES] at most; one not found by then (removed, or very old) is said so.
      */
     fun openQuote(postId: String) {
         // the latest tap wins: an earlier lookup or mark is dropped (its finally takes its mark away)
@@ -1398,7 +1815,7 @@ class ChatThreadModel internal constructor(
                 // error left by an earlier load does not stop a new lookup: only a page this lookup asked for does
                 loadJob?.join()
                 if (current.items.any { it.id == postId }) break
-                if (!current.hasMore || pages >= QUOTE_PAGES || user == null) break
+                if (!current.hasMore || pages >= LOOK_BACK_PAGES || user == null) break
                 load(refresh = false)
                 loadJob?.join()
                 pages++
@@ -1472,8 +1889,10 @@ class ChatThreadModel internal constructor(
         /** How long a message a quote led to stays marked. */
         const val HIGHLIGHT_MILLIS = 1_500L
 
-        /** At most this many pages before are read to find a quoted message. */
-        const val QUOTE_PAGES = 10
+        /** At most this many pages are read to find a message: a quoted one, or one whose answer was lost. */
+        const val LOOK_BACK_PAGES = 10
+
+        /** How far the phone's clock and the server's may be apart where only its words and its time tell a message of the reader's. */
         const val ECHO_WINDOW_MILLIS = 30_000L
         const val SEND_BOUND_MILLIS = 30_000L
         const val TYPING_MILLIS = 5_000L
@@ -1518,7 +1937,7 @@ class ChatPinnedModel internal constructor(private val env: AppEnvironment, priv
                 setState {
                     it.copy(isLoading = false, loaded = true, items = posts.map { p ->
                         val a = thread.userFor(p.userId)
-                        ChatPinnedRow(p, firstText(a?.hiveName, a?.safeNickname, a?.username), if (p.timestamp != 0L) FromNow.format(minOf(p.timestamp, now), now) else "", firstText(p.message, p.text).orEmpty())
+                        ChatPinnedRow(p, firstText(a?.hiveName, a?.safeNickname, a?.username), if (p.timestamp != 0L) FromNow.format(minOf(p.timestamp, now), now) else "", Bidi.withoutControls(firstText(p.message, p.text).orEmpty()))
                     })
                 }
             } catch (e: CancellationException) {
