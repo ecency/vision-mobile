@@ -742,7 +742,8 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         // the Points belong to the account that asked: nothing is sent once another one is signed in
         if (env.session.current.username != owner) return UnlockOutcome.NotSent
         val code = readerCode(owner) ?: return UnlockOutcome.Lost
-        suspend fun once(token: String): UnlockOutcome = try {
+        // on the list since the tap, or while the token was renewed: nothing is spent on it any more
+        suspend fun once(token: String): UnlockOutcome = if (listed(p)) UnlockOutcome.NotSent else try {
             UnlockOutcome.Delivered(env.listenApi.unlock(token, p.author, p.permlink, p.updated, key))
         } catch (e: CancellationException) {
             throw e
@@ -756,8 +757,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         val first = once(code)
         if (first !is UnlockOutcome.Refused || first.status != 401) return first
         val fresh = env.sessionRenewals.renew(owner)
-        // taken down meanwhile: nothing is spent on it any more
-        return if (fresh != null && fresh != code && !listed(p)) once(fresh) else first
+        return if (fresh != null && fresh != code) once(fresh) else first
     }
 
     private fun fail(alert: ListenAlert) {

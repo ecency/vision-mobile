@@ -341,7 +341,7 @@ struct PostScreen: View {
     }
 
     /// Changes with an edit and when the post is taken down (whose `updated` is empty, as it can be on a post before that).
-    private var postVersion: String { "\(state.post?.updated ?? "")|\(state.post?.isTakenDown ?? false)" }
+    private var postVersion: String { "\(post.state.post?.updated ?? "")|\(post.state.post?.isTakenDown ?? false)" }
 
     // MARK: Sections
 
