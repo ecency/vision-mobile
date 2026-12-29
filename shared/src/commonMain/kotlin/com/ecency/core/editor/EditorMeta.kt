@@ -172,12 +172,37 @@ object EditorMeta {
 
     fun extractImageUrls(body: String): List<String> = extractUrls(body).filter(::isImageUrl)
 
-    private val THREESPEAK_EMBED by lazy {
-        com.ecency.core.render.methods.JsRegex.compile("[hH][tT][tT][pP][sS]?://([a-zA-Z0-9-]+\\.)*3[sS][pP][eE][aA][kK]\\.[tT][vV]/[eE][mM][bB][eE][dD][?/]")
+    private const val THREESPEAK_EMBED = "3speak.tv/embed"
+
+    /**
+     * SDK hasThreeSpeakEmbed: `/https?:\/\/([a-z0-9-]+\.)*3speak\.tv\/embed[?/]/i`. By hand, as every scan
+     * over a text of any length.
+     */
+    fun hasThreeSpeakEmbed(text: String): Boolean {
+        var at = Js.indexOfCi(text, THREESPEAK_EMBED)
+        while (at >= 0) {
+            val end = at + THREESPEAK_EMBED.length
+            if (end < text.length && text[end] in "?/" && hostStartsBefore(text, at)) return true
+            at = Js.indexOfCi(text, THREESPEAK_EMBED, end)
+        }
+        return false
     }
 
-    /** SDK hasThreeSpeakEmbed. */
-    fun hasThreeSpeakEmbed(text: String): Boolean = text.contains("3speak", ignoreCase = true) && THREESPEAK_EMBED.containsMatchIn(text)
+    /** Whether [at] follows a scheme and whole parts of a host name (`https://`, `https://play.`). */
+    private fun hostStartsBefore(text: String, at: Int): Boolean {
+        var start = at
+        while (start > 0) {
+            val c = text[start - 1]
+            // a dot ends a part: another dot, or the scheme, right before it leaves that part empty
+            if (c == '.') {
+                if (start >= 2 && text[start - 2].let { it == '.' || it == '/' }) return false
+            } else if (start == at || !(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-')) {
+                break
+            }
+            start--
+        }
+        return listOf("http://", "https://").any { Js.regionMatchesLower(text, start - it.length, it) }
+    }
 
     /** RN extractVideoEmbedUrls: the 3Speak embed addresses among the body's urls. */
     fun extractVideoEmbedUrls(body: String): List<String> = extractUrls(body).filter(::hasThreeSpeakEmbed)
