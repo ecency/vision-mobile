@@ -9,8 +9,9 @@ struct PostCardView: View {
     let card: PostCard
     let width: CGFloat
     var onAppearWithContent: () -> Void = {}
-    /// The card's post for the payout popover (the list resolves it).
-    var payoutPost: (() -> Post?)? = nil
+    /// The entry the card's list holds for it (`FeedModel.post`): the options menu opens for it at once, and the payout
+    /// popover breaks down its post.
+    let post: () -> Post?
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var session: Observed<SessionState>
     @Environment(\.appTheme) private var theme
@@ -35,7 +36,7 @@ struct PostCardView: View {
         case .reblogs: app.push(AppScreenReblogs(author: card.key.author, permlink: card.key.permlink))
         case .profile: app.openQuickProfile(card.author)
         case .tip: app.sheet = session.state.isLoggedIn ? .tip(card.key) : .login
-        case .options: app.openMenu(key: card.key)
+        case .options: app.openMenu(card: card, post: post())
         }
     }
 
@@ -70,7 +71,7 @@ struct PostCardView: View {
                            onAuthor: { app.openQuickProfile(card.author) },
                            onCategory: { app.open(.feed(tag: card.category, sort: RankedSort.trending.apiValue, title: CardText.category(card))) })
                 if card.hasPoll { Image(appIcon: .chartBar).foregroundStyle(theme.icon).accessibilityLabel(UiCopy.shared.POLL) }
-                MenuButton { app.openMenu(key: card.key) }
+                MenuButton { app.openMenu(card: card, post: post()) }
             }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
@@ -159,7 +160,7 @@ struct PostCardView: View {
 
     private var vote: some View {
         VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment, isWave: card.isWave)
+                   payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { post()?.subject }, isComment: card.isComment, isWave: card.isWave)
     }
 
     private var voters: some View {

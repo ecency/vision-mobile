@@ -69,6 +69,18 @@ final class ShellTests: XCTestCase {
         XCTAssertEqual(app.nav.top as? AppScreenPost, AppScreenPost(author: "alice", permlink: "a-post"))
     }
 
+    /// A card's options open for the entry its list holds, whatever its age: nothing is read, nothing is waited for.
+    func testACardsMenuOpensAtOnceForTheListsPost() async throws {
+        let feed = Observed(env.feedModel(source: FeedSourceRanked(sort: .trending, tag: "")), ownsModel: true)
+        let model = feed.model as! FeedModel
+        model.start()
+        waitUntil { !feed.state.items.isEmpty }
+        let card = try XCTUnwrap(feed.state.items.first)
+        app.openMenu(card: card, post: model.post(card: card))
+        guard case let .postMenu(request) = app.sheet else { return XCTFail("the menu is open in the same turn") }
+        XCTAssertEqual(request.post.key, card.key)
+    }
+
     /// The same for a gated screen, whose login sheet could not show over the welcome screen.
     func testAGatedLinkUnderTheWelcomeScreenAsksToLogInAfterTheTerms() {
         app.termsAccepted = false

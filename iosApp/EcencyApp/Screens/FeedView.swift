@@ -64,7 +64,7 @@ struct FeedListView: View {
                         PostCardView(card: card, width: geo.size.width, onAppearWithContent: {
                             // The first card drawn with content: the feed's first meaningful paint.
                             _ = PerfMarks.shared.markOnce(event: PerfEvent.shared.FEED_FIRST_CONTENT)
-                        }, payoutPost: { model.payoutPost(card: card) })
+                        }, post: { model.post(card: card) })
                         .onAppear { if FeedPaging.shouldLoadMore(appearing: card, in: state) { model.loadMore() } }
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("feed-scroll")).minY } action: { y in
                             if let dy = frames.drawn(card.rowKey, at: y, firstKey: feed.state.items.first?.rowKey, atTop: momentum.isAtTop) { momentum.shift(by: dy) }
