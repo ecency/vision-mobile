@@ -324,6 +324,21 @@ class FeedxFlowsTest {
         assertTrue(exists("reblogger:carol"))
     }
 
+    /** RN postDisplayView's RefreshControl, as on the iPhone. */
+    @Test
+    fun aPullOnAPostReadsItAndItsCommentsAgain() {
+        launch()
+        waitFor("card:alice/trending-one")
+        compose.onAllNodes(hasTestTag("open:alice/trending-one"), useUnmergedTree = true)[0].performClick()
+        waitFor("bodyStart")
+        compose.await("the comments") { node.sent.any { "get_discussion" in it } }
+        settle()
+        node.sent.clear()
+        compose.onNodeWithTag("postList").performTouchInput { swipeDown() }
+        compose.await("the post and its comments read again") { node.sent.any { "get_post" in it } && node.sent.any { "get_discussion" in it } }
+        assertTrue("the post stays on screen", exists("postTitle"))
+    }
+
     /** Tester report: with three-button navigation the Reblog Post / Undo Reblog button sat on the navigation bar. */
     @Test
     @Config(qualifiers = "w360dp-h800dp")

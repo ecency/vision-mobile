@@ -44,10 +44,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -140,6 +142,7 @@ class PostScreenActions(
  * Header, body and comments in ONE LazyColumn: the body is one lazy item per block, so only what
  * is on screen is composed, and comments follow it. The action bar sits below the list as in RN.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PostScreen(
     model: PostModel,
@@ -250,6 +253,19 @@ fun PostScreen(
         }
         BoxWithConstraints(Modifier.weight(1f)) { ProvideSpeakPlayers(remember(entry) { entry?.get("speakPlayers") { SpeakPlayers() } ?: SpeakPlayers() }) {
             val contentWidth = maxWidth - 32.dp
+            // RN postDisplayView's RefreshControl, as on the iPhone. The indicator is the reader's pull only: the post is
+            // read again by itself too (after an edit, a menu action), and that shows nothing
+            var pulled by remember(model) { mutableStateOf(false) }
+            val haptics = rememberHaptics()
+            PullToRefreshBox(
+                isRefreshing = pulled,
+                onRefresh = {
+                    haptics(com.ecency.core.app.HapticEvent.REFRESH)
+                    pulled = true
+                    scope.launch { try { model.refreshAndWait() } finally { pulled = false } }
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
             // 16dp gutters for every item, as the RN post screen (content width = window - 32)
             LazyColumn(
                 state = listState,
@@ -372,6 +388,7 @@ fun PostScreen(
                     item(key = "end") { Spacer(Modifier.height(24.dp)) }
                 }
                 }
+            }
             }
         }
 }
