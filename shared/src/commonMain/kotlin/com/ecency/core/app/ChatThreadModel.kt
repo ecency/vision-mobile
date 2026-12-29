@@ -986,13 +986,22 @@ class ChatThreadModel internal constructor(
         loadJob?.cancel()
         setState { it.copy(join = ChatJoin.JOINING, isLoading = false, isRefreshing = false, error = null) }
         write {
+            var answer: ChatApiException? = null
             try {
-                env.chat.call(u) { env.chat.api.join(it.token, channelId) }
+                env.chat.call(u) {
+                    try {
+                        env.chat.api.join(it.token, channelId)
+                    } catch (e: ChatApiException) {
+                        answer = e
+                        throw e
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // a private, archived or removed channel is not offered again until it is read again; anything else can be tried again
-                val refused = e is ChatApiException && !e.isBan && e.status in setOf(400, 403, 404)
+                // a private, archived or removed channel is not offered again until it is read again; anything else can be
+                // tried again, a refused sign-in too (its words are not about the channel, as in [ask])
+                val refused = answer?.let { it === e && it.serverText && !it.isBan && it.status in setOf(400, 403, 404) } == true
                 if (isOpen) setState { it.copy(join = if (refused) ChatJoin.REFUSED else ChatJoin.ASK) }
                 val text = when {
                     saidBan(e) -> null

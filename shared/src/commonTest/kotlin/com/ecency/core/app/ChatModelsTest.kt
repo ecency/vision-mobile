@@ -1490,6 +1490,41 @@ class ChatThreadTest {
         }
     }
 
+    /** Only the channel says that nobody can join it: a refused sign-in, or a refusal without a word of the chat, can be tried again. */
+    @Test
+    fun aRefusedSignInDoesNotTakeTheJoinButtonAway() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = openedByLink(f)
+        try {
+            for (status in listOf(400, 403, 404)) {
+                f.before = { r ->
+                    when {
+                        r.url.endsWith("/join") -> HttpResult(401, """{"error":"session expired"}""")
+                        r.url.endsWith("/bootstrap") -> HttpResult(status, """{"error":"sign in again"}""")
+                        else -> null
+                    }
+                }
+                m.join()
+                f.run(1)
+                assertEquals(ChatJoin.ASK, m.current.join, "sign-in refused with $status")
+                assertEquals("sign in again", m.current.error, "sign-in refused with $status")
+                f.before = { r -> if (r.url.endsWith("/join")) HttpResult(status, "<html>Forbidden</html>") else null }
+                m.join()
+                f.run(1)
+                assertEquals(ChatJoin.ASK, m.current.join, "no word of the chat, $status")
+                assertNotNull(m.current.error, "no word of the chat, $status")
+            }
+            f.before = null
+            m.join()
+            f.run(1)
+            assertNull(m.current.join)
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** A refused session is no question to join, and neither is a server that fails. */
     @Test
     fun onlyAChannelThatRefusesTheReaderAsksThemToJoin() = runTest {
