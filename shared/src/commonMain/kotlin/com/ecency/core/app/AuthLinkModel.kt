@@ -61,7 +61,7 @@ sealed interface LinkPrompt {
      */
     data class GrantAuthority(val appName: String, val username: String) : LinkPrompt
 
-    /** RN qr.auth_transfer_confirm. [accountStored]: the account is already signed in here (its keys stay). */
+    /** The website's sign-in link (RN qr.auth_transfer_confirm, [AccountCopy.authTransfer]). [accountStored]: the account is already signed in here (its keys stay). */
     data class AuthTransfer(
         val username: String,
         val accountStored: Boolean,

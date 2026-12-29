@@ -69,7 +69,8 @@ object AccountCopy {
         if (username != null) L.deepLink.authRequestAsUser(requester = requester, username = username)
         else L.deepLink.authRequestAsCurrent(requester = requester)
 
-    fun authTransfer(username: String): String = L.qr.authTransferConfirm(username = username)
+    /** The question of a sign-in link (RN qr.auth_transfer_confirm asked to "confirm transfer", which reads like a payment). */
+    fun authTransfer(username: String): String = L.native.authLink.signInConfirm(username = username)
 
     /** What a sign-in link does to an account already signed in here (empty: none is), as a paragraph after its question ([authTransfer], the e-mail's "Easy Login"). */
     fun authTransferStored(username: String, method: LoginMethod?): String = when (method) {

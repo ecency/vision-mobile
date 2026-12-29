@@ -2926,6 +2926,7 @@
       "must_be_signed_by": "This link must be signed by @{account}. Switch to that account and open it again.",
       "ecency_can_only_sign": "Ecency can only sign and broadcast transactions from links.",
       "requester_page": "the page {host}",
+      "sign_in_confirm": "Sign in as @{username} on this device?",
       "owner_refused": "Operations that need the owner key cannot be signed from a link.",
       "busy": "Please wait: another request is still being processed.",
       "not_supported": "Ecency cannot sign this operation in this version yet.",

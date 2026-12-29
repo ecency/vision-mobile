@@ -628,7 +628,7 @@ class LoginFlowsTest {
         )
         for ((account, says) in here) for ((link, question, asks) in listOf(
             Triple("https://ecency.com/auth/app?username=tester&code=$code", "codeLogin", com.ecency.core.app.AuthUiCopy.VERIFY_DIRECT_LOGIN),
-            Triple(transferLink, "authTransfer", com.ecency.core.app.AccountCopy.authTransfer("tester")),
+            Triple(transferLink, "authTransfer", "Sign in as @tester on this device?"),
         )) {
             compose.runOnIdle { KeyVault(node.store).run { usernames().forEach { remove(it) }; account?.let { save(it) } }; env.authLinks.handle(link) }
             waitFor(question)
