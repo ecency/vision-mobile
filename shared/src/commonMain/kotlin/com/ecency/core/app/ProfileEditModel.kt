@@ -114,6 +114,15 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
     StateModel<ProfileEditState>(ProfileEditState(env.session.current.username, proxyBase = env.proxyBase), env.dispatchers) {
 
     private var original: Map<ProfileField, String> = emptyMap()
+
+    /**
+     * What was saved in this visit. The account is read again for every save, and a node may not have seen the save before
+     * it: these fields are sent as they were saved, not as that node has them.
+     */
+    private val savedHere = mutableSetOf<ProfileField>()
+
+    /** A picture that came before the form was read (the phone closed the app behind the camera): it waits for it. */
+    private var early: Pair<ProfileField, PickedImage>? = null
     private var job: Job? = null
 
     fun start() {
@@ -136,6 +145,10 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
                 val values = ProfileField.entries.associateWith { f -> (profile[f.metadataKey] as? JsValue.Str)?.value.orEmpty() }
                 original = values
                 setState { it.copy(values = values, isLoading = false, loaded = true, saveEnabled = false) }
+                early?.let { (field, image) ->
+                    early = null
+                    uploadImage(field, image)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -183,13 +196,17 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
      * goes through the editor's upload for the signed-in account, its URL becomes [field] and the profile is saved
      * at once without closing the screen (RN `_handleOnSubmit({ goBack: false })`). Null: the picker was cancelled.
      * An image over the upload limit is refused before anything is sent (RN _rejectTooLarge). Leaving the screen stops
-     * neither the upload nor the save (as RN).
+     * neither the upload nor the save (as RN). A form that is still being read is waited for.
      */
     fun uploadImage(field: ProfileField, image: PickedImage?) {
         require(field == ProfileField.AVATAR || field == ProfileField.COVER) { "not an image field: $field" }
         val s = current
+        if (image != null && !s.loaded) {
+            early = field to image
+            return
+        }
         val user = s.username ?: return
-        if (image == null || !s.loaded || s.uploading != null || s.isSaving) return
+        if (image == null || s.uploading != null || s.isSaving) return
         if (image.bytes.size > com.ecency.core.api.ecency.ImageUploader.MAX_BYTES) {
             val shown = alertOrToast(env, user, AppError(ErrorKind.INVALID_INPUT, UploadsModel.TOO_LARGE, false))
             setState { it.copy(alert = shown) }
@@ -230,9 +247,11 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
                 // SDK onMutate: read the account fresh so a stale copy never overwrites the profile, and never
                 // merge onto a stripped read (ProfileWrites, the path pin to blog takes too)
                 val checked = ProfileWrites.checkedBase(env, user)
-                ProfileWrites.broadcast(env, user, checked, params(checked.base.profile, current.values, original))
+                val values = current.values
+                ProfileWrites.broadcast(env, user, checked, params(checked.base.profile, values, original - savedHere))
                 env.avatars.bump(user, env.nowMillis())
-                original = current.values
+                savedHere += values.keys.filter { values[it] != original[it] }
+                original = values
                 setState { it.copy(isSaving = false, saved = close, saveEnabled = false) }
                 env.emit(AppEvent.ProfileUpdated(user))
                 if (isClosed && env.session.current.username == user) env.ui.toast(L.alert.success)
@@ -243,6 +262,13 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
                 setState { it.copy(isSaving = false, alert = shown) }
             }
         }
+    }
+
+    override fun close() {
+        // a photo of the camera is nowhere else
+        if (early != null) env.ui.toast(EditorUiCopy.PHOTO_LOST)
+        early = null
+        super.close()
     }
 
     companion object {

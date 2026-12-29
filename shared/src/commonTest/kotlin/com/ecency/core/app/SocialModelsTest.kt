@@ -11,6 +11,7 @@ import com.ecency.core.hive.PrivateKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -272,6 +273,81 @@ class SocialModelsTest {
         assertTrue("DQmAvatar/me.jpg" in app.broadcasts().single().body)
         assertEquals("Success!", app.env.ui.current.toast?.text)
         AvatarCacheStamps.clear()
+    }
+
+    /** The phone closed the app behind the camera: the photo comes back before the form is read, and waits for it. */
+    @Test
+    fun aPictureThatComesBeforeTheFormIsReadIsUploaded() = runTest {
+        val row = CompletableDeferred<Unit>()
+        val app = TestApp(this, handler = ProfileFixtures.chain(
+            accounts = mapOf(TestApp.USER to ProfileFixtures.account(TestApp.USER, posting = chainProfile)),
+            rpc = { req -> if (req.method == "condenser_api.get_accounts") row.await(); null },
+        ))
+        app.authBackend.privateApi = ProfileFixtures.ecency()
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, f, _ ->
+            HttpResult(200, """{"url":"https://images.ecency.com/DQmAvatar/${f.name}"}""")
+        }
+        with(ProfileFixtures) { signIn(app) }
+        val edit = app.env.profileEditModel()
+        edit.start()
+        edit.uploadImage(ProfileField.AVATAR, PickedImage(ByteArray(10), "me.jpg", "image/jpeg", 512, 512))
+        repeat(50) { testScheduler.runCurrent() }
+        assertFalse(edit.current.loaded)
+        assertTrue(app.broadcasts().isEmpty())
+        row.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.ecency.com/DQmAvatar/me.jpg", edit.current.value(ProfileField.AVATAR))
+        assertTrue("DQmAvatar/me.jpg" in app.broadcasts().single().body)
+        AvatarCacheStamps.clear()
+        edit.close()
+    }
+
+    /** The form was never read and is left: the photo that waited for it is gone, which is said. */
+    @Test
+    fun aPictureWhoseFormIsLeftBeforeItIsReadIsSaidToBeLost() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req -> if (req.method == "condenser_api.get_accounts") FakeTransport.error(req, -32000, "down") else null }))
+        with(ProfileFixtures) { signIn(app) }
+        val edit = app.env.profileEditModel()
+        edit.start()
+        edit.uploadImage(ProfileField.COVER, PickedImage(ByteArray(10), "c.jpg", "image/jpeg"))
+        testScheduler.advanceUntilIdle()
+        assertNotNull(edit.current.loadError)
+        assertNull(app.env.ui.current.toast)
+        edit.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(EditorUiCopy.PHOTO_LOST, app.env.ui.current.toast?.text)
+    }
+
+    /** A second save in one visit, answered by a node that has not seen the first: what the first one set stays. */
+    @Test
+    fun aSecondSaveKeepsWhatTheFirstOneSetWhenANodeLagsBehind() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain(
+            accounts = mapOf(TestApp.USER to ProfileFixtures.account(TestApp.USER, posting = chainProfile)),
+        ))
+        app.authBackend.privateApi = ProfileFixtures.ecency()
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, f, _ ->
+            HttpResult(200, """{"url":"https://images.ecency.com/DQmAvatar/${f.name}"}""")
+        }
+        with(ProfileFixtures) { signIn(app) }
+        val edit = app.env.profileEditModel()
+        edit.start()
+        testScheduler.advanceUntilIdle()
+        edit.setValue(ProfileField.ABOUT, "")
+        edit.uploadImage(ProfileField.AVATAR, PickedImage(ByteArray(10), "me.jpg", "image/jpeg", 512, 512))
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+        // the account is still read as it was before
+        edit.setValue(ProfileField.NAME, "New")
+        edit.save()
+        testScheduler.advanceUntilIdle()
+        assertTrue(edit.current.saved)
+        val op = app.broadcasts().last().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray
+        val profile = Json.parseToJsonElement(op[1].jsonObject["posting_json_metadata"]!!.jsonPrimitive.content).jsonObject["profile"]!!.jsonObject
+        assertEquals("New", profile["name"]!!.jsonPrimitive.content)
+        assertEquals("https://images.ecency.com/DQmAvatar/me.jpg", profile["profile_image"]!!.jsonPrimitive.content)
+        assertEquals("", profile["about"]!!.jsonPrimitive.content)
+        AvatarCacheStamps.clear()
+        edit.close()
     }
 
     @Test
