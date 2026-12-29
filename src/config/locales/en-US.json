@@ -2772,7 +2772,7 @@
     "ai": {
       "run_ai_assist": "Run AI Assist ({costText})",
       "no_longer_free_cost": "This run is no longer free today. It costs {cost} {unit}.",
-      "no_longer_free": "This run is no longer free today.",
+      "costs_more": "This costs more now: {cost} {unit}.",
       "content_violates_our_content": "Content violates our content policy. Please modify your text. Points were not refunded.",
       "generate_image": "Generate Image ({costLabel})",
       "use_prompt": "Use: \"{prompt}\"",

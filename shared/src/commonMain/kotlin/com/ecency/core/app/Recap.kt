@@ -37,6 +37,9 @@ data class RecapState(
 ) {
     val isFree: Boolean get() = (price?.freeRemaining ?: 0) > 0
 
+    /** What the tap costs. */
+    val cost: Double? get() = price?.let { if (isFree) 0.0 else it.cost }
+
     /** What the tap costs, under the RN label: "Free" or "5 POINTS" (RN shows no price; the money rules do). */
     val costText: String? get() = price?.let { if (isFree) UiCopy.FREE else "${PaidCalls.format(it.cost)} ${PaidCopy.POINTS}" }
 
@@ -53,7 +56,7 @@ data class RecapState(
  * signed-in reader of a post with 50 words or more, then "Translate" / "Hide translation" with a language picker
  * over the summary. Paid in points as the editor's assist ([AiAssistModel]): one key per run stored before it leaves
  * (scoped to the post), no retry by itself, "Check again" for a run without an answer, nothing sent without a
- * price and a balance that covers it, nor under a "Free" older than a minute. The summary is kept on the device for its payer: the post opened again shows
+ * price and a balance that covers it, nor for more than the bar said ([ShownPrice]). The summary is kept on the device for its payer: the post opened again shows
  * it, paid once, until "Try again" or an edited post (RN lost it with the screen).
  */
 class RecapModel internal constructor(private val env: AppEnvironment, val key: PostKey, readerLanguage: String) :
@@ -71,8 +74,7 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
      */
     private val flows = mutableMapOf<String, PaidFlow<String>>()
 
-    /** When the price on screen was read ([SecurityConfig.monotonicMillis]); null: again before the next run. */
-    private var priceAtMillis: Long? = null
+    private val shownPrice = ShownPrice(env)
 
     /** The post as edited while the same reader's run was open: applied once that run is over. */
     private var deferred: Post? = null
@@ -159,13 +161,11 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
             null
         }
         if (current.owner != owner) return false
-        if (price != null) priceAtMillis = env.security.monotonicMillis()
+        if (price != null) shownPrice.wasRead()
         // a price that cannot be read again is the last known cost, and never free
         setState { it.copy(price = price ?: it.price?.copy(freeRemaining = 0), balance = PaidCalls.points(points) ?: it.balance) }
         return price != null
     }
-
-    private val priceIsOld: Boolean get() = priceAtMillis?.let { env.security.monotonicMillis() - it > PRICE_MAX_AGE_MILLIS } ?: true
 
     /** True when the balance on screen covers a run; said when it is known to be short, before anything is sent (RN learns it from the server's 402). */
     private fun covered(): Boolean {
@@ -187,26 +187,19 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
         val input = text.take(AiAssistModel.MAX_ASSIST_INPUT)
         setState { it.copy(running = true, alert = null) }
         runJob = scope.launch {
-            // a "Free" on screen for a while may be used up by now (another post, another device): the price is read
-            // again, and a run that stopped being free is not sent. The bar shows the cost and waits for another tap.
-            if (f.intent == null && priceIsOld) {
-                val wasFree = current.isFree
+            if (f.intent == null && shownPrice.isOld) {
+                val shown = current.cost ?: 0.0
                 val read = refresh(f.owner)
                 if (flow !== f || current.owner != f.owner) return@launch
-                val price = current.price
-                val stopped = wasFree && !current.isFree
-                if (stopped) {
-                    val alert = if (read && price != null) L.native.ai.noLongerFreeCost(cost = PaidCalls.format(price.cost), unit = PaidCopy.POINTS) else UiCopy.ERROR_GENERIC
-                    setState { it.copy(alert = alert) }
-                }
-                if (stopped || !covered()) {
+                val rose = ShownPrice.rose(shown, current.cost ?: 0.0, read, unread = UiCopy.ERROR_GENERIC)
+                if (rose != null) setState { it.copy(alert = rose) }
+                if (rose != null || !covered()) {
                     setState { it.copy(running = false) }
                     takeDeferred(f.owner)
                     return@launch
                 }
             }
-            // this run may use up the free one, whatever becomes of its answer
-            priceAtMillis = null
+            shownPrice.expire()
             val outcome = f.ask(
                 payload = { buildJsonObject { put("action", ACTION); put("text", input) } },
                 onPending = { if (flow === f) setState { it.copy(notice = PaidCopy.PENDING) } },
@@ -308,8 +301,6 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
 
     companion object {
         const val ACTION = "summarize"
-        /** A price on screen for longer than this is read again before a new run. */
-        const val PRICE_MAX_AGE_MILLIS = 60_000L
         const val MIN_WORDS = 50
         const val MIN_CHARS = 50
     }

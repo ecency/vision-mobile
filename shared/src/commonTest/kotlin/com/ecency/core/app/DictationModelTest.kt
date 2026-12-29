@@ -73,6 +73,7 @@ class DictationModelTest {
         val answers = ArrayDeque<() -> HttpResult>()
         var transcript = "Hello from the microphone."
         var freeUnits = 0
+        var unitCost = 15
         var priceDown = false
         var keys = 0
         val app = TestApp(scope) { TestApp.chain(it) ?: HttpResult(500, "") }
@@ -99,7 +100,7 @@ class DictationModelTest {
         }
 
         private fun answer(r: AuthHttpRequest): HttpResult = when (r.url.substringAfter("/private-api/")) {
-            "ai-transcribe-price" -> if (priceDown) HttpResult(500, "") else HttpResult(200, """{"unit_seconds":30,"unit_cost":15,"free_limit":0,"free_remaining":$freeUnits,"max_seconds":300,"max_bytes":26214400}""")
+            "ai-transcribe-price" -> if (priceDown) HttpResult(500, "") else HttpResult(200, """{"unit_seconds":30,"unit_cost":$unitCost,"free_limit":0,"free_remaining":$freeUnits,"max_seconds":300,"max_bytes":26214400}""")
             "points" -> HttpResult(200, """{"points":"500.000"}""")
             "ai-transcribe" -> {
                 assertTrue(r.contentType!!.startsWith("multipart/form-data; boundary="))
@@ -113,12 +114,13 @@ class DictationModelTest {
 
         fun idle() = scope.testScheduler.advanceUntilIdle()
 
-        /** The clock the model bills from moves with the scheduler. */
+        /** The phone's clocks move with the scheduler. */
         fun pass(millis: Long) {
             var left = millis
             while (left > 0) {
                 val step = minOf(left, DictationModel.TICK_MILLIS)
                 app.now += step
+                app.monotonic += step
                 scope.testScheduler.advanceTimeBy(step)
                 scope.testScheduler.runCurrent()
                 left -= step
@@ -450,7 +452,7 @@ class DictationModelTest {
         w.freeUnits = 2
         val m = w.sheet(w.editor())
         w.idle()
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         m.main()
         w.pass(50_000)
         assertEquals("Stop (Free)", m.current.mainLabel)
@@ -470,7 +472,7 @@ class DictationModelTest {
         val m = w.sheet(editor)
         w.idle()
         // the price was read a while ago
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         m.main()
         // a long pause before recording ends: the price on screen is minutes old, and the free units went elsewhere
         w.pass(50_000)
@@ -491,7 +493,7 @@ class DictationModelTest {
         w.freeUnits = 2
         m.reloadPrice()
         w.idle()
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         m.main()
         w.pass(50_000)
         w.freeUnits = 0
@@ -515,6 +517,63 @@ class DictationModelTest {
         m.main()
         w.idle()
         assertEquals(2, w.uploads.size)
+    }
+
+    @Test
+    fun aClipThatCostsMoreByNowWaitsForAYesToItsCost() = world { w ->
+        val editor = w.editor()
+        val m = w.sheet(editor)
+        w.idle()
+        w.app.monotonic += 5 * 60_000
+        m.main()
+        w.pass(50_000)
+        assertEquals("Stop (30 Points)", m.current.mainLabel)
+        w.unitCost = 20
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty(), "nobody said yes to the new price")
+        assertEquals("This costs more now: 40 POINTS.", m.current.alert)
+        assertEquals("Transcribe (40 Points)", m.current.mainLabel)
+        assertEquals(DictationModel.GIVE_UP_NOT_SENT, m.current.giveUpConfirm)
+        assertEquals(1, w.recorder.files.size)
+        // it waits for an hour, and costs more once again
+        m.clearAlert()
+        w.app.monotonic += 60 * 60_000
+        w.unitCost = 25
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty())
+        assertEquals("Transcribe (50 Points)", m.current.mainLabel)
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size)
+        assertEquals("Typed first. Hello from the microphone.", editor.current.body)
+        // a price that fell needs no second tap
+        w.unitCost = 5
+        w.app.monotonic += 5 * 60_000
+        m.main()
+        w.pass(1_000)
+        m.main()
+        w.idle()
+        assertEquals(2, w.uploads.size)
+        // a request the server refused uncharged goes out again only for what the sheet says
+        w.answers += { HttpResult(429, """{"error":"rate_limited"}""") }
+        m.main()
+        w.pass(1_000)
+        m.main()
+        w.idle()
+        assertEquals("Try again", m.current.mainLabel)
+        m.clearAlert()
+        w.unitCost = 9
+        m.main()
+        w.idle()
+        assertEquals(3, w.uploads.size)
+        assertEquals("This costs more now: 9 POINTS.", m.current.alert)
+        assertEquals("9 Points per 30 seconds", m.current.costLine)
+        m.main()
+        w.idle()
+        assertEquals(4, w.uploads.size)
+        assertEquals(1, w.uploads.takeLast(2).map { w.field(it, "idempotency_key") }.toSet().size)
     }
 
     @Test
@@ -867,7 +926,7 @@ class DictationModelTest {
         val editor = w.editor()
         val m = w.sheet(editor)
         w.idle()
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         m.main()
         w.pass(3_000)
         w.freeUnits = 0
@@ -1068,6 +1127,7 @@ class DictationModelTest {
         w.idle()
         assertEquals(0, w.uploads.size)
         assertEquals(DictationModel.EMPTY, m.current.alert)
+        assertEquals("Dictate", m.current.alertTitle, "nothing failed")
         assertEquals(DictationPhase.IDLE, m.current.phase)
         assertNull(m.current.retry)
         assertTrue(w.recorder.files.isEmpty())
@@ -1087,7 +1147,7 @@ class DictationModelTest {
         assertEquals(1, w.uploads.size)
     }
 
-    /** The phone's clock is set back while somebody speaks: what was said is no empty clip. */
+    /** The phone's clock is set back while somebody speaks: what was said is no empty clip, and no shorter one. */
     @Test
     fun aClockSetBackWhileRecordingLosesNoClip() = world { w ->
         val m = w.sheet(w.editor())
@@ -1096,7 +1156,7 @@ class DictationModelTest {
         w.app.now -= 19_900
         m.main()
         w.idle()
-        assertEquals(1, w.uploads.size)
+        assertEquals("20000", w.field(w.uploads.single(), "duration_ms"))
         assertNull(m.current.alert)
     }
 

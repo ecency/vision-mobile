@@ -43,6 +43,7 @@ class RecapModelTest {
         val translated = mutableListOf<AuthHttpRequest>()
         var answer: (() -> HttpResult)? = null
         var free = 0
+        var cost = 3
         var pricesDown = false
         var balance = "100.000"
         var keys = 0
@@ -56,7 +57,7 @@ class RecapModelTest {
                 val o = Json.parseToJsonElement(r.body ?: "{}").jsonObject
                 when (r.url.substringAfter("/private-api/")) {
                     "points" -> HttpResult(200, """{"points":"${if (o["username"]?.jsonPrimitive?.content == "spike-bob") "7.000" else balance}","unclaimed_points":"0"}""")
-                    "ai-assist-price" -> if (pricesDown) HttpResult(500, "") else HttpResult(200, """[{"action":"summarize","cost":3,"free_remaining":$free}]""")
+                    "ai-assist-price" -> if (pricesDown) HttpResult(500, "") else HttpResult(200, """[{"action":"summarize","cost":$cost,"free_remaining":$free}]""")
                     "ai-assist" -> {
                         paid += o
                         answer?.invoke() ?: HttpResult(200, """{"action":"summarize","output":"A short summary.","cost":3}""")
@@ -317,7 +318,7 @@ class RecapModelTest {
         assertEquals(UiCopy.FREE, m.current.costText)
         // the free one is used on another device while the post is being read
         w.free = 0
-        w.app.monotonic += RecapModel.PRICE_MAX_AGE_MILLIS + 1
+        w.app.monotonic += 5 * 60_000
         m.summarize()
         w.idle()
         assertTrue(w.paid.isEmpty(), "nothing is sent under a label that is no longer true")
@@ -332,11 +333,37 @@ class RecapModelTest {
     }
 
     @Test
+    fun aPriceThatRoseIsShownBeforeAnythingIsCharged() = runTest {
+        val w = World(this)
+        val m = w.recap()
+        assertEquals("3 POINTS", m.current.costText)
+        w.cost = 4
+        w.app.monotonic += 5 * 60_000
+        m.summarize()
+        w.idle()
+        assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
+        assertFalse(m.current.running)
+        assertEquals("This costs more now: 4 POINTS.", m.current.alert)
+        assertEquals("4 POINTS", m.current.costText)
+        m.clearAlert()
+        m.summarize()
+        w.idle()
+        assertEquals(1, w.paid.size)
+        // a price that fell needs no second tap
+        m.tryAgain()
+        w.cost = 2
+        w.app.monotonic += 5 * 60_000
+        m.summarize()
+        w.idle()
+        assertEquals(2, w.paid.size)
+    }
+
+    @Test
     fun aFreeLabelThatCannotBeCheckedIsNotSent() = runTest {
         val w = World(this)
         w.free = 1
         val m = w.recap()
-        w.app.monotonic += RecapModel.PRICE_MAX_AGE_MILLIS + 1
+        w.app.monotonic += 5 * 60_000
         w.pricesDown = true
         m.summarize()
         w.idle()

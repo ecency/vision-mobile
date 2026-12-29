@@ -47,6 +47,8 @@ class AiModelsTest {
         /** Holds the points answer while set. */
         var pointsGate: CompletableDeferred<Unit>? = null
         var freeTags = 1
+        var improveCost = 5
+        var imageCost = 150
         var keys = 0
         val app = TestApp(scope) { TestApp.chain(it) ?: HttpResult(500, "") }
 
@@ -73,10 +75,10 @@ class AiModelsTest {
                 "points" -> if (pointsDown) HttpResult(500, "") else HttpResult(200, """{"points":"$pointsText","unclaimed_points":"0"}""")
                 "ai-assist-price" -> if (pricesDown) HttpResult(500, "") else assistPrices?.let { HttpResult(200, it) } ?: HttpResult(
                     200,
-                    """[{"action":"improve","cost":5,"free_remaining":0},{"action":"suggest_tags","cost":2,"free_remaining":$freeTags},{"action":"generate_title","cost":2,"free_remaining":0},""" +
+                    """[{"action":"improve","cost":$improveCost,"free_remaining":0},{"action":"suggest_tags","cost":2,"free_remaining":$freeTags},{"action":"generate_title","cost":2,"free_remaining":0},""" +
                         """{"action":"summarize","cost":2000,"free_remaining":0},{"action":"check_grammar","cost":"x"},{"action":"translate","cost":1}]""",
                 )
-                "ai-generate-price" -> if (pricesDown) HttpResult(500, "") else HttpResult(200, """{"prices":[{"aspect_ratio":"1:1","cost":100},{"aspect_ratio":"4:3","cost":150}],"power":[{"power":1,"multiplier":1},{"power":2,"multiplier":2}]}""")
+                "ai-generate-price" -> if (pricesDown) HttpResult(500, "") else HttpResult(200, """{"prices":[{"aspect_ratio":"1:1","cost":100},{"aspect_ratio":"4:3","cost":$imageCost}],"power":[{"power":1,"multiplier":1},{"power":2,"multiplier":2}]}""")
                 "ai-assist", "ai-generate-image" -> {
                     paid += path to o
                     codes += o["code"]!!.jsonPrimitive.content
@@ -752,7 +754,7 @@ class AiModelsTest {
         val m = w.assist(w.editor(), "suggest_tags")
         assertEquals("Run AI Assist (Free)", m.current.submitLabel)
         // the sheet stays open; the free run is used up elsewhere
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         w.freeTags = 0
         m.submit()
         w.idle()
@@ -766,10 +768,55 @@ class AiModelsTest {
     }
 
     @Test
+    fun aPriceThatRoseIsShownBeforeAnythingIsCharged() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        assertEquals("Run AI Assist (5 POINTS)", m.current.submitLabel)
+        w.app.monotonic += 5 * 60_000
+        w.improveCost = 8
+        m.submit()
+        w.idle()
+        assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
+        assertEquals("This costs more now: 8 POINTS.", m.current.alert)
+        assertEquals("Run AI Assist (8 POINTS)", m.current.submitLabel)
+        assertTrue(m.current.canSubmit)
+        m.clearAlert()
+        m.submit()
+        w.idle()
+        assertEquals(1, w.paid.size)
+    }
+
+    @Test
+    fun aPriceThatFellNeedsNoSecondTap() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        w.app.monotonic += 5 * 60_000
+        w.improveCost = 3
+        m.submit()
+        w.idle()
+        assertEquals(1, w.paid.size)
+        assertNull(m.current.alert)
+    }
+
+    /** How old a price is does not depend on the clock the user can set. */
+    @Test
+    fun aPriceIsReadAgainAlsoAfterThePhonesClockWasSetBack() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        w.app.monotonic += 5 * 60_000
+        w.app.now -= 60 * 60_000
+        w.improveCost = 8
+        m.submit()
+        w.idle()
+        assertTrue(w.paid.isEmpty())
+        assertEquals("Run AI Assist (8 POINTS)", m.current.submitLabel)
+    }
+
+    @Test
     fun aFreeLabelThatCannotBeCheckedNeverCharges() = runTest {
         val w = World(this)
         val m = w.assist(w.editor(), "suggest_tags")
-        w.app.now += 5 * 60_000
+        w.app.monotonic += 5 * 60_000
         w.pricesDown = true
         m.submit()
         w.idle()
@@ -985,6 +1032,35 @@ class AiModelsTest {
         assertTrue(m.insert())
         assertTrue("![](https://images.example/ai/one.png)" in editor.current.body)
         assertEquals(setOf("media_generation"), editor.disclosedAiTools)
+    }
+
+    @Test
+    fun anImageThatCostsMoreByNowWaitsForAnotherTap() = runTest {
+        val w = World(this)
+        val m = w.image(w.editor())
+        assertEquals("Generate Image (150 POINTS)", m.current.generateLabel)
+        w.app.monotonic += 5 * 60_000
+        w.imageCost = 200
+        m.generate()
+        w.idle()
+        assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
+        assertEquals("This costs more now: 200 POINTS.", m.current.alert)
+        assertEquals("Generate Image (200 POINTS)", m.current.generateLabel)
+        m.clearAlert()
+        // the same price, and one that cannot be read again: the button's cost is the last known one, and it is sent
+        w.app.monotonic += 5 * 60_000
+        w.pricesDown = true
+        m.generate()
+        w.idle()
+        assertEquals(1, w.paid.size)
+        // one more than the balance covers is not sent either, and the button says so
+        m.generateAgain()
+        w.pricesDown = false
+        w.imageCost = 2_000
+        m.generate()
+        w.idle()
+        assertEquals(1, w.paid.size)
+        assertFalse(m.current.canGenerate)
     }
 
     @Test
