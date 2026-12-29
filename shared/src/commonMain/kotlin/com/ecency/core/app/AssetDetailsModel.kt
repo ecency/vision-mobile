@@ -185,6 +185,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     fun retryRequests() {
         val user = current.account ?: return
+        unread.clear()
         setState { it.copy(requestsUnread = false) }
         loadRequests(user)
     }

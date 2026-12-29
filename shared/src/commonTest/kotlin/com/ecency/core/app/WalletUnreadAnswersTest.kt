@@ -159,7 +159,7 @@ class WalletUnreadAnswersTest {
 
     @Test
     fun openRequestsThatCouldNotBeReadAreNotNone() = runTest {
-        for (missing in listOf("get_savings_withdraw_from", "get_collateralized_conversion_requests", "get_open_orders", "find_recurrent_transfers")) {
+        for (missing in listOf("get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "get_open_orders", "find_recurrent_transfers")) {
             val w = WalletWorld(this)
             noRequests(w, missing)
             assertTrue(details(w).current.requestsUnread, missing)
@@ -167,6 +167,27 @@ class WalletUnreadAnswersTest {
         val w = WalletWorld(this)
         noRequests(w, "")
         assertFalse(details(w).current.requestsUnread)
+    }
+
+    /** Whatever kinds were not read: the row stays away until each of them has answered. */
+    @Test
+    fun aRetryOfOpenRequestsSaysNothingWhileItRuns() = runTest {
+        val w = WalletWorld(this)
+        noRequests(w, "get_savings_withdraw_from")
+        w.rpc.remove("condenser_api.get_open_orders")
+        val m = details(w)
+        assertTrue(m.current.requestsUnread)
+        w.rpc["condenser_api.get_savings_withdraw_from"] = { savings }
+        w.rpc["condenser_api.get_open_orders"] = { "[]" }
+        val held = CompletableDeferred<Unit>()
+        w.gates["condenser_api.get_open_orders"] = held
+        m.retryRequests()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertFalse(m.current.requestsUnread)
+        held.complete(Unit)
+        settle()
+        assertFalse(m.current.requestsUnread)
     }
 
     @Test
