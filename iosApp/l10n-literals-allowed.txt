@@ -15,7 +15,6 @@ RootView.swift	No view for {}	crash report message, never shown
 TransferViews.swift	 HP	chain ticker after a delegation percent
 
 # debug and demo only (debug builds, fake data runs)
-AppContainer.swift	#photography	debug deep link to a demo tag feed
 FakeHiveTransport.swift	Spike Photos	fake data community title
 FakeHiveTransport.swift	Fixture post number {}	fake data post title
 FakeHiveTransport.swift	Fixture post	fake data post title

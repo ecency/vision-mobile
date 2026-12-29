@@ -363,7 +363,7 @@ class CommunityFlowsTest {
         launchSignedIn()
         // a card's community opens the community page
         compose.onAllNodes(hasText("in Test Community", substring = true), useUnmergedTree = true)[0].performClick()
-        waitFor("communityDetails")
+        waitFor("communityDescription")
         compose.onNodeWithTag("communityDescription").assertTextContains("A test community for flows.")
         compose.onNodeWithText("Test Community community").assertExists()
         // the manage sheet closes on Cancel without going anywhere
