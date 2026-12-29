@@ -605,6 +605,8 @@ object RecurrentCopy {
 data class DelegationsState(
     val sheet: DetailsSheet,
     val rows: List<DelegationRow> = emptyList(),
+    /** The last read of the delegations on their way back failed: [rows] have none of them, or those of an earlier read. */
+    val expiringUnread: Boolean = false,
     val query: String = "",
     val isLoading: Boolean = false,
     val error: AppError? = null,
@@ -620,9 +622,22 @@ data class DelegationRow(val account: String, val hp: String, val date: String?,
 /** RN delegationsModal: outgoing (with the ones in their cooldown) or incoming delegations, searchable. */
 class DelegationsModel internal constructor(private val env: AppEnvironment, private val account: String, sheet: DetailsSheet) :
     StateModel<DelegationsState>(DelegationsState(sheet), env.dispatchers) {
+    /** As the last good read had them. */
+    private var expiring = emptyList<Delegation>()
+
     fun start() = refresh()
 
     fun setQuery(q: String) = setState { it.copy(query = q) }
+
+    private suspend fun readExpiring(): Boolean = try {
+        expiring = env.walletApi.expiringDelegations(account)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "delegations.expiring")
+        false
+    }
 
     fun refresh() {
         setState { it.copy(isLoading = true, error = null) }
@@ -630,7 +645,10 @@ class DelegationsModel internal constructor(private val env: AppEnvironment, pri
             try {
                 val rate = env.wallet.current.hivePerMVests.takeIf { it > 0 } ?: env.walletApi.hivePerMVests()
                 val list: List<Delegation> = if (current.sheet == DetailsSheet.OUTGOING_DELEGATIONS) {
-                    env.walletApi.outgoingDelegations(account) + runCatching { env.walletApi.expiringDelegations(account) }.getOrDefault(emptyList())
+                    val outgoing = env.walletApi.outgoingDelegations(account)
+                    val read = readExpiring()
+                    setState { it.copy(expiringUnread = !read) }
+                    outgoing + expiring
                 } else {
                     env.walletApi.incomingDelegations(account)
                 }

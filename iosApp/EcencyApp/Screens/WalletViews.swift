@@ -726,26 +726,29 @@ struct DelegationsSheet: View {
     var body: some View {
         let s = observed.state
         NavigationStack {
-            List(s.visible, id: \.account) { d in
-                AdaptiveStack {
-                    VStack(alignment: .leading) {
-                        HStack(spacing: 4) {
-                            Text(d.expiring ? copy.EXPIRING : d.account).bold().foregroundStyle(d.expiring ? theme.dangerText : theme.text)
-                            if !d.expiring { ProBadge(username: d.account) }
+            List {
+                if s.expiringUnread && !s.isLoading { ReadFailedRow(text: copy.EXPIRING_UNREAD, id: "expiring-unread") { model.refresh() }.themedCardRow() }
+                ForEach(s.visible, id: \.account) { d in
+                    AdaptiveStack {
+                        VStack(alignment: .leading) {
+                            HStack(spacing: 4) {
+                                Text(d.expiring ? copy.EXPIRING : d.account).bold().foregroundStyle(d.expiring ? theme.dangerText : theme.text)
+                                if !d.expiring { ProBadge(username: d.account) }
+                            }
+                            if let t = d.timeLeft ?? d.date.map({ String($0.prefix(10)) }) { Text(t).font(.caption).foregroundStyle(theme.secondary) }
                         }
-                        if let t = d.timeLeft ?? d.date.map({ String($0.prefix(10)) }) { Text(t).font(.caption).foregroundStyle(theme.secondary) }
-                    }
-                    FormRowGap()
-                    Button { if d.updatable { onUpdate(d.account) } } label: {
-                        VStack(alignment: .trailing) {
-                            Text(d.hp).foregroundStyle(d.expiring ? theme.dangerText : theme.text)
-                            if d.updatable { Text(copy.TAP_UPDATE).font(.caption2).foregroundStyle(theme.accentText) }
+                        FormRowGap()
+                        Button { if d.updatable { onUpdate(d.account) } } label: {
+                            VStack(alignment: .trailing) {
+                                Text(d.hp).foregroundStyle(d.expiring ? theme.dangerText : theme.text)
+                                if d.updatable { Text(copy.TAP_UPDATE).font(.caption2).foregroundStyle(theme.accentText) }
+                            }
                         }
+                        .buttonStyle(.borderless).disabled(!d.updatable)
                     }
-                    .buttonStyle(.borderless).disabled(!d.updatable)
+                    .themedCardRow()
+                    .accessibilityIdentifier("delegation-\(d.account)")
                 }
-                .themedCardRow()
-                .accessibilityIdentifier("delegation-\(d.account)")
             }
             .themedList()
             .overlay { if s.isLoading { ProgressView() } }

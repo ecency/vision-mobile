@@ -187,6 +187,27 @@ class WalletUnreadAnswersTest {
         assertEquals(listOf("withdraw_savings"), m.current.pending.map { it.textKey })
     }
 
+    // ---- delegations on their way back ----
+
+    @Test
+    fun delegationsOnTheirWayBackThatCouldNotBeReadAreSaid() = runTest {
+        val w = WalletWorld(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { """[{"id":1,"delegator":"spike-voter","delegatee":"spike-bob","vesting_shares":"20000.000000 VESTS","min_delegation_time":"2026-01-01T00:00:00"}]""" }
+        val m = w.env.delegationsModel(w.user, DetailsSheet.OUTGOING_DELEGATIONS)
+        val answers = listOf(
+            null to (1 to true), "{}" to (1 to true),
+            """{"delegations":[{"id":9,"delegator":"spike-voter","vesting_shares":{"amount":"10000000000","precision":6,"nai":"@@000000037"},"expiration":"2026-10-09T00:00:00"}]}""" to (2 to false),
+            null to (2 to true), """{"delegations":[]}""" to (1 to false),
+        )
+        for ((answer, expected) in answers) {
+            w.rpc["database_api.find_vesting_delegation_expirations"] = { answer }
+            m.refresh()
+            settle()
+            assertEquals(expected, m.current.rows.size to m.current.expiringUnread, answer)
+            assertNull(m.current.error)
+        }
+    }
+
     // ---- known scam accounts ----
 
     private val scamList = "raw.githubusercontent.com"

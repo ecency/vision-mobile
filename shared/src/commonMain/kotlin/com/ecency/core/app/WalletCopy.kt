@@ -107,6 +107,7 @@ object WalletCopy {
     val TAP_UPDATE: String get() = L.wallet.tapUpdate
     val EXPIRING: String get() = L.wallet.expiring
     val EXPIRING_SOON: String get() = L.wallet.expiringSoon
+    val EXPIRING_UNREAD: String get() = L.native.wallet.expiringUnread
     val ADDRESS_UNAVAILABLE: String get() = L.wallet.addressUnavailable
     val CONFIRM: String get() = L.alert.confirm
     val CANCEL: String get() = L.alert.cancel
