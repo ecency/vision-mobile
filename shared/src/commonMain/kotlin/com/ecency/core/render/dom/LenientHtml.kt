@@ -13,12 +13,9 @@ import com.ecency.core.render.js.Js
  * `<(/?)([A-Za-z][A-Za-z0-9-]*)((?:\s+[^\s=/>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(/?)>` matched
  * (`LenientHtmlTest` compares the two), without its recursion: both regex engines recurse once per attribute, so a
  * tag with about 20,000 attributes overflowed the stack (a crash on Kotlin/Native), and an unclosed tag with many
- * quoted values could backtrack exponentially (#3613). An element keeps its first [MAX_ATTRIBUTES] attributes.
+ * quoted values could backtrack exponentially (#3613). An element keeps its first [HtmlStringFixes.MAX_ATTRIBUTES] attributes.
  */
 object LenientHtml {
-    /** Attributes one element keeps; the rest are dropped, so setting them stays linear in the tag's length. */
-    internal const val MAX_ATTRIBUTES = 256
-
     private val ATTR = Regex("([^\\s=/>\"']+)(?:\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+))?")
     private val COMMENT = Regex("<!--[\\s\\S]*?(?:-->|$)|<![^>]*>|<\\?[^>]*>")
     private val VOID = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
@@ -47,7 +44,7 @@ object LenientHtml {
                 continue
             }
             val el = doc.createElement(name)
-            for (a in ATTR.findAll(m.attributes).take(MAX_ATTRIBUTES)) {
+            for (a in ATTR.findAll(m.attributes).take(HtmlStringFixes.MAX_ATTRIBUTES)) {
                 val raw = a.groupValues[2]
                 val value = if (raw.length >= 2 && (raw[0] == '"' || raw[0] == '\'')) raw.substring(1, raw.length - 1) else raw
                 try {

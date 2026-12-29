@@ -82,10 +82,7 @@ class LenientHtmlTest {
     fun anElementKeepsItsFirstAttributesOnly() {
         val html = "<p" + (0 until 300).joinToString("") { " a$it=$it" } + ">x</p>"
         val p = (LenientHtml.parse(html).childNodes.single() as Element).childNodes.single() as Element
-        assertEquals(LenientHtml.MAX_ATTRIBUTES, p.attributes.size)
-        assertEquals("0", p.getAttribute("a0"))
-        assertEquals("255", p.getAttribute("a255"))
-        assertEquals(null, p.getAttribute("a256"))
+        assertEquals(List(100) { "$it" }, p.attributes.map { it.value })
     }
 
     @Test

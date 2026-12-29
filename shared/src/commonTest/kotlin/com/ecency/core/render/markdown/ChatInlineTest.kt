@@ -31,7 +31,7 @@ class ChatInlineTest {
             ChatInline::runs, { text, env -> ChatBlocks.parse(text, env).flatMap { (it as MdBlock.Paragraph).runs } },
         )
         for (read in readers) {
-            val bold = listOf(0, 2_000_000).map { used -> read("*a b\n\n**c**", Env(0).also { it.wastedSteps = used }).count { it.bold } }
+            val bold = listOf(0, 2_000_000).map { used -> read("*a b\n\n**c**", Env(0).also { it.wastedSteps = used.toDouble() }).count { it.bold } }
             assertEquals(listOf(1, 0), bold)
         }
     }

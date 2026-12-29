@@ -31,10 +31,21 @@ internal class Footnote(val label: String?, var count: Int?, val tokens: Mutable
 
 /** The parse environment (`env`) shared by all rules for one render of a text of [length] characters, with a budget of [least] steps whatever its length ([spend]). */
 internal class Env(length: Int, least: Long = MIN_STEPS) {
-    /** The parser's steps so far ([InlineParser.skipToken]), those spent on marks that stay open, and the inline notes: see `InlineRules.bounded`. */
+    /** The parser's steps so far ([InlineParser.skipToken]) and where the last one ended, the inline notes and the uses of notes: see `InlineRules.bounded`. */
     var steps = 0
-    var wastedSteps = 0
+    var lastStepEnd = 0
     var inlineNotes = 0
+    var noteUses = 0
+
+    /** The steps this render has spent on marks that turned out to be none, and on definitions copied into the page (render-helper `boundedMarks`). */
+    var wastedSteps = 0.0
+
+    /** Whether [wastedSteps] are used up: from then on marks and abbreviations stay as typed. */
+    val isSpent: Boolean get() = wastedSteps > MAX_WASTED_STEPS
+
+    fun waste(steps: Double) {
+        wastedSteps += steps
+    }
 
     /** The lines that this render's quotes looked ahead at and that were not theirs: see `BlockRules.blockquote`. */
     var linesAhead = 0
@@ -43,8 +54,8 @@ internal class Env(length: Int, least: Long = MIN_STEPS) {
 
     /**
      * Takes [n] steps of this text's budget (labels, link destinations, titles, html tags, uses of a definition), far above
-     * real posts. False once it is used up: the rest stays as typed. Emphasis, the other paired marks, inline notes and
-     * quotes are counted as in render-helper (`InlineRules.bounded`, `BlockRules.blockquote`).
+     * real posts. False once it is used up: the rest stays as typed. Behind what is counted as in render-helper
+     * (`InlineRules.bounded`, `BlockRules.blockquote`).
      */
     fun spend(n: Int = 1): Boolean {
         allowance -= n
@@ -78,12 +89,15 @@ internal class Env(length: Int, least: Long = MIN_STEPS) {
      */
     var angleUnswap: ((String) -> String)? = null
 
-    private companion object {
+    companion object {
+        /** render-helper's; no ordinary post comes near it. */
+        private const val MAX_WASTED_STEPS = 2_000_000
+
         /** Far above a real post. */
-        const val STEPS_PER_CHARACTER = 64
+        private const val STEPS_PER_CHARACTER = 64
 
         /** What a short text may use whatever its length. */
-        const val MIN_STEPS = 2_000_000L
+        private const val MIN_STEPS = 2_000_000L
 
         /** Copies stay in proportion to the text. */
         const val STEPS_PER_COPIED_CHARACTER = 8

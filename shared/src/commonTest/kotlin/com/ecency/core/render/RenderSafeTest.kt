@@ -62,11 +62,8 @@ class RenderSafeTest {
 
     @Test
     fun aPageThatOutgrowsItsTextShowsTheText() {
-        val body = "[^a] ".repeat(20_000).trim() + "\n\n[^a]: note"
-        val html = helper.renderPostBodySafe(body)
-        assertTrue(html.startsWith("<p>[^a] [^a]"), html.take(100))
-        assertTrue(html.endsWith("[^a]</p><p>[^a]: note</p>"), html.takeLast(100))
-        assertEquals(body.length - "\n\n".length + 2 * "<p></p>".length, html.length)
+        val body = "x|".repeat(1_000) + "\n" + ":-:|".repeat(1_000) + ("\n" + "x|".repeat(1_000)).repeat(60)
+        assertEquals("<p>${body.replace("\n", "<br>")}</p>", helper.renderPostBodySafe(body))
     }
 
     /** An address longer than the picture proxy takes, or of several lines, is not read for what it points to; nothing of it is lost. */

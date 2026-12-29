@@ -10,7 +10,7 @@ import com.ecency.core.render.sanitize.HtmlSanitizer
 import com.ecency.core.render.sanitize.SanitizeOptions
 
 /**
- * Pure Kotlin port of `@ecency/render-helper` 2.6.5, golden-tested against the JS package.
+ * Pure Kotlin port of `@ecency/render-helper` 2.6.6, golden-tested against the JS package.
  *
  * Threading: renders are CPU-bound, so they must run off the main thread (a background dispatcher
  * or queue). Their time and memory are in proportion to the text, and the app reads no more than

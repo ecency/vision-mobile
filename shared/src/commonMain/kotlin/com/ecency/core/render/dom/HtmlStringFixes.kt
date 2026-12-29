@@ -12,9 +12,12 @@ object HtmlStringFixes {
     private fun isTagNameChar(c: Char) = Js.isAsciiAlpha(c) || Js.isDigit(c)
     private fun isAttrNameChar(c: Char) = Js.isAsciiAlpha(c) || Js.isDigit(c) || c == '-' || c == '_' || c == ':' || c == '.'
 
+    /** 2.6.6: an author's attributes in one tag. None that means something has as many. */
+    internal const val MAX_ATTRIBUTES = 100
+
     /**
      * `removeDuplicateAttributes`: keeps the first of each attribute name (case-insensitive) in
-     * every well-formed start tag, normalising the separators to single spaces.
+     * every well-formed start tag, [MAX_ATTRIBUTES] at most, normalising the separators to single spaces.
      */
     fun removeDuplicateAttributes(html: String): String {
         val n = html.length
@@ -100,7 +103,7 @@ object HtmlStringFixes {
                 q = valueEnd
                 // JS toLowerCase on [A-Za-z0-9-_:.] is plain ASCII lower-casing.
                 val key = attrName.lowercase()
-                if (seen.add(key)) {
+                if (seen.size < MAX_ATTRIBUTES && seen.add(key)) {
                     // 2.5.45 (#1919, #2085): names lower-cased on the way out; a value is handed on decoded as a
                     // browser decodes an attribute and escaped again, unless that leaves it as written. A literal
                     // tab, line feed or carriage return is attribute whitespace: a space.
