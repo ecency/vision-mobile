@@ -355,7 +355,8 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         scope.launch { refresh(owner) }
     }
 
-    private suspend fun refresh(owner: String) {
+    /** Prices and balance of [owner]. True when the prices were read. */
+    private suspend fun refresh(owner: String): Boolean {
         val prices = try {
             env.aiApi.assistPrices(owner)
         } catch (e: CancellationException) {
@@ -365,7 +366,8 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
             null
         }?.filter { p -> p.action in ACTIONS }
         if (!prices.isNullOrEmpty()) pricesAtMillis = env.nowMillis()
-        setState { it.copy(loadingPrices = false, prices = prices ?: it.prices) }
+        // prices that cannot be read again are the last known costs, and never free
+        setState { it.copy(loadingPrices = false, prices = prices ?: it.prices.map { p -> p.copy(freeRemaining = 0) }) }
         val points = try {
             env.aiApi.points(owner)
         } catch (e: CancellationException) {
@@ -381,6 +383,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
             val known = if (balance != null) it.copy(balanceText = points, balance = balance) else it
             known.copy(loadFailed = known.prices.none { p -> p.action in known.actions } || known.balance == null)
         }
+        return !prices.isNullOrEmpty()
     }
 
     private fun parse(json: JsonElement): AiAssistResult? {
@@ -421,10 +424,11 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
             // sent under "(Free)": the button shows the cost and waits for another tap.
             if (f.intent == null && env.nowMillis() - pricesAtMillis > PRICE_MAX_AGE_MILLIS) {
                 val wasFree = s.isFree
-                refresh(f.owner)
+                val read = refresh(f.owner)
                 val now = current
                 if (wasFree && !now.isFree) {
-                    setState { it.copy(running = false, alert = now.selectedPrice?.let { p -> L.native.ai.noLongerFreeCost(cost = PaidCalls.format(p.cost), unit = PaidCopy.POINTS) } ?: L.native.ai.noLongerFree) }
+                    val gone = now.selectedPrice?.let { p -> L.native.ai.noLongerFreeCost(cost = PaidCalls.format(p.cost), unit = PaidCopy.POINTS) } ?: L.native.ai.noLongerFree
+                    setState { it.copy(running = false, alert = if (read) gone else L.aiAssist.errorGeneric) }
                     return@launch
                 }
                 if (now.selectedPrice == null || !(now.isFree || (now.balance != null && !now.insufficient))) {
@@ -432,6 +436,8 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
                     return@launch
                 }
             }
+            // this run may use up the free one, whatever becomes of its answer: the prices are read again before the next
+            pricesAtMillis = 0
             val outcome = f.ask(
                 payload = { buildJsonObject { put("action", action); put("text", text) } },
                 onPending = { setState { it.copy(notice = PaidCopy.PENDING) } },
