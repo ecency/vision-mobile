@@ -1168,6 +1168,42 @@ class BroadcastTest {
         assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations())
     }
 
+    /** Signed within a second they were one transaction: two said "sent", and one was paid. */
+    @Test
+    fun twoEqualPaymentsSignedInOneSecondAreTwo() = runTest {
+        val transport = chain()
+        val b = broadcaster(transport)
+        val ids = (1..3).map { b.broadcastAction("act/spike-voter/$it", listOf(transferOp), key).txId }
+        assertEquals(3, ids.distinct().size)
+        assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:01", "2026-10-06T12:00:02"), transport.expirations())
+    }
+
+    /** One payment that is sent again stays one, also in the second it was signed in. */
+    @Test
+    fun onePaymentSentAgainInTheSameSecondStaysOne() = runTest {
+        var lost = true
+        val transport = chain { if (lost) throw IllegalStateException("connection reset by peer") else FakeTransport.result(it, "null") }
+        val b = broadcaster(transport)
+        txStatus = "within_reversible_block"
+        assertFailsWith<BroadcastException.Network> { b.broadcastAction("act/spike-voter/1", listOf(transferOp), key) }
+        lost = false
+        b.broadcastAction("act/spike-voter/1", listOf(transferOp), key)
+        assertEquals(1, transport.expirations().distinct().size)
+        // one that was refused and is tried again too
+        var refused = true
+        val again = chain { if (refused) FakeTransport.error(it, -32003, "Assert Exception:_db.get_balance( o.from ) >= o.amount: Account does not have sufficient funds") else FakeTransport.result(it, "null") }
+        val payer = broadcaster(again)
+        assertFailsWith<BroadcastException> { payer.broadcastAction("act/spike-voter/2", listOf(transferOp), key) }
+        refused = false
+        payer.broadcastAction("act/spike-voter/2", listOf(transferOp), key)
+        assertEquals(1, again.expirations().distinct().size)
+        // nor does an operation that pays nothing go out twice
+        val votes = chain()
+        val voter = broadcaster(votes)
+        repeat(2) { voter.vote("spike-voter", "ecency", "native-golden-vote", 10000, key) }
+        assertEquals(1, votes.expirations().distinct().size)
+    }
+
     @Test
     fun chainHeadFailuresAreBroadcastErrors() = runTest {
         val down = FakeTransport { HttpResult(503, "") }

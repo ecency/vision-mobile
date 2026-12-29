@@ -136,6 +136,9 @@ class HiveBroadcaster(
     @Volatile
     private var clockOffset = 0L
 
+    /** The latest payments' transaction ids, each with the action it belongs to ([signApart]). No key, no operation. */
+    private val payments = LinkedHashMap<String, String>()
+
     /** Action ids closed as [BroadcastException.Unconfirmed]: their tx id and when. */
     private val tombstones = LinkedHashMap<String, Pair<String, Long>>()
 
@@ -270,7 +273,7 @@ class HiveBroadcaster(
                     // no answer was lost, and it did not land: what the nodes said is the outcome, not a reason to sign the same again
                     p.answered?.takeUnless { BroadcastException.mayPassLater(it) }?.let { throw BroadcastException.from(it) }
                 }
-                tx = signInternal(p.operations, key)
+                tx = signApart(p, key)
                 p.signed = tx
                 p.answered = null
                 p.onSigned?.invoke(tx)
@@ -472,6 +475,27 @@ class HiveBroadcaster(
         val signed = SignedTransaction(tx, listOf(tx.sign(key, chainId).toHex()), offset)
         if (signed.size > MAX_TRANSACTION_SIZE) throw BroadcastException.TooLarge(signed.size)
         return signed
+    }
+
+    /**
+     * A new transaction for [p]. Two equal payments signed within one second would be one transaction, which the chain takes
+     * once and calls a duplicate after that: the later action's ends a second later, so both are paid. The same action has
+     * the same transaction again.
+     */
+    private suspend fun signApart(p: PendingBroadcast, key: PrivateKey): SignedTransaction {
+        var tx = signInternal(p.operations, key)
+        val action = p.idempotencyKey
+        if (action == null || p.operations.none(RepeatSafeOps::paysEachTime)) return tx
+        return inFlightMutex.withLock {
+            while ((payments[tx.id] ?: action) != action) {
+                val first = tx.transaction
+                val later = Transaction(first.refBlockNum, first.refBlockPrefix, ChainTime.fromEpochSeconds(ChainTime.toEpochSeconds(first.expiration) + 1), first.operations)
+                tx = SignedTransaction(later, listOf(later.sign(key, chainId).toHex()), tx.clockOffset)
+            }
+            payments[tx.id] = action
+            while (payments.size > MAX_IN_FLIGHT) payments.remove(payments.keys.first())
+            tx
+        }
     }
 
     /** Lets only [BroadcastException] and cancellation out. */
