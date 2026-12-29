@@ -101,9 +101,25 @@ class FakeHasRelay : HasSocketFactory {
     /** The operations of every sign request read, oldest first. */
     val signedOps = mutableListOf<kotlinx.serialization.json.JsonArray>()
 
+    /**
+     * True: the relay has no session of the account (its wallet never signed in here, or the relay forgot it): it passes
+     * no sign request on until a wallet approved a sign in ([approveSignIn]), and not even then with [staysUnknown].
+     */
+    var noSession = false
+    var staysUnknown = false
+
+    /** The keys the wallet got with a sign in's link, by account. */
+    private val linkKeys = mutableMapOf<String, String>()
+
     fun push(json: JsonObject) {
         channel.trySend(json.toString())
     }
+
+    /** Speaks on the connection that is open now, also once the client opened another one: an answer goes where its request came from. */
+    fun onThisConnection(): (JsonObject) -> Unit = channel.let { ch -> { json -> ch.trySend(json.toString()) } }
+
+    /** When set, closing a connection waits for it. */
+    var closeGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
     /** What the relay answers an `attach_req` (after [drop]): `attach_ack` when true, `attach_nack` when false. */
     var attachAnswer = false
@@ -134,7 +150,8 @@ class FakeHasRelay : HasSocketFactory {
                     "attach_req" -> push(buildJsonObject { put("cmd", if (attachAnswer) "attach_ack" else "attach_nack"); put("uuid", json["uuid"]?.jsonPrimitive?.content ?: "") })
                     "auth_req" -> push(buildJsonObject { put("cmd", "auth_wait"); put("uuid", "auth-1"); put("expire", waitExpire) })
                     "sign_req" -> {
-                        val key = json["account"]?.jsonPrimitive?.content?.let { keyOf(it) }
+                        if (noSession) return push(buildJsonObject { put("cmd", "error"); put("error", "Account has not been connected through HAS") })
+                        val key = json["account"]?.jsonPrimitive?.content?.let { linkKeys[it] ?: keyOf(it) }
                         val data = json["data"]?.jsonPrimitive?.content
                         if (key != null && data != null) {
                             runCatching { Json.parseToJsonElement(CryptoJsCipher.decrypt(data, key)).jsonObject["ops"] as kotlinx.serialization.json.JsonArray }
@@ -148,8 +165,9 @@ class FakeHasRelay : HasSocketFactory {
             }
             override val incoming: ReceiveChannel<String> = ch
             override suspend fun close() {
+                closeGate?.await()
                 ch.close()
-                channel = Channel(Channel.UNLIMITED)
+                if (channel === ch) channel = Channel(Channel.UNLIMITED)
             }
         }
     }
@@ -164,6 +182,17 @@ class FakeHasRelay : HasSocketFactory {
         val signature = HiveSignerMessages.sign(challenge, signWith)
         val data = """{"token":"has-token-$user","expire":${waitExpire + 1},"challenge":{"challenge":"$signature","pubkey":"${signWith.publicKey()}"}}"""
         push(buildJsonObject { put("cmd", "auth_ack"); put("uuid", "auth-1"); put("data", CryptoJsCipher.encrypt(data, key)) })
+    }
+
+    /** What a sign in's [link] tells the wallet: the account, the key, the request. */
+    fun linked(link: String): JsonObject = Json.parseToJsonElement(Base64.Default.decode(link.substringAfter("auth_req/")).decodeToString()).jsonObject
+
+    /** The wallet approves the sign in of [link], which asked it to sign nothing. [expire] null: it names no end. */
+    fun approveSignIn(link: String, token: String = "has-token-2", expire: Long? = waitExpire + 1) {
+        val key = linked(link)["key"]!!.jsonPrimitive.content
+        linkKeys[linked(link)["account"]!!.jsonPrimitive.content] = key
+        noSession = staysUnknown
+        push(buildJsonObject { put("cmd", "auth_ack"); put("uuid", "auth-1"); put("data", CryptoJsCipher.encrypt("""{"token":"$token"${expire?.let { ""","expire":$it""" }.orEmpty()}}""", key)) })
     }
 
     fun rejectAuth(link: String) {

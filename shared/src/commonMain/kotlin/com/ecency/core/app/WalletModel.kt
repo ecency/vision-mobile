@@ -43,6 +43,7 @@ data class WalletState(
     val isRefreshing: Boolean = false,
     val loaded: Boolean = false,
     val error: AppError? = null,
+    /** What the rates of [all] were served in, whatever is picked in Settings by now: a rate is never shown with another sign. */
     val currency: WalletCurrency = WalletCurrency.USD,
     /** HIVE per million VESTS, 0 until read. */
     val hivePerMVests: Double = 0.0,
@@ -92,6 +93,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
     /** The account and currency code [served] answered for: a reload for the same pair merges into it ([merged]). */
     private var servedFor: Pair<String, String>? = null
 
+    /** The currency the last load asked for. */
+    private var askedIn: WalletCurrency? = null
+
     /**
      * The claims on their way, by [claimKey]: one per account and asset at a time. An account change does not clear
      * them: a claim keeps signing after the switch, and switching back must not let a second one out (issue #3701).
@@ -111,13 +115,14 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                     served = emptyList()
                     servedFor = null
                     override = null
-                    setState { WalletState(currency = WalletCurrency.of(env.prefs)) }
+                    setState { WalletState() }
                     if (e.username != null) load(refresh = false)
                 }
             }
         }
         // README "Foreground refresh": back after a long trip with the wallet on screen
         scope.launch { env.freshness.staleReturns.collect { if (watchers > 0) refreshIfStale() } }
+        scope.launch { env.purchases.afterPointsBought(::refreshQuietly) }
         // the swaps an earlier run left pending come back before the first load reads a balance (loads read them first)
         load(refresh = false)
     }
@@ -178,10 +183,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
-    /** The currency setting changed (settings screen): RN resets the wallet data and refetches. */
-    fun currencyChanged() {
-        job?.cancel()
-        load(refresh = false)
+    /** The currency setting was saved: another one is read at once (RN keyed its query with it). */
+    internal fun currencyChanged() {
+        if (started && WalletCurrency.of(env.prefs) != askedIn) load(refresh = false)
     }
 
     /**
@@ -604,7 +608,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         job?.cancel()
         var loading: String? = null
         val stamp = env.freshness.stamp()
-        setState { it.copy(isLoading = !refresh, isRefreshing = refresh && !quiet, error = if (quiet) it.error else null, currency = WalletCurrency.of(env.prefs)) }
+        val currency = WalletCurrency.of(env.prefs)
+        askedIn = currency
+        setState { it.copy(isLoading = !refresh, isRefreshing = refresh && !quiet, error = if (quiet) it.error else null) }
         job = scope.launch {
             try {
                 env.session.awaitLoaded()
@@ -614,11 +620,10 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 if (user == null) {
                     served = emptyList()
                     servedFor = null
-                    setState { WalletState(currency = it.currency) }
+                    setState { WalletState() }
                     return@launch
                 }
-                setState { if (it.account == user) it else WalletState(account = user, isLoading = true, currency = it.currency) }
-                val currency = current.currency
+                setState { if (it.account == user) it else WalletState(account = user, isLoading = true) }
                 val sentAt = env.nowMillis()
                 // the same moment on a clock the user cannot set back (time since this read never rests on the phone's clock)
                 val sentMono = env.security.monotonicMillis()
@@ -663,7 +668,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                     withRows(
                         it.copy(
                             hivePerMVests = perMVests, isLoading = false, isRefreshing = false, loaded = true,
-                            updatedAtMillis = env.nowMillis(), selection = selection, error = null,
+                            updatedAtMillis = env.nowMillis(), selection = selection, error = null, currency = currency,
                         ),
                     )
                 }
@@ -695,8 +700,10 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         return kept + fresh.filter { it.symbol !in known }
     }
 
-    /** Main thread: the manage assets screen saved a new selection (RN dispatches setSelectedAssets before the write). */
-    internal fun setSelection(tokens: List<ProfileToken>) {
+    /** Main thread: the manage assets screen saved a new selection of [user] (RN dispatches setSelectedAssets before the write). */
+    internal fun setSelection(user: String, tokens: List<ProfileToken>) {
+        // the save can end after a switch: this wallet is another account's then, and [user]'s is read again when it comes back
+        if (env.session.current.username != user) return
         val symbols = selectedSymbols(tokens)
         override = symbols to env.nowMillis()
         setState { withRows(it.copy(selection = symbols)) }

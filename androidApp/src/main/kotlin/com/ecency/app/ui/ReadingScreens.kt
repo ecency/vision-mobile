@@ -264,7 +264,7 @@ fun VotersScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, onBack: (
     val s by model.state.collectAsState()
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("votersScreen")) {
         TopBar(s.title, onBack = onBack)
-        OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("votersSearch"))
+        OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("votersSearch"))
         // the sorts wrap: on one row a large text size left the last one no width, a letter a line (reader report, 4.0.0)
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             VoterSort.entries.forEach { sort -> Pill(sort.label, s.sorted && s.sort == sort, tag = sort.name) { model.selectSort(sort) } }
@@ -307,7 +307,7 @@ fun ReblogsScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, loggedIn
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("reblogsScreen")) {
         Column(Modifier.fillMaxSize()) {
             TopBar(s.title, onBack = onBack)
-            OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+            OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
             // the last rows scroll clear of the button and the navigation bar
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
                 when {

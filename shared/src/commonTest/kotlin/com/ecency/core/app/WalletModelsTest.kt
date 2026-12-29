@@ -939,7 +939,7 @@ class WalletModelsTest {
         assertEquals("1.234", m.current.amount)
         m.setMemo("hi")
         m.next()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         m.confirm()
         m.confirm()
         testScheduler.advanceUntilIdle()
@@ -966,6 +966,20 @@ class WalletModelsTest {
         m.next()
         assertEquals(TransferPrompt.Alert(TransferCopy.LOW_LIQUIDITY, ""), m.current.prompt)
         assertTrue(w.app.broadcasts().isEmpty())
+    }
+
+    /** RN takes 50 names in one transfer (transferContainer) and told five: the text says what the form takes. */
+    @Test
+    fun aNameTooManyIsNotTakenAndTheTextSaysHowManyAre() = runTest {
+        val w = world(this)
+        val m = transfer(w, AppScreen.Transfer("transfer", "HIVE", "hive"))
+        val fifty = (1..50).joinToString(" ") { "spike-a$it" }
+        m.setRecipient(fifty)
+        assertEquals(50, m.current.recipients.size)
+        assertNull(w.env.ui.current.toast)
+        m.setRecipient("$fifty spike-bob")
+        assertEquals(fifty, m.current.recipient)
+        assertEquals("Max 50 usernames allowed.", w.env.ui.current.toast?.text)
     }
 
     /** Tester report: RN's sender and recipient avatars over the recipient field, on every transfer with one (Points too). */
@@ -1120,7 +1134,7 @@ class WalletModelsTest {
         assertEquals(MemoEncryption.ENCRYPTS, m.current.memoEncryption)
         m.next()
         testScheduler.advanceUntilIdle()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         m.confirm()
         testScheduler.advanceUntilIdle()
         val sent = memos(w)

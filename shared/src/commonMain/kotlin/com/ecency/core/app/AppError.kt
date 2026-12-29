@@ -127,6 +127,7 @@ data class AppError(val kind: ErrorKind, val message: String, val retryable: Boo
             is com.ecency.core.api.search.SearchApiException ->
                 if (error.isNetwork) AppError(ErrorKind.NETWORK, NETWORK_MESSAGE, true) else AppError(ErrorKind.UNKNOWN, GENERIC_MESSAGE, true)
             is InvalidInputException -> AppError(ErrorKind.INVALID_INPUT, error.message ?: L.native.appError.invalidInput, false)
+            is SecureStoreException.Unavailable, is com.ecency.core.legacy.LegacyImportError.StorageUnreadable -> AppError(ErrorKind.STORAGE, L.native.appError.secureStorageCannotBeUsed, false)
             is SecureStoreException -> AppError(ErrorKind.STORAGE, L.native.appError.secureStorageIsUnavailable, false)
             is EcencyException -> AppError(ErrorKind.UNKNOWN, GENERIC_MESSAGE, true)
             else -> AppError(ErrorKind.UNKNOWN, GENERIC_MESSAGE, true)
@@ -169,7 +170,7 @@ data class AppError(val kind: ErrorKind, val message: String, val retryable: Boo
                 AuthException.HiveAuth.Reason.REJECTED -> AppError(ErrorKind.AUTH, L.native.appError.theRequestWasRejected, false)
                 AuthException.HiveAuth.Reason.EXPIRED -> AppError(ErrorKind.AUTH, L.native.appError.theRequestExpiredBefore, true)
                 AuthException.HiveAuth.Reason.SESSION_EXPIRED -> AppError(ErrorKind.AUTH, HIVEAUTH_EXPIRED, false)
-                AuthException.HiveAuth.Reason.NOT_CONNECTED -> AppError(ErrorKind.NETWORK, L.native.appError.couldNotReachThe, true)
+                AuthException.HiveAuth.Reason.NOT_CONNECTED, AuthException.HiveAuth.Reason.NO_SESSION -> AppError(ErrorKind.NETWORK, L.native.appError.couldNotReachThe, true)
                 // the wallet may have signed and broadcast it: check before trying again, never a blind retry
                 AuthException.HiveAuth.Reason.CONNECTION_LOST ->
                     AppError(ErrorKind.NETWORK, com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE, false, undecided = true)

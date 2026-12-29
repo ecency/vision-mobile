@@ -8,6 +8,7 @@ import com.ecency.core.legacy.LegacyStorage
 import com.ecency.core.secure.BiometricBinder
 import com.ecency.core.secure.PinCheck
 import com.ecency.core.secure.PinLock
+import com.ecency.core.secure.SecureStoreException
 import com.ecency.core.secure.monotonicMillis
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -116,7 +117,15 @@ data class AppLockState(
      * is still off).
      */
     val biometricOffer: Boolean = false,
+    /** Starts in a row that failed because the secure storage could not be used (never while it only waits for the device's unlock). */
+    val failedStarts: Int = 0,
 ) {
+    /**
+     * Retry did not help: the cover may offer to go on without what is stored ([StorageResetModel.ask]). Android only
+     * draws it: there a key can break for good, and a new one works; the iOS Keychain has no key of its own to replace.
+     */
+    val offersReset: Boolean get() = !loaded && error != null && failedStarts >= AppLockModel.FAILED_STARTS
+
     val isLocked: Boolean get() = prompt?.purpose == PinPurpose.UNLOCK
 
     /** The pad that confirms the PIN before something sensitive (RN's PINCODE screen with a callback). */
@@ -187,52 +196,57 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
         if (started) return
         started = true
         everStarted = true
-        scope.launch {
-            try {
-                val report = migrateLegacy()
-                // entries of earlier builds lose their owner key and master password here, before anything else
-                // reads the vault; a failure leaves them for the next start (they are never handed out meanwhile)
-                val cleaned = runCatching { io { env.vault.vault.dropRetiredSecrets() } }.getOrDefault(emptyList())
-                // accounts the cleaning or the RN import left without a posting and without an active key are told
-                // so once (also those still waiting for their notice from an earlier start)
-                val candidates = (cleaned + report?.imported.orEmpty() + env.accountNotices.pendingNoSigningKey()).distinct()
-                // Three answers per account: read and keyless (told), read and fine or gone (forgotten), not readable
-                // right now. A read that failed says nothing about the account, so its name stays on the pending
-                // list and is judged again at the next start: a passing storage error never loses a notice.
-                val judged: Map<String, Boolean?> = runCatching {
-                    io { candidates.associateWith { name -> runCatching { env.vault.vault.account(name)?.isKeyAccountWithoutSigningKey == true }.getOrNull() } }
-                }.getOrElse { candidates.associateWith { null } }
-                env.accountNotices.noSigningKey(judged.filterValues { it == true }.keys.toList(), unread = judged.filterValues { it == null }.keys.toList())
-                // the imported accounts' authorities are read in the background: a stored key that is also the owner
-                // key is removed and the user told (RN often stores one key for both roles as the posting key)
-                env.accountNotices.checkOwnerKeys(report?.imported.orEmpty())
-                // a key the import did not keep because RN stored the same key as the owner key: told too
-                env.accountNotices.ownerKeysDropped(report?.ownerKeyDropped.orEmpty())
-                // an RN account the import could not take is named once, with a way to log in again (#3611)
-                env.accountNotices.notImported(report?.skipped.orEmpty())
-                val snap = io { snapshot() }
-                knownFailures = snap.failures
-                setState {
-                    it.copy(
-                        loaded = true, enabled = snap.enabled, biometricEnabled = snap.biometric, username = snap.user,
-                        hasAccounts = snap.hasAccounts,
-                        prompt = if (snap.enabled && snap.hasAccounts) unlockPrompt(snap.failures, auto = true) else it.prompt,
-                        notice = when {
-                            report?.pinLockDropped == true -> PIN_DROPPED_NOTICE
-                            importNotice != null -> importNotice.also { importNotice = null }
-                            else -> it.notice
-                        },
-                    )
-                }
-                // the session re-reads the vault and emits the account change itself once that read is done
-                if (report != null && report.imported.isNotEmpty()) env.session.startAfterImport()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Fail closed: an unreadable lock state keeps the content hidden, with the error shown.
-                started = false
-                setState { it.copy(error = AppError.from(e, "appLock.start")) }
+        scope.launch { readAndLock() }
+    }
+
+    private suspend fun readAndLock() {
+        try {
+            val report = migrateLegacy()
+            // entries of earlier builds lose their owner key and master password here, before anything else
+            // reads the vault; a failure leaves them for the next start (they are never handed out meanwhile)
+            val cleaned = runCatching { io { env.vault.vault.dropRetiredSecrets() } }.getOrDefault(emptyList())
+            // accounts the cleaning or the RN import left without a posting and without an active key are told
+            // so once (also those still waiting for their notice from an earlier start)
+            val candidates = (cleaned + report?.imported.orEmpty() + env.accountNotices.pendingNoSigningKey()).distinct()
+            // Three answers per account: read and keyless (told), read and fine or gone (forgotten), not readable
+            // right now. A read that failed says nothing about the account, so its name stays on the pending
+            // list and is judged again at the next start: a passing storage error never loses a notice.
+            val judged: Map<String, Boolean?> = runCatching {
+                io { candidates.associateWith { name -> runCatching { env.vault.vault.account(name)?.isKeyAccountWithoutSigningKey == true }.getOrNull() } }
+            }.getOrElse { candidates.associateWith { null } }
+            env.accountNotices.noSigningKey(judged.filterValues { it == true }.keys.toList(), unread = judged.filterValues { it == null }.keys.toList())
+            env.accountNotices.showOwnerNotices()
+            // the authorities of the accounts the import wrote to are read in the background: about a stored key that is
+            // also the owner key its user is asked (RN often stores one key for both roles as the posting key)
+            val written = report?.run { imported + kept }.orEmpty()
+            env.ownerKeys.start(written)
+            // an RN account the import could not take is named once, with a way to log in again (#3611)
+            env.accountNotices.notImported(report?.skipped.orEmpty())
+            val snap = io { snapshot() }
+            knownFailures = snap.failures
+            setState {
+                it.copy(
+                    loaded = true, enabled = snap.enabled, biometricEnabled = snap.biometric, username = snap.user,
+                    hasAccounts = snap.hasAccounts, failedStarts = 0,
+                    prompt = if (snap.enabled && snap.hasAccounts) unlockPrompt(snap.failures, auto = true) else it.prompt,
+                    notice = when {
+                        report?.pinLockDropped == true -> PIN_DROPPED_NOTICE
+                        importNotice != null -> importNotice.also { importNotice = null }
+                        else -> it.notice
+                    },
+                )
             }
+            // the session re-reads the vault and emits the account change itself once that read is done
+            if (written.isNotEmpty()) env.session.startAfterImport()
+            // a store that refused the lock's start refused the session's too: Retry on the cover is for both
+            else env.session.startIfReadFailed()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Fail closed: an unreadable lock state keeps the content hidden, with the error shown.
+            started = false
+            val lasting = e is SecureStoreException.Unavailable && !e.untilUnlock
+            setState { it.copy(error = AppError.from(e, "appLock.start"), failedStarts = it.failedStarts + if (lasting) 1 else 0) }
         }
     }
 
@@ -247,6 +261,7 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
 
     /** The app is in front again: locks when it was away at least the timeout. */
     fun onForeground() {
+        env.questions.waitAgain()
         // after a long trip the screens refresh quietly (README "Foreground refresh")
         env.freshness.onForeground()
         val since = backgroundedAt ?: return
@@ -403,6 +418,16 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
         }
     }
 
+    /** What the pad says under the name. Before the last try it names the owner keys that a wipe would take ([warned]). */
+    fun padMessage(prompt: PinPrompt): String = if (prompt.isLastAttempt) warned(prompt, prompt.message) else prompt.message
+
+    /** The question after "Oh, I forgot it...", with the same names. */
+    fun forgotMessage(prompt: PinPrompt): String = warned(prompt, AuthUiCopy.CLEAR_USER_DATA_CONFIRM)
+
+    /** Only over the open app: the lock screen may be read by anybody. Made when it is drawn, so no name is in [PinPrompt]. */
+    private fun warned(prompt: PinPrompt, text: String): String =
+        if (prompt.purpose == PinPurpose.UNLOCK) text else env.ownerKeys.wipeMessage(text)
+
     /** "Oh, I forgot it...", after the user confirmed: removes every account from the device. */
     fun forgotPin() {
         val prompt = current.prompt ?: return
@@ -414,12 +439,25 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
     }
 
     /**
-     * The user confirmed "sign in again" after the device key was lost ([StorageResetModel]): the same wipe as
-     * [forgotPin], whatever the lock shows (its PIN went with the key). Throws when the store refused.
+     * The user confirmed to go on without a storage that cannot be read any more ([StorageResetModel]): empties it,
+     * whatever the lock shows (its PIN went with the key), and starts again, which brings over what the RN app still
+     * holds. Returns true when no account came: the user has to sign in. Throws when the store refused.
      */
-    internal suspend fun wipeConfirmed() {
-        io { lock.wipeAll() }
-        wiped()
+    internal suspend fun resetStorage(): Boolean {
+        io { lock.resetStorage() }
+        settleVerification(false)
+        env.resetAfterWipe()
+        reset()
+        knownFailures = 0
+        // hidden until the start below has decided about the lock
+        setState { AppLockState(failedStarts = it.failedStarts) }
+        started = true
+        readAndLock()
+        if (!current.loaded || current.hasAccounts) return false
+        // an RN PIN that came along guards nothing
+        runCatching { io { lock.clearWithoutPin() } }
+        setState { it.copy(enabled = false, biometricEnabled = false, notice = WIPED_NOTICE) }
+        return true
     }
 
     fun clearNotice() = setState { it.copy(notice = null) }
@@ -469,19 +507,29 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
     }
 
     /**
-     * RN storage that cannot be read now is retried on the next launch; vault failures propagate (fail closed).
-     * A failure a retry cannot fix ([LegacyImportError.PinUnavailable], [LegacyImportError.Malformed]) is counted in
-     * the prefs and reported ([AppEvent.LegacyImportFailed]); the first one tells the user once ([IMPORT_FAILED_NOTICE])
-     * and after [IMPORT_ATTEMPTS] of them it is no longer counted or reported. Nothing is marked done or deleted: the
-     * RN data stays for a later build that can open it (each launch still tries, silently).
+     * A failed import is retried on the next launch; vault failures propagate (fail closed). It is counted in the prefs
+     * and reported ([AppEvent.LegacyImportFailed]), after [IMPORT_ATTEMPTS] of them no longer, and the user is told once
+     * ([IMPORT_FAILED_NOTICE]): at once when a retry cannot fix it ([LegacyImportError.PinUnavailable],
+     * [LegacyImportError.Malformed]), from the second launch in a row when it may pass ([LegacyImportError.StorageUnreadable],
+     * [LegacyImportError.NotVerified]). Nothing is marked done or deleted: the RN data stays for a later launch or
+     * build that can open it (each launch still tries, silently).
+     *
+     * A vault that takes no account is such a failure too once Retry did not help ([FAILED_STARTS]) or the user was
+     * told before, but only while it holds nothing at all: then there is nothing the cover guards.
      */
     private suspend fun migrateLegacy(): LegacyMigrationReport? {
         val source = env.legacy ?: return null
+        val notices = env.accountNotices
         return io {
             try {
-                LegacyMigration.run(env.vault.vault, source.storage, source.pinKey, source.defaultPin, config.pinIterations)
+                LegacyMigration.run(env.vault.vault, source.storage, source.pinKey, source.defaultPin, config.pinIterations, notices::remember)
             } catch (e: LegacyImportError) {
-                if (e is LegacyImportError.PinUnavailable || e is LegacyImportError.Malformed) importFailed(e)
+                importFailed(e)
+                null
+            } catch (e: SecureStoreException.Unavailable) {
+                val told = env.prefs.getString(IMPORT_NOTICE_SHOWN) == "true"
+                if (e.untilUnlock || !env.vault.vault.isEmpty() || (!told && current.failedStarts + 1 < FAILED_STARTS)) throw e
+                importFailed(e)
                 null
             }
         }
@@ -490,19 +538,21 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
     /** Set by [importFailed] for the start that shows it. */
     private var importNotice: String? = null
 
-    private fun importFailed(e: LegacyImportError) {
+    private fun importFailed(e: Exception) {
         val prefs = env.prefs
         val before = prefs.getString(IMPORT_FAILURES)?.toIntOrNull() ?: 0
         if (before >= IMPORT_ATTEMPTS) return
         val attempts = before + 1
         prefs.putString(IMPORT_FAILURES, attempts.toString())
-        val kind = e::class.simpleName ?: "LegacyImportError"
+        val kind = e::class.simpleName ?: "Exception"
         prefs.putString(IMPORT_FAILURE_KIND, kind)
-        if (prefs.getString(IMPORT_NOTICE_SHOWN) != "true") {
+        val mayPass = e is LegacyImportError.StorageUnreadable || e is LegacyImportError.NotVerified
+        if ((attempts > 1 || !mayPass) && prefs.getString(IMPORT_NOTICE_SHOWN) != "true") {
             prefs.putString(IMPORT_NOTICE_SHOWN, "true")
             importNotice = IMPORT_FAILED_NOTICE
         }
         val abandoned = attempts >= IMPORT_ATTEMPTS
+        ErrorReports.quiet(e, "legacy.import")
         // kind and count only, nothing secret: the platform log and a crash reporter breadcrumb (sent with the next report)
         appLogWarning("RN import failed: $kind, attempt $attempts of $IMPORT_ATTEMPTS" + if (abandoned) ", no longer reported, RN data kept" else "")
         runCatching {
@@ -642,7 +692,15 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
                 }
             }
             PinCheck.Wiped -> wiped()
-            PinCheck.NoPin -> finish(prompt)
+            PinCheck.NoPin ->
+                // The pad outlived its PIN. Turned off meanwhile (in the settings, by the last sign-out), it only closes.
+                // With no account stored either, the vault was emptied while the session in memory still names one: the
+                // app never opens on that session.
+                if (env.session.current.isLoggedIn && io { env.vault.vault.usernames().isEmpty() }) wiped()
+                else {
+                    finish(prompt)
+                    settleVerification(false)
+                }
             PinCheck.BiometricChanged -> setState { s ->
                 s.copy(
                     biometricEnabled = false, notice = BIOMETRIC_CHANGED_NOTICE,
@@ -725,6 +783,8 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
         val RESET_WARNING: String get() = L.pincode.messageResetWarning
         val WIPED_NOTICE: String get() = L.native.appLock.wipedNotice
         val IMPORT_FAILED_NOTICE: String get() = L.native.appLock.weCouldNotBring
+        /** Failed starts in a row after which Retry is not all the cover offers: the start itself and two retries. */
+        const val FAILED_STARTS = 3
         /** Launches with a failed RN import that are counted and reported; the RN data is never deleted for it. */
         const val IMPORT_ATTEMPTS = 3
         internal const val IMPORT_FAILURES = "legacy.importFailures"

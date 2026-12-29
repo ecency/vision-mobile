@@ -57,6 +57,13 @@ fun withoutBridgeV2(inner: RpcTransport): RpcTransport = RpcTransport { url, bod
 }
 
 /**
+ * hivemind's answer for the tester's profile, as empty as the account row of [TestNode]. Give it to [TestNode.extra] where
+ * a screen reads the profile it will write over (`ProfileWrites`): without it that read fails and the screen shows the error.
+ */
+fun testersProfile(method: String, request: kotlinx.serialization.json.JsonObject): String? =
+    """{"name":"tester","metadata":{"profile":{}},"stats":{}}""".takeIf { method == "bridge.get_profile" && "\"tester\"" in request.toString() }
+
+/**
  * A scripted Hive node for UI tests (no network, nothing broadcast anywhere): two ranked posts per
  * sort, one post with a comment, a "tester" account whose posting key is [key], broadcasts that
  * succeed unless [broadcastDown], and an optional [broadcastGate] that holds every broadcast.

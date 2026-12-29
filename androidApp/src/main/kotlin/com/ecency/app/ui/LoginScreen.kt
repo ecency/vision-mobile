@@ -42,8 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -317,17 +317,18 @@ fun HiveAuthLoginSheet(env: AppEnvironment, host: AppHost, initialUsername: Stri
     }
 }
 
-/** "Expires in m:ss" until [expiresAtMillis]. */
+/** "Expires in m:ss" until [expiresAtMillis]; nothing while there is no end yet (0). Another end is counted anew. */
 @Composable
 internal fun Countdown(expiresAtMillis: Long, nowMillis: () -> Long) {
+    if (expiresAtMillis <= 0) return
     val colors = LocalEcencyColors.current
-    val left by produceState((expiresAtMillis - nowMillis()).coerceAtLeast(0), expiresAtMillis) {
-        while (value > 0) {
+    var left by remember(expiresAtMillis) { mutableLongStateOf((expiresAtMillis - nowMillis()).coerceAtLeast(0)) }
+    LaunchedEffect(expiresAtMillis) {
+        while (left > 0) {
             delay(1000)
-            value = (expiresAtMillis - nowMillis()).coerceAtLeast(0)
+            left = (expiresAtMillis - nowMillis()).coerceAtLeast(0)
         }
     }
-    if (expiresAtMillis <= 0) return
     val seconds = left / 1000
     Text(
         com.ecency.core.app.UiCopy.expiresIn(if (left > 0) maxOf(1L, seconds) else 0L),
@@ -335,8 +336,9 @@ internal fun Countdown(expiresAtMillis: Long, nowMillis: () -> Long) {
     )
 }
 
-/** The user-facing text of an error from a sign-in, unless the user just cancelled. */
+/** The user-facing text of an error from a sign-in or a sign-out, unless the user just cancelled or left the screen. */
 internal fun loginMessage(e: Throwable): String? {
+    if (e is kotlin.coroutines.cancellation.CancellationException) return null
     val error = (e as? com.ecency.core.app.AppException)?.error ?: return e.message
     return if (error.kind == ErrorKind.CANCELLED) null else error.text
 }

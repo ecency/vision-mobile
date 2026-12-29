@@ -1,14 +1,15 @@
 package com.ecency.core.auth
 
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.api.rpc.KtorTransport
 import com.ecency.core.api.rpc.platformHttpClient
+import com.ecency.core.api.rpc.textAtMost
 import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.EcencyTimeoutException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.client.plugins.onUpload
@@ -47,7 +48,7 @@ fun interface AuthHttp {
  * the app's client identity, as the RN app's HTTP client does for Ecency API calls; requests to any other host go
  * out with the platform's default ([ClientIdentity.headers]). The apps pass their build's value.
  *
- * Two rules hold for every caller (token exchange, HiveSigner's API, the private API, search, waves, translation,
+ * Three rules hold for every caller (token exchange, HiveSigner's API, the private API, search, waves, translation,
  * polls, lists):
  *  - no redirect is followed. Every call here is a direct API URL; a redirect would carry the request's headers
  *    (the user agent among them) and its body to whatever host the answer names. A 3xx is an error
@@ -55,6 +56,8 @@ fun interface AuthHttp {
  *  - no call waits longer than [timeoutMillis] for its answer ([EcencyTimeoutException]). The Android client has
  *    no read, write or call timeout of its own (the Hive RPC client sets its own per attempt), so without this a
  *    stalled connection is a spinner forever. A write that timed out may still have reached the server.
+ *  - no answer is read past a node's limit, or past [MAX_OWN_RESPONSE_BYTES] from a first-party host ([textAtMost]).
+ *    For the caller that is a lost connection too.
  */
 class KtorAuthHttp(
     client: HttpClient,
@@ -86,7 +89,7 @@ class KtorAuthHttp(
 
     private suspend fun exchange(request: AuthHttpRequest, bound: Long): HttpResult =
         withTimeoutOrNull(bound) {
-            val response = client.request(request.url) {
+            client.prepareRequest(request.url) {
                 method = HttpMethod.parse(request.method)
                 ClientIdentity.headers(request, userAgent).forEach { (k, v) -> header(k, v) }
                 val bytes = request.bytes
@@ -96,8 +99,10 @@ class KtorAuthHttp(
                 } else {
                     request.body?.let { setBody(TextContent(it, ContentType.Application.Json)) }
                 }
+            }.execute { response ->
+                val text = response.textAtMost(if (ClientIdentity.isFirstPartyHost(request.url)) MAX_OWN_RESPONSE_BYTES else KtorTransport.DEFAULT_MAX_RESPONSE_BYTES)
+                HttpResult(response.status.value, text, response.headers.entries().associate { (name, values) -> name.lowercase() to values.firstOrNull().orEmpty() })
             }
-            HttpResult(response.status.value, response.bodyAsText(), response.headers.entries().associate { (name, values) -> name.lowercase() to values.firstOrNull().orEmpty() })
         } ?: throw EcencyTimeoutException()
 
     companion object {
@@ -106,6 +111,9 @@ class KtorAuthHttp(
 
         /** The longest a single call may ask for ([AuthHttpRequest.timeoutMillis]). */
         const val MAX_TIMEOUT_MILLIS = 10 * 60_000L
+
+        /** The longest answer of a first-party host: all drafts of an account come in one, with their whole texts. */
+        const val MAX_OWN_RESPONSE_BYTES = 32L * 1024 * 1024
     }
 }
 

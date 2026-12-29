@@ -4,6 +4,7 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.broadcast.OperationJson
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.AuthUpgradeChoice
+import com.ecency.core.auth.CryptoJsCipher
 import com.ecency.core.auth.HiveUri
 import com.ecency.core.auth.KeyLogin
 import com.ecency.core.hive.PrivateKey
@@ -18,12 +19,16 @@ import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -67,6 +72,17 @@ class SigningModelTest {
         // a set owner authority is a different operation, never the grant
         val withOwner = JsonArray(listOf(sent[0], kotlinx.serialization.json.JsonObject((sent[1] as kotlinx.serialization.json.JsonObject) + ("owner" to (sent[1] as kotlinx.serialization.json.JsonObject).getValue("posting")))))
         assertTrue(!SigningModel.sameOperations(JsonArray(listOf(sent)), JsonArray(listOf(withOwner))))
+    }
+
+    /** A wallet app's transaction is found again on chain, which tells the pair id in another form than it was sent in. */
+    @Test
+    fun aRecurrentTransfersPairIdMatchesTheChainsForms() {
+        fun ops(extensions: String) = kotlinx.serialization.json.Json.parseToJsonElement(
+            """[["recurrent_transfer",{"from":"a","to":"b","amount":"0.000 HIVE","memo":"","recurrence":24,"executions":2,"extensions":$extensions}]]""",
+        ) as JsonArray
+        val sent = ops("""[{"type":1,"value":{"pair_id":7}}]""")
+        listOf("""[[1,{"pair_id":7}]]""", """[{"type":"recurrent_transfer_pair_id","value":{"pair_id":7}}]""").forEach { assertTrue(SigningModel.sameOperations(sent, ops(it)), it) }
+        listOf("""[[1,{"pair_id":8}]]""", "[]").forEach { assertTrue(!SigningModel.sameOperations(sent, ops(it)), it) }
     }
 
     @Test
@@ -155,6 +171,7 @@ class SigningModelTest {
         val prompt = assertIs<SigningPrompt.HiveAuthBroadcast>(app.env.signing.current.prompt)
         assertEquals(HiveAuthStep.WAITING, prompt.step)
         assertEquals("has://sign_req", prompt.link)
+        assertEquals("Approve the request in your wallet app.", prompt.message)
         assertTrue(prompt.openWallet)
         app.env.signing.walletOpened()
         assertEquals(false, (app.env.signing.current.prompt as SigningPrompt.HiveAuthBroadcast).openWallet)
@@ -210,6 +227,37 @@ class SigningModelTest {
         testScheduler.runCurrent()
         assertEquals(false, assertIs<AuthException.Cancelled>(result.await().exceptionOrNull()).mayHaveSigned)
         assertTrue(app.relay.sent.none { it["cmd"]?.jsonPrimitive?.content == "sign_req" }, "nothing reached the relay")
+    }
+
+    /** A payment whose prompt the user closed before the relay answered, and the next one: it says nothing about the second. */
+    @Test
+    fun aPaymentAfterAClosedPromptGoesToTheWalletOnceAndEndsByItsOwnAnswer() = runTest {
+        fun message(vararg pairs: Pair<String, String>) = kotlinx.serialization.json.JsonObject(pairs.associate { (k, v) -> k to kotlinx.serialization.json.JsonPrimitive(v) })
+        val late = listOf(
+            listOf(message("cmd" to "error", "error" to "Account has not been connected through HAS")),
+            listOf(message("cmd" to "sign_wait", "uuid" to "closed"), message("cmd" to "sign_nack", "uuid" to "closed", "data" to CryptoJsCipher.encrypt("closed", storedKey))),
+        )
+        for (answers in late) {
+            val app = appWithAccounts(this)
+            hiveAuthAccount(app)
+            app.relay.answerSign = false
+            val closed = async { runCatching { app.env.signing.broadcast(alice, transfer(), KeyRole.ACTIVE, "action-1") } }
+            repeat(12) { testScheduler.runCurrent() }
+            val connection = app.relay.onThisConnection()
+            app.env.signing.cancel()
+            testScheduler.runCurrent()
+            assertTrue(assertIs<AuthException.Cancelled>(closed.await().exceptionOrNull()).mayHaveSigned)
+            val next = async { runCatching { app.env.signing.broadcast(alice, transfer(), KeyRole.ACTIVE, "action-2") } }
+            repeat(12) { testScheduler.runCurrent() }
+            answers.forEach(connection)
+            repeat(12) { testScheduler.runCurrent() }
+            assertEquals(listOf("sign_req", "sign_req"), commands(app), "sent once more, or signed in again")
+            app.relay.push(message("cmd" to "sign_wait", "uuid" to "sign-1"))
+            ack(app, TestApp.HAS_TX)
+            repeat(12) { testScheduler.runCurrent() }
+            assertTrue(next.isCompleted, "it listens to the first request")
+            assertEquals(TestApp.HAS_TX, next.await().getOrThrow().txId)
+        }
     }
 
     private suspend fun hiveAuthAccount(app: TestApp) =
@@ -307,6 +355,167 @@ class SigningModelTest {
             val failure = result.await().exceptionOrNull()
             assertIs<com.ecency.core.api.broadcast.BroadcastException.Unconfirmed>(failure, "the relay's word alone is not a success: $txId")
             assertTrue(testScheduler.currentTime - before <= 60_000, "the check is bounded")
+        }
+    }
+
+    // ---- a wallet that has to sign in before it gets a request ----
+
+    private val storedKey = "3f0c2e9a-1b7d-4c55-9e2a-6d8f0b1c2a3e"
+
+    private fun commands(app: TestApp) = app.relay.sent.map { it["cmd"]!!.jsonPrimitive.content }
+
+    /** What the last [command] holds, read with [key] as the wallet does. */
+    private fun lastRequest(app: TestApp, command: String, key: String) = app.relay.sent.last { it["cmd"]!!.jsonPrimitive.content == command }
+        .let { Json.parseToJsonElement(CryptoJsCipher.decrypt(it["data"]!!.jsonPrimitive.content, key)).jsonObject }
+
+    /** The wallet prompt with a request to approve; the relay deadlines run on virtual time, so only what is due now runs. */
+    private fun TestScope.walletPrompt(app: TestApp): SigningPrompt.HiveAuthBroadcast? {
+        repeat(12) { testScheduler.runCurrent() }
+        return (app.env.signing.current.prompt as? SigningPrompt.HiveAuthBroadcast)?.takeIf { it.step == HiveAuthStep.WAITING }
+    }
+
+    /** A transfer the user signs with the wallet app: [account]'s own way, or the one they pick on the upgrade sheet. */
+    private fun TestScope.sendWithWallet(app: TestApp, account: VaultAccount): kotlinx.coroutines.Deferred<Result<com.ecency.core.auth.SignedBroadcast>> {
+        store(app, account)
+        app.relay.noSession = true
+        app.relay.autoApproveSign = false
+        val result = async { runCatching { app.env.signing.broadcast(alice, transfer(), KeyRole.ACTIVE, "action-1") } }
+        repeat(12) { testScheduler.runCurrent() }
+        if (app.env.signing.current.prompt is SigningPrompt.AuthUpgrade) app.env.signing.chooseUpgrade(AuthUpgradeChoice.HIVEAUTH)
+        return result
+    }
+
+    private val walletAccount = VaultAccount(
+        alice, AuthType.HIVE_AUTH, hiveAuthKey = storedKey, hiveAuthToken = "has-token", hiveAuthExpiry = TestApp.NOW + 60_000_000, accessToken = "access-$alice",
+    )
+
+    /** RN useHiveAuth: any account may sign with a wallet app; one that did not sign in with it signs in for this send. */
+    @Test
+    fun aKeyAccountSignsWithAWalletThatSignsInForThisSendAlone() = runTest {
+        val app = appWithAccounts(this)
+        // keys of an earlier wallet sign-in are not this account's way to sign any more (RN goes by the auth type)
+        val account = postingAccount().copy(hiveAuthKey = storedKey, hiveAuthToken = "old-token")
+        val result = sendWithWallet(app, account)
+        val signIn = walletPrompt(app)
+        assertNotNull(signIn, "the wallet is asked to sign in")
+        assertEquals(listOf("auth_req"), commands(app), "nothing to sign goes out under a key no wallet has")
+        assertEquals("Step 1 of 2: Approve the sign-in in your wallet app. The request itself comes after that.", signIn.message)
+        assertTrue(signIn.openWallet)
+        val key = app.relay.linked(signIn.link!!)["key"]!!.jsonPrimitive.content
+        assertNotEquals(storedKey, key)
+        assertEquals(setOf("app"), lastRequest(app, "auth_req", key).keys, "it signs nothing and knows no token")
+        app.env.signing.walletOpened()
+        app.relay.approveSignIn(signIn.link!!)
+        val sign = walletPrompt(app)
+        assertEquals("has://sign_req", sign?.link)
+        assertEquals("Step 2 of 2: Approve the request in your wallet app.", sign?.message)
+        assertTrue(sign!!.openWallet, "the wallet comes up for the second request as well")
+        assertEquals("active", lastRequest(app, "sign_req", key)["key_type"]!!.jsonPrimitive.content)
+        assertEquals("has-token-2", app.relay.sent.last()["token"]?.jsonPrimitive?.content)
+        ack(app, TestApp.HAS_TX)
+        val r = result.await().getOrThrow()
+        assertEquals(SigningMethod.HIVEAUTH, r.method)
+        assertEquals(TestApp.HAS_TX, r.txId)
+        assertEquals(listOf("auth_req", "sign_req"), commands(app))
+        assertEquals(transfer(), app.relay.signedOps.single())
+        assertEquals(account, KeyVault(app.store).account(alice), "nothing of this session stays on the phone")
+    }
+
+    /** RN useHiveAuth: "Account has not been connected through HAS" signs in again with the stored key, then sends once more. */
+    @Test
+    fun aHiveAuthAccountTheRelayForgotSignsInAgainAndItsSendReachesTheWalletOnce() = runTest {
+        val app = appWithAccounts(this)
+        val result = sendWithWallet(app, walletAccount)
+        val signIn = walletPrompt(app)
+        assertNotNull(signIn, "the wallet is asked to sign in again: ${if (result.isCompleted) result.await() else ""}")
+        assertTrue(signIn.message.startsWith("Step 1 of 2: "), signIn.message)
+        assertEquals(storedKey, app.relay.linked(signIn.link!!)["key"]!!.jsonPrimitive.content, "the wallet knows this key")
+        val asked = lastRequest(app, "auth_req", storedKey)
+        assertEquals("has-token", asked["token"]?.jsonPrimitive?.content, "and the token it gave for it")
+        assertNull(asked["challenge"])
+        app.relay.approveSignIn(signIn.link!!, token = "has-token-2", expire = TestApp.NOW + 90_000_000)
+        val sign = walletPrompt(app)
+        assertEquals("has://sign_req", sign?.link)
+        assertTrue(sign!!.message.startsWith("Step 2 of 2: "), sign.message)
+        assertEquals("has-token-2", app.relay.sent.last()["token"]?.jsonPrimitive?.content)
+        ack(app, TestApp.HAS_TX)
+        assertEquals(TestApp.HAS_TX, result.await().getOrThrow().txId)
+        assertEquals(listOf("sign_req", "auth_req", "sign_req"), commands(app))
+        assertEquals(transfer(), app.relay.signedOps.single(), "the first one never got past the relay")
+        val renewed = walletAccount.copy(hiveAuthToken = "has-token-2", hiveAuthExpiry = TestApp.NOW + 90_000_000)
+        assertEquals(renewed, KeyVault(app.store).account(alice), "the next send goes out at once")
+    }
+
+    /** Between the wallet's yes to the sign in and the relay's word on the request there is no link to open and no time to count. */
+    @Test
+    fun anAnsweredSignInLeavesThePromptBeforeTheRequestIsWaitedFor() = runTest {
+        val app = appWithAccounts(this)
+        app.relay.answerSign = false
+        val result = sendWithWallet(app, walletAccount)
+        // a wallet that names no end of the session: the one it had stays
+        app.relay.approveSignIn(assertNotNull(walletPrompt(app)?.link), expire = null)
+        repeat(12) { testScheduler.runCurrent() }
+        assertEquals(listOf("sign_req", "auth_req", "sign_req"), commands(app))
+        val prompt = assertIs<SigningPrompt.HiveAuthBroadcast>(app.env.signing.current.prompt)
+        assertEquals(HiveAuthStep.INITIATING, prompt.step)
+        assertNull(prompt.link)
+        assertEquals(0, prompt.expiresAtMillis)
+        assertEquals(walletAccount.copy(hiveAuthToken = "has-token-2"), KeyVault(app.store).account(alice))
+        app.env.signing.cancel()
+        testScheduler.runCurrent()
+        assertTrue(assertIs<AuthException.Cancelled>(result.await().exceptionOrNull()).mayHaveSigned, "this request is on its way to the wallet")
+    }
+
+    @Test
+    fun aRenewedWalletSessionThePhoneCannotStoreDoesNotStopTheSend() = runTest {
+        val app = appWithAccounts(this)
+        val result = sendWithWallet(app, walletAccount)
+        val signIn = walletPrompt(app)
+        app.store.failingWrites["account.$alice"] = com.ecency.core.secure.SecureStoreException.Unavailable(-1)
+        app.relay.approveSignIn(assertNotNull(signIn?.link))
+        assertEquals("has://sign_req", walletPrompt(app)?.link)
+        ack(app, TestApp.HAS_TX)
+        assertEquals(TestApp.HAS_TX, result.await().getOrThrow().txId)
+        assertEquals(walletAccount, KeyVault(app.store).account(alice))
+    }
+
+    @Test
+    fun aWalletPromptClosedDuringItsSignInSignedNothing() = runTest {
+        for (account in listOf(walletAccount, postingAccount())) {
+            val app = appWithAccounts(this)
+            val result = sendWithWallet(app, account)
+            assertNotNull(walletPrompt(app), "${account.authType}")
+            app.env.signing.cancel()
+            testScheduler.runCurrent()
+            val e = assertIs<AuthException.Cancelled>(result.await().exceptionOrNull(), "${account.authType}")
+            assertEquals(false, e.mayHaveSigned, "${account.authType}: no wallet was given anything to sign")
+        }
+    }
+
+    @Test
+    fun aRelayThatKnowsNoWalletEvenAfterTheSignInEndsTheSend() = runTest {
+        for ((account, requests) in listOf(walletAccount to listOf("sign_req", "auth_req", "sign_req"), postingAccount() to listOf("auth_req", "sign_req"))) {
+            val app = appWithAccounts(this)
+            app.relay.staysUnknown = true
+            val result = sendWithWallet(app, account)
+            app.relay.approveSignIn(assertNotNull(walletPrompt(app)?.link, "${account.authType}"))
+            repeat(12) { testScheduler.runCurrent() }
+            assertTrue(result.isCompleted, "${account.authType}: it does not ask on and on")
+            val e = assertIs<AuthException.HiveAuth>(result.await().exceptionOrNull())
+            assertEquals("Could not reach the HiveAuth server. Please try again.", AppError.from(e, "wallet.send").message)
+            assertEquals(requests, commands(app))
+            assertNull(app.env.signing.current.prompt)
+        }
+    }
+
+    /** These two the app knows without a wallet, and asks for a new sign-in of the account. */
+    @Test
+    fun aHiveAuthAccountWithoutAKeyOrWithAnEndedSessionAsksNoWallet() = runTest {
+        for (account in listOf(walletAccount.copy(hiveAuthKey = null), walletAccount.copy(hiveAuthExpiry = TestApp.NOW - 1))) {
+            val app = appWithAccounts(this)
+            val e = assertIs<AuthException.HiveAuth>(sendWithWallet(app, account).await().exceptionOrNull())
+            assertEquals(AuthException.HiveAuth.Reason.SESSION_EXPIRED, e.reason)
+            assertEquals(emptyList(), commands(app))
         }
     }
 

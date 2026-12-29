@@ -6,6 +6,10 @@ import com.ecency.core.api.ecency.PerksHttpException
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.ExperimentalTime
@@ -128,9 +132,11 @@ class SpinGameModel internal constructor(private val env: AppEnvironment) : Stat
                 }
             }
         }
-        // RN `fetchData={statusCheck}`: a delivered 5 spins pack shows its spins
+        // RN `fetchData={statusCheck}`: a delivered 5 spins pack shows its spins, one paid just before the screen opened too
         scope.launch {
-            env.purchases.outcomes.collect { if (it is PurchaseOutcome.Delivered && it.productId == PurchaseSkus.SPINS && current.account != null) statusCheck() }
+            env.purchases.outcomes.filter { it is PurchaseOutcome.Delivered && it.productId == PurchaseSkus.SPINS }.map { }
+                .onStart { if (env.purchases.spinsPaidAt?.let { env.security.monotonicMillis() - it < PACK_LOOKS.sum() } == true) emit(Unit) }
+                .collectLatest { showPack() }
         }
     }
 
@@ -141,28 +147,45 @@ class SpinGameModel internal constructor(private val env: AppEnvironment) : Stat
 
     fun dismissAlert() = setState { it.copy(alert = null) }
 
+    /**
+     * Ecency adds a paid pack from a queue, some seconds after it took the order: the status is asked for after each of
+     * [PACK_LOOKS] until more spins show than before. A failed look says nothing (the payment went through), and none
+     * starts while a press is claiming: as the newest status request it would take that press its key.
+     */
+    private suspend fun showPack() {
+        env.session.awaitLoaded()
+        val account = env.session.current.username
+        val before = current.gameRight
+        for (wait in PACK_LOOKS) {
+            delay(wait)
+            if (env.session.current.username != account || current.gameRight > before) return
+            if (!claiming) readStatus(quiet = true)
+        }
+    }
+
     /** RN `_statusCheck`. */
     private fun statusCheck() {
-        scope.launch {
-            env.session.awaitLoaded()
-            val user = env.session.current.username ?: return@launch
-            if (current.account != user) setState { SpinState(account = user) }
-            val n = env.spinStatusRequests.next()
-            try {
-                val status = env.perksApi.gameStatus(user)
-                if (env.spinStatusRequests.isNewest(n) && owns(user)) {
-                    setState { it.copy(gameRight = status.remaining, nextDate = status.nextDate) }
-                }
-                if (owns(user)) setState { it.copy(loading = false) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ErrorReports.handled(e, "spin.status")
-                if (!owns(user)) return@launch
-                if (env.spinStatusRequests.isNewest(n)) setState { it.copy(alert = message(e)) }
-                setState { it.copy(loading = false) }
+        scope.launch { readStatus() }
+    }
+
+    /** [quiet]: a failure is not told. */
+    private suspend fun readStatus(quiet: Boolean = false) {
+        env.session.awaitLoaded()
+        val user = env.session.current.username ?: return
+        if (current.account != user) setState { SpinState(account = user) }
+        val n = env.spinStatusRequests.next()
+        try {
+            val status = env.perksApi.gameStatus(user)
+            if (env.spinStatusRequests.isNewest(n) && owns(user)) {
+                setState { it.copy(gameRight = status.remaining, nextDate = status.nextDate) }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (quiet) ErrorReports.quiet(e, "spin.pack") else ErrorReports.handled(e, "spin.status")
+            if (!quiet && env.spinStatusRequests.isNewest(n) && owns(user)) setState { it.copy(alert = message(e)) }
         }
+        if (owns(user)) setState { it.copy(loading = false) }
     }
 
     /** RN `_handleOnSpinPress` + `_startGame`: the rings turn for 8 s; one claim at a time. */
@@ -241,5 +264,10 @@ class SpinGameModel internal constructor(private val env: AppEnvironment) : Stat
         is PerksHttpException -> e.serverMessage ?: SpinCopy.UNKNOWN_ERROR
         is EcencyHttpException -> if (e.status == 0) PerksCopy.TIMED_OUT else SpinCopy.UNKNOWN_ERROR
         else -> SpinCopy.UNKNOWN_ERROR
+    }
+
+    private companion object {
+        /** The waits before each look for a paid pack: the queue's usual seconds, and a store check that fails at first (a minute more). */
+        val PACK_LOOKS = listOf(2_000L, 5_000L, 10_000L, 20_000L, 45_000L)
     }
 }

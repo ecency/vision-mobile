@@ -2,6 +2,7 @@ package com.ecency.core.app
 
 import com.ecency.core.api.ecency.SupportSettings
 import com.ecency.core.api.rpc.HiveNodes
+import com.ecency.core.editor.RewardType
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.L10n
 import com.ecency.core.l10n.LanguageSync
@@ -10,6 +11,7 @@ import com.ecency.core.legacy.LegacyImportError
 import com.ecency.core.legacy.LegacySettings
 import com.ecency.core.legacy.LegacySettingsReader
 import com.ecency.core.render.ImageProxy
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -235,17 +237,26 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
                 if (event == AppEvent.DataWiped) accountChanged(null)
             }
         }
-        if (env.legacy == null || env.prefs.getString(KEY_IMPORTED) != null) {
-            setState { it.copy(languageSettled = true) }
-        } else {
-            scope.launch {
-                try {
-                    importLegacy()
-                } finally {
-                    setState { it.copy(languageSettled = true) }
-                }
+        val settled = env.legacy == null || env.prefs.getString(KEY_IMPORTED) != null
+        if (settled) setState { it.copy(languageSettled = true) }
+        if (env.legacy == null || (settled && env.prefs.getString(KEY_REWARD_IMPORTED) != null)) return
+        legacyImport = scope.launch {
+            try {
+                importLegacy()
+            } finally {
+                setState { it.copy(languageSettled = true) }
             }
         }
+    }
+
+    private var legacyImport: Job? = null
+
+    /**
+     * Returns once this start's import of the RN settings is over, whatever came of it; at once when there is none. The
+     * editor waits for it: a new post starts with the default reward, which cannot be changed after publishing.
+     */
+    suspend fun awaitLegacyImport() {
+        legacyImport?.join()
     }
 
     private fun reload() {
@@ -340,6 +351,7 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
         if (SettingsOptions.CURRENCIES.none { it.value == c }) return
         env.prefs.putString(KEY_CURRENCY, c)
         setState { it.copy(currency = c) }
+        env.wallet.currencyChanged()
     }
 
     /**
@@ -525,7 +537,7 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
      */
     private suspend fun importLegacy() {
         val source = env.legacy ?: return
-        if (env.prefs.getString(KEY_IMPORTED) != null) return
+        val settled = env.prefs.getString(KEY_IMPORTED) != null
         val legacy = try {
             withContext(dispatchers.io) { LegacySettingsReader.read(source.storage) }
         } catch (e: CancellationException) {
@@ -536,6 +548,8 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
             ErrorReports.quiet(e, "settings.legacyImport")
             null
         }
+        importReward(legacy?.defaultReward)
+        if (settled) return
         if (legacy != null) {
             applyLegacy(legacy)
             // the language is final before the editor drafts are read (the screens may wait for it)
@@ -560,6 +574,20 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
         env.push.reloadSettings()
         env.notifications.reloadShowImages()
         env.hiveNodes.applySaved()
+        env.wallet.currencyChanged()
+    }
+
+    /**
+     * RN "Set Default" (screens/editor/children/postOptionsModal.tsx): the reward its new posts started with. It has a
+     * mark of its own, so a phone whose settings came over before this was read gets it too, once.
+     */
+    private fun importReward(saved: String?) {
+        val prefs = env.prefs
+        if (prefs.getString(KEY_REWARD_IMPORTED) != null) return
+        // RN's initial state is "default", which is no choice
+        val choice = saved?.takeIf { it == RewardType.POWER_UP.key || it == RewardType.DECLINE.key }
+        if (choice != null && prefs.getString(EditorModel.PREF_DEFAULT_REWARD) == null) prefs.putString(EditorModel.PREF_DEFAULT_REWARD, choice)
+        prefs.putString(KEY_REWARD_IMPORTED, "1")
     }
 
     internal fun applyLegacy(legacy: LegacySettings) {
@@ -610,5 +638,8 @@ class SettingsModel internal constructor(private val env: AppEnvironment) : Stat
 
         /** The RN settings import ran (or there was nothing to import). */
         const val KEY_IMPORTED = "settings.legacyImported"
+
+        /** RN's default reward came over (or there was none): [importReward]. */
+        const val KEY_REWARD_IMPORTED = "settings.legacyRewardImported"
     }
 }

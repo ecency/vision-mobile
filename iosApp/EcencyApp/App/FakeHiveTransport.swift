@@ -66,10 +66,12 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         }
         let id = request["id"] ?? 0
         let params = request["params"] as? [String: Any] ?? [:]
-        // broadcasts: refused as the chain refuses one (a JSON-RPC error), as DemoHiveTransport; a 5xx could mean the
-        // transaction landed and would leave the send undecided
+        // broadcasts: refused as the chain refuses one (hived's assertion), as DemoHiveTransport; a 5xx or a proxy's own
+        // error could mean the transaction landed and would leave the send undecided
         if method.hasSuffix(".broadcast_transaction") || method.hasSuffix(".broadcast_transaction_synchronous") {
-            let refusal: [String: Any] = ["jsonrpc": "2.0", "error": ["code": -32000, "message": "fake transport: broadcasts are not available offline"], "id": id]
+            // -demoUndecided YES (Android's `--ez demoUndecided true`): no answer to a broadcast, the check-your-wallet state
+            if UserDefaults.standard.bool(forKey: "demoUndecided") { return HttpResult(status: 503, body: "") }
+            let refusal: [String: Any] = ["jsonrpc": "2.0", "error": ["code": -32000, "message": "Assert Exception:false: fake transport: broadcasts are not available offline"], "id": id]
             let json = (try? JSONSerialization.data(withJSONObject: refusal)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             return HttpResult(status: 200, body: json)
         }

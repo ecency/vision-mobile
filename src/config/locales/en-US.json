@@ -2341,6 +2341,8 @@
       "auth": {
         "account_label": "Account: @{username}",
         "approve_the_request_in_your_wallet": "Approve the request in your wallet app.",
+        "approve_the_sign_in_first": "Step 1 of 2: Approve the sign-in in your wallet app. The request itself comes after that.",
+        "approve_the_request_after_sign_in": "Step 2 of 2: Approve the request in your wallet app.",
         "copy_key": "Copy {title}",
         "current_account": "Current account",
         "qr_code": "QR code",
@@ -2693,6 +2695,7 @@
     },
     "transfer": {
       "one_recipient": "Only one recipient can be used for this transfer.",
+      "too_many_usernames": "Max {max, plural, one {# username} other {# usernames}} allowed.",
       "memo_has_secret": "This memo holds a private key or a master password. Memos are public on the blockchain: never put a key or password in one.",
       "use_saved_memo": "Use the memo you sent to @{exchange} last time: {memo}",
       "is_an_exchange_and": "{exchange} is an exchange and may not support recurring transfers: funds sent on a schedule can be lost. Use a one-time transfer instead.",
@@ -2704,7 +2707,8 @@
       "memo_recipient_no_key": "@{account} has no memo key to encrypt for.",
       "memo_encrypt_from_link": "This request has a memo starting with #, which would go on the blockchain as public text. Ecency encrypts memos only in its own wallet: send this transfer from there.",
       "decrypt_memo": "Decrypt memo",
-      "decrypt_memo_failed": "This memo cannot be read with the keys on this device."
+      "decrypt_memo_failed": "This memo cannot be read with the keys on this device.",
+      "replaces": "Replaces: {amount}, {schedule}"
     },
     "dapps": {
       "signing_info": "Ecency acts as your Hive signing extension. When a dApp asks you to log in with a browser extension like Keychain, Keeper, or Peak Vault, select that option. Ecency will handle the signing securely.",
@@ -2848,6 +2852,7 @@
       "error_code": "Error code: {code}",
       "invalid_input": "Invalid input.",
       "secure_storage_is_unavailable": "Secure storage is unavailable. Please sign in again.",
+      "secure_storage_cannot_be_used": "The secure storage of this device cannot be used right now. Check that the device has free space, then try again or restart it.",
       "please_sign_in_first": "Please sign in first.",
       "these_credentials_belong_to": "These credentials belong to @{actual}, not @{expected}.",
       "is_not_signed_in": "@{username} is not signed in on this device.",
@@ -2883,7 +2888,8 @@
       "earlier_purchase": "An earlier purchase of this product is being completed for @{target} first.",
       "earlier_pending": "An earlier payment for this product is still pending for @{target}. It completes once the store confirms the payment.",
       "pending": "Your payment is pending. The purchase completes once the store confirms the payment.",
-      "processing": "Your purchase is being processed. It will be completed shortly."
+      "processing": "Your purchase is being processed. It will be completed shortly.",
+      "delivered": "Purchase successful. It will show up shortly."
     },
     "hive_uri_op": {
       "recurring_transfers": "Recurring Transfers",
@@ -2920,6 +2926,7 @@
       "must_be_signed_by": "This link must be signed by @{account}. Switch to that account and open it again.",
       "ecency_can_only_sign": "Ecency can only sign and broadcast transactions from links.",
       "requester_page": "the page {host}",
+      "sign_in_confirm": "Sign in as @{username} on this device?",
       "owner_refused": "Operations that need the owner key cannot be signed from a link.",
       "busy": "Please wait: another request is still being processed.",
       "not_supported": "Ecency cannot sign this operation in this version yet.",
@@ -2931,6 +2938,7 @@
       "grant_account": "Account",
       "grant_refused_title": "Sign-in not allowed",
       "grant_from_content": "A link in a post, a chat or a web page asked to sign an app in. Start the sign-in from the app itself.",
+      "sign_in_from_content": "Sign-in links do not work in posts, chats, web pages or Explore. If Ecency emailed you this link, open it from your phone's mail app or browser. To add an account, use the login screen.",
       "grant_unverified": "This sign-in request did not come from {app}. Start the sign-in from {app} itself.",
       "grant_cannot_answer": "{app} is not installed on this phone, or this copy of it could not be verified. Install {app} from the store and start the sign-in there.",
       "grant_authority_too_low": "@{username} lists @ecency.app with too little weight to post on its own, so {app} could sign in but not post. Raise its weight to the posting threshold, or remove it, then sign in again.",
@@ -2964,8 +2972,29 @@
     },
     "backup_keys": {
       "owner_not_stored": "Public only. Ecency never stores the owner key.",
+      "owner_still_stored": "The private key is still stored here. Ecency asks you to save it before it is removed.",
+      "owner_unchecked": "A key stored here may be the owner key. It has not been checked yet.",
       "shared_owner": "This account uses the same key for its owner role and its {names} role. Whoever has that key controls the whole account. Give the {names} role a key of its own and keep the owner key offline.",
       "copy_warning": "Anyone with this private key controls this part of your account. Other apps can read the clipboard; paste it only where you trust it. It is cleared from the clipboard after 2 minutes."
+    },
+    "owner_key": {
+      "title": "Save your owner key",
+      "body": "A key stored here for @{account} is also the account's owner key. It controls the whole account: whoever has it can change every other key. Ecency does not keep owner keys. Save it somewhere safe, then remove it here.",
+      "only_copy": "This may be your only copy. If it is lost, nobody can bring it back, not even Ecency.",
+      "show": "Show key",
+      "hide": "Hide key",
+      "copy_warning": "Anyone with this key controls your whole account. Other apps can read the clipboard; paste it only where you trust it. It is cleared from the clipboard after 2 minutes.",
+      "saved": "I saved it, remove it",
+      "remove_title": "Remove the key from this app?",
+      "remove_body": "The owner key of @{account} cannot be shown or used here again, so you can no longer post, vote or send payments with it here. To go on, sign in again in another way. Remove it only if you saved it outside of Ecency.",
+      "remove_body_unused": "The owner key of @{account} cannot be shown here again. Posting, voting and payments work as before. Remove it only if you saved it outside of Ecency.",
+      "remove": "Remove key",
+      "kept_body": "The earlier version of Ecency kept the owner key of @{account} for you. This key controls the whole account: whoever has it can change every other key. This version of Ecency does not need it. Save it somewhere safe, then Ecency can forget it.",
+      "kept_later": "You can also do this later. Until then the key stays on this device. Logging out or deleting the app removes it.",
+      "not_checked": "The key was not removed: the account could not be checked on Hive. Check your connection and try again.",
+      "logout": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Save it first.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Save them first.}}",
+      "wipe": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Go on only if it is saved somewhere else.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Go on only if they are saved somewhere else.}}",
+      "logout_unchecked": "{count, plural, one {A key stored here for {accounts} may be the owner key. It has not been checked yet. It goes too, for good. Go on only if the owner key is saved somewhere else.} other {Keys stored here for {accounts} may be the owner keys. They have not been checked yet. They go too, for good. Go on only if the owner keys are saved somewhere else.}}"
     },
     "app_lock": {
       "pin_lock_is_on": "PIN lock is on.",
@@ -3122,9 +3151,15 @@
       "home_title": "Home",
       "loading_title": "Loading...",
       "blank_run": "[{count, plural, one {# blank character} other {# blank characters}}]",
+      "no_value": "[none]",
       "too_large": "This page asked to sign a request too large to show, so Ecency refused it.",
       "connect_title": "Share your account name with {host}?",
-      "connect_authority": "None: only your account name is shared"
+      "connect_authority": "None: only your account name is shared",
+      "operations": "Operations",
+      "operation_number": "{number} of {count}: {operation}",
+      "more_below": "Scroll down to see the whole request",
+      "open_link_title": "Open this link in Ecency?",
+      "open_link_desc": "The page {host} wants to open a link in Ecency. You will see what it asks for, and nothing happens before you agree."
     },
     "community_service": {
       "the_account_changed": "The account changed."
@@ -3329,7 +3364,9 @@
     },
     "storage_reset": {
       "title": "Sign in again",
-      "message": "Secure storage was reset on this device. Sign in again.",
+      "removes_accounts": "The secure storage of this device was reset, so Ecency can no longer read the accounts and keys saved here. They will be removed from this device, together with drafts that are only saved here. Have your password or keys ready, then sign in again.",
+      "cannot_read": "Ecency cannot read the accounts and keys saved on this device. Restart the device first, that often helps. If it does not, you can remove them from this device, together with drafts that are only saved here. Have your password or keys ready, then sign in again.",
+      "remove_and_sign_in": "Remove accounts and sign in again",
       "failed": "The accounts on this device could not be removed. Please try again."
     },
     "store": {
@@ -3337,7 +3374,9 @@
     },
     "wallet_sends": {
       "journal_full": "Too many earlier sends are still being checked with the network. Please wait until they are confirmed before sending more.",
-      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app checks again at its next start."
+      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app checks again at its next start.",
+      "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
+      "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
     "waves": {
       "shorts": "Shorts"
@@ -3392,6 +3431,7 @@
     "android": {
       "no_browser": "No browser available",
       "app_icon_applies": "The new icon shows once you leave the app.",
+      "key_cleared_later": "If you are in another app at that moment, it is cleared when you come back to Ecency.",
       "key_copy_unavailable": "This version of Android cannot clear the clipboard afterwards, so a private key cannot be copied. Write it down from the screen instead.",
       "biometric_unlock_title": "Unlock Ecency with biometrics",
       "biometric_confirm": "Confirm with your fingerprint or face",

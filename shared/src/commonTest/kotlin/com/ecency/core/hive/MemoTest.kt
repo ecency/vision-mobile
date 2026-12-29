@@ -58,6 +58,19 @@ class MemoTest {
         assertFalse(Memo.isEncrypted("plain"))
     }
 
+    /** The chain takes no memo that long, so the text is not read at all. */
+    @Test
+    fun aTextTooLongForAnyMemoIsNoEncryptedOne() {
+        val from = PrivateKey.fromSeed("a")
+        val to = PrivateKey.fromSeed("b").publicKey()
+        fun encrypted(characters: Int) = Memo.encode(from, to, "#" + "x".repeat(characters), 1)
+        val longest = encrypted(1_400)
+        assertTrue(longest.length > 2_000 && Memo.isEncrypted(longest), "as long as the chain takes")
+        val tooLong = encrypted(3_000)
+        assertFalse(Memo.isEncrypted(tooLong))
+        assertTrue(Memo.hasPlainHashMemo(Json.parseToJsonElement("""["transfer",{"from":"a","to":"b","amount":"1.000 HIVE","memo":"$tooLong"}]""")), "a link or a page that asks for it is refused")
+    }
+
     @Test
     fun aTransferWithAPlainHashMemoIsFound() {
         fun op(name: String, memo: String) = Json.parseToJsonElement("""["$name",{"from":"a","to":"b","amount":"1.000 HIVE","memo":${Json.encodeToString(memo)}}]""")

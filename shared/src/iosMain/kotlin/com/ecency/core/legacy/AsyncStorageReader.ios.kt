@@ -38,7 +38,7 @@ class AsyncStorageReader(
     private val staleDirectories: List<String> = emptyList(),
 ) : LegacyStorage {
     private val manifestPath = "$directory/manifest.json"
-    private var manifest: MutableMap<String, JsonElement>? = null
+    private var manifest: Map<String, JsonElement>? = null
 
     /**
      * The account migration (and its cleanup) and the settings import read this storage from different threads, and
@@ -47,13 +47,13 @@ class AsyncStorageReader(
     private val lock = com.ecency.core.api.rpc.PlatformLock()
 
     /** The manifest, or null when there is no RN storage at all. */
-    private fun manifest(): MutableMap<String, JsonElement>? {
+    private fun manifest(): Map<String, JsonElement>? {
         manifest?.let { return it }
         if (!exists(manifestPath)) return null
         val text = readText(manifestPath) ?: throw LegacyImportError.StorageUnreadable()
         val parsed = runCatching { Json.parseToJsonElement(text).jsonObject }
             .getOrElse { throw LegacyImportError.StorageUnreadable(it) }
-        return parsed.toMutableMap().also { manifest = it }
+        return parsed.also { manifest = it }
     }
 
     override fun read(key: String): String? = lock.withLock { readLocked(key) }
@@ -70,16 +70,21 @@ class AsyncStorageReader(
 
     override fun write(key: String, value: String) = lock.withLock { writeLocked(key, value) }
 
+    /** The value is there at every moment, the old one or the new one: a run may end, or a write be refused, anywhere in here. */
     private fun writeLocked(key: String, value: String) {
         val manifest = manifest() ?: throw LegacyImportError.StorageUnreadable()
-        if (value.length <= INLINE_LIMIT) {
-            manifest[key] = JsonPrimitive(value)
-            deleteFile(valuePath(key))
-        } else {
-            writeText(valuePath(key), value)
-            manifest[key] = JsonNull
+        when {
+            // a value that has a file is replaced there, also by a short one (RN reads it from there whatever its length)
+            manifest[key] is JsonNull -> writeText(valuePath(key), value)
+            value.length <= INLINE_LIMIT -> {
+                saveManifest(manifest + (key to JsonPrimitive(value)))
+                deleteFile(valuePath(key))
+            }
+            else -> {
+                writeText(valuePath(key), value)
+                saveManifest(manifest + (key to JsonNull))
+            }
         }
-        saveManifest(manifest)
     }
 
     override fun remove(key: String) = lock.withLock { removeLocked(key) }
@@ -92,13 +97,15 @@ class AsyncStorageReader(
 
     private fun removeLocked(key: String) {
         val manifest = manifest() ?: return
-        if (manifest.remove(key) == null && !exists(valuePath(key))) return
-        saveManifest(manifest)
+        if (key in manifest) saveManifest(manifest - key)
         deleteFile(valuePath(key))
     }
 
-    private fun saveManifest(manifest: Map<String, JsonElement>) =
-        writeText(manifestPath, Json.encodeToString(JsonObject.serializer(), JsonObject(manifest)))
+    /** What this reader goes by changes only once it is on the disk. */
+    private fun saveManifest(next: Map<String, JsonElement>) {
+        writeText(manifestPath, Json.encodeToString(JsonObject.serializer(), JsonObject(next)))
+        manifest = next
+    }
 
     private fun valuePath(key: String) = "$directory/${md5Hex(key)}"
 

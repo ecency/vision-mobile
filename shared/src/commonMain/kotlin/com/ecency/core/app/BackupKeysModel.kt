@@ -35,8 +35,10 @@ object BackupKeysCopy {
         return L.native.backupKeys.sharedOwner(names = CopyLists.and(roles.map(CopyLists::role)))
     }
 
-    /** Not RN, which stores the owner key and offers to import it. */
+    /** Beyond RN, which offers to import the owner key. */
     val OWNER_NOT_STORED: String get() = L.native.backupKeys.ownerNotStored
+    val OWNER_STILL_STORED: String get() = L.native.backupKeys.ownerStillStored
+    val OWNER_UNCHECKED: String get() = L.native.backupKeys.ownerUnchecked
 
     /** RN appends `login.login_failed_body` to the failure. */
     val IMPORT_FAILED_TAIL: String get() = L.login.loginFailedBody
@@ -62,6 +64,8 @@ class KeyRow internal constructor(
     val hasPrivate: Boolean,
     val revealed: Boolean,
     private val privateKey: String?,
+    /** For the owner's row: its private key may be stored all the same ([OwnerKeysModel]). */
+    private val ownerKey: StoredOwnerKey,
 ) {
     val title: String get() = BackupKeysCopy.title(role)
 
@@ -71,11 +75,17 @@ class KeyRow internal constructor(
     /** What the box shows and the copy button copies. */
     val value: String get() = if (revealed) privateKey.orEmpty() else publicKey
 
-    /** The app may hold this role's private key: posting, active, memo. The owner key is never stored. */
+    /** The app takes in this role's private key: posting, active, memo. */
     val importable: Boolean get() = role != KeyRole.OWNER
 
     /** What the row says in place of a button when the role cannot be imported. */
-    val note: String? get() = if (importable) null else BackupKeysCopy.OWNER_NOT_STORED
+    val note: String?
+        get() = when {
+            importable -> null
+            ownerKey == StoredOwnerKey.STORED -> BackupKeysCopy.OWNER_STILL_STORED
+            ownerKey == StoredOwnerKey.UNCHECKED -> BackupKeysCopy.OWNER_UNCHECKED
+            else -> BackupKeysCopy.OWNER_NOT_STORED
+        }
 
     /**
      * RN `_renderRevealBtn`: import when nothing is stored, else the reveal toggle. Empty for the owner row:
@@ -94,7 +104,7 @@ class KeyRow internal constructor(
 
     override fun equals(other: Any?): Boolean =
         other is KeyRow && other.role == role && other.publicKey == publicKey && other.hasPrivate == hasPrivate &&
-            other.revealed == revealed && other.privateKey == privateKey
+            other.revealed == revealed && other.privateKey == privateKey && other.ownerKey == ownerKey
 
     override fun hashCode(): Int = role.hashCode() * 31 + publicKey.hashCode() + (if (revealed) 7 else 0) + (if (hasPrivate) 3 else 0)
 
@@ -159,6 +169,7 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
     private var privateKeys: Map<KeyRole, String> = emptyMap()
     private var publicKeys: Map<KeyRole, String> = emptyMap()
     private var revealed: Set<KeyRole> = emptySet()
+    private var ownerKey = StoredOwnerKey.NONE
     private var gate: Job? = null
     private var started = false
 
@@ -309,7 +320,7 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
     }
 
     private suspend fun show(user: String) {
-        var account = env.accounts.vaultAccount(user) ?: return shut()
+        val account = env.accounts.vaultAccount(user) ?: return shut()
         val chain: ChainAuthorities? = try {
             env.chain.authorities(user)
         } catch (e: CancellationException) {
@@ -318,13 +329,12 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
             ErrorReports.quiet(e, "backupKeys.authorities")
             null
         }
-        // a stored key that is also the owner key goes (with its notice) before anything shows
-        if (chain != null && runCatching { env.accountNotices.ownerKeyFound(user, chain) }.getOrDefault(false)) {
-            account = env.accounts.vaultAccount(user) ?: return shut()
-        }
+        // a stored key that is also the owner key shows as it is stored; its user is asked about it once this screen is closed
+        if (chain != null) env.ownerKeys.check(user, chain)
         // the account may have changed, or the app locked, while the vault and the node were read
         if (env.session.current.username != user || env.appLock.current.hidesContent || current.phase == KeysPhase.CLOSED) return shut()
         privateKeys = stored(account)
+        ownerKey = env.ownerKeys.stored(account, chain?.owner.orEmpty())
         // RN shows the account's first key per role; without the chain, what the stored key derives to
         publicKeys = KeyRole.entries.associateWith { role ->
             chain?.keysFor(role)?.firstOrNull()
@@ -351,7 +361,7 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
         also(s).copy(
             rows = ROW_ORDER.map { role ->
                 val isRevealed = role in revealed && role in privateKeys
-                KeyRow(role, publicKeys[role].orEmpty(), role in privateKeys, isRevealed, privateKeys[role].takeIf { isRevealed })
+                KeyRow(role, publicKeys[role].orEmpty(), role in privateKeys, isRevealed, privateKeys[role].takeIf { isRevealed }, ownerKey)
             },
         )
     }

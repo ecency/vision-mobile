@@ -13,6 +13,7 @@ import com.ecency.core.hive.Memo
 import com.ecency.core.hive.Operation
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.hive.PublicKey
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -130,7 +131,9 @@ object TransferCopy {
     val RECURRENCE: String get() = L.transfer.recurrence
     val DELETE_RECURRENT: String get() = L.transfer.deleteRecurrentTransfer
     val CONVERT_DESC: String get() = L.transfer.convertDesc
-    val TOO_MANY: String get() = L.transfer.tooManyUsernames
+
+    /** RN's text still said five, though its form took [WalletOps.MAX_RECIPIENTS] as this one. */
+    val TOO_MANY: String get() = L.native.transfer.tooManyUsernames(max = WalletOps.MAX_RECIPIENTS)
     val ONE_RECIPIENT: String get() = L.native.transfer.oneRecipient
     val LOW_LIQUIDITY: String get() = L.wallet.lowLiquidity
     val BAD_ACTOR: String get() = L.transfer.toBadActor
@@ -169,6 +172,10 @@ object TransferCopy {
         L.native.transfer.isAnExchangeAnd(exchange = exchange)
 
     fun customSchedule(hours: Int) = L.transfer.customSchedule(hours = hours.toString())
+
+    /** The question's line about the schedule that the new one takes the place of. */
+    fun replaces(old: RecurrentSchedule) =
+        L.native.transfer.replaces(amount = old.amount, schedule = RecurrentCopy.scheduleSummary(old.remainingExecutions.toString(), old.recurrence.toString()))
 }
 
 /** A memo starting with `#` is encrypted for the recipient (#3633). */
@@ -176,14 +183,16 @@ enum class MemoEncryption { NONE, ENCRYPTS, NO_KEY, UNSUPPORTED, EXCHANGE }
 
 /** A question the transfer screen must answer before it goes on. */
 sealed interface TransferPrompt {
-    /** RN "Continue transaction?" (no summary, as RN). */
-    data object Confirm : TransferPrompt
+    /** RN "Continue transaction?"; [summary] holds the values that are signed. */
+    data class Confirm(val summary: String) : TransferPrompt
 
     /** RN Alert: [title] / [message], OK only. */
     data class Alert(val title: String, val message: String) : TransferPrompt
 
-    /** Delete the existing recurrent transfer to the recipient? */
-    data object ConfirmDeleteSchedule : TransferPrompt
+    /** Delete the existing recurrent transfer of [amount] to [to]? The deletion goes to exactly that account. */
+    data class ConfirmDeleteSchedule(val to: String, val amount: String) : TransferPrompt {
+        val question: String get() = RecurrentCopy.unsubscribe(to, amount)
+    }
 }
 
 data class TransferState(
@@ -338,7 +347,9 @@ class TransferModel internal constructor(
     private var lookup: Job? = null
     private var badActors: Set<String> = emptySet()
     private var schedules: List<RecurrentSchedule>? = null
-    private var hydratedRecipient: String? = null
+
+    /** What the recipient's existing schedule wrote into the form, null while nothing of one is in it ([leaveSchedule]). */
+    private var filled: Filled? = null
 
     /** The form as the confirmation showed it: what confirm() signs. */
     private var shown: TransferState? = null
@@ -418,8 +429,14 @@ class TransferModel internal constructor(
             return
         }
         val cleaned = if (max == 1) text.trim().lowercase().removePrefix("@") else text.lowercase()
-        setState { it.copy(recipient = cleaned, recipientValid = false, suggestions = emptyList()) }
-        checkRecipient(immediate = false)
+        changeRecipient(cleaned, immediate = false)
+    }
+
+    private fun changeRecipient(text: String, immediate: Boolean) {
+        val former = current.recipients.singleOrNull()
+        setState { it.copy(recipient = text, recipientValid = false, suggestions = emptyList()) }
+        if (current.recipients.singleOrNull() != former) leaveSchedule()
+        checkRecipient(immediate)
     }
 
     /** A suggestion row (RN: picking yourself is refused with an alert). */
@@ -428,8 +445,7 @@ class TransferModel internal constructor(
             setState { it.copy(prompt = TransferPrompt.Alert(TransferCopy.USERNAME_ALERT, TransferCopy.USERNAME_ALERT_DETAIL), suggestions = emptyList()) }
             return
         }
-        setState { it.copy(recipient = name, suggestions = emptyList()) }
-        checkRecipient(immediate = true)
+        changeRecipient(name, immediate = true)
     }
 
     /** RN QR scan into the recipient ([TransferRecipientParser]). */
@@ -472,13 +488,18 @@ class TransferModel internal constructor(
     fun setFund(symbol: String) {
         if (symbol !in current.tokenChoices || symbol == current.fund || current.busy) return
         setState { it.copy(fund = symbol, balance = null, amount = "", canSchedule = true).withWarnings() }
+        leaveSchedule()
         scope.launch { loadBalance() }
+        if (current.isRecurrent) scope.launch { hydrateSchedule() }
     }
 
-    /** The schedule menu: null for one time. */
+    /** The schedule menu: null for one time, which has no schedule to delete (RN shows that row only while scheduled). */
     fun setRecurrence(hours: Int?) {
         if (!current.canSchedule || current.busy) return
-        setState { it.copy(recurrenceHours = hours, executions = if (hours == null) "" else it.executions, suggestions = emptyList()).withWarnings() }
+        setState {
+            val picked = it.copy(recurrenceHours = hours, suggestions = emptyList())
+            (if (hours == null) picked.copy(executions = "", existingScheduleDate = null) else picked).withWarnings()
+        }
         if (hours != null) scope.launch { hydrateSchedule() }
     }
 
@@ -507,7 +528,7 @@ class TransferModel internal constructor(
         if (s.memoEncryption == MemoEncryption.ENCRYPTS) return encryptThenConfirm(s)
         shown = s
         encryptedMemos = null
-        setState { it.copy(prompt = TransferPrompt.Confirm) }
+        setState { it.copy(prompt = TransferPrompt.Confirm(summary(s))) }
     }
 
     /**
@@ -544,7 +565,7 @@ class TransferModel internal constructor(
                 if (current.closed || current.prompt != null || !sameForm(current, s)) return@onSuccess setState { it.copy(encryptingMemo = false) }
                 shown = s
                 encryptedMemos = memos
-                setState { it.copy(encryptingMemo = false, prompt = TransferPrompt.Confirm) }
+                setState { it.copy(encryptingMemo = false, prompt = TransferPrompt.Confirm(summary(s))) }
             }.onFailure { e ->
                 if (current.closed || current.prompt != null) return@onFailure setState { it.copy(encryptingMemo = false) }
                 setState { it.copy(encryptingMemo = false, prompt = TransferPrompt.Alert(WalletCopy.FAIL, AppError.from(e, "transfer.encryptMemo").text)) }
@@ -572,7 +593,7 @@ class TransferModel internal constructor(
 
     /** "Confirm": the action id is made now, once; the send runs app-wide. */
     fun confirm() {
-        if (current.closed || current.prompt != TransferPrompt.Confirm) return
+        if (current.closed || current.prompt !is TransferPrompt.Confirm) return
         val s = shown ?: return
         shown = null
         val encrypted = encryptedMemos
@@ -599,22 +620,23 @@ class TransferModel internal constructor(
         owned.owns(actionId)
     }
 
-    /** RN "Delete Recurrent Transfer": asks first. */
+    /** RN "Delete Recurrent Transfer": asks first, and names the person and the amount. */
     fun deleteSchedule() {
+        val to = current.recipients.singleOrNull() ?: return
+        val schedule = plainSchedule(to) ?: return
         if (current.existingScheduleDate == null || current.busy) return
         // the deletion sends the memo as it stands (RN): one holding a secret is refused like Next, and said why
         if (current.memoHasSecret) return setState { it.copy(prompt = TransferPrompt.Alert(WalletCopy.FAIL, TransferCopy.MEMO_HAS_SECRET)) }
-        setState { it.copy(prompt = TransferPrompt.ConfirmDeleteSchedule) }
+        setState { it.copy(prompt = TransferPrompt.ConfirmDeleteSchedule(to, schedule.amount)) }
     }
 
     /** RN deletes with amount 0, recurrence 24 and executions 2 from the transfer screen. */
     fun confirmDeleteSchedule() {
         val s = current
-        if (s.prompt != TransferPrompt.ConfirmDeleteSchedule) return
+        val to = (s.prompt as? TransferPrompt.ConfirmDeleteSchedule)?.to ?: return
         // the memo may have been edited while the question was open
         if (s.memoHasSecret) return setState { it.copy(prompt = TransferPrompt.Alert(WalletCopy.FAIL, TransferCopy.MEMO_HAS_SECRET)) }
         val user = s.from ?: return
-        val to = s.recipients.singleOrNull() ?: return
         val memo = TransferCopy.deletionMemo(s.memo)
         val op = WalletOps.recurrentTransfer(user, to, "0.000 ${s.fund}", memo, Recurrence.DAILY.hours, 2)
         val json = WalletOps.ops(listOf(op))
@@ -668,6 +690,22 @@ class TransferModel internal constructor(
     }
 
     // ---- internals ----
+
+    /** The question's text: every value [operations] puts on chain for [s], under the form's own labels. */
+    private fun summary(s: TransferState): String {
+        val lines = mutableListOf<String>()
+        fun line(label: String, value: String) = lines.add("$label: ${Bidi.inUi(value)}")
+        val each = if (s.kind.isEngine) "${quantity(s)} ${s.fund}" else Amounts.asset(s.amount, s.displayFund)
+        line(TransferCopy.AMOUNT, if (s.recipients.size > 1) "${s.recipients.size} × $each" else each)
+        if (!s.recipientLocked) line(TransferCopy.TO, s.recipients.joinToString { "@$it" })
+        s.recurrenceHours?.let {
+            line(TransferCopy.SCHEDULE, RecurrentCopy.scheduleSummary(s.executions, it.toString()))
+            // the form shows the schedule in its own coin; the chain replaces one in the other coin just as well
+            plainSchedule(s.recipients.singleOrNull())?.takeIf { old -> Vests.symbol(old.amount) != s.fund }?.let(TransferCopy::replaces)?.let(lines::add)
+        }
+        if (s.memo.isNotEmpty() && s.kind in SIGNS_MEMO) line(TransferCopy.MEMO, s.memo)
+        return lines.joinToString("\n")
+    }
 
     private fun operations(s: TransferState, user: String, encrypted: Map<String, String>?): List<Operation> {
         val to = s.recipients
@@ -788,34 +826,65 @@ class TransferModel internal constructor(
         return copy(badActor = names.any { it in badActors }, exchange = ex, savedExchangeMemo = saved?.takeIf { it != memo.trim() })
     }
 
-    /** RN: picking a recipient with an existing schedule fills memo, amount, recurrence, executions and its date. */
+    /**
+     * RN: a recipient's existing schedule fills memo, amount, interval, times and its date. It does so once: an interval
+     * picked after that changes the schedule. Nothing that was typed is replaced (beyond RN): then the date alone comes
+     * in, on the row that deletes the schedule.
+     */
     private suspend fun hydrateSchedule() {
         val user = current.from ?: return
         val to = current.recipients.singleOrNull() ?: return
-        val list = schedules ?: runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull()?.also { schedules = it } ?: return
+        if (schedules == null) schedules = runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull() ?: return
+        val s = current
         // the form changed during the read: the answer is for a recipient or choice no longer shown
-        if (current.from != user || current.recipients.singleOrNull() != to || !current.isRecurrent) return
+        if (s.from != user || s.recipients.singleOrNull() != to || !s.isRecurrent) return
         // a confirmation is open or a send started: what is signed stays what was shown
-        if (current.prompt != null || current.actionId != null) return
-        val existing = list.firstOrNull { it.to == to && Vests.symbol(it.amount) == current.fund }
-        if (existing == null) {
-            if (hydratedRecipient != null) {
-                hydratedRecipient = null
-                setState { it.copy(existingScheduleDate = null) }
-            }
-            return
+        if (s.prompt != null || s.actionId != null) return
+        if (s.existingScheduleDate != null) return // in the form already
+        val existing = plainSchedule(to)?.takeIf { Vests.symbol(it.amount) == s.fund } ?: return
+        if (typed(s.amount, filled?.amount) || typed(s.memo, filled?.memo) || typed(s.executions, filled?.executions)) {
+            return setState { it.copy(existingScheduleDate = existing.triggerDate) }
         }
-        hydratedRecipient = to
+        val fill = Filled(Amounts.capDecimals(existing.amount.substringBefore(' '), 3), existing.memo, existing.remainingExecutions.toString())
+        filled = fill
         setState {
             it.copy(
-                memo = existing.memo, amount = Amounts.capDecimals(existing.amount.substringBefore(' '), 3),
-                recurrenceHours = existing.recurrence, executions = existing.remainingExecutions.toString(), existingScheduleDate = existing.triggerDate,
+                amount = fill.amount, memo = fill.memo, executions = fill.executions,
+                recurrenceHours = existing.recurrence, existingScheduleDate = existing.triggerDate,
             ).withWarnings()
         }
     }
 
+    /**
+     * The schedule to [to] that this form signs, once the list was read: the one without a pair id, which the chain keeps
+     * once per person, in whichever coin. Another one to the same person is neither shown nor changed.
+     */
+    private fun plainSchedule(to: String?): RecurrentSchedule? = schedules?.firstOrNull { it.to == to && it.pairId == 0 }
+
+    /** [now] is the user's own: not blank, and not what the schedule [wrote] before One Time and back. */
+    private fun typed(now: String, wrote: String?) = now.isNotEmpty() && now != wrote
+
+    /**
+     * Another recipient or token: what the former one's schedule wrote is not theirs and goes, at once and not only when
+     * the new name was looked up (RN lastHydratedRecipientRef); a form no schedule filled keeps what was typed.
+     */
+    private fun leaveSchedule() {
+        val wasFilled = filled != null
+        filled = null
+        setState {
+            val left = it.copy(existingScheduleDate = null)
+            if (!wasFilled) left
+            else left.copy(amount = "", memo = "", executions = "", recurrenceHours = it.recurrenceHours?.let { Recurrence.DAILY.hours }).withWarnings()
+        }
+    }
+
+    private class Filled(val amount: String, val memo: String, val executions: String)
+
     companion object {
         const val LOOKUP_DEBOUNCE_MILLIS = 300L
+
+        /** The kinds whose operation carries the memo; the others drop it. */
+        private val SIGNS_MEMO = setOf(TransferKind.TRANSFER, TransferKind.TO_SAVINGS, TransferKind.FROM_SAVINGS, TransferKind.POINTS, TransferKind.ENGINE_TRANSFER)
     }
 }
 

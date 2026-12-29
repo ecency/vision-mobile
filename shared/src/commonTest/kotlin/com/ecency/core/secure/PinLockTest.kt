@@ -297,22 +297,143 @@ class PinLockTest {
     }
 
     @Test
-    fun aWipeThatFailsAfterClearingStillMarksTheMigrationDone() {
+    fun aWipeThatFailsAfterClearingIsDoneAndMarksTheMigration() {
         signedIn().setPin("1234")
-        // Android: the ciphertext is cleared, then deleting the Keystore key throws
-        val failing = object : SecureStore by store {
-            override fun wipe() {
-                store.wipe()
-                throw SecureStoreException.Unavailable(-1)
-            }
-
-            override fun putString(name: String, value: String) = store.putString(name, value)
-        }
-        val lock = PinLock(KeyVault(failing), ITERATIONS)
-        assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+        // every entry went before the store failed: nothing is left that a second try could remove
+        store.wipeLeaves = emptySet()
+        val lock = restarted()
+        assertTrue(runCatching { lock.wipeAll() }.isSuccess, "a wipe that left nothing counts as failed")
         assertTrue(KeyVault(store).legacyImported())
         assertTrue(KeyVault(store).accounts().isEmpty())
         assertFalse(restarted().isEnabled())
+    }
+
+    @Test
+    fun aWipeWhoseMarkCannotBeWrittenIsDoneAndKeepsTheMarkForTheNextWrite() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        // Android: the old device key went with the entries and a new one cannot be made right now
+        store.failingWrites["vault.meta"] = SecureStoreException.Unavailable(-1)
+        assertTrue(runCatching { lock.wipeAll() }.isSuccess, "a wipe that left nothing counts as failed")
+        assertTrue(store.names().isEmpty())
+        assertTrue(vault.legacyImported(), "the RN accounts could be imported back in this run")
+        // the store takes writes again: a sign-in stores the mark with it
+        store.failingWrites.clear()
+        vault.save(VaultAccount("spike-next", AuthType.POSTING_KEY, postingKey = "5Jdummy"))
+        vault.setCurrentUsername("spike-next")
+        assertTrue(KeyVault(store).legacyImported(), "the mark was lost")
+        assertEquals("spike-next", KeyVault(store).currentUsername())
+    }
+
+    @Test
+    fun aCleaningThatFailedAfterAWipeStaysDueUntilItIsDone() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        lock.afterWipe = { throw IllegalStateException("refused") }
+        // the store takes no write right after the wipe either: the mark goes in with the next one
+        store.failingWrites["vault.meta"] = SecureStoreException.Unavailable(-1)
+        lock.wipeAll()
+        assertTrue(vault.cleaningDue())
+        store.failingWrites.clear()
+        vault.save(VaultAccount("spike-next", AuthType.POSTING_KEY, postingKey = "5Jdummy"))
+        vault.setCurrentUsername("spike-next")
+        assertTrue(KeyVault(store).cleaningDue(), "the mark was lost")
+        KeyVault(store).markCleaned()
+        assertFalse(KeyVault(store).cleaningDue())
+        assertTrue(KeyVault(store).legacyImported())
+        assertEquals("spike-next", KeyVault(store).currentUsername())
+        // nothing is due after a cleaning that went through
+        lock.afterWipe = {}
+        lock.wipeAll()
+        assertFalse(vault.cleaningDue() || KeyVault(store).cleaningDue())
+        assertTrue(KeyVault(store).legacyImported())
+    }
+
+    /** What is still stored after a wipe that the store refused is its user's as before, and so is what the old app holds. */
+    @Test
+    fun aRefusedWipeMakesNoCleaningDue() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        lock.afterWipe = { throw IllegalStateException("refused") }
+        store.wipeUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+        assertFalse(vault.cleaningDue() || KeyVault(store).cleaningDue())
+        // nor does it end one that is due since an earlier wipe
+        store.wipeUnavailable = false
+        lock.wipeAll()
+        assertTrue(vault.cleaningDue() && KeyVault(store).cleaningDue())
+        vault.save(VaultAccount("spike-next", AuthType.POSTING_KEY, postingKey = "5Jdummy"))
+        store.wipeUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+        assertTrue(vault.cleaningDue() && KeyVault(store).cleaningDue(), "the due cleaning was forgotten")
+    }
+
+    @Test
+    fun aRefusedWipeChangesNothingAndThePinStillDecides() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        store.wipeUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+        assertEquals(PinCheck.Wrong(1, 2), lock.verify("0000"))
+        assertEquals(PinCheck.Success, lock.verify("1234"))
+        // the right PIN ended that wipe: no later check makes up for it
+        store.wipeUnavailable = false
+        store.entries.remove("pin.verifier")
+        assertEquals(PinCheck.NoPin, lock.verify("1234"))
+        assertEquals("5Jdummy", vault.account("spike-pin")?.postingKey)
+    }
+
+    @Test
+    fun aWipeThatLeftAnAccountButNoPinIsFinishedByTheNextCheck() {
+        for (check in listOf<(PinLock) -> PinCheck>({ it.verify("1234") }, { it.verify("0000") }, { it.unlockWithBiometric(BINDING) })) {
+            val lock = signedIn()
+            lock.setPin("1234")
+            store.wipeLeaves = setOf("account.spike-pin")
+            assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+            assertFalse(lock.hasPin())
+            // still refused: the check fails, it never answers that no PIN is set
+            assertFailsWith<SecureStoreException.Unavailable> { check(lock) }
+            store.wipeLeaves = null
+            assertEquals(PinCheck.Wiped, check(lock))
+            assertTrue(vault.accounts().isEmpty())
+            // and only once: a lock without a PIN is no unfinished wipe
+            assertEquals(PinCheck.NoPin, check(lock))
+        }
+    }
+
+    @Test
+    fun aWipeThatLeftAnAccountIsUnfinishedAlsoWhenThePinCannotBeRead() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        store.wipeLeaves = setOf("account.spike-pin")
+        store.beforeGet = { name -> if (name == "pin.verifier" && name !in store.entries) throw SecureStoreException.Unavailable(-1) }
+        assertFailsWith<SecureStoreException.Unavailable> { lock.wipeAll() }
+        store.beforeGet = null
+        assertTrue(lock.isEnabled(), "the lock is off while an account is stored")
+        store.wipeLeaves = null
+        assertEquals(PinCheck.Wiped, lock.verify("1234"))
+        assertTrue(vault.accounts().isEmpty())
+    }
+
+    @Test
+    fun theRightPinNeverCountsAlsoWhenItsResetIsRefused() {
+        val lock = signedIn()
+        lock.setPin("1234")
+        // the store takes the attempt and refuses the write after it
+        store.afterPut = { name -> if (name == "pin.failures") store.failingWrites[name] = SecureStoreException.Unavailable(-1) }
+        repeat(PinLock.MAX_ATTEMPTS + 2) {
+            store.failingWrites.clear()
+            assertFailsWith<SecureStoreException.Unavailable>("check ${it + 1}") { lock.verify("1234") }
+            assertEquals(0, lock.failedAttempts(), "after check ${it + 1}")
+        }
+        assertEquals("5Jdummy", vault.account("spike-pin")?.postingKey)
+        // wrong ones count from there, and the third in a row still wipes
+        store.afterPut = null
+        store.failingWrites.clear()
+        assertEquals(PinCheck.Wrong(1, 2), lock.verify("0000"))
+        assertEquals(PinCheck.Wrong(2, 1), lock.verify("0000"))
+        assertEquals(PinCheck.Wiped, lock.verify("0000"))
+        assertTrue(vault.accounts().isEmpty())
     }
 
     @Test

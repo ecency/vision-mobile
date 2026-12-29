@@ -2,6 +2,7 @@ package com.ecency.core.api.rpc
 
 import com.ecency.core.api.EcencyException
 import com.ecency.core.api.InvalidInputException
+import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.json.SafeJson
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -10,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -125,8 +127,8 @@ class NodeFailureException(
     /**
      * False only when the request certainly never reached the node (connection refused, DNS
      * failure, connect timeout, HTTP 429). True for anything else after the body may have been
-     * sent: a 5xx or gateway error (a proxy can fail after hived took the transaction), a body
-     * that is not a reply, a connection that broke mid-request.
+     * sent: a 5xx or gateway error (a proxy can fail after hived took the transaction), a JSON-RPC
+     * error of that proxy, a body that is not a reply, a connection that broke mid-request.
      */
     val mayHaveReachedNode: Boolean = false,
     cause: Throwable? = null,
@@ -134,6 +136,11 @@ class NodeFailureException(
     val scope: Scope = Scope.NODE,
     /** HTTP 429's `Retry-After`, in ms; 0 when it had none. */
     val retryAfterMillis: Long = 0,
+    /**
+     * A broadcast only: its nodes answered, no answer was lost, but the first error was not hived's own (a proxy's: hived may
+     * have the transaction). How the send ends once the chain says it did not land: hived's refusal from a later node, else that error.
+     */
+    val answer: RpcErrorException? = null,
 ) : HiveApiException("$node: $reason", cause) {
     /** As the SDK records it: against the node, against the API on the node, as a rate limit. */
     enum class Scope { NODE, API, RATE_LIMIT }
@@ -405,26 +412,31 @@ class HiveRpcClient(
     /**
      * Sends a signed transaction (`condenser_api.broadcast_transaction`, as the SDK does).
      *
-     * A JSON-RPC error is the chain's verdict and is thrown at once, never re-sent elsewhere.
+     * hived's own error ([ChainRefusal.isHiveds]) is the chain's verdict and is thrown at once, never re-sent elsewhere.
      * Otherwise the same signed transaction moves to the next node (Hive dedupes by transaction
      * id), following the SDK's isBroadcastSafeToRetry:
      * - failures where the request certainly never reached a node (connection refused, DNS,
      *   HTTP 429) fail over freely;
      * - after any other failure it may have reached one (a timeout, HTTP 5xx, a gateway error
-     *   or HTML page, a connection reset mid-request): every further failover happens only while
+     *   or HTML page, a JSON-RPC error of the proxy in front of the node, a connection reset mid-request): every
+     *   further failover happens only while
      *   [failoverUntilMillis] has not passed. Past it a later node could answer "expired" for
      *   a transaction the earlier node included.
-     * When the transaction may have landed, that uncertain failure is what gets thrown, and a
-     * later "Duplicate transaction" answer must be read as success (HiveBroadcaster does).
+     * When the transaction may have landed, that uncertain failure is what gets thrown. [onDoubt] hears of it before
+     * the transaction goes on to another node, whose own answer says nothing about the earlier one: accepted, or
+     * "Duplicate transaction" (that node has it), is for the caller to read (HiveBroadcaster does).
      */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun broadcast(method: String, params: JsonElement, failoverUntilMillis: Long): JsonElement {
+    suspend fun broadcast(method: String, params: JsonElement, failoverUntilMillis: Long, onDoubt: () -> Unit = {}): JsonElement {
         val api = NodeHealthTracker.apiOf(method)
         val tried = mutableSetOf<String>()
         var lastFailure: HiveApiException? = null
         var uncertain: HiveApiException? = null
         while (true) {
-            if (uncertain != null && nowMillis() >= failoverUntilMillis) throw uncertain
+            if (uncertain != null) {
+                onDoubt()
+                if (nowMillis() >= failoverUntilMillis) throw uncertain
+            }
             // re-ordered before each attempt, so what the last failure taught is used at once
             val node = health.orderedNodes(nodes, api).firstOrNull { it !in tried } ?: break
             tried += node
@@ -435,14 +447,24 @@ class HiveRpcClient(
                 health.recordSuccess(node, api)
                 return result
             } catch (e: RpcErrorException) {
+                val earlier = uncertain
+                if (!ChainRefusal.isHiveds(e)) {
+                    // the proxy in front of the node: it may have passed the transaction on before it gave up, as with an HTTP 5xx
+                    val failure = NodeFailureException(
+                        node, "not the chain's answer: ${e.code} ${e.rpcMessage}",
+                        mayHaveReachedNode = true, cause = e, scope = NodeFailureException.Scope.API, answer = e,
+                    )
+                    record(node, failure, api)
+                    if (earlier == null) uncertain = failure
+                    continue
+                }
                 // The chain's verdict, from a node that is fine. Except after an uncertain attempt: an earlier node
                 // may have taken the transaction, and a later one (lagging, say, with a TaPoS assert) does not know.
                 // Its answer is no verdict on that send; "Duplicate transaction" stays the answer it is (success).
-                val earlier = uncertain
                 if (earlier != null && !e.rpcMessage.contains("Duplicate transaction", ignoreCase = true)) {
                     throw NodeFailureException(
                         earlier.nodeOf(), "an earlier send may have landed; then $node answered: ${e.code} ${e.rpcMessage}",
-                        mayHaveReachedNode = true, cause = e,
+                        mayHaveReachedNode = true, cause = e, answer = e.takeIf { (earlier as? NodeFailureException)?.answer != null },
                     )
                 }
                 throw e
@@ -501,7 +523,7 @@ class HiveRpcClient(
         if (parsed == null || !isReply) {
             throw NodeFailureException(node, "HTTP ${response.status}, not a JSON-RPC reply to this request", mayHaveReachedNode = true)
         }
-        parsed["error"]?.let { error ->
+        parsed["error"]?.takeUnless { it is JsonNull }?.let { error ->
             val obj = error as? JsonObject
             val code = (obj?.get("code") as? JsonPrimitive)?.intOrNull ?: 0
             val message = (obj?.get("message") as? JsonPrimitive)?.content ?: error.toString()
@@ -584,35 +606,31 @@ class HiveRpcClient(
             else -> false
         }
 
-        private fun describe(e: Throwable): String {
-            val parts = mutableListOf<String>()
-            var t: Throwable? = e
-            var depth = 0
-            while (t != null && depth < 6) {
-                parts += "${t::class.simpleName} ${t.message.orEmpty()}"
-                t = t.cause
-                depth++
-            }
-            return parts.joinToString(" | ")
-        }
+        private fun causes(e: Throwable): Sequence<Throwable> = generateSequence(e) { it.cause }.take(6)
+
+        private fun describe(e: Throwable): String = causes(e).joinToString(" | ") { "${it::class.simpleName} ${it.message.orEmpty()}" }
 
         // JVM/OkHttp names and NSURLErrorDomain codes for failures before the request was sent:
-        // -1003 cannot find host, -1004 cannot connect, -1006 DNS lookup failed, -1009 offline.
+        // -1003 cannot find host, -1004 cannot connect, -1006 DNS lookup failed. Not -1009 (offline) and not a bare
+        // EHOSTUNREACH: the network can also go away under a request that is already out.
         private val PRE_CONNECTION = Regex(
             "ConnectException|UnknownHost|NoRouteToHost|ConnectTimeout|connect timed out|Connection refused|Unable to resolve host|" +
-                "Failed to connect|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|Code=-1003|Code=-1004|Code=-1006|Code=-1009",
+                "Failed to connect|ECONNREFUSED|ENOTFOUND|Code=-1003|Code=-1004|Code=-1006",
             RegexOption.IGNORE_CASE,
         )
+
+        /** Nothing of the request left the phone: it failed to connect, and so did every earlier try the HTTP client kept with [e]. */
+        private fun neverSent(e: Throwable, depth: Int = 0): Boolean = depth < 4 && PRE_CONNECTION.containsMatchIn(describe(e)) &&
+            causes(e).all { link -> link.suppressedExceptions.all { neverSent(it, depth + 1) } }
 
         // A socket read timeout or NSURLErrorTimedOut (-1001) is a timeout, not a node error.
         private val TIMEOUT = Regex("SocketTimeout|RequestTimeout|timed out|Code=-1001", RegexOption.IGNORE_CASE)
 
         internal fun classifyTransportError(node: String, method: String, timeoutMillis: Long, e: Exception): HiveApiException {
-            val text = describe(e)
             return when {
-                PRE_CONNECTION.containsMatchIn(text) ->
+                neverSent(e) ->
                     NodeFailureException(node, "connection failed: ${e.message ?: e::class.simpleName}", mayHaveReachedNode = false, cause = e)
-                TIMEOUT.containsMatchIn(text) -> RpcTimeoutException(node, method, timeoutMillis)
+                TIMEOUT.containsMatchIn(describe(e)) -> RpcTimeoutException(node, method, timeoutMillis)
                 else -> NodeFailureException(node, "network error: ${e.message ?: e::class.simpleName}", mayHaveReachedNode = true, cause = e)
             }
         }

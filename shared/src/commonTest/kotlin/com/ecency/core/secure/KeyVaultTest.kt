@@ -37,6 +37,27 @@ class KeyVaultTest {
         assertNull(vault.account("nobody"))
     }
 
+    /** Keys nobody uses any more are part of the account's one entry; an account without any is stored as before. */
+    @Test
+    fun keysToCheckAreStoredWithTheirAccount() {
+        val checked = full.copy(keysToCheck = listOf("dummy-replaced-wif", "dummy-other-wif"))
+        vault.save(checked)
+        assertEquals(checked, KeyVault(store).account("vault-full"))
+        assertFalse("dummy-replaced-wif" in checked.toString())
+        vault.save(full)
+        assertFalse("keysToCheck" in store.getString("account.vault-full")!!)
+        assertFalse(VaultAccount("vault-none", AuthType.POSTING_KEY, keysToCheck = listOf("dummy-replaced-wif")).hasCredential, "it signs nothing")
+        // the RN app kept them: that is stored with them, and never without them
+        vault.save(checked.copy(keptByRn = true))
+        assertEquals(checked.copy(keptByRn = true), KeyVault(store).account("vault-full"))
+        vault.save(full.copy(keptByRn = true))
+        assertEquals(full, vault.account("vault-full"))
+        // cleaning an entry of an earlier build keeps them
+        store.putString("account.vault-full", store.getString("account.vault-full")!!.dropLast(1) + ""","keysToCheck":["dummy-replaced-wif"],"ownerKey":"dummy-owner-wif"}""")
+        assertEquals(listOf("vault-full"), vault.dropRetiredSecrets())
+        assertEquals(listOf("dummy-replaced-wif"), vault.account("vault-full")?.keysToCheck)
+    }
+
     @Test
     fun savingAgainReplacesTheSingleEntry() {
         vault.save(full)
@@ -130,6 +151,28 @@ class KeyVaultTest {
     }
 
     @Test
+    fun theEntriesThemselvesSayWhetherTheyCanBeRead() {
+        assertFalse(vault.isReadable(), "nothing stored")
+        vault.save(full)
+        vault.save(signer)
+        assertTrue(vault.isReadable())
+        // one damaged entry says nothing about the key, damaged ones alone are no entries to keep
+        store.failingReads["account.vault-full"] = SecureStoreException.Corrupted("account.vault-full")
+        assertTrue(vault.isReadable())
+        store.failingReads["account.vault.signer"] = SecureStoreException.Corrupted("account.vault.signer")
+        assertFalse(vault.isReadable())
+        // a store that cannot tell is neither
+        store.failingReads["account.vault.signer"] = SecureStoreException.Unavailable(-1)
+        assertFailsWith<SecureStoreException.Unavailable> { vault.isReadable() }
+        store.failingReads.clear()
+        store.namesUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { vault.isReadable() }
+        store.namesUnavailable = false
+        store.keyLost = true
+        assertFalse(vault.isReadable())
+    }
+
+    @Test
     fun lostDeviceKeyIsRecoverableByWipe() {
         vault.save(full)
         store.keyLost = true
@@ -138,6 +181,31 @@ class KeyVaultTest {
         assertTrue(vault.usernames().isEmpty())
         vault.save(signer)
         assertEquals(signer, vault.account("vault.signer"))
+    }
+
+    /** A wipe that fails on its last step has removed the entries all the same; one that was refused has not. */
+    @Test
+    fun aLostKeyIsOverOnceTheEntriesAreGone() {
+        vault.save(full)
+        var isOver: (() -> Boolean)? = null
+        vault.onKeyInvalidated = { isOver = it }
+        store.keyLost = true
+        assertFailsWith<SecureStoreException.KeyInvalidated> { vault.account("vault-full") }
+        assertEquals(false, isOver?.invoke())
+        store.wipeUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { vault.wipe() }
+        assertEquals(false, isOver?.invoke())
+        store.wipeUnavailable = false
+        store.wipeLeaves = emptySet()
+        assertFailsWith<SecureStoreException.Unavailable> { vault.wipe() }
+        assertEquals(true, isOver?.invoke())
+        // one that went through counts whatever the store answers next
+        assertFailsWith<SecureStoreException.KeyInvalidated> { vault.account("vault-full") }
+        assertEquals(false, isOver?.invoke())
+        store.wipeLeaves = null
+        store.namesUnavailable = true
+        vault.wipe()
+        assertEquals(true, isOver?.invoke())
     }
 
     /** Swift only sees SecureStoreException: nothing else may escape for caller mistakes. */

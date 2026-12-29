@@ -47,6 +47,8 @@ final class AuthOverlay {
         let rcOffer = env.rcOffer.current.open
         hosting.rootView = AuthOverlayView(signing: signing, links: links, rcOffer: rcOffer, env: env, onOpen: { [weak self] in self?.onOpenScreen?($0) })
         let showing = signing.prompt != nil || links.prompt != nil || rcOffer
+        // a keyboard that is up already belongs to the app window: this window does not move for it, and it would cover the card
+        if showing, window?.isHidden == true { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         window?.isHidden = !showing
     }
 }
@@ -69,10 +71,12 @@ struct AuthOverlayView: View {
                 switch signing.prompt {
                 case let p as SigningPromptAuthUpgrade: Card { AuthUpgradeView(prompt: p, signing: env.signing) }
                 case let p as SigningPromptHiveSignerHot: HotSignView(prompt: p, signing: env.signing)
-                case let p as SigningPromptHiveAuthBroadcast: Card { HiveAuthWaitView(prompt: p, signing: env.signing) }
+                case let p as SigningPromptHiveAuthBroadcast: Card { HiveAuthWaitView(prompt: p, signing: env.signing, lock: env.appLock) }
+                case let p as SigningPromptSendAgain: Card { SendAgainView(prompt: p, signing: env.signing, questions: env.questions) }.id(p.id)
                 default:
                     if let prompt = links.prompt {
-                        Card { LinkPromptView(prompt: prompt, links: env.authLinks, working: links.isWorking) }
+                        // a card of its own per question
+                        Card { LinkPromptView(prompt: prompt, id: links.promptId, links: env.authLinks, questions: env.questions, working: links.isWorking, error: links.error) }.id(links.promptId)
                     } else if rcOffer {
                         Card { RcOfferView(model: env.rcOffer, onOpen: onOpen) }
                     }
@@ -88,7 +92,7 @@ struct AuthOverlayView: View {
         if signing.prompt != nil {
             env.signing.cancel()
         } else if links.prompt != nil {
-            if links.prompt is LinkPromptRefused { env.authLinks.dismiss() } else if !links.isWorking { env.authLinks.decline() }
+            if links.prompt is LinkPromptRefused { env.authLinks.dismiss() } else if !links.isWorking { env.authLinks.decline(id: links.promptId) }
         } else if rcOffer {
             if let screen = env.rcOffer.choose(choice: .cancel) { onOpen(screen) }
         }
@@ -116,8 +120,8 @@ private struct RcOfferView: View {
     }
 }
 
-/// A bottom card over the dimmed app. It scrolls only when large text makes it taller than the screen (one card,
-/// measured, so a typed key is never lost to a second copy of the content).
+/// A bottom card over the dimmed app. It scrolls only when large text or a long field makes it taller than the screen
+/// (one card, measured, so a typed key is never lost to a second copy of the content).
 private struct Card<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.appTheme) private var theme
@@ -200,20 +204,22 @@ private struct HotSignView: View {
 private struct HiveAuthWaitView: View {
     let prompt: SigningPromptHiveAuthBroadcast
     let signing: SigningModel
+    let lock: AppLockModel
     @State private var walletMissing = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         Text(HiveAuthCopy.shared.TITLE).font(.headline).accessibilityAddTraits(.isHeader)
-        HStack { ProgressView(); Text(prompt.step == .waiting ? AuthUiCopy.shared.APPROVE_THE_REQUEST_IN : HiveAuthCopy.shared.INITIATING).foregroundStyle(theme.secondary) }
+        HStack { ProgressView(); Text(prompt.message).foregroundStyle(theme.secondary).announces(prompt.message) }
         CountdownText(expiresAtMillis: prompt.expiresAtMillis)
         if walletMissing { Text(HiveAuthCopy.shared.NOT_INSTALLED).font(.footnote).foregroundStyle(theme.dangerText).announces(HiveAuthCopy.shared.NOT_INSTALLED) }
         if let link = prompt.link, let url = URL(string: link) {
             Button(HiveAuthCopy.shared.OPEN_WALLET) { UIApplication.shared.open(url) { walletMissing = !$0 } }
                 .frame(maxWidth: .infinity)
                 .task(id: prompt.requestId) {
-                    if prompt.openWallet {
-                        signing.walletOpened()
+                    guard prompt.openWallet else { return }
+                    signing.walletOpened()
+                    await bringWalletUp(away: { UIApplication.shared.applicationState != .active || lock.current.hidesContent }) {
                         UIApplication.shared.open(url) { walletMissing = !$0 }
                     }
                 }
@@ -222,11 +228,48 @@ private struct HiveAuthWaitView: View {
     }
 }
 
+/// Brings the wallet up by itself for a request. The one after a wallet's sign in may come while the wallet is still in
+/// front of the app, where the user may approve it right away. So for a user who is [away], or at the app's lock, the
+/// wallet comes up [pause] after they are back, unless an answer ended the request by then, and with it this task.
+@MainActor
+func bringWalletUp(away: @MainActor () -> Bool, pause: Duration = .seconds(2), open: @MainActor () -> Void) async {
+    if away() {
+        while away(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        try? await Task.sleep(for: pause)
+    }
+    // away again: they went to the wallet themselves
+    if !away(), !Task.isCancelled { open() }
+}
+
+/// A payment equal to one that is not confirmed yet: whether it goes out all the same.
+private struct SendAgainView: View {
+    let prompt: SigningPromptSendAgain
+    let signing: SigningModel
+    let questions: Questions
+
+    var body: some View {
+        Text(UiCopy.shared.CONFIRM).font(.headline).accessibilityAddTraits(.isHeader)
+        Text(prompt.message).accessibilityIdentifier("send-again")
+        AdaptiveStack {
+            Button(UiCopy.shared.CANCEL) { signing.cancel() }.frame(maxWidth: .infinity).accessibilityIdentifier("send-again-no")
+            YesButton(questions: questions, id: prompt.id, action: { signing.sendAgain(id: prompt.id) }) {
+                Text(LinkSheet.shared.CONTINUE).bold().frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .accessibilityIdentifier("send-again-yes")
+        }
+    }
+}
+
 /// Link questions (RN useLinkProcessor): sign confirmation, refusals, key and proof hand-offs, link logins.
 private struct LinkPromptView: View {
     let prompt: LinkPrompt
+    /// The question [prompt] asks; every answer names it.
+    let id: Int64
     let links: AuthLinkModel
+    let questions: Questions
     let working: Bool
+    /// Why the last Approve did not go through, when the question is asked again for that.
+    let error: String?
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -241,19 +284,17 @@ private struct LinkPromptView: View {
             }
             Text(AuthUiCopy.shared.accountLabel(username: p.username)).font(.footnote).foregroundStyle(theme.secondary)
             if let requester = p.requester { Text(AuthUiCopy.shared.requestedBy(requester: requester)).font(.footnote).foregroundStyle(theme.secondary) }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(p.fields, id: \.name) { field in
-                        AdaptiveStack(verticalAlignment: .top) {
-                            Text(field.name).font(.footnote).foregroundStyle(theme.secondary).frame(minWidth: 110, alignment: .leading)
-                            Text(field.value).font(.footnote.monospaced())
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("sign-field-\(field.name)")
+            // no box of its own that scrolls: Approve comes after everything it approves
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(p.fields, id: \.name) { field in
+                    AdaptiveStack(verticalAlignment: .top) {
+                        Text(field.name).font(.footnote).foregroundStyle(theme.secondary).frame(minWidth: 110, alignment: .leading)
+                        Text(field.value).font(.footnote.monospaced())
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("sign-field-\(field.name)")
                 }
             }
-            .frame(maxHeight: 220)
             buttons(cancel: UiCopy.shared.CANCEL, approve: AccountCopy.shared.APPROVE)
         case let p as LinkPromptRefused:
             Text(p.title).font(.headline).accessibilityAddTraits(.isHeader)
@@ -290,7 +331,8 @@ private struct LinkPromptView: View {
             confirm(AccountCopy.shared.authTransfer(username: p.username)
                 + AccountCopy.shared.authTransferStored(username: p.username, method: p.accountStored ? p.storedMethod : nil), id: "auth-transfer")
         case let p as LinkPromptCodeLogin:
-            confirm(AuthUiCopy.shared.VERIFY_DIRECT_LOGIN, id: "code-login", title: AuthUiCopy.shared.easyLogin(username: p.username))
+            confirm(AuthUiCopy.shared.VERIFY_DIRECT_LOGIN + AccountCopy.shared.authTransferStored(username: p.username, method: p.storedMethod),
+                    id: "code-login", title: AuthUiCopy.shared.easyLogin(username: p.username))
         default:
             EmptyView()
         }
@@ -300,17 +342,80 @@ private struct LinkPromptView: View {
     private func confirm(_ message: String, id: String, title: String = UiCopy.shared.CONFIRM, approve: String = AccountCopy.shared.APPROVE) -> some View {
         Text(title).font(.headline).accessibilityAddTraits(.isHeader)
         Text(message).accessibilityIdentifier(id)
+        if let error { Text(error).font(.footnote).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier("link-error") }
         buttons(cancel: UiCopy.shared.CANCEL, approve: approve)
     }
 
     private func buttons(cancel: String, approve: String) -> some View {
         AdaptiveStack {
-            Button(cancel) { links.decline() }.frame(maxWidth: .infinity).accessibilityIdentifier("link-cancel")
-            Button { links.confirm() } label: {
+            Button(cancel) { links.decline(id: id) }.frame(maxWidth: .infinity).accessibilityIdentifier("link-cancel")
+            YesButton(questions: questions, id: id, action: { links.confirm(id: id) }) {
                 Group { if working { ProgressView().tint(.white) } else { Text(approve).bold() } }.frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.borderedProminent).tint(theme.accent).disabled(working)
             .accessibilityIdentifier("link-approve")
+        }
+    }
+}
+
+/// The yes of question [id] ([Questions]), drawn disabled until it works. The button also says when the question comes
+/// up, when what it is on stands still and when it left. A tap that comes too early goes to [action] all the same (a
+/// disabled button takes none), which starts the question's moment again. [seen]: the user had all of the question in
+/// view; where the button stays in view beside a longer one, its moment begins only then.
+struct YesButton<Label: View>: View {
+    let questions: Questions
+    let id: Int64
+    let seen: Bool
+    let action: () -> Void
+    let label: Label
+    @StateObject private var state: Observed<QuestionsState>
+    @State private var stands = false
+
+    init(questions: Questions, id: Int64, seen: Bool = true, action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.questions = questions
+        self.id = id
+        self.seen = seen
+        self.action = action
+        self.label = label()
+        _state = StateObject(wrappedValue: Observed(questions, ownsModel: false))
+    }
+
+    var body: some View {
+        let ready = state.state.takesYes(id: id)
+        Button(action: action) { label }
+            .buttonStyle(.prominentFill)
+            .disabled(!ready)
+            .overlay {
+                if !ready { Color.clear.contentShape(Rectangle()).onTapGesture(perform: action).accessibilityHidden(true) }
+            }
+            .background(StandsStill { stands = true })
+            .onChange(of: stands && seen) { _, inView in if inView { questions.shown(id: id) } }
+            .onAppear { questions.comesUp(id: id) }
+            .onDisappear { questions.gone(id: id) }
+    }
+}
+
+/// Calls [action] when what it is on has come to rest in view: a sheet once it slid in, a card at once.
+private struct StandsStill: UIViewControllerRepresentable {
+    let action: () -> Void
+
+    func makeUIViewController(context: Context) -> Probe { Probe(action) }
+
+    func updateUIViewController(_ probe: Probe, context: Context) {}
+
+    final class Probe: UIViewController {
+        private let action: () -> Void
+
+        init(_ action: @escaping () -> Void) {
+            self.action = action
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            action()
         }
     }
 }

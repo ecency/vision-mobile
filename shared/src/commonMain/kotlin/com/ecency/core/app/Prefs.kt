@@ -13,6 +13,12 @@ interface Prefs {
 
     /** Every stored key (the wipe finds the entries that name an account, [AccountPrefs]). */
     fun keys(): Set<String>
+
+    /**
+     * Returns once every change made so far outlives the app: the platforms write a change some time after [putString], and
+     * an app that ends before loses it. Blocks: off the main thread.
+     */
+    fun flush() {}
 }
 
 /**
@@ -33,6 +39,15 @@ object AccountPrefs {
     fun clear(prefs: Prefs) {
         prefs.keys().filter { key -> PREFIXES.any(key::startsWith) }.forEach { prefs.putString(it, null) }
     }
+}
+
+/** The account names kept under [key]; unreadable preferences read as none. */
+internal fun Prefs.names(key: String): List<String> =
+    runCatching { getString(key) }.getOrNull().orEmpty().split(',').filter { it.isNotEmpty() }
+
+/** A preferences failure never breaks a sign-in, a start or a wipe: the names are then only not remembered. */
+internal fun Prefs.putNames(key: String, names: List<String>) {
+    runCatching { putString(key, names.distinct().joinToString(",").ifEmpty { null }) }
 }
 
 class InMemoryPrefs : Prefs {

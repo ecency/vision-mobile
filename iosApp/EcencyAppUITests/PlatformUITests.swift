@@ -3,10 +3,10 @@ import XCTest
 /// The dApp browser and its bridge, the QR scanner, the share flow and the proposal card against the debug fake
 /// data: nothing is signed or broadcast anywhere (the fake transport refuses every broadcast).
 final class PlatformUITests: XCTestCase {
-    private func launch(_ extra: [String]) -> XCUIApplication {
+    private func launch(_ extra: [String], signedIn: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments += ["-fakeData", "YES", "-seedAccounts", "YES"] + extra
+        app.launchArguments += ["-fakeData", "YES", "-seedAccounts", signedIn ? "YES" : "NO"] + extra
         app.launch()
         return app
     }
@@ -68,6 +68,67 @@ final class PlatformUITests: XCTestCase {
         XCTAssertTrue(rejected.waitForExistence(timeout: 10))
     }
 
+    func testATappedLinkInAPageAsksEachTime() {
+        let app = launch(["-openScreen", "dapp"])
+        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
+        app.buttons["bridge-cancel"].tap()
+        let link = app.webViews.links["Vote link"].firstMatch
+        for _ in 0..<2 {
+            XCTAssertTrue(link.waitForExistence(timeout: 10))
+            link.tap()
+            XCTAssertTrue(app.buttons["link-approve"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["Requested by the page dapp.example"].exists, app.debugDescription)
+            app.buttons["link-cancel"].tap()
+            XCTAssertTrue(app.buttons["link-approve"].waitForNonExistence(timeout: 10))
+        }
+    }
+
+    /// The page presses the link itself, long after the tap: the user opens it, then answers what it asks for.
+    func testALinkPressedWithoutATapIsOpenedByTheUser() {
+        let app = launch(["-openScreen", "dapp"])
+        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
+        app.buttons["bridge-cancel"].tap()
+        let later = app.webViews.buttons["Vote link in 6 seconds"].firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 10))
+        later.tap()
+        let ask = app.alerts["Open this link in Ecency?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["link-approve"].exists)
+        ask.buttons["Open"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["link-approve"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Requested by the page dapp.example"].exists, app.debugDescription)
+        app.buttons["link-cancel"].tap()
+        XCTAssertTrue(app.buttons["link-approve"].waitForNonExistence(timeout: 10))
+        // not opened: the page asks no more
+        later.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 15))
+        ask.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(ask.waitForNonExistence(timeout: 10))
+        later.tap()
+        XCTAssertFalse(ask.waitForExistence(timeout: 9))
+        XCTAssertFalse(app.buttons["link-approve"].exists)
+    }
+
+    func testSeveralOperationsAreConfirmedOnceTheLastWasInView() {
+        let app = launch(["-openScreen", "dapp"])
+        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
+        app.buttons["bridge-cancel"].tap()
+        let several = app.webViews.buttons["Four votes"].firstMatch
+        XCTAssertTrue(several.waitForExistence(timeout: 10))
+        several.tap()
+        let confirm = app.buttons["bridge-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertEqual(any(app, "bridge-row-Operations").label, "4")
+        XCTAssertTrue(app.staticTexts["1 of 4: Vote"].exists)
+        let more = any(app, "bridge-more")
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.isEnabled)
+        for _ in 0..<5 where more.exists { any(app, "bridge-sheet").swipeUp() }
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+        confirm.tapOnceEnabled()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+    }
+
     func testALongFieldIsShownWholeOnTheSheet() {
         let app = launch(["-openScreen", "dapp"])
         XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
@@ -78,11 +139,11 @@ final class PlatformUITests: XCTestCase {
         padded.tap()
         XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
         let json = app.staticTexts["bridge-row-json"]
-        XCTAssertTrue(json.waitForExistence(timeout: 5))
+        XCTAssertTrue(json.waitForExistence(timeout: 20))
         // the row can exist a moment before its text does (a full run read an empty label once): wait for the text
         let whole = NSPredicate(format: "label ENDSWITH %@", "\"to\":\"spike-mallory\",\"quantity\":\"1000\"}")
         let shown = XCTNSPredicateExpectation(predicate: whole, object: json)
-        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 5), .completed, json.label)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 20), .completed, json.label)
         let line = app.staticTexts["bridge-authority"].frame.height
         XCTAssertGreaterThan(json.frame.height, line * 8, "the value is not clipped to four lines")
     }
@@ -90,7 +151,7 @@ final class PlatformUITests: XCTestCase {
     func testAConfirmedRequestThatFailsAnswersThePageWithTheError() {
         let app = launch(["-openScreen", "dapp"])
         XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
-        app.buttons["bridge-confirm"].tap()
+        app.buttons["bridge-confirm"].tapOnceEnabled()
         // the fake transport refuses every broadcast: the page gets an error, never a success
         let answered = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS '\"success\":false'")).firstMatch
         XCTAssertTrue(answered.waitForExistence(timeout: 30))
@@ -133,7 +194,24 @@ final class PlatformUITests: XCTestCase {
             return false
         }
         XCTAssertTrue(any(app, "profile").waitForExistence(timeout: 20))
-        XCTAssertFalse(any(app, "qr-scan").exists)
+        XCTAssertTrue(any(app, "qr-scan").waitForNonExistence(timeout: 10))
+    }
+
+    /// The website's "Login to Mobile App" code, its tokens written as the website's URLSearchParams writes them: next to
+    /// accounts that are here, and as the first one.
+    func testTheWebsitesLoginCodeSignsInFromTheScanner() {
+        let code = "ecency://auth-transfer?username=spike-carol&accessToken=a%2Bb%2Fc%3D%3D&refreshToken=refresh-spike-carol&expiresIn=604800"
+        for signedIn in [true, false] {
+            let app = launch(["-openScreen", "qr", "-qrScan", code], signedIn: signedIn)
+            XCTAssertTrue(app.staticTexts["auth-transfer"].waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(any(app, "qr-scan").waitForNonExistence(timeout: 10))
+            let menu = app.buttons["account-menu"]
+            XCTAssertEqual(menu.label.contains("@spike-alice"), signedIn, "it asks first: \(menu.label)")
+            XCTAssertFalse(menu.label.contains("@spike-carol"), menu.label)
+            app.buttons["link-approve"].tapOnceEnabled()
+            expectation(for: NSPredicate(format: "label == 'Account @spike-carol'"), evaluatedWith: menu)
+            waitForExpectations(timeout: 15)
+        }
     }
 
     func testTheTransferRecipientHasAScanButton() {

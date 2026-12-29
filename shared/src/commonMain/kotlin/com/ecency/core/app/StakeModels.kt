@@ -7,6 +7,7 @@ import com.ecency.core.api.wallet.WalletAccount
 import com.ecency.core.api.wallet.WithdrawRoute
 import com.ecency.core.auth.OperationAuthority
 import com.ecency.core.hive.ChainTime
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
 import kotlinx.coroutines.Job
@@ -111,8 +112,8 @@ sealed interface StakePrompt {
     /** Delegation review (RN ACTION_MODAL): [summary] and, updating one, [overwrite]. [delegatee] and [vests] are what is signed. */
     data class Review(val summary: String, val overwrite: String?, val vests: String, val delegatee: String) : StakePrompt
 
-    /** RN "Continue transaction?" for a power down. */
-    data class ConfirmPowerDown(val vests: String) : StakePrompt
+    /** RN "Continue transaction?" for a power down; [summary] names the amount, [vests] is what is signed. */
+    data class ConfirmPowerDown(val vests: String, val summary: String) : StakePrompt
 
     data object ConfirmStop : StakePrompt
 
@@ -254,6 +255,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
     private var started = false
     private var badActors: Set<String> = emptySet()
 
+    /** The amount began as the recipient's current delegation, whether it was changed since or not. */
+    private var preset = false
+
     fun start() {
         if (started) return
         started = true
@@ -300,8 +304,15 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
 
     fun setRecipient(text: String) {
         if (current.busy) return
-        setState { it.copy(recipient = text.trim().lowercase().removePrefix("@"), recipientValid = false, existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false, suggestions = emptyList()) }
-        check(immediate = false)
+        changeRecipient(text.trim().lowercase().removePrefix("@"), immediate = false)
+    }
+
+    /** RN fetchExistingDelegation: an amount that began as the former person's delegation is not the next one's. */
+    private fun changeRecipient(name: String, immediate: Boolean) {
+        val drop = preset && name != current.recipient
+        if (drop) preset = false
+        setState { it.copy(recipient = name, recipientValid = false, hp = if (drop) "" else it.hp, suggestions = emptyList()) }
+        check(immediate)
     }
 
     fun pickSuggestion(name: String) {
@@ -309,8 +320,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             setState { it.copy(prompt = StakePrompt.Alert(TransferCopy.USERNAME_ALERT, TransferCopy.USERNAME_ALERT_DETAIL), suggestions = emptyList()) }
             return
         }
-        setState { it.copy(recipient = name, existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false, suggestions = emptyList()) }
-        check(immediate = true)
+        changeRecipient(name, immediate = true)
     }
 
     fun setHp(text: String) {
@@ -435,8 +445,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             }
             val vests = Vests.amount(existing.vestingShares)
             val hp = StakeMath.hpText(Vests.toHp(vests, current.hivePerMVests))
-            // RN presets the field to the current delegation
-            setState { it.copy(existingVests = vests, existingHp = hp, hp = hp, existingKnown = true, existingRead = true) }
+            // RN presets the field to the current delegation; an amount typed meanwhile stays (beyond RN)
+            if (current.hp.isEmpty()) preset = true
+            setState { it.copy(existingVests = vests, existingHp = hp, hp = it.hp.ifEmpty { hp }, existingKnown = true, existingRead = true) }
         }
     }
 }
@@ -544,7 +555,7 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
         if (s.busy || !s.amountValid || s.actionId != null) return
         val hp = StakeMath.hp(s.hp) ?: return
         val vests = if (hp >= s.maxHp) s.availableVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.availableVests)
-        setState { it.copy(prompt = StakePrompt.ConfirmPowerDown(StakeMath.vestsText(vests))) }
+        setState { it.copy(prompt = StakePrompt.ConfirmPowerDown(StakeMath.vestsText(vests), "${TransferCopy.AMOUNT}: ${Bidi.inUi("${StakeMath.hpText(hp)} HP")}")) }
     }
 
     fun stop() {

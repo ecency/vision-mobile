@@ -52,6 +52,9 @@ class PrivateKey private constructor(private val secret: ByteArray) {
             return PrivateKey(payload.copyOfRange(1, 33))
         }
 
+        /** The public key of the private key [wif], as text; null when it is none. */
+        internal fun publicKeyOf(wif: String): String? = runCatching { fromWif(wif).publicKey().toString() }.getOrNull()
+
         /** sha256(UTF-8 seed), as PrivateKey.fromSeed in the JS SDK for non-hex seeds. */
         fun fromSeed(seed: String): PrivateKey = PrivateKey(sha256(seed.encodeToByteArray()))
 

@@ -6,15 +6,23 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -30,6 +38,11 @@ import com.ecency.core.app.AppTab
 import com.ecency.core.app.DappBrowserModel
 import com.ecency.core.app.EditorKind
 import com.ecency.core.app.QrScanModel
+import com.ecency.core.app.Questions
+import com.ecency.core.secure.AuthType
+import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.PinLock
+import com.ecency.core.secure.VaultAccount
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.serialization.json.Json
@@ -98,6 +111,9 @@ class PlatformFlowsTest {
         idleMain()
         compose.waitForIdle()
     }
+
+    /** The sheet's question is in view for [millis]. */
+    private fun inView(millis: Long = Questions.WAIT_MILLIS) = Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(millis))
 
     /** A tap inside a modal sheet: its window takes no injected touches under Robolectric. */
     private fun tap(tag: String) {
@@ -173,28 +189,51 @@ class PlatformFlowsTest {
         waitFor("dappPage")
     }
 
+    private fun pages(v: android.view.View = compose.activity.window.decorView): List<WebView> = when (v) {
+        is WebView -> listOf(v)
+        is android.view.ViewGroup -> (0 until v.childCount).flatMap { pages(v.getChildAt(it)) }
+        else -> emptyList()
+    }
+
+    /** Home drops the page with its web view, and the next pick loads, also when both were their tab's first load. */
+    @Test
+    fun homeDropsThePageAndTheNextPickLoads() {
+        launchSignedIn()
+        push(AppScreen.Explore)
+        waitFor("dapp:PeakD")
+        compose.onNodeWithTag("dapp:PeakD").performClick()
+        waitFor("dappPage")
+        val left = pages().single()
+        assertEquals("https://peakd.com", Shadows.shadowOf(left).lastLoadedUrl)
+
+        compose.onNodeWithTag("browserHome").performClick()
+        waitFor("dapp:Ecency")
+        compose.await("the page left behind is gone") { idleMain(); Shadows.shadowOf(left).wasDestroyCalled() }
+
+        compose.onNodeWithTag("dapp:Ecency").performClick()
+        waitFor("dappPage")
+        val next = pages().single()
+        assertTrue("a view of its own", next !== left)
+        assertEquals("https://ecency.com", Shadows.shadowOf(next).lastLoadedUrl)
+    }
+
     /** Issue #3701: a page whose renderer ended does not end the app; the tab shows the failed state and Retry. */
     @Test
     fun aPageWhoseRendererEndedShowsTheFailedStateAndRetryBuildsANewView() {
         launchSignedIn()
         push(AppScreen.DappBrowser("https://dapp.example/"))
         waitFor("dappPage")
-        fun pages(v: android.view.View): List<WebView> = when (v) {
-            is WebView -> listOf(v)
-            is android.view.ViewGroup -> (0 until v.childCount).flatMap { pages(v.getChildAt(it)) }
-            else -> emptyList()
-        }
-        val web = pages(compose.activity.window.decorView).single()
+        val web = pages().single()
         var handled = false
         compose.runOnUiThread {
             handled = Shadows.shadowOf(web).webViewClient.onRenderProcessGone(web, RendererGone)
         }
         assertTrue("the app goes on", handled)
         waitFor("browserError")
-        assertTrue(pages(compose.activity.window.decorView).isEmpty())
+        assertTrue(pages().isEmpty())
         tap("browserRetry")
         waitFor("dappPage")
-        val again = pages(compose.activity.window.decorView).single()
+        val again = pages().single()
         assertTrue("a new view", again !== web)
     }
 
@@ -230,6 +269,14 @@ class PlatformFlowsTest {
             assertTrue("file: is blocked", client.shouldOverrideUrlLoading(web, request("file:///data/data/app.esteem.mobile.android/shared_prefs/x.xml")))
             assertTrue("intent: is blocked", client.shouldOverrideUrlLoading(web, request("intent://x#Intent;end")))
             assertFalse("https loads", client.shouldOverrideUrlLoading(web, request("https://dapp.example/next")))
+            // the login link of the account e-mail: this app's link, which no page may open
+            val login = "https://ecency.com/auth/app?username=tester&code=abc"
+            assertTrue("not loaded by the page itself", client.shouldOverrideUrlLoading(web, request(login, gesture = false)))
+            settle()
+            assertNull(env.authLinks.current.prompt)
+            assertTrue("nor from a tap", client.shouldOverrideUrlLoading(web, request(login)))
+            waitFor("linkRefused")
+            assertFalse("the website's own login loads", client.shouldOverrideUrlLoading(web, request("https://ecency.com/auth?code=abc&state=xyz")))
             web.destroy()
         }
         view.destroy()
@@ -253,11 +300,178 @@ class PlatformFlowsTest {
         compose.onNodeWithTag("bridgeHost", useUnmergedTree = true).assertTextContains("dapp.example")
         compose.onNodeWithTag("bridgeAuthority", useUnmergedTree = true).assertTextContains("POSTING")
         assertTrue(node.broadcasts().isEmpty())
+        settle()
+        inView()
         tap("bridgeConfirmButton")
         compose.await("broadcast") { idleMain(); node.broadcasts().size == 1 }
         compose.await("answered") { idleMain(); page.answers.isNotEmpty() }
         assertNull(page.lastError())
         assertFalse(exists("bridgeConfirm"))
+    }
+
+    /** Its moment begins once the sheet stands still, however long that slides in. */
+    @Test
+    fun confirmWorksOnceTheSheetStoodStillForAMoment() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        val confirm = compose.onNodeWithTag("bridgeConfirmButton")
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://dapp.example", true,
+                """{"name":"swRequest_hive","request_id":3,"data":{"type":"vote","username":"tester","author":"alice","permlink":"trending-one","weight":10000}}""",
+                Page().reply,
+            )
+        }
+        compose.await("the sheet") { idleMain(); compose.mainClock.advanceTimeByFrame(); exists("bridgeConfirmButton") }
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+        inView(3 * Questions.WAIT_MILLIS)
+        confirm.assertIsNotEnabled()
+        compose.mainClock.autoAdvance = true
+        settle()
+
+        inView(Questions.WAIT_MILLIS * 7 / 10)
+        confirm.assertIsNotEnabled()
+        inView(Questions.WAIT_MILLIS * 3 / 10)
+        confirm.assertIsEnabled()
+        tap("bridgeConfirmButton")
+        compose.await("broadcast") { idleMain(); node.broadcasts().size == 1 }
+    }
+
+    /** Fast typing is ahead of the model's copy of the text, which then arrives a few letters late. */
+    @Test
+    fun theAddressKeepsWhatIsTypedWhileTheModelFollows() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        val field = compose.onNodeWithTag("browserUrl", useUnmergedTree = true)
+        fun typed() = field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        field.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        compose.await("the field is in use") { idleMain(); model.current.urlFocused }
+        settle()
+        assertEquals("the whole address to edit", "https://dapp.example/", typed())
+        field.performTextInput("other.exam")
+        settle()
+        assertEquals("the first letter replaces the old address", "other.exam", typed())
+        compose.runOnUiThread { model.setUrlText("other.e") }
+        settle()
+        field.performTextInput("ple")
+        settle()
+        assertEquals("other.example", typed())
+        assertEquals("other.example", model.current.urlText)
+    }
+
+    /** The end of a host says whose page it is: the address bar cuts a long one at its start, the sheet shows all of it. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // real font metrics
+    fun theEndOfALongHostShows() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        val long = "a-long-name.".repeat(6)
+        val field = compose.onNodeWithTag("browserUrl", useUnmergedTree = true)
+        fun picture(text: String): android.graphics.Bitmap {
+            settle()
+            return field.assertTextContains(text).captureToImage().asAndroidBitmap()
+        }
+        fun bar(host: String): android.graphics.Bitmap {
+            compose.runOnUiThread { model.setUrlText("https://$host/"); model.submitUrl() }
+            return picture(host)
+        }
+        val one = bar("sign-in.${long}one.example")
+        assertFalse("the address bar shows the end", one.sameAs(bar("sign-in.${long}two.example")))
+        assertTrue("and cuts the start", one.sameAs(bar("welcome.${long}one.example")))
+
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://welcome.${long}one.example", true,
+                """{"name":"swRequest_hive","request_id":3,"data":{"type":"vote","username":"tester","author":"alice","permlink":"trending-one","weight":100}}""",
+                Page().reply,
+            )
+        }
+        waitFor("bridgeHost")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithTag("bridgeHost", useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val host = layouts.single()
+        assertEquals("welcome.${long}one.example", host.layoutInput.text.text)
+        assertFalse("the sheet shows all of it", host.isLineEllipsized(host.lineCount - 1) || host.hasVisualOverflow)
+        tap("bridgeCancel")
+
+        fun typed(text: String): android.graphics.Bitmap {
+            field.performTextReplacement(text)
+            return picture(text)
+        }
+        assertFalse("what is typed shows", typed("one").sameAs(typed("two")))
+    }
+
+    /** A request of several operations says how many, and Confirm comes after the last one, not beside the first. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE) // real font metrics
+    fun confirmComesAfterTheLastOperation() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        val votes = listOf("trending-one", "trending-two").joinToString { "[\"vote\",{\"voter\":\"tester\",\"author\":\"alice\",\"permlink\":\"$it\",\"weight\":100}]" }
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://dapp.example", true,
+                """{"name":"swRequest_hive","request_id":3,"data":{"type":"broadcast","username":"tester","method":"Posting","operations":[$votes]}}""",
+                Page().reply,
+            )
+        }
+        waitFor("bridgeConfirm")
+        compose.onNodeWithTag("bridgeDetail-Operations", useUnmergedTree = true).assertTextContains("2")
+        val last = compose.onAllNodesWithTag("bridgeField-weight", useUnmergedTree = true).onLast().fetchSemanticsNode()
+        val confirm = compose.onNodeWithTag("bridgeConfirmButton").fetchSemanticsNode()
+        assertTrue("the last row ends above Confirm", last.positionInRoot.y + last.size.height <= confirm.positionInRoot.y)
+    }
+
+    /** While it is in view it is the one question; covered by another screen it waits for the user to come back. */
+    @Test
+    fun aPagesQuestionHoldsOthersUpOnlyWhileItIsInView() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://dapp.example", true,
+                """{"name":"swRequest_hive","request_id":3,"data":{"type":"vote","username":"tester","author":"alice","permlink":"trending-one","weight":10000}}""",
+                Page().reply,
+            )
+        }
+        waitFor("bridgeConfirmButton")
+        val link = "ecency://auth-request?callback=otherapp://done"
+        compose.runOnUiThread { env.authLinks.handleFromContent(link) }
+        settle()
+        assertNull(env.authLinks.current.prompt)
+
+        push(AppScreen.Settings)
+        compose.await("covered") { idleMain(); !exists("bridgeConfirmButton") }
+        compose.runOnUiThread { env.authLinks.handleFromContent(link) }
+        compose.await("the link's question") { idleMain(); env.authLinks.current.prompt != null }
+        assertNotNull(model.current.prompt)
+    }
+
+    @Test
+    fun aRequestThatEndsTheWitnessProxySaysSo() {
+        launchSignedIn()
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        val model = browser()
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://dapp.example", true,
+                """{"name":"swRequest_hive","request_id":4,"data":{"type":"proxy","username":"tester","proxy":""}}""", Page().reply,
+            )
+        }
+        waitFor("bridgeConfirm")
+        compose.onNodeWithTag("bridgeField-proxy", useUnmergedTree = true).assertTextContains("[none]")
     }
 
     @Test
@@ -350,15 +564,22 @@ class PlatformFlowsTest {
         val tab = model.current.activeTabId
         compose.runOnUiThread {
             val web = DappWeb.create(compose.activity, tab, model) {}
-            val client = Shadows.shadowOf(web).webViewClient
+            val shadow = Shadows.shadowOf(web)
+            val client = shadow.webViewClient
             client.doUpdateVisitedHistory(web, "https://evil.example/", false)
-            // a navigation that only started (the old document still runs) is no committed page
+            shadow.pushEntryToHistory("https://evil.example/")
+            // a navigation that started and was given up (the old document still runs) is no committed page
             client.onPageStarted(web, "https://ecency.com:8443/", null)
+            client.onPageFinished(web, "https://ecency.com:8443/")
+            assertEquals("https://evil.example/", model.current.activeTab.committedUrl)
+            assertEquals("https://evil.example/", model.current.activeTab.url)
+            // an address the user typed shows while it loads; it was a file, so the page before it is still open
+            model.navigate("https://files.example/a.zip")
+            assertEquals("files.example", model.current.displayUrl)
+            shadow.webChromeClient!!.onProgressChanged(web, 100)
+            assertEquals("evil.example", model.current.displayUrl)
             web.destroy()
         }
-        idleMain()
-        assertEquals("https://evil.example/", model.current.activeTab.committedUrl)
-        assertEquals("https://ecency.com:8443/", model.current.activeTab.url)
     }
 
     @Test
@@ -419,6 +640,57 @@ class PlatformFlowsTest {
         waitFor("qrScan")
         compose.runOnUiThread { navigator.top.peek<QrScanModel>("qr")!!.scanned("not a link") }
         waitFor("qrUnsupported")
+    }
+
+    /** The website's "Login to Mobile App" code as a camera frame, tokens as long as real ones and written as its URLSearchParams writes them. */
+    private fun scanTheWebsitesLoginCode() {
+        val link = "ecency://auth-transfer?username=tester&accessToken=${"eyJzaWduZWRf%2Bb%2Fc".repeat(16)}%3D%3D&refreshToken=refresh-tester&expiresIn=604800"
+        val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 480, 480)
+        val luminance = ByteArray(matrix.width * matrix.height) { i -> if (matrix.get(i % matrix.width, i / matrix.width)) 0 else 255.toByte() }
+        push(AppScreen.QrScan)
+        waitFor("qrScan")
+        compose.runOnUiThread { navigator.top.peek<QrScanModel>("qr")!!.scanned(QrDecoder.decode(luminance, matrix.width, matrix.height)!!) }
+        waitFor("authTransfer")
+        assertFalse("the scanner closed", exists("qrScan"))
+    }
+
+    private fun approveLink() {
+        settle()
+        inView()
+        tap("linkApprove")
+    }
+
+    @Test
+    fun theWebsitesLoginCodeSignsInTheFirstAccount() {
+        compose.setContent { EcencyApp(env, host, navigator) }
+        waitFor("tabBar")
+        scanTheWebsitesLoginCode()
+        assertNull("it asks first", env.session.current.username)
+        approveLink()
+        compose.await("signed in") { idleMain(); env.session.current.username == "tester" }
+        assertEquals(AuthType.HIVE_SIGNER, KeyVault(node.store).account("tester")!!.authType)
+    }
+
+    /** Added next to another account, scanned while the app still asks something else, with the app lock on. */
+    @Test
+    fun theWebsitesLoginCodeAddsAnAccountInPlaceOfAnotherQuestionAndWithTheLockOn() {
+        KeyVault(node.store).run {
+            save(VaultAccount("other", AuthType.POSTING_KEY, postingKey = node.key.toWif()))
+            setCurrentUsername("other")
+            PinLock(this, 16).setPin("1234")
+        }
+        compose.setContent { EcencyApp(env, host, navigator) }
+        waitFor("pinScreen")
+        "1234".forEach { compose.onNodeWithTag("pinKey$it", useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) }
+        compose.await("unlocked") { idleMain(); env.appLock.current.prompt == null }
+        compose.runOnUiThread { env.authLinks.handle("ecency://auth-request?callback=otherapp://done") }
+        waitFor("authRequest")
+        scanTheWebsitesLoginCode()
+        assertFalse("one question at a time", exists("authRequest"))
+        approveLink()
+        compose.await("signed in") { idleMain(); env.session.current.username == "tester" }
+        assertEquals(setOf("other", "tester"), env.session.current.accounts.map { it.username }.toSet())
+        assertTrue(env.appLock.current.enabled)
     }
 
     @Test
@@ -532,6 +804,7 @@ class PlatformFlowsTest {
         }
         waitFor("bridgeConfirm")
         settle()
+        inView()
         compose.onNodeWithTag("bridgeCancel").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("bridgeConfirmButton").performScrollTo().assertIsDisplayed().performClick()
         compose.await("broadcast") { idleMain(); node.broadcasts().size == 1 }

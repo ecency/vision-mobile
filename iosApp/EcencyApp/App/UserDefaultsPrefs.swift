@@ -22,6 +22,8 @@ final class UserDefaultsPrefs: NSObject, Prefs {
         if let value { defaults.set(value, forKey: "prefs." + key) } else { defaults.removeObject(forKey: "prefs." + key) }
     }
 
+    func flush() { defaults.synchronize() }
+
     func keys() -> Set<String> {
         Set(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("prefs.") }.map { String($0.dropFirst("prefs.".count)) })
     }

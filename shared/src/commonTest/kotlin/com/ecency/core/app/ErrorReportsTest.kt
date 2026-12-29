@@ -484,6 +484,37 @@ class ErrorReportsTest {
         assertFalse("VAULTTEXT" in trace || wif in trace, trace.lines().filter { "VAULTTEXT" in it }.toString())
     }
 
+    /** A damaged entry is named by its kind: whose it is stays on the phone, however long that name is. */
+    @Test
+    fun aDamagedVaultEntryIsReportedWithoutItsAccount() = runTest {
+        val messages = mutableListOf<String>()
+        // 6, 12 and 16 characters, the longest a Hive name can be
+        for (name in listOf("victim", "spike-victim", "spike-victim-abc")) {
+            val app = TestApp(this, handler = { com.ecency.core.api.rpc.HttpResult(500, "") })
+            app.signIn()
+            app.env.session.start()
+            testScheduler.advanceUntilIdle()
+            val reporter = RecordingReporter()
+            app.env.crashReporter = reporter
+            app.store.putString("account.$name", "not json")
+            runCatching { app.env.session.switchTo(name) }
+            app.env.ownerKeys.check(name)
+            testScheduler.advanceUntilIdle()
+            assertEquals(setOf("session.switchTo", "ownerKeys.check"), reporter.reports.mapNotNull { it.tags["where"] }.toSet())
+            for (r in reporter.reports) {
+                val everything = listOf(r.type, r.message) + r.tags.values + r.fingerprint + r.context.values
+                assertEquals(emptyList(), everything.filter { name in it }, "the account is named")
+                messages += r.message
+            }
+        }
+        assertEquals(setOf("secure store entry 'account.*' is unreadable (JsonDecodingException)"), messages.toSet(), "the kind of entry is the diagnosis")
+        // the code that asks for the entry still knows which one it is
+        val session = SecureStoreException.Corrupted("auth.session.spike-victim")
+        assertEquals("secure store entry 'auth.session.*' is unreadable", session.message)
+        assertEquals("auth.session.spike-victim", session.name)
+        assertEquals("secure store entry 'vault.meta' is unreadable", SecureStoreException.Corrupted("vault.meta").message)
+    }
+
     @Test
     fun oneExceptionMappedTwiceIsOneReport() {
         val e = IllegalStateException("boom")

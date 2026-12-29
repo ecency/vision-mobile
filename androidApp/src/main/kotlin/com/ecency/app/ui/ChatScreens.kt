@@ -52,6 +52,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
@@ -259,7 +260,7 @@ private fun ChatSearchBar(query: String, sortByName: Boolean, onQuery: (String) 
         ) {
             Glyph(AppIcon.SEARCH, colors.icon, 20.dp)
             BasicTextField(
-                query, onQuery, singleLine = true, textStyle = TextStyle(color = colors.text, fontSize = 14.sp, textDirection = TextDirection.Content),
+                query, onQuery, singleLine = true, keyboardOptions = NameKeyboard, textStyle = TextStyle(color = colors.text, fontSize = 14.sp, textDirection = TextDirection.Content),
                 cursorBrush = SolidColor(colors.blueText), modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("chatsSearch"),
                 // the placeholder inside the field, so TalkBack reads it as the field's hint
                 decorationBox = { inner ->
@@ -475,7 +476,7 @@ private fun NewGroupSheet(env: AppEnvironment, model: ChatNewGroupModel, onCreat
                     }
                 }
             }
-            SheetField(s.term, s.placeholder, "groupSearch", enabled = !s.atLimit, onChange = model::setTerm)
+            SheetField(s.term, s.placeholder, "groupSearch", enabled = !s.atLimit, keyboard = NameKeyboard, onChange = model::setTerm)
             if (s.showsResults) {
                 val visible = model.visible
                 Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(top = 6.dp)) {
@@ -502,14 +503,17 @@ private fun NewGroupSheet(env: AppEnvironment, model: ChatNewGroupModel, onCreat
 }
 
 @Composable
-private fun SheetField(value: String, placeholder: String, tag: String, enabled: Boolean = true, onChange: (String) -> Unit) {
+private fun SheetField(
+    value: String, placeholder: String, tag: String, enabled: Boolean = true, keyboard: KeyboardOptions = KeyboardOptions.Default, onChange: (String) -> Unit,
+) {
     val colors = LocalEcencyColors.current
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, colors.border, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         if (value.isEmpty()) Text(placeholder, color = colors.darkGray, fontSize = 14.sp)
         BasicTextField(
-            value, onChange, enabled = enabled, singleLine = true, textStyle = TextStyle(color = colors.text, fontSize = 14.sp, textDirection = TextDirection.Content),
+            value, onChange, enabled = enabled, singleLine = true, keyboardOptions = keyboard,
+            textStyle = TextStyle(color = colors.text, fontSize = 14.sp, textDirection = TextDirection.Content),
             cursorBrush = SolidColor(colors.blueText), modifier = Modifier.fillMaxWidth().testTag(tag),
         )
     }

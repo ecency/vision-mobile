@@ -823,6 +823,7 @@ fun FollowsScreen(env: AppEnvironment, model: FollowsModel, listState: LazyListS
         if (searching) {
             OutlinedTextField(
                 value = state.query, onValueChange = model::search, singleLine = true, placeholder = { Text(UiCopy.SEARCH) },
+                keyboardOptions = NameKeyboard,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("followsSearch"),
             )
         }
@@ -1126,6 +1127,7 @@ fun AccountListScreen(env: AppEnvironment, title: String, users: List<AccountLis
         TopBar(header, onBack = onBack)
         OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("$header (${users.size})") },
+            keyboardOptions = NameKeyboard,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("accountSearch"),
         )
         LazyColumn(Modifier.fillMaxSize().padding(top = 16.dp)) {

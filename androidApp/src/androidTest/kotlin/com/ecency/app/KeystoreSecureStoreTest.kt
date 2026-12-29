@@ -103,6 +103,9 @@ class KeystoreSecureStoreTest {
         assertThrows(SecureStoreException.KeyInvalidated::class.java) { store().getString("raw.text") }
         // A new key must not be minted silently next to unreadable values.
         assertThrows(SecureStoreException.KeyInvalidated::class.java) { store().putString("raw.other", "dummy") }
+        // the key service was asked to prove that it answers: nothing of that stays, and the entry is still there
+        assertEquals(emptyList<String>(), KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().toList().filter { it.startsWith(names[0]) })
+        assertEquals(setOf("raw.text"), store().names())
         store().wipe()
         assertTrue(store().names().isEmpty())
         store().putString("raw.text", "dummy-again")

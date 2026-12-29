@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -68,10 +69,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -107,6 +108,7 @@ import com.ecency.core.app.ProposalCopy
 import com.ecency.core.app.ProposalDismiss
 import com.ecency.core.app.QrOutcome
 import com.ecency.core.app.QrScanModel
+import com.ecency.core.app.Questions
 import com.ecency.core.app.ShareCopy
 import com.ecency.core.app.ShareTarget
 import com.ecency.core.app.ShellUiCopy
@@ -134,9 +136,9 @@ class DappWebViews : AutoCloseable {
         return create(MutableContextWrapper(context)).also { views[tabId] = it }
     }
 
-    /** Loads [tab]'s URL when the app asked for it ([BrowserTab.load] changed since the last load). */
+    /** Loads what the app asked for in [tab] ([BrowserTab.load] changed since the last load). */
     fun loadIfAsked(tab: BrowserTab) {
-        val url = tab.url ?: return
+        val url = tab.asked ?: return
         val view = views[tab.id] ?: return
         if (loaded[tab.id] == tab.load) return
         loaded[tab.id] = tab.load
@@ -193,6 +195,8 @@ internal object DappWeb {
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
     fun create(context: Context, tabId: Int, model: DappBrowserModel, onGone: () -> Unit): WebView = WebView(context).fillsItsBox().apply {
+        // the web view's own address: the open page, or the app's own load on its way
+        fun report(view: WebView, title: String? = view.title) = model.pageChanged(tabId, view.url, title, view.canGoBack(), view.canGoForward())
         // its own profile, set before anything else touches the view
         val cookies = ownProfileCookies(this) ?: CookieManager.getInstance()
         settings.javaScriptEnabled = true
@@ -225,25 +229,17 @@ internal object DappWeb {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 !model.shouldLoad(tabId, request.url.toString(), request.isForMainFrame, request.hasGesture())
 
-            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                // a new document (a history update of the same one does not start a page)
-                model.documentStarted(tabId, url)
-                model.pageChanged(tabId, url, null, view.canGoBack(), view.canGoForward())
-            }
-
-            // the committed page: a navigation that only started (onPageStarted) never names "the page"
+            // the page that opened, or a history update of it. onPageStarted and onPageFinished also come for a
+            // navigation that never became a page, so the address they carry names nothing
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 model.pageCommitted(tabId, url)
-                model.pageChanged(tabId, url, view.title, view.canGoBack(), view.canGoForward())
+                report(view)
             }
 
-            override fun onPageFinished(view: WebView, url: String?) {
-                model.pageCommitted(tabId, url)
-                model.pageChanged(tabId, url, view.title, view.canGoBack(), view.canGoForward())
-            }
+            override fun onPageFinished(view: WebView, url: String?) = report(view)
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) model.pageFailed(tabId)
+                if (request.isForMainFrame) model.pageFailed(tabId, request.url.toString())
             }
 
             // the page's renderer ended: the tab shows the failed state with Retry, which builds a new view; a request
@@ -255,10 +251,13 @@ internal object DappWeb {
                 }
         }
         webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, newProgress: Int) = model.progress(tabId, newProgress / 100f)
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                model.progress(tabId, newProgress / 100f)
+                // also the end of a load that was no page (a file): the open page's address shows again
+                if (newProgress == 100) report(view)
+            }
 
-            override fun onReceivedTitle(view: WebView, title: String?) =
-                model.pageChanged(tabId, view.url, title, view.canGoBack(), view.canGoForward())
+            override fun onReceivedTitle(view: WebView, title: String?) = report(view, title)
 
             // no camera, microphone, location or files for pages (RN's WebView asks for none of them here either)
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
@@ -354,7 +353,10 @@ fun DappBrowserScreen(env: AppEnvironment, entry: StackEntry, initialUrl: String
         }
         BrowserTabBar(state.tabs, state.activeTabId, state.canCloseTabs, model)
     }
-    state.prompt?.let { prompt -> BridgeConfirmSheet(prompt, onConfirm = model::confirm, onReject = model::reject) }
+    // a sheet of its own per request, and every answer names the request it was given to
+    state.prompt?.let { prompt ->
+        androidx.compose.runtime.key(prompt.id) { BridgeConfirmSheet(env.questions, prompt, model) }
+    }
     if (state.working) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)).testTag("bridgeWorking"), contentAlignment = Alignment.Center) { Spinner() }
     }
@@ -380,7 +382,8 @@ private fun BrowserHeader(
             HeaderButton(AppIcon.CHEVRON_LEFT, UiCopy.BACK, "browserBack", enabled = tab.canGoBack) { views.get(tab.id)?.goBack() }
             HeaderButton(AppIcon.CHEVRON_RIGHT, ShellUiCopy.FORWARD, "browserForward", enabled = tab.canGoForward) { views.get(tab.id)?.goForward() }
             var field by remember { mutableStateOf(TextFieldValue(displayUrl)) }
-            LaunchedEffect(displayUrl, focused) {
+            // while the field is in use its text is the user's: the model's copy follows a few letters behind
+            LaunchedEffect(if (focused) null else displayUrl, focused, tab.id) {
                 if (!focused) field = TextFieldValue(displayUrl) else if (field.text != urlText) field = TextFieldValue(urlText, TextRange(0, urlText.length))
             }
             Row(
@@ -388,11 +391,19 @@ private fun BrowserHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!focused && secure) Glyph(AppIcon.LOCK, Color(0xFF4FD688), 14.dp, Modifier.padding(end = 4.dp).testTag("browserLock"), filled = true)
+                val style = androidx.compose.ui.text.TextStyle(color = colors.text, fontSize = 14.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr)
                 BasicTextField(
                     field,
                     { field = it; model.setUrlText(it.text) },
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = colors.text, fontSize = 14.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
+                    textStyle = style,
+                    // a long host is cut at its start: its end says whose page it is
+                    decorationBox = { text ->
+                        Box(Modifier.wrapContentWidth(Alignment.Start)) {
+                            Box(Modifier.alpha(if (focused) 1f else 0f)) { text() }
+                            if (!focused) Text(displayUrl, HiddenFromA11y.matchParentSize(), style = style, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                        }
+                    },
                     cursorBrush = SolidColor(colors.blueText),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onGo = { model.submitUrl(); focus.clearFocus() }),
@@ -506,10 +517,11 @@ private fun BrowserTabBar(tabs: List<BrowserTab>, active: Int, canClose: Boolean
 /** RN SignConfirmSheet: what the page asks, from where (the web view's origin), with what key. Dismissing rejects. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BridgeConfirmSheet(prompt: BridgePrompt, onConfirm: () -> Unit, onReject: () -> Unit) {
+private fun BridgeConfirmSheet(questions: Questions, prompt: BridgePrompt, model: DappBrowserModel) {
     val colors = LocalEcencyColors.current
-    val reject by rememberUpdatedState(onReject)
-    ModalBottomSheet(onDismissRequest = { reject() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
+    val reject = { model.reject(prompt.id) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = reject, sheetState = sheet, containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp).testTag("bridgeConfirm")) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Glyph(AppIcon.VERIFIED_USER, colors.blueText, 40.dp) }
             Text(prompt.title, color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() }.fillMaxWidth().padding(top = 12.dp).testTag("bridgeTitle"), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -519,7 +531,7 @@ fun BridgeConfirmSheet(prompt: BridgePrompt, onConfirm: () -> Unit, onReject: ()
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(AppIcon.GLOBE, colors.icon, 16.dp)
-                    Text(prompt.host, color = colors.darkGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).widthIn(max = 250.dp).testTag("bridgeHost"))
+                    Text(prompt.host, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp).widthIn(max = 250.dp).testTag("bridgeHost"))
                 }
             }
             prompt.blacklisted?.let {
@@ -540,26 +552,24 @@ fun BridgeConfirmSheet(prompt: BridgePrompt, onConfirm: () -> Unit, onReject: ()
                     Text(warning, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+            // no box of its own that scrolls: Confirm comes after everything it confirms
+            Column(Modifier.padding(bottom = 20.dp)) {
                 DetailRow(BrowserCopy.ACCOUNT, "@${prompt.username}")
                 DetailRow(BrowserCopy.AUTHORITY, prompt.authority, tag = "bridgeAuthority")
-                prompt.details.forEach { DetailRow(it.name, it.value) }
+                prompt.details.forEach { DetailRow(it.name, it.value, tag = "bridgeDetail-${it.name}") }
                 prompt.operations.forEach { op ->
                     Text(op.title, color = colors.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                     op.fields.forEach { DetailRow(it.name, it.value, mono = true, tag = "bridgeField-${it.name}") }
                 }
             }
-            Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("bridgeConfirmButton")) {
-                Text(BrowserCopy.CONFIRM, color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            TextButton(onClick = onReject, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("bridgeCancel")) { Text(BrowserCopy.CANCEL, color = colors.text) }
+            YesButton(questions, prompt.id, sheet, BrowserCopy.CONFIRM, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("bridgeConfirmButton")) { model.confirm(prompt.id) }
+            TextButton(onClick = reject, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("bridgeCancel")) { Text(BrowserCopy.CANCEL, color = colors.text) }
         }
     }
 }
 
 @Composable
 private fun DetailRow(label: String, value: String, mono: Boolean = false, tag: String? = null) {
-    if (value.isEmpty()) return
     val colors = LocalEcencyColors.current
     // every value shows whole (it is what gets signed); a long one goes under its label, full width
     if (value.length > LONG_DETAIL) {

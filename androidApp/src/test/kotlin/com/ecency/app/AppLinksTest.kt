@@ -46,14 +46,27 @@ class AppLinksTest {
         assertEquals(false, opensHere("https://ecency.com/chatsx"))
     }
 
+    /** #3819: the "1-Click login" link of the account e-mail. That one path only: the website's own logins are around it. */
+    @Test
+    fun theAccountEmailsLoginLinkOpensTheApp() {
+        assertTrue(opensHere("https://ecency.com/auth/app?username=alice&code=abc"))
+        for (url in listOf("https://ecency.com/auth/app/more", "https://ecency.com/auth/application", "https://ecency.com/auth/", "https://evil.example/auth/app")) {
+            assertEquals(url, false, opensHere("$url?username=alice&code=abc"))
+        }
+    }
+
     /**
-     * #3655:`/auth` is the website's HiveSigner login callback (`/auth?code=...`). The app taking it left a website
-     * login unfinished; the app signs in through its own loopback redirect and `ecency://auth-transfer`.
+     * #3655: `/auth` and the paths under it are the website's own logins (HiveSigner's callback, Hive Keychain). The app
+     * taking one left a website login unfinished; the app signs in through its own loopback redirect,
+     * `ecency://auth-transfer` and the one path above.
      */
     @Test
     fun theWebsitesLoginCallbackStaysInTheBrowser() {
-        for (url in listOf("https://ecency.com/auth", "https://ecency.com/auth?code=abc", "https://ecency.com/auth?username=alice&code=abc")) {
-            assertEquals(url, false, opensHere(url))
+        for (path in listOf("/auth", "/auth/hs-callback", "/auth/keychain-mobile", "/auth/keychain-sign")) {
+            for (query in listOf("", "?code=abc", "?code=abc&state=xyz", "?username=alice&code=abc")) {
+                val url = "https://ecency.com$path$query"
+                assertEquals(url, false, opensHere(url))
+            }
         }
         assertTrue(opensHere("https://ecency.com/signup?referral=alice"))
         assertTrue(opensHere("https://ecency.com/purchase"))

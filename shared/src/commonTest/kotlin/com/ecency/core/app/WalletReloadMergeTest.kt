@@ -112,7 +112,7 @@ class WalletReloadMergeTest {
         w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, pointsOnly()) }
         w.env.wallet.refresh()
         testScheduler.advanceUntilIdle()
-        w.env.wallet.setSelection(emptyList())
+        w.env.wallet.setSelection(w.user, emptyList())
         assertEquals(WalletModel.DEFAULT_ASSETS, w.env.wallet.current.rows.map { it.symbol })
     }
 

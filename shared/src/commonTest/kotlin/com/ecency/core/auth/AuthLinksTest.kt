@@ -1,5 +1,6 @@
 package com.ecency.core.auth
 
+import com.ecency.core.api.json.SafeJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -239,6 +240,64 @@ class AuthLinksTest {
         assertNull(AuthLinks.parse("https://ecency.com/@alice/auth"))
     }
 
+    /** #3819: the "1-Click login" link of the account e-mail, on the one path of the website's login that is this app's. */
+    @Test
+    fun theAccountEmailsLoginLinkIsACodeLogin() {
+        val login = AuthLink.CodeLogin("alice", "abc-1_2..")
+        for (url in listOf(
+            "https://ecency.com/auth/app?username=alice&code=abc-1_2..",
+            "https://ecency.com/auth/app/?username=alice&code=abc-1_2..",
+            "https://www.ecency.com/auth/app?code=abc-1_2..&username=alice",
+            " HTTPS://Ecency.com/auth/app?utm_source=mail&username=alice&code=abc-1_2.. ",
+        )) assertEquals(login, AuthLinks.parse(url), url)
+        // one with a part missing is still this link, so the reader hears that it is broken
+        assertEquals(AuthLink.CodeLogin("alice", null), AuthLinks.parse("https://ecency.com/auth/app?username=alice"))
+        assertEquals(AuthLink.CodeLogin(null, "abc"), AuthLinks.parse("https://ecency.com/auth/app?code=abc"))
+    }
+
+    /** HiveSigner's answer to the website carries a state, and its other logins have pages of their own: all the browser's. */
+    @Test
+    fun theWebsitesOwnLoginsAreNoCodeLogin() {
+        for (url in listOf(
+            "https://ecency.com/auth?username=alice&code=abc&state=xyz",
+            "https://ecency.com/auth/app?username=alice&code=abc&state=xyz",
+            "https://ecency.com/auth/hs-callback?username=alice&code=abc",
+            "https://ecency.com/auth/keychain-mobile?username=alice&code=abc",
+            "https://ecency.com/auth/keychain-sign?username=alice&code=abc",
+            "https://ecency.com/auth/application?username=alice&code=abc",
+            "https://ecency.com/auth/app/more?username=alice&code=abc",
+            // the redirect of the app's own HiveSigner login, which its login page reads
+            "http://127.0.0.1:3000/auth?username=alice&code=abc",
+            "https://evil.example/auth/app?username=alice&code=abc",
+            "https://ecency.com.evil.example/auth/app?username=alice&code=abc",
+        )) assertNull(AuthLinks.parse(url), url)
+        assertEquals(AuthLink.CodeLogin("alice", "abc"), AuthLinks.parse("https://ecency.com/auth/app?username=alice&code=abc&state="), "an empty state is none")
+    }
+
+    /** The website's QR code and its "Open in the Ecency app" button: the text its URLSearchParams makes of these values. */
+    @Test
+    fun theWebsitesTransferLinkIsReadAsItIsWritten() {
+        assertEquals(
+            AuthLink.AuthTransfer("good-karma", "eyJ/a+b_c-d.~ z==", "r+/=&?#%*\u00E9", 604_800),
+            AuthLinks.parse(
+                "ecency://auth-transfer?username=good-karma&accessToken=eyJ%2Fa%2Bb_c-d.%7E+z%3D%3D" +
+                    "&refreshToken=r%2B%2F%3D%26%3F%23%25*%C3%A9&expiresIn=604800",
+            ),
+        )
+    }
+
+    /** A mail program that makes a link of plain text can leave the code's last dots out; the website reads it without them. */
+    @Test
+    fun aLoginCodeIsReadWithoutItsPadding() {
+        val ts = 1_759_800_000L
+        for (name in listOf("alice", "alice1", "alice12")) {
+            val text = """{"authors":["$name"],"timestamp":$ts}"""
+            for (code in listOf(B64u.encode(text), B64u.encode(text).trimEnd('.'), Base64.Default.encode(text.encodeToByteArray()).trimEnd('='))) {
+                assertNull(AuthLinks.checkLoginCode(code, name, ts * 1000), code)
+            }
+        }
+    }
+
     @Test
     fun loginCodeExpiryIsSevenDays() {
         val day = 86_400_000L
@@ -251,6 +310,15 @@ class AuthLinksTest {
         assertEquals(AuthLinks.CodeProblem.MALFORMED, AuthLinks.checkLoginCode("%%%", "alice", 0))
         val noTs = Base64.Default.encode("{}".encodeToByteArray())
         assertEquals(AuthLinks.CodeProblem.EXPIRED, AuthLinks.checkLoginCode(noTs, "alice", 0))
+    }
+
+    @Test
+    fun aLoginCodePastTheReadersLimitIsMalformed() {
+        val ts = 1_759_800_000L
+        fun check(levels: Int) = """{"authors":["alice"],"timestamp":$ts,"x":${"[".repeat(levels - 1)}${"]".repeat(levels - 1)}}"""
+            .let { AuthLinks.checkLoginCode(B64u.encode(it), "alice", ts * 1000) }
+        assertNull(check(SafeJson.MAX_DEPTH))
+        assertEquals(AuthLinks.CodeProblem.MALFORMED, check(SafeJson.MAX_DEPTH + 1))
     }
 
     @Test

@@ -4,7 +4,7 @@ import com.ecency.core.l10n.L
 
 /** What a scanned code leads to (RN useLinkProcessor.handleLink). */
 sealed interface QrOutcome {
-    /** The link model took it (hive://, ecency://, ecency.com /auth and /signup): it asks the user itself. */
+    /** The link model took it (hive://, ecency://, ecency.com's login and signup links): it asks the user itself. */
     data object LinkHandled : QrOutcome
 
     /** An ecency.com post, profile, feed or waves link: opened in the navigation (gated like every entry). */

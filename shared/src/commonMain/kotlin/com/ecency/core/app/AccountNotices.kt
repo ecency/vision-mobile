@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.auth.KeyLoginOutcome
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.l10n.L
+import com.ecency.core.legacy.LegacyMigrationReport
 import kotlinx.coroutines.launch
 
 /** Why a notice is shown; the platform only needs it for test tags. */
@@ -66,8 +67,8 @@ object AccountNoticeCopy {
  *    of an earlier build, or the RN import): remembered in the device preferences until it was dismissed, so
  *    it is shown once even when the app ends before the user saw it;
  *  - a master password sign-in that gave fewer than posting and active;
- *  - a stored key the chain shows on the owner authority, removed ([checkOwnerKeys], [ownerKeyFound]): remembered
- *    in the device preferences until it was dismissed, as the first kind;
+ *  - a stored key that was the owner key too is gone ([ownerKeyRemoved]): remembered in the device preferences until it
+ *    was dismissed, as the first kind;
  *  - an RN account the import kept back ([notImported]), with a "Log in" action ([logIn]): remembered until
  *    dismissed, named once, dropped when the account is signed in here.
  * The UIs draw them only with the app unlocked. A wipe drops them all; a notice of an account that left the
@@ -86,7 +87,6 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
                     AppEvent.DataWiped -> {
                         queue.clear()
                         writePending(emptyList())
-                        writeList(OWNER_CHECK, emptyList())
                         writeList(OWNER_NOTICE, emptyList())
                         writeList(NOT_IMPORTED_NOTICE, emptyList())
                         // a wipe leaves no account names behind (the RN data that named them is gone with it)
@@ -103,11 +103,8 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
         // an account that left the device (any logout, current or not) takes its notices with it
         scope.launch {
             env.session.state.collect { session ->
-                if (session.isLoading) return@collect
-                // an account list that could not be read (a storage error and nothing listed) says nothing about who
-                // is on the device: no notice is dropped on it
-                if (session.accounts.isEmpty() && session.error?.kind == ErrorKind.STORAGE) return@collect
-                val here = session.accounts.map { it.username }.toSet()
+                // no notice is dropped on a list that could not be read
+                val here = session.onDevice ?: return@collect
                 // a kept back account is not on the device by definition; once it is (signed in), it needs no notice
                 var changed = queue.removeAll { if (it.kind == AccountNoticeKind.NOT_IMPORTED) it.account in here else it.account !in here }
                 val notImported = list(NOT_IMPORTED_NOTICE)
@@ -129,85 +126,36 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
     }
 
     /** Accounts whose "no signing key" notice was not dismissed yet (device preferences; unreadable preferences read as none). */
-    internal fun pendingNoSigningKey(): List<String> =
-        runCatching { env.prefs.getString(PENDING) }.getOrNull().orEmpty().split(',').filter { it.isNotEmpty() }
+    internal fun pendingNoSigningKey(): List<String> = list(PENDING)
 
-    /** A preferences failure never breaks a sign-in, a start or a wipe: the notice is then only not remembered. */
     private fun writePending(names: List<String>) = writeList(PENDING, names)
 
-    private fun list(key: String): List<String> =
-        runCatching { env.prefs.getString(key) }.getOrNull().orEmpty().split(',').filter { it.isNotEmpty() }
+    private fun list(key: String): List<String> = env.prefs.names(key)
 
-    private fun writeList(key: String, names: List<String>) {
-        runCatching { env.prefs.putString(key, names.distinct().joinToString(",").ifEmpty { null }) }
-    }
+    private fun writeList(key: String, names: List<String>) = env.prefs.putNames(key, names)
 
     /**
-     * At app start, with the accounts the RN import brought ([imported]): each of them, and each name still waiting
-     * from an earlier start, has its authorities read once; a stored key on the owner authority is removed and the
-     * account told ([ownerKeyFound]). A read that fails keeps the name for the next start; an account that is gone
-     * on chain, or read and fine, is done. Notices of this kind not dismissed at an earlier start are shown again.
+     * What the first RN import has to tell and to check, on the lists every start goes through, and on the disk before the
+     * import counts as done: the app may end before its start gets to them, and no later run reports them again.
      */
-    internal fun checkOwnerKeys(imported: List<String>) {
-        val toCheck = (list(OWNER_CHECK) + imported).distinct()
-        writeList(OWNER_CHECK, toCheck)
-        scope.launch {
-            val here = runCatching { env.accounts.accounts().map { it.username }.toSet() }.getOrNull()
-            if (here != null) list(OWNER_NOTICE).filter { it in here }.forEach(::queueOwnerNotice)
-            for (name in toCheck) {
-                val authorities = try {
-                    env.chain.authorities(name)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ErrorReports.quiet(e, "accountNotices.ownerCheck")
-                    continue
-                }
-                try {
-                    if (authorities != null) ownerKeyFound(name, authorities)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ErrorReports.quiet(e, "accountNotices.ownerKeyFound")
-                    continue
-                }
-                writeList(OWNER_CHECK, list(OWNER_CHECK) - name)
-            }
-        }
+    internal fun remember(report: LegacyMigrationReport) {
+        writePending(pendingNoSigningKey() + report.imported)
+        writeList(OwnerKeysModel.CHECK, list(OwnerKeysModel.CHECK) + report.imported + report.kept)
+        rememberNotImported(report.skipped)
+        runCatching { env.prefs.flush() }
     }
 
-    /**
-     * [authorities] were read for [username] (from one node): when a stored key is on the owner authority, two
-     * different nodes must agree on the owner keys ([com.ecency.core.auth.ChainAccounts.confirmedAuthorities])
-     * before that key is removed; it is then told once (remembered until dismissed). True when a key was removed.
-     * Throws when the nodes could not confirm it (the key stays; the start check tries again next time).
-     */
-    @Throws(Exception::class)
-    internal suspend fun ownerKeyFound(username: String, authorities: com.ecency.core.auth.ChainAuthorities): Boolean {
-        val stored = env.accounts.vaultAccount(username) ?: return false
-        if (stored.rolesOnOwner(authorities.owner).isEmpty()) return false
-        val confirmed = env.chain.confirmedAuthorities(username) ?: return false
-        if (stored.rolesOnOwner(confirmed.owner).isEmpty()) return false
-        // remembered only once the vault saved the removal: a save that throws leaves no notice of a removal that did
-        // not happen, and the caller keeps the name to check again
-        val removed = env.accounts.dropKeysOnOwner(username, confirmed)
-        if (removed.isEmpty()) return false
-        writeList(OWNER_NOTICE, list(OWNER_NOTICE) + username)
-        queueOwnerNotice(username)
-        // the stored keys changed: the session reads them again
-        env.session.start()
-        return true
+    /** [account]'s user saved its owner key and had it removed here ([OwnerKeysModel]), and a role in use lost it: how to go on. */
+    internal fun ownerKeyRemoved(account: String) {
+        writeList(OWNER_NOTICE, list(OWNER_NOTICE) + account)
+        queueOwnerNotice(account)
     }
 
-    /** The RN import did not keep [names]' key that was the owner key RN also stored: each stored one is told once. */
-    internal fun ownerKeysDropped(names: List<String>) {
-        if (names.isEmpty()) return
+    /** At app start: the "key not kept" notices nobody dismissed yet show again. */
+    internal fun showOwnerNotices() {
         scope.launch {
             val here = runCatching { env.accounts.accounts().map { it.username }.toSet() }.getOrNull() ?: return@launch
-            val told = names.filter { it in here }
-            if (told.isEmpty()) return@launch
-            writeList(OWNER_NOTICE, list(OWNER_NOTICE) + told)
-            told.forEach(::queueOwnerNotice)
+            list(OWNER_NOTICE).filter { it in here }.forEach(::queueOwnerNotice)
         }
     }
 
@@ -243,13 +191,7 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
     internal fun notImported(names: List<String>) {
         scope.launch {
             // remembered first: the import reports these names only once, so a failed read below must not lose them
-            val told = list(NOT_IMPORTED_TOLD)
-            val fresh = names.distinct().filter { it !in told }
-            if (fresh.isNotEmpty()) {
-                // the pending list first: a failed second write then names them again, never loses them
-                writeList(NOT_IMPORTED_NOTICE, (list(NOT_IMPORTED_NOTICE) + fresh).distinct())
-                writeList(NOT_IMPORTED_TOLD, (told + fresh).distinct())
-            }
+            rememberNotImported(names)
             val here = try {
                 env.accounts.accounts().map { it.username }.toSet()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -272,6 +214,15 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
             }
             publish()
         }
+    }
+
+    private fun rememberNotImported(names: List<String>) {
+        val told = list(NOT_IMPORTED_TOLD)
+        val fresh = names.filter { it !in told }
+        if (fresh.isEmpty()) return
+        // the pending list first: a failed second write then names them again, never loses them
+        writeList(NOT_IMPORTED_NOTICE, list(NOT_IMPORTED_NOTICE) + fresh)
+        writeList(NOT_IMPORTED_TOLD, told + fresh)
     }
 
     /** After a key sign-in went through. */
@@ -333,9 +284,6 @@ class AccountNoticesModel internal constructor(private val env: AppEnvironment) 
 
     companion object {
         const val PENDING = "accounts.noSigningKeyNotice"
-
-        /** Accounts whose authorities are still to be read for a stored key that is also the owner key. */
-        const val OWNER_CHECK = "accounts.ownerKeyCheck"
 
         /** Accounts whose "key not kept" notice was not dismissed yet. */
         const val OWNER_NOTICE = "accounts.ownerKeyNotice"

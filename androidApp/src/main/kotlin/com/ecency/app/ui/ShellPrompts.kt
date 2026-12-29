@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import com.ecency.core.app.AnnouncementTarget
 import com.ecency.core.app.AppEnvironment
@@ -30,11 +32,14 @@ fun ShellPrompts(env: AppEnvironment, host: AppHost, onEntry: (NavEntry) -> Unit
 
     // ---- delete account (RN settings, ACTION_MODAL "Confirm Delete") ----
     val delete by env.deleteAccount.state.collectAsState()
-    if (delete.asking != null) {
+    delete.asking?.let { name ->
         AlertDialog(
             onDismissRequest = env.deleteAccount::cancel,
             title = { Text(DeleteAccountCopy.CONFIRM_TITLE) },
-            text = { Text(DeleteAccountCopy.CONFIRM_BODY, modifier = Modifier.testTag("deleteConfirm")) },
+            text = {
+                val message = env.ownerKeys.logoutMessage(DeleteAccountCopy.CONFIRM_BODY, listOf(name)).orEmpty()
+                Text(message, modifier = Modifier.verticalScroll(rememberScrollState()).testTag("deleteConfirm"))
+            },
             confirmButton = {
                 if (delete.isSending) Spinner(size = 24.dp)
                 else TextButton(destructive = true, onClick = env.deleteAccount::confirm, modifier = Modifier.testTag("deleteConfirmYes")) { Text(DeleteAccountCopy.DELETE) }

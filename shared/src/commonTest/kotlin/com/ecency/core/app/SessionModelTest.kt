@@ -498,6 +498,27 @@ class SessionModelTest {
         assertNull(session.current.hiveAuth)
     }
 
+    /** The sheet closed and the login started again at once: the connection of the first one, which is slow to close, ends nothing. */
+    @Test
+    fun aWalletLoginStartedAgainAtOnceGoesThrough() = runTest {
+        val app = app(this)
+        val session = app.env.session
+        session.startHiveAuth(alice)
+        testScheduler.runCurrent()
+        val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+        app.relay.closeGate = slow
+        session.cancelHiveAuth()
+        session.startHiveAuth(alice)
+        testScheduler.runCurrent()
+        slow.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(HiveAuthStep.WAITING, session.current.hiveAuth?.step, "${session.current.hiveAuth?.error}")
+        app.relay.approveAuth(session.current.hiveAuth!!.link!!, alice, AppTestKeys.key(alice, KeyRole.POSTING))
+        testScheduler.runCurrent()
+        assertEquals(HiveAuthStep.SUCCESS, session.current.hiveAuth?.step)
+        assertEquals(alice, session.current.username)
+    }
+
     @Test
     fun hiveAuthRejectionAndCancel() = runTest {
         val app = app(this)

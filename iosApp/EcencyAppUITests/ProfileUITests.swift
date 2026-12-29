@@ -155,6 +155,43 @@ final class ProfileUITests: XCTestCase {
         XCTAssertTrue(element(app, "rc-delegate-sheet").exists, "cancel kept the sheet and sent nothing")
     }
 
+    /// Delegate RC confirmed, its answer lost: the sheet asks the chain.
+    private func rcSheetAskingTheChain() -> XCUIApplication {
+        let app = launch(["-openLink", "https://ecency.com/@spike-bob", "-demoUndecided", "YES"])
+        let menu = element(app, "profile-menu")
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let item = app.buttons["DELEGATE RC"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+        XCTAssertTrue(element(app, "rc-delegate-available").waitForExistence(timeout: 15), app.debugDescription)
+        element(app, "rc-delegate-amount").focusAndType("40")
+        app.buttons["rc-delegate-review"].tap()
+        let confirm = app.alerts.firstMatch.buttons["rc-delegate-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(element(app, "check-wallet").waitForExistence(timeout: 60), app.debugDescription)
+        return app
+    }
+
+    /// The sheet covers the app and the chain's word can take minutes: there is a button out of it meanwhile.
+    func testTheRcSheetHasACloseButtonWhileTheChainIsAsked() {
+        let app = rcSheetAskingTheChain()
+        let close = app.buttons["check-close"]
+        XCTAssertTrue(close.exists, "a way out while the chain is asked: \(app.debugDescription)")
+        close.tap()
+        XCTAssertTrue(element(app, "rc-delegate-sheet").waitForNonExistence(timeout: 5))
+    }
+
+    func testTheRcSheetCanBeSwipedAwayWhileTheChainIsAsked() {
+        let app = rcSheetAskingTheChain()
+        let bar = app.navigationBars["Delegate RC to @spike-bob"].firstMatch
+        XCTAssertTrue(bar.exists, app.debugDescription)
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(element(app, "rc-delegate-sheet").waitForNonExistence(timeout: 5), "the app is not locked behind the sheet")
+    }
+
     /// #3734: the summary is the list's first row and moves with the finger (no jump, nothing closes by itself); the
     /// tabs pin under the bar, which then shows the user; a tab switch keeps them pinned; a tap on the user goes back.
     func testTheSummaryScrollsWithTheListAndTheTabsPinUnderTheBar() {

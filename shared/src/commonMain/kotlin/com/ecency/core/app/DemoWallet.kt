@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.api.wallet.WalletHistory
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -67,11 +69,14 @@ object DemoWallet {
         "condenser_api.get_feed_history" -> json("""{"current_median_history":{"base":"0.250 HBD","quote":"1.000 HIVE"}}""")
         "condenser_api.get_reward_fund" -> json("""{"recent_claims":"120000000000000","reward_balance":"800000.000 HIVE"}""")
         "database_api.get_hardfork_properties" -> json("""{"last_hardfork":28}""")
-        "condenser_api.get_account_history" -> history((params as? JsonArray)?.getOrNull(1)?.let { (it as? JsonPrimitive)?.content?.toLongOrNull() } ?: -1)
+        "condenser_api.get_account_history" -> {
+            val asked = (params as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.contentOrNull }
+            history(asked.getOrNull(1)?.toLongOrNull() ?: -1, hbd = asked.drop(3) == WalletHistory.mask(WalletHistory.opsFor("HBD")).toList())
+        }
         "condenser_api.get_savings_withdraw_from" -> json("""[{"id":1,"from":"spike-alice","to":"spike-alice","memo":"","request_id":7001,"amount":"25.000 HBD","complete":"2026-10-09T08:00:00"}]""")
         "condenser_api.get_conversion_requests", "condenser_api.get_collateralized_conversion_requests" -> JsonArray(emptyList())
         "condenser_api.get_open_orders" -> json("""[{"id":3,"created":"2026-10-05T09:00:00","expiration":"2026-11-01T09:00:00","seller":"spike-alice","orderid":912345678,"for_sale":10000,"sell_price":{"base":"10.000 HIVE","quote":"2.500 HBD"}}]""")
-        "condenser_api.find_recurrent_transfers" -> json("""[{"id":4,"trigger_date":"2026-10-08T00:00:00","from":"spike-alice","to":"spike-bob","amount":"5.000 HIVE","memo":"Weekly","recurrence":168,"consecutive_failures":0,"remaining_executions":8}]""")
+        "condenser_api.find_recurrent_transfers" -> json("""[{"id":4,"trigger_date":"2026-10-08T00:00:00","from":"spike-alice","to":"spike-bob","amount":"5.000 HIVE","memo":"Weekly","recurrence":168,"consecutive_failures":0,"remaining_executions":8},{"id":5,"trigger_date":"2026-10-12T00:00:00","from":"spike-alice","to":"spike-bob","amount":"1.500 HIVE","memo":"","recurrence":24,"consecutive_failures":0,"remaining_executions":3,"pair_id":1}]""")
         "condenser_api.get_withdraw_routes" -> json("""[{"id":1,"from_account":"spike-alice","to_account":"spike-carol","percent":2500,"auto_vest":true}]""")
         // as the chain: in delegatee order from the name asked, at most the limit (the delegation form reads one by name)
         "condenser_api.get_vesting_delegations" -> {
@@ -100,11 +105,15 @@ object DemoWallet {
         else -> null
     }
 
-    private fun history(start: Long): JsonElement {
-        if (start in 0..999) return JsonArray(emptyList())
+    /** Six rows; below them the end, but for [hbd] ten pages without one of its rows and then its last (the history's "More"). */
+    private fun history(start: Long, hbd: Boolean): JsonElement {
         fun row(num: Long, op: String, fields: String, time: String): String {
             val id = "a1".repeat(19) + (num % 100).toString().padStart(2, '0')
             return """[$num,{"trx_id":"$id","block":1,"trx_in_block":0,"op_in_trx":0,"virtual_op":false,"timestamp":"$time","op":["$op",$fields]}]"""
+        }
+        if (start in 0..1000) {
+            if (!hbd || start < 990) return JsonArray(emptyList())
+            return json("[" + row(start, "transfer", """{"from":"spike-bob","to":"spike-alice","amount":"${if (start == 990L) "5.000 HBD" else "1.000 HIVE"}","memo":""}""", "2026-09-20T10:00:00") + "]")
         }
         return json(
             "[" + listOf(

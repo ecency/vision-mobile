@@ -7,12 +7,14 @@ import com.ecency.core.api.rpc.NodeFailureException
 import com.ecency.core.api.rpc.RpcErrorException
 import com.ecency.core.hive.ChainTime
 import com.ecency.core.hive.Comment
+import com.ecency.core.hive.CommentOptions
 import com.ecency.core.hive.HIVE_CHAIN_ID
 import com.ecency.core.hive.Operation
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.hive.Transaction
 import com.ecency.core.hive.Vote
 import com.ecency.core.hive.hexToBytes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +39,8 @@ data class BroadcastResult(
     val txId: String,
     /** The signed transaction's expiration (epoch millis, chain time): past it the chain has decided it. */
     val expiresAtMillis: Long? = null,
+    /** The chain said that a block has it. Else a node took it, which is where an ordinary send ends. */
+    val inBlock: Boolean = false,
 )
 
 /**
@@ -44,15 +48,18 @@ data class BroadcastResult(
  * [send] after a network failure re-sends the SAME transaction (Hive deduplicates it by id)
  * rather than signing a new one. Only once that transaction can no longer be accepted (near
  * expiry) is it re-signed, and then only after the chain said it did not land
- * (`transaction_status_api.find_transaction` answers expired; a reply is also looked up with
- * find_comments). While the chain cannot say, the send fails with [BroadcastException.Network]
- * `undecided` and nothing new is signed, so no operation (a transfer included) goes out twice.
+ * (`transaction_status_api.find_transaction` answers expired; a post or reply the chain shows
+ * just as it was sent is in without it). While the chain cannot say, the send fails with
+ * [BroadcastException.Network] `undecided` and nothing new is signed, so no operation (a
+ * transfer included) goes out twice.
  */
 class PendingBroadcast internal constructor(
     private val broadcaster: HiveBroadcaster,
     val operations: List<Operation>,
     private val key: PrivateKey,
     internal val idempotencyKey: String?,
+    /** Hears of each transaction signed for this broadcast, before any node can have it. */
+    internal val onSigned: (suspend (SignedTransaction) -> Unit)? = null,
 ) {
     private val mutex = Mutex()
 
@@ -60,9 +67,22 @@ class PendingBroadcast internal constructor(
     var signed: SignedTransaction? = null
         internal set
 
-    /** True after a failure that might have happened after a node took the transaction. */
+    /**
+     * True after a failure that might have happened after a node took the transaction in [signed]: nothing new is signed until the
+     * chain said that one did not land. It is about that one transaction: once the chain ruled it out, this is false again.
+     */
     var mayHaveLanded: Boolean = false
-        internal set
+        internal set(value) {
+            field = value
+            if (value) wasInDoubt = true
+        }
+
+    /** [mayHaveLanded] was true for this transaction or an earlier one of this broadcast: an identical vote on chain is our own. */
+    internal var wasInDoubt: Boolean = false
+        private set
+
+    /** How this broadcast ends once the chain ruled [signed] out, when its doubt came from an error answer ([NodeFailureException.answer]). */
+    internal var answered: RpcErrorException? = null
 
     /** Set once the broadcast succeeded (or was confirmed to have landed). */
     var result: BroadcastResult? = null
@@ -83,7 +103,8 @@ class PendingBroadcast internal constructor(
  * Builds, signs and broadcasts transactions the way @ecency/sdk's hive-tx does:
  * a TaPoS reference [TAPOS_DEPTH] blocks behind head (falling back to head), expiration
  * [expirationMillis] from now, `condenser_api.broadcast_transaction` (async: returns once a
- * node accepts it), and a "Duplicate transaction" answer read as success.
+ * node accepts it), and a "Duplicate transaction" answer read as an acceptance. A payment whose answer
+ * was lost before is sent only once a block has it.
  *
  * [vote] and [comment] are idempotent across retries: while an earlier attempt with the same
  * arguments (or the same draft) failed with [BroadcastException.Network], calling them again
@@ -150,13 +171,16 @@ class HiveBroadcaster(
     /**
      * As [broadcastIdempotent], for an [id] naming one user action (a transfer the user confirmed once): only a
      * retry of that action resumes it, however late, and once it ended [BroadcastException.Unconfirmed] the same
-     * id never sends again (for [TOMBSTONE_MILLIS]). Value-moving operations go through here.
+     * id never sends again (for [TOMBSTONE_MILLIS]). Value-moving operations go through here. [onSigned] is told each
+     * transaction signed for the action before it is sent, so what may land is known even when the app ends meanwhile.
      */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun broadcastAction(id: String, operations: List<Operation>, key: PrivateKey): BroadcastResult =
-        idempotent(id, operations, key, actionScoped = true)
+    suspend fun broadcastAction(id: String, operations: List<Operation>, key: PrivateKey, onSigned: (suspend (SignedTransaction) -> Unit)? = null): BroadcastResult =
+        idempotent(id, operations, key, actionScoped = true, onSigned)
 
-    private suspend fun idempotent(id: String, operations: List<Operation>, key: PrivateKey, actionScoped: Boolean): BroadcastResult {
+    private suspend fun idempotent(
+        id: String, operations: List<Operation>, key: PrivateKey, actionScoped: Boolean, onSigned: (suspend (SignedTransaction) -> Unit)? = null,
+    ): BroadcastResult {
         val pending = inFlightMutex.withLock {
             val now = nowMillis()
             tombstones.entries.removeAll { now - it.value.second > TOMBSTONE_MILLIS }
@@ -166,7 +190,9 @@ class HiveBroadcaster(
                 // operations again are a new action, not a retry of the old one
                 // (only for operations whose repetition changes nothing; anything else stays the retry it may be)
                 ?.takeIf { actionScoped || !RepeatSafeOps.all(operations) || !it.agedOut(now) }
-            existing ?: PendingBroadcast(this, operations, key, id).also {
+            // operations asked for again (a second tap on a vote) are a new try: what the servers said about the last one is not its answer
+            if (!actionScoped) existing?.answered = null
+            existing ?: PendingBroadcast(this, operations, key, id, onSigned).also {
                 inFlight.remove(id)
                 inFlight[id] = it
                 while (inFlight.size > MAX_IN_FLIGHT) inFlight.remove(inFlight.keys.first())
@@ -222,63 +248,44 @@ class HiveBroadcaster(
 
     /** The send loop behind [PendingBroadcast.send]. */
     internal suspend fun drive(p: PendingBroadcast, key: PrivateKey): BroadcastResult = mapped(p) {
-        var resignedAfterExpiry = false
         while (true) {
             var tx = p.signed
-            val stale = tx == null || nowMillis() >= failoverDeadline(tx)
-            if (stale) {
+            if (tx == null || nowMillis() >= failoverDeadline(tx)) {
                 // An earlier send may be on chain: sign anew only once the chain says it is not (never a second transfer)
-                val earlier = tx
-                if (p.mayHaveLanded && earlier != null) {
-                    when (landed(p, earlier)) {
-                        Landing.LANDED -> return@mapped succeed(p, earlier.id)
-                        Landing.UNDECIDED -> throw undecided(p, earlier, tooOld = false)
-                        Landing.NOT_EXPIRED -> throw notExpired(p, earlier)
-                        Landing.TOO_OLD -> throw undecided(p, earlier, tooOld = true)
-                        Landing.NOT_LANDED -> {}
-                    }
+                if (tx != null && p.mayHaveLanded) {
+                    decided(p, tx)?.let { return@mapped it }
+                    // no answer was lost, and it did not land: what the nodes said is the outcome, not a reason to sign the same again
+                    p.answered?.takeUnless { BroadcastException.mayPassLater(it) }?.let { throw BroadcastException.from(it) }
                 }
                 tx = signInternal(p.operations, key)
                 p.signed = tx
+                p.answered = null
+                p.onSigned?.invoke(tx)
             }
             try {
-                api.client.broadcast("condenser_api.broadcast_transaction", buildJsonArray { add(tx.json) }, failoverDeadline(tx))
-                return@mapped succeed(p, tx.id)
+                api.client.broadcast("condenser_api.broadcast_transaction", buildJsonArray { add(tx.json) }, failoverDeadline(tx)) { p.mayHaveLanded = true }
+                taken(p, tx)?.let { return@mapped it }
             } catch (e: RpcErrorException) {
-                // The chain already has this very transaction (a retry, or a double tap): it is in.
-                if (e.rpcMessage.contains("Duplicate transaction", ignoreCase = true)) return@mapped succeed(p, tx.id)
-                val typed = BroadcastException.from(e)
-                // An earlier send of the same vote may have landed: an identical vote is our own.
-                if (typed is BroadcastException.DuplicateVote && p.mayHaveLanded) return@mapped succeed(p, tx.id)
-                // Expired (or unknown TaPoS) before a resend got through: an earlier send may still be in. Re-sign once,
-                // and only after the chain said that one is not.
-                if (p.mayHaveLanded && !resignedAfterExpiry && BroadcastException.isExpiredOrTapos(e)) {
-                    when (landed(p, tx)) {
-                        Landing.LANDED -> return@mapped succeed(p, tx.id)
-                        Landing.UNDECIDED -> throw undecided(p, tx, tooOld = false)
-                        Landing.NOT_EXPIRED -> throw notExpired(p, tx)
-                        Landing.TOO_OLD -> throw undecided(p, tx, tooOld = true)
-                        Landing.NOT_LANDED -> {}
-                    }
-                    resignedAfterExpiry = true
-                    p.signed = null
+                // That node has this very transaction already (a retry, or a double tap).
+                if (e.rpcMessage.contains("Duplicate transaction", ignoreCase = true)) {
+                    taken(p, tx)?.let { return@mapped it }
                     continue
                 }
-                // Any other rejection of a resend (a lagging node's RC or balance assert, say) may be about a
-                // transaction an earlier send already put in: only the chain decides. In: success. Unknown: undecided,
-                // the pending stays and nothing is signed. Out: the rejection is the answer.
+                val typed = BroadcastException.from(e)
+                // An earlier send of the same vote may have landed: an identical vote is our own.
+                if (typed is BroadcastException.DuplicateVote && p.wasInDoubt) return@mapped succeed(p, tx.id)
+                // The rejection of a resend (a lagging node's RC or balance assert, say) may be about a transaction an
+                // earlier send already put in: only the chain decides. In: success. Unknown: undecided, the pending stays
+                // and nothing is signed. Out: the rejection is the answer; expired (or an unknown TaPoS) is signed anew,
+                // once: the new transaction is in no doubt, so its rejection ends this call.
                 if (p.mayHaveLanded) {
-                    when (landed(p, tx)) {
-                        Landing.LANDED -> return@mapped succeed(p, tx.id)
-                        Landing.UNDECIDED -> throw undecided(p, tx, tooOld = false)
-                        Landing.NOT_EXPIRED -> throw notExpired(p, tx)
-                        Landing.TOO_OLD -> throw undecided(p, tx, tooOld = true)
-                        Landing.NOT_LANDED -> {}
-                    }
+                    decided(p, tx)?.let { return@mapped it }
+                    if (BroadcastException.isExpiredOrTapos(e)) continue
                 }
                 throw typed
             } catch (e: HiveApiException) {
                 if (e !is NodeFailureException || e.mayHaveReachedNode) p.mayHaveLanded = true
+                p.answered = (e as? NodeFailureException)?.answer
                 throw BroadcastException.from(e, p)
             }
         }
@@ -287,19 +294,43 @@ class HiveBroadcaster(
     }
 
     /**
+     * A node has [tx]: done, but for a payment one of whose answers was lost. That node may be cut off from the others, so only
+     * a block says that such a payment is in ([decided]; null: it is out, sign anew). Repeat-safe operations need no more.
+     */
+    private suspend fun taken(p: PendingBroadcast, tx: SignedTransaction): BroadcastResult? =
+        if (!p.mayHaveLanded || RepeatSafeOps.all(p.operations)) succeed(p, tx.id) else decided(p, tx)
+
+    /**
+     * What the chain says about [tx], whose earlier send is in doubt. In: the result. Not decided (yet, or for good): thrown,
+     * nothing is signed. Out: null, and the doubt is over with it: what is signed next has not been sent by anyone, so its refusal is
+     * the answer at once, and a failure before it left the phone means nothing was sent.
+     */
+    private suspend fun decided(p: PendingBroadcast, tx: SignedTransaction): BroadcastResult? = when (landed(p, tx)) {
+        Landing.LANDED -> succeed(p, tx.id, inBlock = true)
+        Landing.UNDECIDED -> throw undecided(p, tx, tooOld = false)
+        Landing.NOT_EXPIRED -> throw notExpired(p, tx)
+        Landing.TOO_OLD -> throw undecided(p, tx, tooOld = true)
+        Landing.NOT_LANDED -> {
+            p.signed = null
+            p.mayHaveLanded = false
+            null
+        }
+    }
+
+    /**
+     * The status API said "unknown" for [tx] with its expiration given, or "within_mempool": the chain's head is still before
+     * that expiration, so it cannot be past it plus [AGE_OUT_MILLIS] either. Undecided, and the chain's head is not read.
+     */
+    private fun notExpired(p: PendingBroadcast, tx: SignedTransaction): BroadcastException =
+        BroadcastException.Network(IllegalStateException("transaction ${tx.id} not found yet"), p, undecided = true)
+
+    /**
      * The chain cannot say whether [tx] went in: nothing is signed. That ends as [BroadcastException.Unconfirmed]
      * only when [tx] can no longer be valid by the CHAIN's clock: the status API called it too old, or the chain's
      * head time is past its expiration plus [AGE_OUT_MILLIS] (the device clock may be anything). Until then it is a
      * retryable [BroadcastException.Network] (undecided), and the user is never told to start again while [tx]
      * may still go in.
      */
-    /**
-     * The status API said "unknown" for [tx] with its expiration given: the chain's head is still before that expiration,
-     * so it cannot be past it plus [AGE_OUT_MILLIS] either. Undecided, and the chain's head is not read.
-     */
-    private fun notExpired(p: PendingBroadcast, tx: SignedTransaction): BroadcastException =
-        BroadcastException.Network(IllegalStateException("transaction ${tx.id} not found yet"), p, undecided = true)
-
     private suspend fun undecided(p: PendingBroadcast, tx: SignedTransaction, tooOld: Boolean): BroadcastException {
         val cause = IllegalStateException("transaction ${tx.id} not found yet")
         if (tooOld) return BroadcastException.Unconfirmed(tx.id, cause)
@@ -315,28 +346,35 @@ class HiveBroadcaster(
         else BroadcastException.Network(cause, p, undecided = true)
     }
 
-    private fun succeed(p: PendingBroadcast, txId: String) = BroadcastResult(txId, p.signed?.let(::expiresAt)).also { p.result = it }
+    private fun succeed(p: PendingBroadcast, txId: String, inBlock: Boolean = false) =
+        BroadcastResult(txId, p.signed?.let(::expiresAt), inBlock).also { p.result = it }
 
     private enum class Landing { LANDED, NOT_LANDED, UNDECIDED, NOT_EXPIRED, TOO_OLD }
 
     /**
-     * Did [tx], sent before with an uncertain outcome, land? A reply found on chain is in (its comment_options
-     * went in the same transaction). Otherwise the chain's transaction status decides: in the mempool or a block
-     * is in, irreversibly expired is out; "expired_reversible", "unknown" (not expired yet for that node),
-     * "too_old" or a failed lookup cannot decide, and nothing new is signed then.
+     * Did [tx], sent before with an uncertain outcome, land? A post or reply the chain shows just as it was sent is in
+     * ([shown]). Otherwise the chain's transaction status decides: in a block is in, irreversibly
+     * expired is out; "expired_reversible", "unknown" (not expired yet for that node), "too_old" or a failed lookup
+     * cannot decide, and nothing new is signed then. In a node's mempool is not in yet (that node may be cut off
+     * from the others), so it is asked again while the next blocks come.
      */
     private suspend fun landed(p: PendingBroadcast, tx: SignedTransaction): Landing {
         try {
-            val comment = p.operations.filterIsInstance<Comment>().firstOrNull()
-            if (comment != null && api.contentExists(comment.author, comment.permlink)) return Landing.LANDED
-            return when (api.transactionStatus(tx.id, tx.transaction.expiration)) {
-                "within_mempool", "within_reversible_block", "within_irreversible_block" -> Landing.LANDED
+            if (shown(p.operations)) return Landing.LANDED
+            var status = api.transactionStatus(tx.id, tx.transaction.expiration)
+            var lookups = 0
+            while (status == "within_mempool" && lookups++ < MEMPOOL_LOOKUPS) {
+                delay(BLOCK_MILLIS)
+                status = api.transactionStatus(tx.id, tx.transaction.expiration)
+            }
+            return when (status) {
+                "within_reversible_block", "within_irreversible_block" -> Landing.LANDED
                 // only an irreversible expiry is final (hive-tx checkStatus): a reversible one can still change
                 "expired_irreversible" -> Landing.NOT_LANDED
                 // past the status API's window: the transaction is long invalid, but whether it went in is unknowable
                 "too_old" -> Landing.TOO_OLD
-                // not found and, by the chain's clock, not expired yet (the expiration is always given)
-                "unknown" -> Landing.NOT_EXPIRED
+                // not in a block and, by the chain's clock, not expired yet (the expiration is always given)
+                "unknown", "within_mempool" -> Landing.NOT_EXPIRED
                 else -> Landing.UNDECIDED
             }
         } catch (e: CancellationException) {
@@ -345,6 +383,17 @@ class HiveBroadcaster(
             // not reported: the send stays undecided, which its caller reports
             return Landing.UNDECIDED
         }
+    }
+
+    /**
+     * The chain shows what [operations] publish: each post and reply is there with what its operation sets, and nothing goes with
+     * them but their comment_options (a payment in the same transaction is not proven by a text). That a post exists proves
+     * nothing: the one under edit always does. An edit sent as a patch never compares equal, so its transaction decides.
+     */
+    private suspend fun shown(operations: List<Operation>): Boolean {
+        val posts = operations.filterIsInstance<Comment>()
+        return posts.isNotEmpty() && operations.all { it is Comment || it is CommentOptions } &&
+            posts.all { api.content(it.author, it.permlink)?.isAsSetBy(it) == true }
     }
 
     /** Until when a send of [tx] may still fail over or be re-sent (hive-tx: expiry - timeout - 5 s). */
@@ -406,6 +455,10 @@ class HiveBroadcaster(
         const val MAX_TRANSACTION_SIZE = 64 * 1024
 
         private const val MAX_IN_FLIGHT = 64
+
+        /** Time between two blocks, and how many more times a transaction that waits in a node's mempool is looked up. */
+        private const val BLOCK_MILLIS = 3_000L
+        private const val MEMPOOL_LOOKUPS = 3
 
         /**
          * Chain time after a transaction's expiration when an undecided one is closed as unconfirmed (irreversibility

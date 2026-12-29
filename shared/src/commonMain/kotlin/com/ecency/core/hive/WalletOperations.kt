@@ -238,7 +238,7 @@ data class DelegateVestingShares(val delegator: String, val delegatee: String, v
 
 /**
  * A transfer repeated every [recurrence] hours, [executions] times (HF25). [amount] 0 removes an existing one.
- * No extensions (no pair id), as the SDK builds it.
+ * [pairId] names one of several to the same account (HF28); 0, the plain one, goes without the extension.
  */
 data class RecurrentTransfer(
     val from: String,
@@ -247,12 +247,14 @@ data class RecurrentTransfer(
     val memo: String,
     val recurrence: Int,
     val executions: Int,
+    val pairId: Int = 0,
 ) : Operation {
     init {
         requireLiquid(amount, "recurrent transfer")
         require(amount.units >= 0) { "recurrent transfer must not be negative" }
         require(recurrence in 24..0xffff) { "recurrence must be at least 24 hours" }
         require(executions in 0..0xffff) { "executions out of range" }
+        require(pairId in 0..0xff) { "pair id out of range" }
     }
 
     override fun write(writer: HiveWriter) = with(writer) {
@@ -263,6 +265,12 @@ data class RecurrentTransfer(
         string(memo)
         u16(recurrence)
         u16(executions)
-        varint32(0) // extensions
+        if (pairId == 0) {
+            varint32(0) // extensions
+        } else {
+            varint32(1) // one extension
+            varint32(1) // recurrent_transfer_pair_id (0 is void_t)
+            u8(pairId)
+        }
     }
 }

@@ -70,6 +70,10 @@ data class SessionState(
 ) {
     val isLoggedIn: Boolean get() = username != null
     val currentAccount: AccountSummary? get() = accounts.firstOrNull { it.isCurrent }
+
+    /** Who is on this device; null while nobody can tell: not read yet, or a storage error with nothing listed. */
+    internal val onDevice: Set<String>?
+        get() = accounts.map { it.username }.toSet().takeUnless { isLoading || accounts.isEmpty() && error?.kind == ErrorKind.STORAGE }
 }
 
 /** Runs after every sign-in (RN usePostLogin): prefetches what the account needs. Failures are ignored. */
@@ -80,7 +84,7 @@ fun interface PostLoginHook {
 
 /**
  * Sign-in, accounts and the Ecency session for both UIs, over the shared [com.ecency.core.auth.AccountManager]:
- * key (master password or WIF), HiveSigner code, HiveAuth, the ecency.com `/auth` code and auth-transfer
+ * key (master password or WIF), HiveSigner code, HiveAuth, the account e-mail's login link and auth-transfer
  * links, switching, per-account logout and logout of every account.
  *
  * A sign-in that changes the current account clears the previous account's votes and drafts, refreshes the
@@ -136,6 +140,8 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
                 }
                 val user = current.username
                 if (announcing) {
+                    // what the failed read before this one had to say is over
+                    clearError()
                     // the RN import changed the current account, or an earlier read failed: told only now, once the
                     // state holds it, and only when the screens had been told another one (before any read, they
                     // wait for this one)
@@ -161,6 +167,11 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
         announceNext = true
         toldBase = if (current.isLoading) NOT_TOLD else current.username
         start()
+    }
+
+    /** The store works again (the app lock's start got through, the lost key is back): reads what a failed read left out. */
+    internal fun startIfReadFailed() {
+        if (announceNext) start()
     }
 
     /**
@@ -221,7 +232,7 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun loginWithHiveSignerCode(code: String): String = signIn { env.accounts.loginWithHiveSignerCode(code) }
 
-    /** An ecency.com `/auth?username&code` link the user confirmed. */
+    /** The account e-mail's login link, which the user confirmed. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun loginWithWebCode(link: AuthLink.CodeLogin): String = signIn { env.accounts.loginWithWebCode(link) }
 
@@ -278,13 +289,9 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
 
     /** Closes the HiveAuth sheet; a request still waiting is abandoned (RN reset()). */
     fun cancelHiveAuth() {
-        val job = hiveAuthJob
+        hiveAuthJob?.cancel()
         hiveAuthJob = null
         setState { it.copy(hiveAuth = null) }
-        if (job?.isActive == true) {
-            job.cancel()
-            scope.launch { runCatching { env.hiveAuth.close() } }
-        }
     }
 
     private suspend fun signIn(block: suspend () -> AccountSummary): String {

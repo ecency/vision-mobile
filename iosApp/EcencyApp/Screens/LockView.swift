@@ -134,7 +134,8 @@ func announce(_ text: String) {
 
 /// The RN PIN screen (src/screens/pinCode/children/pinCodeView.tsx and pinCodeStyles.ts, NumericKeyboard,
 /// PinAnimatedInput, CircularButton): close button, avatar, @username in blue, the information text, four
-/// dots, the circular keypad and "Oh, I forgot it...".
+/// dots, the circular keypad and "Oh, I forgot it...". A message that names keys (`padMessage`) takes the avatar's
+/// place and scrolls, so the keypad stays where it is.
 struct PinScreen: View {
     let lock: AppLockState
     let prompt: PinPrompt
@@ -150,6 +151,8 @@ struct PinScreen: View {
     private var offersBiometric: Bool { lock.offersBiometric && biometricAvailable }
 
     var body: some View {
+        let message = model.padMessage(prompt: prompt)
+        let names = message != prompt.message
         GeometryReader { geo in
             // RN pinCodeStyles flex: logo 2, title 1, information 1, dots 1, keyboard 6, forgot 2
             let top = geo.size.height / 15
@@ -169,12 +172,14 @@ struct PinScreen: View {
                 }
                 .frame(height: minTapTarget)
                 .padding(.horizontal, 16)
-                Group {
-                    if let name = lock.username {
-                        AvatarView(url: PostCard.companion.avatarUrl(account: name, proxyBase: proxyBase, size: "medium"), size: 64)
+                if !names {
+                    Group {
+                        if let name = lock.username {
+                            AvatarView(url: PostCard.companion.avatarUrl(account: name, proxyBase: proxyBase, size: "medium"), size: 64)
+                        }
                     }
+                    .frame(height: unit * 2)
                 }
-                .frame(height: unit * 2)
                 Text(lock.username.map { "@\($0)" } ?? "")
                     .scaledFont(20, weight: .bold, relativeTo: .title3)
                     .minimumScaleFactor(0.5)
@@ -182,25 +187,15 @@ struct PinScreen: View {
                     .foregroundStyle(Color(hex: 0x357CE6))
                     .frame(height: unit)
                     .accessibilityIdentifier("pin-username")
-                VStack(spacing: 6) {
-                    Text(prompt.message)
-                        .scaledFont(14, relativeTo: .subheadline)
-                        .minimumScaleFactor(0.6)
-                        .foregroundStyle(theme.text)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("pin-message")
-                    if let error = lock.promptError {
-                        Text(error)
-                            .scaledFont(13, relativeTo: .footnote)
-                            .minimumScaleFactor(0.6)
-                            .foregroundStyle(theme.dangerText)
-                            .multilineTextAlignment(.center)
-                            .accessibilityIdentifier("pin-error")
+                Group {
+                    if names {
+                        ScrollView { information(message) }.scrollBounceBehavior(.basedOnSize)
+                    } else {
+                        information(message)
                     }
                 }
                 .padding(.horizontal, 24)
-                .frame(height: unit, alignment: .top)
+                .frame(height: names ? unit * 3 : unit, alignment: .top)
                 PinDots(filled: Int(prompt.digits))
                     .shake(count: shakes, motion: motion)
                     .sensoryFeedback(.error, trigger: shakes)
@@ -237,15 +232,39 @@ struct PinScreen: View {
         .onChange(of: prompt) { old, new in
             if MotionPolicy.shared.pinRejected(before: old, now: new) { shakes += 1 }
         }
-        .onChange(of: (lock.promptError ?? "") + prompt.message) { _, _ in
-            if let error = lock.promptError { announce("\(error) \(prompt.message)") }
+        .onChange(of: (lock.promptError ?? "") + message) { _, _ in
+            if let error = lock.promptError { announce("\(error) \(message)") }
         }
+        // a relock takes the pad's place: what was asked over the open app is not on the lock screen
+        .onChange(of: prompt.purpose) { _, _ in confirmForgot = false }
         .alert(AccountCopy.shared.WARNING, isPresented: $confirmForgot) {
             Button(UiCopy.shared.CLEAR, role: .destructive) { model.forgotPin() }.accessibilityIdentifier("pin-forgot-confirm")
             Button(UiCopy.shared.CANCEL, role: .cancel) {}
         } message: {
-            Text(AuthUiCopy.shared.CLEAR_USER_DATA_CONFIRM)
+            Text(model.forgotMessage(prompt: prompt))
         }
+    }
+
+    /// RN's information text, and under it what went wrong.
+    private func information(_ message: String) -> some View {
+        VStack(spacing: 6) {
+            Text(message)
+                .scaledFont(14, relativeTo: .subheadline)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(theme.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("pin-message")
+            if let error = lock.promptError {
+                Text(error)
+                    .scaledFont(13, relativeTo: .footnote)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(theme.dangerText)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("pin-error")
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func startBiometric() {

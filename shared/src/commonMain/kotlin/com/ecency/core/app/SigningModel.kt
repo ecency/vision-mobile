@@ -4,16 +4,20 @@ import com.ecency.core.api.broadcast.OperationJson
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.KeyLogin
 import com.ecency.core.auth.AuthUpgradeChoice
+import com.ecency.core.auth.HiveAuthProtocol
 import com.ecency.core.auth.HiveAuthSession
+import com.ecency.core.auth.HiveAuthWait
 import com.ecency.core.auth.HiveSigner
 import com.ecency.core.auth.HiveSignerApi
 import com.ecency.core.auth.HiveSignerSignResult
+import com.ecency.core.auth.LoginMethod
 import com.ecency.core.auth.OperationAuthority
 import com.ecency.core.auth.SignedBroadcast
 import com.ecency.core.auth.SigningBackends
 import com.ecency.core.auth.SigningRouter
 import com.ecency.core.auth.KeyInput
 import com.ecency.core.auth.TempActiveKey
+import com.ecency.core.auth.loginMethod
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.l10n.L
@@ -54,7 +58,10 @@ sealed interface SigningPrompt {
     /** RN hiveSignerModal: HiveSigner's signing page in the in-app web view. */
     data class HiveSignerHot(override val username: String, val url: String) : SigningPrompt
 
-    /** RN hiveAuthBroadcastSheet: the request waits for the wallet app; [link] brings it up. */
+    /**
+     * RN hiveAuthBroadcastSheet: the request waits for the wallet app; [link] brings it up. A wallet the relay has no
+     * session of signs in first, under this same prompt: two requests, one after the other.
+     */
     data class HiveAuthBroadcast(
         override val username: String,
         val step: HiveAuthStep,
@@ -63,7 +70,32 @@ sealed interface SigningPrompt {
         /** The relay request [link] belongs to; the wallet opens by itself once per request ([walletOpened]). */
         val requestId: String? = null,
         val openWallet: Boolean = false,
-    ) : SigningPrompt
+        val turn: Turn = Turn.ONLY,
+    ) : SigningPrompt {
+        /** The request alone, or the wallet's sign in and the request after it: the user approves both, so the sheet counts them. */
+        enum class Turn { ONLY, SIGN_IN, AFTER_SIGN_IN }
+
+        val message: String
+            get() = when {
+                step != HiveAuthStep.WAITING -> HiveAuthCopy.INITIATING
+                turn == Turn.SIGN_IN -> AuthUiCopy.APPROVE_THE_SIGN_IN_FIRST
+                turn == Turn.AFTER_SIGN_IN -> AuthUiCopy.APPROVE_THE_REQUEST_AFTER_SIGN_IN
+                else -> AuthUiCopy.APPROVE_THE_REQUEST_IN
+            }
+    }
+
+    /**
+     * A payment equal to one that is not confirmed yet, or that went through ([wentThrough]) while the user does not know
+     * it ([WalletSends]): question [id] ([Questions]) asks whether it goes out all the same ([SigningModel.sendAgain]) or
+     * not ([SigningModel.cancel]).
+     */
+    data class SendAgain(override val username: String, val operation: String, val id: Long, val wentThrough: Boolean) : SigningPrompt {
+        val message: String
+            get() = with(L.native.walletSends) {
+                val label = WalletCopy.operationLabel(operation)
+                if (wentThrough) sameWentThrough(label = label, account = username) else sameUnconfirmed(label = label, account = username)
+            }
+    }
 }
 
 data class SigningState(val prompt: SigningPrompt? = null)
@@ -108,6 +140,7 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
     private var cancelSignal: CompletableDeferred<Unit>? = null
     private var hotResult: CompletableDeferred<HiveSignerSignResult>? = null
     private var upgradeChoice: CompletableDeferred<AuthUpgradeChoice?>? = null
+    private var sendAgainYes: CompletableDeferred<Unit>? = null
 
     /** Signs and broadcasts [ops] for [username] with [authority] (default: the operations' own). */
     @Throws(Exception::class)
@@ -144,20 +177,27 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         try {
             // not cancellable, as the failure paths: a settle cut off after its write would leave the queued record
             // of this send to be replayed over it (CodeRabbit on #3756)
-            return send().also { withContext(kotlinx.coroutines.NonCancellable) { env.sendJournal.settle(username, actionId) } }
+            return send().also { withContext(kotlinx.coroutines.NonCancellable) { if (it.inBlock) env.sendJournal.settle(username, actionId) else env.sendJournal.taken(username, actionId) } }
         } catch (e: com.ecency.core.api.broadcast.BroadcastException.Network) {
             val pending = e.pending
             val tx = pending?.signed
-            if (pending != null && tx != null && pending.mayHaveLanded) {
-                withContext(kotlinx.coroutines.NonCancellable) {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                if (pending != null && tx != null && pending.mayHaveLanded) {
                     env.sendJournal.record(username, actionId, operation, tx.id, tx.transaction.expiration)
+                } else if (pending != null) {
+                    // nothing of this action is in doubt: a transaction kept from before was ruled out by the chain
+                    env.sendJournal.settle(username, actionId)
                 }
             }
+            throw e
+        } catch (e: com.ecency.core.api.broadcast.BroadcastException.Unconfirmed) {
+            // closed, not decided: the same payment asks first, and the notice stays until it is read
+            withContext(kotlinx.coroutines.NonCancellable) { env.sendJournal.unconfirmed(username, actionId) }
             throw e
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // decided in this run (refused, or closed as unconfirmed, which the screen shows): nothing to resolve later
+            // decided in this run (refused): nothing to resolve later
             withContext(kotlinx.coroutines.NonCancellable) { env.sendJournal.settle(username, actionId) }
             throw e
         }
@@ -214,6 +254,11 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         val result = HiveSigner.parseSignResult(url, env.auth.hiveSigner) ?: return false
         hotResult?.complete(result)
         return true
+    }
+
+    /** The yes of a [SigningPrompt.SendAgain], given to question [id]; one that comes too early counts for nothing ([Questions]). */
+    fun sendAgain(id: Long) {
+        if ((current.prompt as? SigningPrompt.SendAgain)?.id == id && env.questions.takesYes(id)) sendAgainYes?.complete(Unit)
     }
 
     /** Upgrade sheet: sign with HiveSigner or HiveAuth instead. */
@@ -280,6 +325,23 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         }
     }
 
+    /** Main thread. Asks whether a payment equal to an earlier one goes out all the same ([SigningPrompt.SendAgain]). */
+    internal suspend fun asksSendAgain(username: String, operation: String, wentThrough: Boolean): Boolean {
+        val id = env.questions.nextId()
+        val yes = CompletableDeferred<Unit>()
+        return try {
+            withContext(generationOf(username)) {
+                prompted(SigningPrompt.SendAgain(username, operation, id, wentThrough), onStart = { sendAgainYes = yes }) { yes.await() }
+            }
+            true
+        } catch (e: AuthException.Cancelled) {
+            false
+        } finally {
+            sendAgainYes = null
+            env.questions.gone(id)
+        }
+    }
+
     // ---- SigningBackends ----
 
     override suspend fun account(username: String): VaultAccount? = env.accounts.vaultAccount(username)
@@ -292,9 +354,16 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         val action = kotlinx.coroutines.currentCoroutineContext()[SigningAction]?.id
         val broadcaster = env.api.broadcaster
         return when {
-            // one user action: only its retry resumes it; the user is part of the key. An outcome the chain has not
-            // told yet goes into the restart journal until it settles.
-            action != null -> journaled(username, action, operationName(ops)) { broadcaster.broadcastAction(actionKey(username, action, ops), operations, key) }
+            // one user action: only its retry resumes it; the user is part of the key. Each transaction signed for it is
+            // in the restart journal before it is sent, until the action settles.
+            action != null -> {
+                val payment = withContext(env.dispatchers.io) { WalletSends.paymentOf(ops) }
+                journaled(username, action, operationName(ops)) {
+                    broadcaster.broadcastAction(actionKey(username, action, ops), operations, key) { tx ->
+                        env.sendJournal.sending(username, action, operationName(ops), tx.id, tx.transaction.expiration, payment)
+                    }
+                }
+            }
             // repeating these changes nothing (a vote, a follow, a post edit): the operations' JSON is the key
             com.ecency.core.api.broadcast.RepeatSafeOps.all(operations) -> broadcaster.broadcastIdempotent("ops/$username/$ops", operations, key)
             // anything that moves value must name its action, or a deliberate second transfer could read as a retry
@@ -321,12 +390,23 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         }
     }
 
+    /**
+     * RN useHiveAuth. An account that signed in with HiveAuth sends under its stored session; when the relay has none of
+     * its wallet any more, the wallet signs in again with the stored key and the request goes out once more. Any other
+     * account (the auth upgrade offers the wallet to all of them) has no session: its wallet signs in first, with a new
+     * key kept for this send alone (beyond RN: a wallet reads only what comes under a key it has).
+     */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     override suspend fun broadcastWithHiveAuth(username: String, ops: JsonArray, authority: KeyRole): String? {
         val account = env.accounts.vaultAccount(username) ?: throw AuthException.NotSignedIn()
-        val key = account.hiveAuthKey?.takeIf { it.isNotEmpty() }
-            ?: throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED, AuthException.HiveAuth.NO_KEY)
-        val session = HiveAuthSession(username, key, account.hiveAuthToken, account.hiveAuthExpiry)
+        val hasSession = account.authType?.loginMethod() == LoginMethod.HIVEAUTH
+        val session = if (hasSession) {
+            val key = account.hiveAuthKey?.takeIf { it.isNotEmpty() }
+                ?: throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.SESSION_EXPIRED, AuthException.HiveAuth.NO_KEY)
+            HiveAuthSession(username, key, account.hiveAuthToken, account.hiveAuthExpiry)
+        } else {
+            HiveAuthSession(username, HiveAuthProtocol.newAuthKey(), null, 0)
+        }
         // never weaker than the authority the router resolved; HiveAuth has no owner key type
         val keyType = OperationAuthority.hiveAuthKeyType(ops).let { if (it == KeyRole.POSTING && authority == KeyRole.ACTIVE) KeyRole.ACTIVE else it }
         if (keyType == KeyRole.OWNER || authority == KeyRole.OWNER) throw AuthException.UnsupportedOperation(L.native.dappBridgeOps.ownerRefused)
@@ -334,7 +414,18 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         val sent = kotlin.concurrent.atomics.AtomicBoolean(false)
         val txId = try {
             prompted(SigningPrompt.HiveAuthBroadcast(username, HiveAuthStep.INITIATING)) {
-                hiveAuthBroadcast(session, keyType, ops) { sent.store(true) }
+                val send: suspend (HiveAuthSession) -> String? = { s ->
+                    env.hiveAuth.broadcast(s, keyType, ops, onSent = { sent.store(true) }) { waitForWallet(it) }.txId
+                }
+                if (!hasSession) return@prompted send(walletSignIn(session))
+                try {
+                    send(session)
+                } catch (e: AuthException.HiveAuth) {
+                    if (e.reason != AuthException.HiveAuth.Reason.NO_SESSION) throw e
+                    // no wallet got that request: the next one is the first that can be signed
+                    sent.store(false)
+                    send(walletSignIn(session).also { saveWalletSession(it) })
+                }
             }
         } catch (e: AuthException.Cancelled) {
             if (sent.load()) throw AuthException.Cancelled(HIVE_AUTH_CLOSED, mayHaveSigned = true)
@@ -343,22 +434,36 @@ class SigningModel internal constructor(private val env: AppEnvironment) :
         return confirmedOnChain(txId, ops)
     }
 
-    private suspend fun hiveAuthBroadcast(session: HiveAuthSession, keyType: KeyRole, ops: JsonArray, onSent: () -> Unit): String? =
-        env.hiveAuth.broadcast(session, keyType, ops, onSent) { wait ->
-            setState { s ->
-                val p = s.prompt
-                if (p is SigningPrompt.HiveAuthBroadcast) {
-                    s.copy(
-                        prompt = p.copy(
-                            step = HiveAuthStep.WAITING, link = wait.link, expiresAtMillis = wait.expiresAtMillis,
-                            requestId = wait.uuid, openWallet = p.requestId != wait.uuid || p.openWallet,
-                        ),
-                    )
-                } else {
-                    s
-                }
-            }
-        }.txId
+    /** The relay holds a request for the wallet: the prompt shows its link and time, and brings the wallet up for it once. */
+    private fun waitForWallet(wait: HiveAuthWait) = walletPrompt { p ->
+        p.copy(
+            step = HiveAuthStep.WAITING, link = wait.link, expiresAtMillis = wait.expiresAtMillis,
+            requestId = wait.uuid, openWallet = p.requestId != wait.uuid || p.openWallet,
+        )
+    }
+
+    private fun walletPrompt(change: (SigningPrompt.HiveAuthBroadcast) -> SigningPrompt.HiveAuthBroadcast) = setState { s ->
+        val p = s.prompt
+        if (p is SigningPrompt.HiveAuthBroadcast) s.copy(prompt = change(p)) else s
+    }
+
+    /** The wallet gives [session]'s key a session at the relay (again). It signs nothing. */
+    private suspend fun walletSignIn(session: HiveAuthSession): HiveAuthSession {
+        walletPrompt { it.copy(turn = SigningPrompt.HiveAuthBroadcast.Turn.SIGN_IN) }
+        val signedIn = env.hiveAuth.authenticate(session.username, null, session.key, session.token) { waitForWallet(it) }.session
+        // answered: its link and time are not the next request's
+        walletPrompt { it.copy(step = HiveAuthStep.INITIATING, link = null, expiresAtMillis = 0, turn = SigningPrompt.HiveAuthBroadcast.Turn.AFTER_SIGN_IN) }
+        return if (signedIn.expiresAtMillis > 0) signedIn else signedIn.copy(expiresAtMillis = session.expiresAtMillis)
+    }
+
+    /** RN updateHiveAuthSession: the account's next send finds the relay's session. Not saved, only that send signs in again. */
+    private suspend fun saveWalletSession(session: HiveAuthSession) = try {
+        env.accounts.updateHiveAuthSession(session.username, session.token, session.expiresAtMillis)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "signing.hiveAuthSession")
+    }
 
     /**
      * A HiveAuth `sign_ack` is the relay's word: the transaction it names must be in a block

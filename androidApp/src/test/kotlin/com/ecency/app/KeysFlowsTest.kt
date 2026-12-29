@@ -1,13 +1,21 @@
 package com.ecency.app
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -34,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The keys screen ("Manage Authorities") on Android: the gate, reveal, both clipboards, import errors, closing. */
 @RunWith(RobolectricTestRunner::class)
@@ -82,7 +91,13 @@ class KeysFlowsTest {
         if (pin != null) PinLock(vault, 16).setPin(pin)
     }
 
-    private fun launch() = compose.setContent { EcencyTheme(dark = false) { EcencyApp(env, host, navigator) } }
+    private var fontScale by mutableStateOf(1f)
+
+    private fun launch() = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            EcencyTheme(dark = false) { EcencyApp(env, host, navigator) }
+        }
+    }
 
     private fun exists(tag: String) = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
@@ -175,6 +190,32 @@ class KeysFlowsTest {
         assertTrue("the window is secure while the keys show", sensitiveScreen.last())
     }
 
+    /** How many lines the posting row's private key takes, at a large text size. */
+    private fun linesOfThePrivateKey(): Int {
+        openKeys()
+        compose.runOnUiThread { fontScale = 2f }
+        compose.waitForIdle()
+        fun height() = compose.onNodeWithTag("keyValue:POSTING", useUnmergedTree = true).fetchSemanticsNode().size.height
+        val line = height()
+        compose.onNodeWithTag("keyButton:POSTING").performSemanticsAction(SemanticsActions.OnClick)
+        until { text("keyLabel:POSTING") == "Posting Key (Private)" }
+        return height() / line
+    }
+
+    /** Below Android 9 a private key cannot be copied (README "Privacy"): it is read off the screen, so all of it shows. */
+    @Test
+    @Config(sdk = [27])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real font metrics
+    fun aPrivateKeyThatCannotBeCopiedShowsWhole() {
+        val lines = linesOfThePrivateKey()
+        assertFalse(exists("keyCopy:POSTING"))
+        assertTrue("$lines line(s)", lines > 2)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPrivateKeyWithACopyButtonKeepsToOneLine() = assertEquals(1, linesOfThePrivateKey())
+
     @Test
     fun theWindowStaysSecureUntilTheLeavingKeysScreenIsGone() {
         openKeys()
@@ -206,6 +247,7 @@ class KeysFlowsTest {
         until { text("keyLabel:POSTING") == "Posting Key (Private)" }
         compose.onNodeWithTag("keyCopy:POSTING").performClick()
         waitFor("keyCopyWarning")
+        assertTrue(text("keyCopyWarning"), text("keyCopyWarning").endsWith("If you are in another app at that moment, it is cleared when you come back to Ecency."))
         assertTrue("nothing is copied before the warning was accepted", copiedSensitive.isEmpty())
         compose.onNodeWithTag("keyCopyConfirm").performClick()
         until { copiedSensitive.isNotEmpty() }

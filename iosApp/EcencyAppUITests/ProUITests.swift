@@ -42,6 +42,35 @@ final class ProUITests: XCTestCase {
         shot("member")
     }
 
+    /// The order is accepted and not delivered yet: the card and the sheet say so, also after the app was closed.
+    func testAPaidMembershipIsStillActivatingAfterARestart() {
+        let paid = ["-demoNoPro", "YES", "-demoOrdersWait", "YES"]
+        let app = launch(paid)
+        let card = app.buttons["pro-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        card.tap()
+        let buy = app.buttons["pro-buy"]
+        XCTAssertTrue(buy.waitForExistence(timeout: 10))
+        buy.tap()
+        XCTAssertTrue(element(app, "pro-activating").waitForExistence(timeout: 10))
+        XCTAssertFalse(buy.exists)
+        shot("activating-sheet")
+        app.buttons["pro-close"].tap()
+        let activating = "Payment received. Activating your membership."
+        expectation(for: NSPredicate(format: "label CONTAINS %@", activating), evaluatedWith: card)
+        waitForExpectations(timeout: 10)
+        app.terminate()
+
+        let again = launch(paid + ["-keepFakeStore", "YES"])
+        let after = again.buttons["pro-card"]
+        XCTAssertTrue(after.waitForExistence(timeout: 20))
+        XCTAssertTrue(after.label.contains(activating), after.label)
+        shot("activating-card")
+        after.tap()
+        XCTAssertTrue(element(again, "pro-activating").waitForExistence(timeout: 10))
+        XCTAssertFalse(again.buttons["pro-buy"].exists)
+    }
+
     func testAMemberSeesTheMemberStateAndCanExtend() {
         let app = launch([])
         XCTAssertTrue(element(app, "pro-card-member").waitForExistence(timeout: 20))

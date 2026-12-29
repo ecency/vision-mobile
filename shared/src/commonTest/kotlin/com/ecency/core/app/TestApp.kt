@@ -104,7 +104,21 @@ class TestApp(
     /** find_transaction answers by id (null: the test's own handler answers); "error" answers an RPC error. */
     var txStatus: (String) -> String? = { null }
 
-    val transport = FakeTransport { request -> chainTransaction(request) ?: handler(request) }
+    /** The transactions a node took (accepted, or had already): the chain has them in a block, unless a test says otherwise. */
+    private val taken = mutableSetOf<String>()
+
+    /** Whether [request] (find_transaction) asks about a transaction a node took. */
+    fun inBlock(request: Sent): Boolean = txIdOf(request).let { it in taken || it == HAS_TX }
+
+    val transport = FakeTransport { request ->
+        val answer = chainTransaction(request) ?: handler(request)
+        when {
+            request.method == "condenser_api.broadcast_transaction" -> answer.also { if ("\"result\"" in it.body || "Duplicate transaction" in it.body) taken += signedTxId(request) }
+            request.method == "transaction_status_api.find_transaction" && answer.status != 200 && inBlock(request) ->
+                FakeTransport.result(request, """{"status":"within_reversible_block"}""")
+            else -> answer
+        }
+    }
     val main = StandardTestDispatcher(scope.testScheduler, "main")
     val render = TrackingDispatcher(StandardTestDispatcher(scope.testScheduler, "render"))
     val io = (if (separateIo) StandardTestDispatcher(scope.testScheduler, "io") else main).let { ioWrap?.invoke(it) ?: it }
@@ -150,6 +164,28 @@ class TestApp(
 
     fun broadcasts() = transport.sent.filter { it.method == "condenser_api.broadcast_transaction" }
 
+    private val scheduler = scope.testScheduler
+
+    /** The app's and the signer's clocks go on with the test's time, so an undecided send ends there and not in real time. */
+    fun clocksOnTestTime() {
+        val start = scheduler.currentTime
+        clock = { NOW + scheduler.currentTime - start }
+        env.api.broadcaster.nowMillis = { clock() }
+    }
+
+    /** The screen's and the user's part of a question: it is in view, and they look at it for the moment its yes needs. */
+    fun lookAt(id: Long) {
+        env.questions.shown(id)
+        scheduler.advanceTimeBy(Questions.WAIT_MILLIS)
+        scheduler.runCurrent()
+    }
+
+    /** The user reads the open link question and approves it. */
+    fun approveLink() = with(env.authLinks) { lookAt(current.promptId); confirm(current.promptId) }
+
+    /** The user reads the request waiting in [browser] and confirms it. */
+    fun approve(browser: DappBrowserModel) = browser.current.prompt!!.id.let { lookAt(it); browser.confirm(it) }
+
     private fun txIdOf(request: Sent): String =
         Regex("[0-9a-f]{40}").find(request.params.toString())?.value.orEmpty()
 
@@ -183,6 +219,14 @@ class TestApp(
         private val REF_ID = "06013039" + "d368b7c8" + "00".repeat(12)
         private val HEAD_ID = "0601303c" + "11".repeat(16)
 
+        /** The id of the transaction a `broadcast_transaction` request carries. */
+        fun signedTxId(request: Sent): String {
+            val tx = request.params.jsonArray.single().jsonObject
+            fun text(key: String) = tx.getValue(key).jsonPrimitive.content
+            val operations = tx.getValue("operations").jsonArray.map { com.ecency.core.api.broadcast.OperationJson.decodeOwn(it.jsonArray) }
+            return com.ecency.core.hive.Transaction(text("ref_block_num").toInt(), text("ref_block_prefix").toLong(), text("expiration"), operations).id()
+        }
+
         /** The `[author, permlink]` a `database_api.find_comments` call asks for (the app asks for one post). */
         fun commentAsked(request: Sent): Pair<String, String> {
             val pair = request.params.jsonObject.getValue("comments").jsonArray.single().jsonArray
@@ -207,6 +251,12 @@ class TestApp(
         }
     }
 }
+
+/** The user declines the question that is open. */
+fun AuthLinkModel.decline() = decline(current.promptId)
+
+/** The user cancels the request that is waiting. */
+fun DappBrowserModel.reject() = reject(current.prompt!!.id)
 
 /** A dispatcher that runs through [delegate], or keeps the work back while [hold] is on, until [release]. */
 class HoldingDispatcher(private val delegate: kotlinx.coroutines.CoroutineDispatcher) : kotlinx.coroutines.CoroutineDispatcher() {

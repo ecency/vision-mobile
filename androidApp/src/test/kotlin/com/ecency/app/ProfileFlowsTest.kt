@@ -986,6 +986,7 @@ class ProfileFlowsTest {
         waitFor("user:carol")
         assertTrue(hasTextNode("Followers (1234)"))
         compose.onNodeWithTag("searchToggle").performClick()
+        assertFalse(compose.mayCorrect("followsSearch"))
         compose.onNodeWithTag("followsSearch").performTextInput("CAR")
         compose.await("!exists(\"user:bob\")") { idleMain(); !exists("user:bob") }
         assertTrue(exists("user:carol"))
@@ -1172,6 +1173,7 @@ class ProfileFlowsTest {
     fun accountListFiltersAndOpensProfiles() {
         launch(AppScreen.AccountList("Voters", listOf(com.ecency.core.app.AccountListEntry("alice", 1_791_287_000_000L), com.ecency.core.app.AccountListEntry("bob"))))
         waitFor("user:alice")
+        assertFalse(compose.mayCorrect("accountSearch"))
         compose.onNodeWithTag("accountSearch").performTextInput("bo")
         compose.await("!exists(\"user:alice\")") { idleMain(); !exists("user:alice") }
         compose.onNodeWithTag("user:bob").performClick()

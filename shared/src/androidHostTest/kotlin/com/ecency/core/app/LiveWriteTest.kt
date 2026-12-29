@@ -182,7 +182,7 @@ class LiveWriteTest {
             m.setMemo("Native app live test")
             m.next()
             val prompt = m.state.first { it.prompt != null }.prompt
-            if (prompt != TransferPrompt.Confirm) error("before confirm: $prompt")
+            if (prompt !is TransferPrompt.Confirm) error("before confirm: $prompt")
             m.confirm()
             val s = m.state.first { it.closed || it.phase is SendPhase.Failed || it.prompt is TransferPrompt.Alert }
             (s.prompt as? TransferPrompt.Alert)?.let { error("alert: ${it.message}") }
@@ -233,7 +233,7 @@ class LiveWriteTest {
                 m.setAmount(amount)
                 m.next()
                 val prompt = m.state.first { it.prompt != null }.prompt
-                if (prompt != TransferPrompt.Confirm) error("before confirm: $prompt")
+                if (prompt !is TransferPrompt.Confirm) error("before confirm: $prompt")
                 m.confirm()
                 val s = m.state.first { it.closed || it.phase is SendPhase.Failed || it.prompt is TransferPrompt.Alert }
                 (s.prompt as? TransferPrompt.Alert)?.let { error("alert: ${it.message}") }

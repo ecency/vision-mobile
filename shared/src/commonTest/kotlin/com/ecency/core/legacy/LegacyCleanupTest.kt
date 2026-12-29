@@ -31,6 +31,16 @@ class LegacyCleanupTest {
         assertFalse(LegacyCleanup.scrub(rn))
     }
 
+    /** The PIN wipe: also what no account can be named for. */
+    @Test
+    fun theWipeLeavesNothingOfAnySignIn() {
+        val root = """{"account":"{\"currentAccount\":{\"password\":\"dummy-1\"},\"otherAccounts\":[{\"username\":\"a\",\"accessToken\":\"dummy-2\"},{\"name\":\"b\",\"local\":{}}]}"}"""
+        val rn = MapLegacyStorage(mapOf("persist:root" to root))
+        assertTrue(LegacyCleanup.hasSecrets(rn))
+        assertTrue(LegacyCleanup.scrub(rn))
+        assertEquals("""{"account":"{\"currentAccount\":{},\"otherAccounts\":[{\"username\":\"a\"},{\"name\":\"b\"}]}"}""", rn.read("persist:root"))
+    }
+
     @Test
     fun anUnparsableRootIsRemovedWhole() {
         val rn = MapLegacyStorage(mapOf("persist:root" to "{broken", "draft" to "x"))

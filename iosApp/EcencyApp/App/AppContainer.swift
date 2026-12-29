@@ -364,6 +364,8 @@ final class AppContainer: ObservableObject {
             if UserDefaults.standard.string(forKey: "demoChat") == "moderator" { DemoAuthServices.shared.chat?.moderate(community: "hive-125125") }
             // -demoNoPro YES: nobody is on the Pro roster until a demo Pro purchase (Pro screenshots, UI tests)
             if UserDefaults.standard.bool(forKey: "demoNoPro") { DemoAuthServices.shared.clearDemoPro() }
+            // -demoOrdersWait YES: accepted demo orders deliver nothing yet (a paid Pro that is still activating)
+            DemoAuthServices.shared.demoOrdersWait = UserDefaults.standard.bool(forKey: "demoOrdersWait")
             // -demoProMember <name>: one more account on the Pro roster (badge UI tests)
             if let name = UserDefaults.standard.string(forKey: "demoProMember") { DemoAuthServices.shared.demoProMembers.add(name) }
             DemoAuthServices.shared.demoReleaseTag = UserDefaults.standard.bool(forKey: "demoUpdate") ? "99.1.0" : nil
@@ -414,6 +416,12 @@ final class AppContainer: ObservableObject {
         env.purchases.start()
         // the restart journal: sends an earlier run left undecided are asked about now (README "Wallet")
         env.sendJournal.start()
+        #if DEBUG
+        // -demoOwnerKey asked|shown|copy|remove|both (with -seedAccounts YES): the stored key is also the owner key, so the app
+        // asks about it; the later steps go on from there by themselves (UI tests, screenshots). The same about an owner key the
+        // RN app kept: oldapp|oldapp-shown|oldapp-copy|oldapp-remove|oldapp-both
+        if options.fakeData, let step = UserDefaults.standard.string(forKey: "demoOwnerKey") { try? DemoAuthServices.shared.demoOwnerKey(env: env, step: step) }
+        #endif
         env.session.start()
         // runs the RN migration first (when there is RN data), then decides whether to lock
         env.appLock.start()
@@ -709,7 +717,7 @@ final class AppContainer: ObservableObject {
     }
     #endif
 
-    /// ecency://, hive:// and the ecency.com /auth and /signup links; the shared model asks before acting.
+    /// ecency://, hive:// and the ecency.com /auth/app and /signup links; the shared model asks before acting.
     /// Content links (ecency.com posts, profiles, feeds) open in the navigation, gated like every entry; while
     /// locked they open behind the lock.
     /// [sourceApplication]: the app that opened the link, as iOS reports it (`UIOpenURLContext`, [LinkSources]); a
@@ -876,6 +884,11 @@ final class AppContainer: ObservableObject {
             case let screen as LinkNavigationScreen:
                 // an ecency://transfer naming only the recipient: the transfer screen for it
                 push(screen.screen)
+            case is LinkNavigationSignedIn:
+                switch sheet {
+                case .login, .register: sheet = nil
+                default: break
+                }
             default: break
             }
         }
@@ -899,10 +912,13 @@ final class AppContainer: ObservableObject {
                     if options.lockDemo { try seedLockDemo(store) }
                     if options.seedAccounts { try seedAccounts(store) }
                 }
+                // -demoStorage broken: the lock cover of a phone whose key storage failed
+                var secureStore: any SecureStore = store
+                if let failing = DemoSecureStore.companion.of(kind: UserDefaults.standard.string(forKey: "demoStorage")) { secureStore = failing }
                 env = AppEnvironment(
                     // two hosts: removing a stored key that is on the owner authority needs two nodes to agree
                     api: try EcencyApi(nodes: ["https://fake-hive.invalid", "https://fake-hive-2.invalid"], transport: FakeHiveTransport()),
-                    vault: KeyVaultAsync(vault: KeyVault(store: store)),
+                    vault: KeyVaultAsync(vault: KeyVault(store: secureStore)),
                     renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
                     dispatchers: AppDispatchers.companion.platform(),
                     proxyBase: ImageProxy.companion.DEFAULT_BASE,
@@ -921,16 +937,17 @@ final class AppContainer: ObservableObject {
             #endif
             let store = KeychainSecureStore()
             // Keychain items survive an uninstall; the vault must not hand them to a fresh install.
-            // Before the first unlock after a restart UserDefaults can read as empty: the check stays pending and the
-            // store refuses every read and write until it ran (README "Secure storage"). The store asks from any
-            // thread, so the flag is kept here on the main thread and read under a lock.
+            // Before the first unlock after a restart the check stays pending and the store refuses every read and
+            // write until it ran. A process started before that unlock may read UserDefaults as empty even after it:
+            // `AppInstall` goes by the marks and the dates in the app's folder (README "Secure storage"). The store
+            // asks from any thread, so the flag is kept here on the main thread and read under a lock.
             // The value read at launch can be false on a phone that is already unlocked (a prewarmed launch), and then
             // no "became available" notification follows: it is read again whenever the app becomes active or comes
             // to the foreground, and on the main thread before every store call made there.
             let protectedData = ProtectedDataFlag(UIApplication.shared.isProtectedDataAvailable)
-            _ = try store.wipeIfFreshInstall(defaults: .standard, protectedDataAvailable: {
+            _ = try store.wipeIfFreshInstall(install: AppInstall(), protectedDataAvailable: {
                 KotlinBoolean(value: Thread.isMainThread ? protectedData.refresh() : protectedData.value)
-            })
+            }, onFinding: { CrashReporting.captureInstallFinding($0) })
             protectedData.closedAtLaunch = store.installCheckPending()
             protectedData.watch { protectedData.runPendingCheck(store) }
             ProtectedDataFlag.launch = (protectedData, store)

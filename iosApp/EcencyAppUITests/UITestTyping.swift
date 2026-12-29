@@ -39,6 +39,15 @@ extension XCUIElement {
     }
 }
 
+extension XCUIElement {
+    /// Waits until the button can be pressed, then taps it: the yes of a question is disabled for its first moment.
+    func tapOnceEnabled(timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: self)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: timeout), .completed, "still disabled", file: file, line: line)
+        tap()
+    }
+}
+
 extension XCUIApplication {
     /// Waits until the on screen keyboard is up and still. `typeText` does not wait for it: right after the first
     /// keys the keyboard can still be coming in (seen at 0.4 s on an iPhone SE simulator), and what sits on top of

@@ -24,6 +24,7 @@ import com.ecency.core.editor.Slug
 import com.ecency.core.editor.TextEdit
 import com.ecency.core.editor.TextSelection
 import com.ecency.core.hive.ChainTime
+import com.ecency.core.hive.Comment
 import com.ecency.core.hive.Operation
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
@@ -31,6 +32,7 @@ import com.ecency.core.render.RenderHelper
 import com.ecency.core.render.blocks.Block
 import com.ecency.core.render.blocks.BlockParts
 import com.ecency.core.render.blocks.SafeTarget
+import com.ecency.core.render.js.Js
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -357,6 +359,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         took = prefill != null
         loadJob = scope.launch {
             env.session.awaitLoaded()
+            // at the first start the default reward may still be on its way from the RN app
+            env.settings.awaitLegacyImport()
             val owner = env.session.current.username
             if (owner == null) {
                 setState { it.copy(loading = false, error = AppError(ErrorKind.AUTH, L.native.editor.pleaseSignInFirst, false)) }
@@ -992,7 +996,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         change { s ->
             val sel = s.selection.clamped(s.body.length)
             val before = s.body.substring(0, sel.start)
-            val insertion = (if (before.isEmpty() || com.ecency.core.render.js.Js.isSpace(before.last())) "" else " ") + text
+            val insertion = (if (before.isEmpty() || Js.isSpace(before.last())) "" else " ") + text
             val body = before + insertion + s.body.substring(sel.end)
             val caret = sel.start + insertion.length
             s.copy(body = body, selection = TextSelection(caret), bodyRevision = s.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(body))
@@ -1903,22 +1907,6 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     private suspend fun submitEdit(owner: String, s: EditorState): EditorDone {
         val p = post ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
-        // the patch is made against the version loaded here: if the post changed on chain since, it would revert that
-        if (openedFromLocal) {
-            // opened from this device's copy of a just-published post: hivemind's copy (when it arrives) carries the
-            // block's time, never this device's, so the chain itself says whether the text or metadata changed elsewhere
-            val chain = env.api.hive.content(owner, p.permlink)
-            // the whole json_metadata, tags included, as the chain keeps it (the parsed tags drop repeats)
-            val opened = com.ecency.core.api.json.SafeJson.parseOrNull(p.metadata.rawJson)
-            if (chain != null && (chain.title != p.title || chain.body != p.body || (chain.metadata != null && chain.metadata != opened))) {
-                throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
-            }
-        } else {
-            val latest = env.api.posts.getPost(owner, p.permlink, owner, refresh = true)
-            if (latest != null && latest.updated != p.updated) {
-                throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
-            }
-        }
         val old = JsValue.parse(p.metadata.rawJson) as? JsValue.Obj
         val meta = EditorMeta.extractMetadata(
             s.body, s.thumbUrl, videoThumbUrls = s.videoThumbUrls, fetchRatios = true,
@@ -1930,7 +1918,18 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val title = if (s.kind == EditorKind.EDIT_REPLY) "" else s.title
         val parentPermlink = p.parentPermlink.orEmpty().ifEmpty { p.category }
         val jsonText = EditorMeta.stringify(json)
-        broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, EditorMeta.editBody(p.body, s.body), jsonText))
+        // the patch is made against the version loaded here: if the post changed on chain since, it would revert that
+        if (changedSinceOpened(owner, p)) {
+            // unless it changed into this very edit: an earlier send whose answer was lost went in, and nothing is left to send
+            // (a patch leads to the trimmed text)
+            val edit = Comment(p.parentAuthor.orEmpty(), parentPermlink, owner, p.permlink, title, s.body, jsonText)
+            val chain = env.api.hive.content(owner, p.permlink)
+            if (chain == null || !chain.isAsSetBy(edit) && !chain.isAsSetBy(edit.copy(body = Js.trim(s.body)))) {
+                throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
+            }
+        } else {
+            broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, EditorMeta.editBody(p.body, s.body), jsonText))
+        }
         // a post still shown from its local copy (hivemind has not listed it yet) shows the edit, not what was published
         if (s.kind != EditorKind.EDIT_REPLY) {
             val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
@@ -1938,6 +1937,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         env.emit(AppEvent.PostChanged(p.key))
         return EditorDone.Edited(p.key)
+    }
+
+    /** [p] is not what the chain holds any more: it was edited after this editor opened it. */
+    private suspend fun changedSinceOpened(owner: String, p: Post): Boolean {
+        if (!openedFromLocal) return env.api.posts.getPost(owner, p.permlink, owner, refresh = true).let { it != null && it.updated != p.updated }
+        // opened from this device's copy of a just-published post: hivemind's copy (when it arrives) carries the
+        // block's time, never this device's, so the chain itself says whether the text or metadata changed elsewhere
+        val chain = env.api.hive.content(owner, p.permlink) ?: return false
+        // the whole json_metadata, tags included, as the chain keeps it (the parsed tags drop repeats)
+        val opened = com.ecency.core.api.json.SafeJson.parseOrNull(p.metadata.rawJson)
+        return chain.title != p.title || chain.body != p.body || (chain.metadata != null && chain.metadata != opened)
     }
 
     private suspend fun submitReply(owner: String, s: EditorState): EditorDone {

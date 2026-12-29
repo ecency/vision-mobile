@@ -178,7 +178,7 @@ object OperationJson {
             put("memo", op.memo)
             put("recurrence", op.recurrence)
             put("executions", op.executions)
-            putJsonArray("extensions") {}
+            put("extensions", recurrentExtensions(op.pairId))
         }
         is com.ecency.core.hive.UpdateProposalVotes -> pair("update_proposal_votes") {
             put("voter", op.voter)
@@ -331,14 +331,8 @@ object OperationJson {
                     str("account"), Asset.parse(str("reward_hive")), Asset.parse(str("reward_hbd")), Asset.parse(str("reward_vests")),
                 )
                 "delegate_vesting_shares" -> com.ecency.core.hive.DelegateVestingShares(str("delegator"), str("delegatee"), Asset.parse(str("vesting_shares")))
-                "recurrent_transfer" -> {
-                    // no extension (recurrent_transfer_pair_id) is serialized by the app
-                    val extensions = body["extensions"]
-                    if (extensions != null && (extensions !is JsonArray || extensions.isNotEmpty())) {
-                        throw BroadcastException.InvalidOperation("Invalid operation data: extensions")
-                    }
-                    com.ecency.core.hive.RecurrentTransfer(str("from"), str("to"), Asset.parse(str("amount")), str("memo"), num("recurrence"), num("executions"))
-                }
+                "recurrent_transfer" ->
+                    com.ecency.core.hive.RecurrentTransfer(str("from"), str("to"), Asset.parse(str("amount")), str("memo"), num("recurrence"), num("executions"), pairId(body))
                 "update_proposal_votes" -> {
                     noExtensions(body)
                     // JSON numbers only, ascending and distinct (hived keeps them in a flat_set, which it signs sorted)
@@ -448,6 +442,34 @@ object OperationJson {
         val value = pair[1] as? JsonObject ?: bad()
         if (value.keys != setOf("end_date")) bad()
         return (value["end_date"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: bad()
+    }
+
+    /**
+     * The `extensions` of a recurrent_transfer with [pairId], as the SDK sends them: hived reads this extension as
+     * `{type, value}`, not as the `[type, value]` of comment_options and update_proposal.
+     */
+    internal fun recurrentExtensions(pairId: Int): JsonArray = buildJsonArray {
+        if (pairId != 0) add(buildJsonObject { put("type", 1); put("value", buildJsonObject { put("pair_id", pairId) }) })
+    }
+
+    /**
+     * The pair id of a recurrent_transfer's `extensions` (0 without one): the form it is sent in, and the two the chain
+     * tells it in. Anything else is refused.
+     */
+    private fun pairId(body: JsonObject): Int {
+        val extensions = body["extensions"] ?: return 0
+        fun bad(): Nothing = throw BroadcastException.InvalidOperation("Invalid operation data: extensions")
+        if (extensions !is JsonArray) bad()
+        if (extensions.isEmpty()) return 0
+        val pair = when (val e = extensions.singleOrNull()) {
+            is JsonArray -> e
+            is JsonObject -> if (e.keys == setOf("type", "value")) listOf(e["type"], e["value"]) else bad()
+            else -> bad()
+        }
+        if (pair.size != 2 || (pair[0] as? JsonPrimitive)?.content !in setOf("1", "recurrent_transfer_pair_id")) bad()
+        val value = pair[1] as? JsonObject ?: bad()
+        if (value.keys != setOf("pair_id")) bad()
+        return (value["pair_id"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull() ?: bad()
     }
 
     /** Whether [decode] can turn [op] into a binary operation (the app can sign it with a key). */

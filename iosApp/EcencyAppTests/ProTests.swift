@@ -63,7 +63,7 @@ final class ProTests: XCTestCase {
         model.buy()
         waitUntil { pro.state.purchased }
         XCTAssertTrue(pro.state.purchased)
-        // the demo order put the account on the roster, which the model reads again past its cache
+        // the demo order made the account a member, which its own status says some seconds later
         waitUntil { pro.state.succeeded }
         XCTAssertTrue(pro.state.succeeded)
         XCTAssertEqual(pro.state.successTitle, ProCopy.shared.SUCCESS_TITLE)

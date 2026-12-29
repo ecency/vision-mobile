@@ -33,6 +33,8 @@ data class LegacySettings(
     val pushTypes: Map<String, Boolean> = emptyMap(),
     /** `persist:root` walkthrough.walkthroughMap (a Map persisted as `[[index, item]]`): the walkthrough steps already seen. */
     val walkthroughShown: Set<Int> = emptySet(),
+    /** `persist:root` editor.defaultRewardType: the reward each new post starts with ("default", "sp", "dp"). */
+    val defaultReward: String? = null,
 )
 
 /**
@@ -61,7 +63,8 @@ object LegacySettingsReader {
         val rootJson = get("persist:root")
         if (settingsJson == null && rootJson == null) return null
         val settings = parse(settingsJson)
-        val app = parse(rootJson)?.string("application")?.let(::parse)
+        val root = parse(rootJson)
+        val app = root?.string("application")?.let(::parse)
         val details = app?.get("notificationDetails") as? JsonObject
         return LegacySettings(
             server = settings?.string("server")?.trim()?.takeIf { it.isNotEmpty() },
@@ -78,7 +81,8 @@ object LegacySettingsReader {
                 val on = (v as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: return@mapNotNull null
                 if (k.endsWith("Notification")) k.removeSuffix("Notification") to on else null
             }?.toMap().orEmpty(),
-            walkthroughShown = parse(rootJson)?.string("walkthrough")?.let(::parse)?.let(::walkthrough).orEmpty(),
+            walkthroughShown = root?.string("walkthrough")?.let(::parse)?.let(::walkthrough).orEmpty(),
+            defaultReward = root?.string("editor")?.let(::parse)?.string("defaultRewardType"),
         )
     }
 

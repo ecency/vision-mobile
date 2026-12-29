@@ -1,0 +1,391 @@
+package com.ecency.core.app
+
+import com.ecency.core.auth.ChainAuthorities
+import com.ecency.core.auth.LoginMethod
+import com.ecency.core.auth.UnconfirmedChainRead
+import com.ecency.core.auth.loginMethod
+import com.ecency.core.hive.PrivateKey
+import com.ecency.core.l10n.L
+import com.ecency.core.secure.VaultAccount
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
+
+/** The question's copy. Beyond RN, but for the words the keys screen has too. */
+object OwnerKeyCopy {
+    val TITLE: String get() = L.native.ownerKey.title
+    fun body(question: OwnerKeyQuestion): String =
+        if (question.kind == OwnerKeyKind.FROM_RN) L.native.ownerKey.keptBody(account = question.account)
+        else L.native.ownerKey.body(account = question.account)
+
+    /** The line under it: a warning ([OwnerKeyQuestion.isUrgent]), or that it can wait. */
+    fun note(question: OwnerKeyQuestion): String = if (question.isUrgent) L.native.ownerKey.onlyCopy else L.native.ownerKey.keptLater
+    val SHOW: String get() = L.native.ownerKey.show
+    val HIDE: String get() = L.native.ownerKey.hide
+    val COPY: String get() = BackupKeysCopy.COPY
+    val COPY_WARNING: String get() = L.native.ownerKey.copyWarning
+    val SAVED: String get() = L.native.ownerKey.saved
+    val REMOVE_TITLE: String get() = L.native.ownerKey.removeTitle
+    fun removeBody(question: OwnerKeyQuestion): String =
+        if (question.kind == OwnerKeyKind.IN_USE) L.native.ownerKey.removeBody(account = question.account)
+        else L.native.ownerKey.removeBodyUnused(account = question.account)
+    val REMOVE: String get() = L.native.ownerKey.remove
+    val LATER: String get() = L.alert.later
+}
+
+/** What is known of an account's owner key among its stored keys. */
+internal enum class StoredOwnerKey {
+    NONE,
+
+    /** A key out of use may be it: nobody could check that yet. */
+    UNCHECKED,
+    STORED,
+}
+
+/** Why an owner key is stored here: it decides the words of its question. */
+enum class OwnerKeyKind {
+    /** The account signs with it, as its key for another role: that ends with it. */
+    IN_USE,
+
+    /** It signs nothing: a sign-in or an import put another key in its place, or the account signs with HiveSigner or HiveAuth. */
+    UNUSED,
+
+    /** The RN app kept it, and it came along with the account. It signs nothing. */
+    FROM_RN,
+}
+
+/** Asked about one stored key of [account]. The key itself is never in here. */
+data class OwnerKeyQuestion(val id: Long, val account: String, val kind: OwnerKeyKind) {
+    /** Told in red that this may be the only copy; false: its user is told that it can wait. */
+    val isUrgent: Boolean get() = kind != OwnerKeyKind.FROM_RN
+}
+
+data class OwnerKeyState(
+    /** What the user has not answered in this run; null: nothing. */
+    val question: OwnerKeyQuestion? = null,
+    /** The private key, only while it is on screen. */
+    val shown: KeyCopy? = null,
+    /** The PIN pad before the key is up, or the vault is read. */
+    val isOpening: Boolean = false,
+    /** The key was shown in this run: "I saved it" can be chosen. */
+    val canRemove: Boolean = false,
+    /** The copy waits for its warning. */
+    val copyAsks: Boolean = false,
+    /** The last question before the key goes. */
+    val removeAsks: Boolean = false,
+    /** Two nodes are asked again, then the key goes. */
+    val isRemoving: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * A stored key that is also its account's owner key controls the whole account. The app does not keep such a key, and
+ * this phone may hold its only copy, so its user is asked ([RootPrompt.OWNER_KEY]): they look at the key, save it, and only
+ * their own last yes, for a key they looked at, removes it. Until then it stays where it is and works as before, and the
+ * question comes back at every start. Beyond RN.
+ *
+ * Found by the start's check ([start]: what the RN import wrote, names that still wait and entries with
+ * [VaultAccount.keysToCheck]), after a sign-in that put other keys in place, and by the keys
+ * screen ([check]). It takes two nodes that agree on the owner keys to ask, and two again before the key goes.
+ *
+ * The private key is in the state only while it shows, and prints redacted; it never gets into preferences, logs or toasts.
+ */
+class OwnerKeysModel internal constructor(private val env: AppEnvironment) : StateModel<OwnerKeyState>(OwnerKeyState(), env.dispatchers) {
+    private class Found(val id: Long, val account: String, val publicKey: String, var kind: OwnerKeyKind) {
+        /** Put off by its user: not asked again in this run. */
+        var later = false
+
+        /** Its user looked at it in this run. */
+        var seen = false
+    }
+
+    private val found = mutableListOf<Found>()
+
+    /** Accounts with keys out of use that nobody could check yet in this run: one of them may be the owner key. */
+    private val unchecked = mutableSetOf<String>()
+
+    /** Accounts the RN import brought that the session does not list yet: its list says nothing of them until it does. */
+    private val brought = mutableSetOf<String>()
+
+    /** A key the RN app kept was put off: one that is found later in this run waits for the next start as well. */
+    private var restWaits = false
+    private var nextId = 1L
+    private var opening: Job? = null
+    private var removing: Job? = null
+
+    init {
+        scope.launch {
+            env.events.collect { event ->
+                when (event) {
+                    AppEvent.Backgrounded, is AppEvent.SessionChanged -> hide()
+                    AppEvent.DataWiped -> {
+                        env.prefs.putNames(CHECK, emptyList())
+                        brought.clear()
+                        leave(emptySet())
+                    }
+                    else -> {}
+                }
+            }
+        }
+        // an account that left the device takes its questions with it
+        scope.launch {
+            env.session.state.collect { session ->
+                val here = session.onDevice ?: return@collect
+                brought -= here
+                leave(here + brought)
+            }
+        }
+    }
+
+    private fun leave(here: Set<String>) {
+        unchecked.retainAll(here)
+        if (found.removeAll { it.account !in here }) publish()
+    }
+
+    /** The app's one model: screens do not own it. */
+    override fun close() {}
+
+    /** At app start, with the accounts the RN import wrote to. */
+    internal fun start(imported: List<String>) {
+        brought += imported - env.session.current.onDevice.orEmpty()
+        scope.launch {
+            env.prefs.putNames(CHECK, env.prefs.names(CHECK) + imported)
+            val replaced = try {
+                env.vault.accounts().filter { it.keysToCheck.isNotEmpty() }.map { it.username }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "ownerKeys.accounts")
+                emptyList()
+            }
+            unchecked += replaced
+            (env.prefs.names(CHECK) + replaced).distinct().forEach { look(it, null) }
+        }
+    }
+
+    /** Looks at [name]'s stored keys, with [read] when its authorities were just read. Any thread. */
+    internal fun check(name: String, read: ChainAuthorities? = null) {
+        scope.launch { look(name, read) }
+    }
+
+    private suspend fun look(name: String, read: ChainAuthorities?) {
+        // until it is settled the next start looks again
+        env.prefs.putNames(CHECK, env.prefs.names(CHECK) + name)
+        try {
+            val stored = env.accounts.vaultAccount(name)
+            if (stored?.keysToCheck.isNullOrEmpty()) unchecked -= name else unchecked += name
+            if (stored == null) return settled(name)
+            // the words of a question go by what is stored now, also when no node answers
+            found.forEach { if (it.account == name) it.kind = kindOf(it.publicKey, stored) }
+            publish()
+            val said = (read ?: env.chain.authorities(name))?.owner.orEmpty()
+            // one node that names the owner keys is enough to see that there is nothing to ask, never to end a question or to drop a key
+            if (said.isNotEmpty() && stored.keysToCheck.isEmpty() && found.none { it.account == name } && keysOn(said, stored.privateKeys).isEmpty()) return settled(name)
+            val owner = confirmedOwner(name)
+            // what is stored after the nodes answered: nothing is asked about a key or an account that went meanwhile
+            val now = env.accounts.dropChecked(name, owner)
+            val keys = keysOn(owner, now?.privateKeys.orEmpty())
+            unchecked -= name
+            found.removeAll { it.account == name && it.publicKey !in keys }
+            for (key in keys) {
+                val kind = kindOf(key, now)
+                val known = found.firstOrNull { it.account == name && it.publicKey == key }
+                if (known != null) known.kind = kind
+                else found += Found(nextId++, name, key, kind).apply { later = restWaits && kind == OwnerKeyKind.FROM_RN }
+            }
+            if (found.none { it.account == name }) settled(name)
+            publish()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // nothing is known, so nothing changes
+            ErrorReports.quiet(e, "ownerKeys.check")
+        }
+    }
+
+    /** The owner keys two nodes agree on. None at all says nothing about a stored key, the same as no answer. */
+    private suspend fun confirmedOwner(name: String): List<String> =
+        env.chain.confirmedAuthorities(name)?.owner?.ifEmpty { null } ?: throw UnconfirmedChainRead(name)
+
+    private fun keysOn(owner: List<String>, privateKeys: List<String>): List<String> =
+        privateKeys.mapNotNull(PrivateKey::publicKeyOf).filter { it in owner }.distinct()
+
+    private fun kindOf(publicKey: String, account: VaultAccount?): OwnerKeyKind {
+        val hasRole = keysOn(listOf(publicKey), account?.keysInUse.orEmpty()).isNotEmpty()
+        return when {
+            hasRole && account?.authType?.loginMethod() == LoginMethod.KEY -> OwnerKeyKind.IN_USE
+            !hasRole && account?.keptByRn == true -> OwnerKeyKind.FROM_RN
+            else -> OwnerKeyKind.UNUSED
+        }
+    }
+
+    /** Whether [account] holds its owner key: by the [owner] keys that a node just named, else by what this run found. */
+    internal fun stored(account: VaultAccount, owner: List<String>): StoredOwnerKey = when {
+        found.any { it.account == account.username } || keysOn(owner, account.privateKeys).isNotEmpty() -> StoredOwnerKey.STORED
+        owner.isEmpty() && account.username in unchecked -> StoredOwnerKey.UNCHECKED
+        else -> StoredOwnerKey.NONE
+    }
+
+    private fun settled(name: String) = env.prefs.putNames(CHECK, env.prefs.names(CHECK) - name)
+
+    private fun asked(): Found? = found.firstOrNull { !it.later }
+
+    private fun publish() {
+        val next = asked()
+        val question = next?.let { OwnerKeyQuestion(it.id, it.account, it.kind) }
+        if (question?.id == current.question?.id) return setState { it.copy(question = question) }
+        opening?.cancel()
+        setState { OwnerKeyState(question = question, canRemove = next?.seen == true) }
+    }
+
+    /**
+     * "Show key": after the PIN (or biometrics) with the lock on, with the lock off at once.
+     */
+    fun show() {
+        val key = asked() ?: return
+        if (current.shown != null || opening?.isActive == true) return
+        setState { it.copy(isOpening = true, error = null) }
+        opening = scope.launch {
+            val error = try {
+                reveal(key)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppError.from(e, "ownerKeys.show").text
+            }
+            setState { it.copy(isOpening = false, error = error) }
+        }
+    }
+
+    private suspend fun reveal(key: Found) {
+        if (!env.appLock.verifyPin(whenOff = true)) return
+        val wif = env.accounts.vaultAccount(key.account)?.privateKeys?.firstOrNull { PrivateKey.publicKeyOf(it) == key.publicKey } ?: return
+        key.seen = true
+        setState { it.copy(shown = KeyCopy(wif, sensitive = true), canRemove = true) }
+    }
+
+    /**
+     * The key leaves the screen, and so does whatever was asked over it; the question stays. Also when the app leaves the
+     * front, on another account, on a screenshot or a recording, and when the question is not the prompt on screen
+     * ([RootPromptsModel]: the app locks, a PIN pad or the keys screen opens).
+     */
+    fun hide() {
+        opening?.cancel()
+        setState { it.copy(shown = null, isOpening = false, copyAsks = false, removeAsks = false) }
+    }
+
+    /** The copy button: the warning first, the key comes from [confirmCopy]. */
+    fun askCopy() = setState { it.copy(copyAsks = it.shown != null) }
+
+    fun cancelCopy() = setState { it.copy(copyAsks = false) }
+
+    /** The user accepted the warning: the key for the expiring clipboard. A copy removes nothing. */
+    fun confirmCopy(): KeyCopy? {
+        val key = current.shown.takeIf { current.copyAsks }
+        cancelCopy()
+        if (key != null) env.ui.toast(BackupKeysCopy.KEY_COPIED)
+        return key
+    }
+
+    /** "I saved it, remove it": the last question first. */
+    fun askRemove() = setState { it.copy(removeAsks = it.canRemove && !it.isRemoving, error = null) }
+
+    fun cancelRemove() = setState { it.copy(removeAsks = false) }
+
+    /**
+     * Yes to the last question about [id]: two nodes are asked again, then the key goes from wherever it is stored by then.
+     * Without their answer, or when the vault does not take the change, the key and its question stay.
+     */
+    fun confirmRemove(id: Long) {
+        val key = asked()?.takeIf { it.id == id && current.removeAsks } ?: return
+        setState { it.copy(removeAsks = false, isRemoving = true) }
+        removing = scope.launch {
+            val error = try {
+                val owner = confirmedOwner(key.account)
+                withContext(NonCancellable) { remove(key, owner) }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UnconfirmedChainRead) {
+                ErrorReports.quiet(e, "ownerKeys.confirm")
+                L.native.ownerKey.notChecked
+            } catch (e: Exception) {
+                AppError.from(e, "ownerKeys.remove").text
+            }
+            if (current.question?.id == id) setState { it.copy(isRemoving = false, error = error) }
+        }
+    }
+
+    private suspend fun remove(key: Found, owner: List<String>) {
+        // the account got another owner key meanwhile: this one is an ordinary key by now, and stays
+        val roles = if (key.publicKey in owner) env.accounts.removeKey(key.account, key.publicKey) else emptySet()
+        gone(key)
+        if (roles.isEmpty()) return
+        if (key.kind == OwnerKeyKind.IN_USE) env.accountNotices.ownerKeyRemoved(key.account)
+        // the stored keys changed: the session reads them again
+        env.session.start()
+    }
+
+    /** There is nothing left to ask about [key]. */
+    private fun gone(key: Found) {
+        found -= key
+        if (found.none { it.account == key.account }) settled(key.account)
+        publish()
+    }
+
+    /**
+     * "Later", or the question [id] was closed without an answer: the key stays, also when the nodes are being asked already.
+     * For a key the RN app kept it counts for all of these: they are asked about one after the other, but closed once.
+     */
+    fun later(id: Long) {
+        val key = asked()?.takeIf { it.id == id } ?: return
+        removing?.cancel()
+        key.later = true
+        if (key.kind == OwnerKeyKind.FROM_RN) {
+            restWaits = true
+            found.forEach { if (it.kind == OwnerKeyKind.FROM_RN) it.later = true }
+        }
+        publish()
+    }
+
+    /**
+     * What a question before signing out [names] says: its own [text], and that keys go too which nobody said are saved:
+     * the owner keys, then the keys that may be one. Null: nothing.
+     */
+    fun logoutMessage(text: String?, names: List<String>): String? = message(text, names, L.native.ownerKey::logout)
+
+    /** The same of a wipe, which takes every account. It comes when the PIN is not known, so it does not say "save it first". */
+    internal fun wipeMessage(text: String): String =
+        message(text, found.map { it.account } + unchecked, L.native.ownerKey::wipe) ?: text
+
+    private fun message(text: String?, names: List<String>, ownerKeys: (Int, String) -> String): String? {
+        val owner = found.map { it.account }.distinct().filter { it in names }
+        val maybe = names.filter { it in unchecked && it !in owner }
+        fun said(accounts: List<String>, sentence: (Int, String) -> String) =
+            if (accounts.isEmpty()) null else sentence(accounts.size, CopyLists.and(accounts.map { "@$it" }))
+        val warnings = listOfNotNull(said(owner, ownerKeys), said(maybe, L.native.ownerKey::logoutUnchecked))
+        return (listOfNotNull(text) + warnings).joinToString("\n\n").ifEmpty { null }
+    }
+
+    /**
+     * A question before signing out [names] was called off: a key it named ([logoutMessage]) can be saved now, so what was
+     * put off is asked again, and what nobody could check is looked at again. True: the question is open.
+     */
+    fun askAgain(names: List<String>): Boolean {
+        found.forEach { if (it.account in names) it.later = false }
+        names.filter { it in unchecked }.forEach {
+            restWaits = false
+            check(it)
+        }
+        publish()
+        return current.question?.account in names
+    }
+
+    companion object {
+        /** Accounts whose stored keys are looked at again at the next start: not read yet, or asked about and not answered. */
+        const val CHECK = "accounts.ownerKeyCheck"
+    }
+}

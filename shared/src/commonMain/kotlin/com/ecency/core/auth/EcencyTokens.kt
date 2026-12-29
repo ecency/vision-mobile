@@ -26,12 +26,13 @@ internal const val REFUSED_AGAIN_RETRY_MILLIS = 3_000L
  */
 data class TokenSession(
     val username: String,
+    /** Empty when the RN import brought only a refresh token: a session to renew. */
     val accessToken: String,
     val refreshToken: String?,
     /** Epoch milliseconds; 0 when unknown. */
     val expiresAtMillis: Long,
 ) {
-    fun isExpired(nowMillis: Long): Boolean = expiresAtMillis in 1..<nowMillis
+    fun isExpired(nowMillis: Long): Boolean = accessToken.isEmpty() || expiresAtMillis in 1..<nowMillis
 
     override fun toString(): String = "TokenSession(username=$username, expiresAtMillis=$expiresAtMillis, tokens=<redacted>)"
 }

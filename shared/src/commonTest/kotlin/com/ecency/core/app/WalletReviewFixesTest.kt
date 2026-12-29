@@ -140,7 +140,7 @@ class WalletReviewFixesTest {
         w.env.authLinks.handle(com.ecency.core.auth.HiveUri.encodeOps(op, com.ecency.core.auth.HiveUri.Params(callback = "otherapp://done")))
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.SignConfirm>(w.env.authLinks.current.prompt)
-        w.env.authLinks.confirm()
+        w.app.approveLink()
         testScheduler.advanceUntilIdle()
         val callback = w.env.authLinks.current.callback!!
         assertEquals("unconfirmed", WebUrl.parse(callback)!!.searchParams.toMap()["error"])
@@ -270,7 +270,7 @@ class WalletReviewFixesTest {
         testScheduler.advanceUntilIdle()
         m.max()
         m.next()
-        assertEquals(StakePrompt.ConfirmPowerDown("1000.123457"), m.current.prompt)
+        assertEquals("1000.123457", assertIs<StakePrompt.ConfirmPowerDown>(m.current.prompt).vests)
     }
 
     @Test

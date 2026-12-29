@@ -43,6 +43,26 @@ final class PurchaseUITests: XCTestCase {
         XCTAssertTrue(toast.waitForExistence(timeout: 10))
     }
 
+    /// Points for another account: the tapped pack is asked about, and a no buys nothing.
+    func testAPackTappedForTheLinkedAccountAsksFirst() {
+        let app = launch(["-openScreen", "getPoints:spike-bob"])
+        let buy = app.buttons["buy-999points"]
+        XCTAssertTrue(buy.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        buy.tap()
+        let question = app.alerts["Confirm Purchase @spike-bob"]
+        XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(question.staticTexts["Buying 1200 POINTS for spike-bob at USD 9.99"].exists)
+        shot("confirm-tapped")
+        question.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["toast"].waitForExistence(timeout: 2), "nothing was bought")
+        buy.tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 10))
+        question.buttons["Confirm"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["toast"].waitForExistence(timeout: 10))
+    }
+
     func testAccountBoostAndTheFreePointsRow() {
         let app = launch(["-openScreen", "accountBoost"])
         let boost = app.buttons["buy-999boosts"]

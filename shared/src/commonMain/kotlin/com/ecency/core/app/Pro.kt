@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Ecency Pro copy (web `pro.*` wording where it fits, issue #3555). No text points to buying Pro anywhere else. */
 object ProCopy {
@@ -50,7 +51,7 @@ object ProCopy {
 data class ProState(
     /** The signed-in account: the only one a purchase here is for (no gifting). */
     val account: String? = null,
-    /** On the Pro roster (the badge's list, [ProMembersModel]). */
+    /** A member by the badge's list or by its own status ([ProMembersModel]). */
     val member: Boolean = false,
     /** The store's localized price of [PurchaseSkus.PRO]; null until known or when the store does not sell it. */
     val price: String? = null,
@@ -100,10 +101,14 @@ data class ProState(
 
     /** "Your membership runs until {date}." for a member whose end date is known (read when shown: language). */
     val expiryText: String? get() = expiresMillis?.takeIf { member }?.let { ProCopy.until(LocaleFormat.date(it)) }
-    /** Paid and accepted, not on the roster yet. */
+    /** Paid and accepted, not a member yet. */
     val activating: Boolean get() = purchased && !member
     val succeeded: Boolean get() = purchased && member
-    val cardText: String get() = if (member) ProCopy.MEMBER else price?.let { ProCopy.card(it) } ?: ProCopy.CARD_PLAIN
+    val cardText: String get() = when {
+        member -> ProCopy.MEMBER
+        activating -> ProCopy.ACTIVATING
+        else -> price?.let { ProCopy.card(it) } ?: ProCopy.CARD_PLAIN
+    }
     val buyLabel: String? get() = price?.let { if (member) ProCopy.extend(it) else ProCopy.buy(it) }
     val showBuy: Boolean get() = account != null && price != null && !purchased
     val canBuy: Boolean get() = showBuy && !buying
@@ -114,28 +119,27 @@ data class ProState(
 /** Where an account's latest Pro purchase stands, app-wide ([ProPurchases]). */
 enum class ProProgress { PENDING, PROCESSING, DELIVERED }
 
-/** An account's latest Pro purchase: [progress] null while the store sheet is open or after a failure. */
-data class ProPurchase(val progress: ProProgress?, val extending: Boolean)
+/** An account's latest Pro purchase: [progress] null while the store sheet is open or after a failure; [atMillis]: when it got there. */
+data class ProPurchase(val progress: ProProgress?, val extending: Boolean, val atMillis: Long = 0)
 
 /**
  * The latest Pro purchase per account, app-wide (one per app, [AppEnvironment.proPurchases]): [PurchaseService]
  * records what happened to each `1999pro` purchase for the account it is credited to, so a payment that settles
  * later, a recovered purchase, or an outcome that landed while Perks was closed shows when the sheet opens again.
+ * One Ecency took is remembered over a restart until the account saw it finished, and the account's own status is
+ * asked for until the membership shows ([LOOKS], [lookAgain]): an accepted order is only queued.
  */
-class ProPurchases internal constructor(
-    dispatchers: AppDispatchers,
-    /** Whether an account is on the roster now: an extension, for a purchase this run never saw start (a recovery). */
-    private val isPro: (String) -> Boolean,
-) : StateModel<Map<String, ProPurchase>>(emptyMap(), dispatchers) {
-    /** A buy for [user] starts; [extending]: the account is a member already. A pending or processing one stays so. */
-    internal fun started(user: String, extending: Boolean) = setState { m ->
-        val key = user.lowercase()
-        m + (key to ProPurchase(m[key]?.progress?.takeIf { it != ProProgress.DELIVERED }, extending))
-    }
+class ProPurchases internal constructor(private val env: AppEnvironment) : StateModel<Map<String, ProPurchase>>(emptyMap(), env.dispatchers) {
+    /** Looks under way, by account. */
+    private val looking = mutableMapOf<String, Job>()
 
-    internal fun update(user: String, progress: ProProgress?) = setState { m ->
-        val key = user.lowercase()
-        m + (key to ProPurchase(progress, m[key]?.extending ?: isPro(key)))
+    /** A buy for [user] starts; [extending]: the account is a member already. A pending or processing one stays so. */
+    internal fun started(user: String, extending: Boolean) =
+        set(user, ProPurchase(of(user)?.progress?.takeIf { it != ProProgress.DELIVERED }, extending))
+
+    internal fun update(user: String, progress: ProProgress?) {
+        set(user, ProPurchase(progress, of(user)?.extending ?: env.proMembers.isPro(user), env.nowMillis()))
+        if (progress == ProProgress.DELIVERED) look(user.lowercase(), LOOKS)
     }
 
     /** A pending entry the store no longer holds: of [user], or of every account (null). */
@@ -144,17 +148,72 @@ class ProPurchases internal constructor(
     }
 
     /** The account saw its finished purchase. */
-    internal fun clear(user: String) = setState { it - user.lowercase() }
+    internal fun clear(user: String) = set(user, null)
+
+    /** A wipe removed what was saved: nothing in memory outlives it. */
+    internal fun forget() = setState { emptyMap() }
 
     fun of(user: String?): ProPurchase? = user?.let { current[it.lowercase()] }
+
+    /**
+     * Asks again about every purchase whose membership does not show yet, an earlier run's too: at the start, when the
+     * app comes back and when the sheet opens. Main thread.
+     */
+    internal fun lookAgain() {
+        setState { PurchaseService.Marks.proPaid(env.prefs) + it }
+        current.forEach { (user, p) -> if (p.progress == ProProgress.DELIVERED && looking[user]?.isActive != true) look(user, listOf(0L) + LOOKS) }
+    }
+
+    /**
+     * Asks for [user]'s own membership after each of [waits], until it shows or its purchase was seen or forgotten. One
+     * older than [KEPT_MILLIS] ends with the first answer, whatever it says; the phone's clock alone ends nothing.
+     */
+    private fun look(user: String, waits: List<Long>) {
+        looking[user]?.cancel()
+        looking[user] = scope.launch {
+            for (wait in waits) {
+                delay(wait)
+                if (paid(user) == null) break
+                if (!env.proMembers.isPro(user) && !asked(user)) continue
+                paid(user)?.let { if (abs(env.nowMillis() - it.atMillis) >= KEPT_MILLIS) clear(user) }
+            }
+        }
+    }
+
+    private fun paid(user: String): ProPurchase? = of(user)?.takeIf { it.progress == ProProgress.DELIVERED }
+
+    /** Asks for [user]'s own membership; false without an answer. */
+    private suspend fun asked(user: String): Boolean = try {
+        env.proMembers.membership(user)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "pro.membership")
+        false
+    }
+
+    private fun set(user: String, purchase: ProPurchase?) {
+        val key = user.lowercase()
+        setState { if (purchase == null) it - key else it + (key to purchase) }
+        PurchaseService.Marks.saveProPaid(env.prefs, key, purchase?.takeIf { it.progress == ProProgress.DELIVERED })
+    }
+
+    companion object {
+        /** The waits between looks: Ecency's queue takes some seconds, a store check that fails at first a minute more. */
+        val LOOKS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 80_000L, 160_000L)
+
+        /** How long a payment without a membership counts as activating: by then the order did not go through, and Pro is offered again. */
+        const val KEPT_MILLIS = 24L * 60 * 60 * 1000
+    }
 }
 
 /**
- * The Pro card on Perks and its sheet (issue #3555): membership from the Pro roster, the store's price of
+ * The Pro card on Perks and its sheet (issue #3555): membership from [ProMembersModel], the store's price of
  * [PurchaseSkus.PRO], and the purchase through [PurchaseService] (the money rules, recovery and the order are the
  * same as for Points) for the signed-in account. What happened to the account's purchase comes from
- * [ProPurchases]; once Ecency accepted the order the roster is read again ([ProMembersModel.activate]) and until
- * the account shows on it the sheet says the membership is activating. Alerts belong to this screen's own buy.
+ * [ProPurchases]; once Ecency accepted the order, the card and the sheet say the membership is activating until it
+ * shows. Alerts belong to this screen's own buy.
  */
 class ProModel internal constructor(private val env: AppEnvironment) : StateModel<ProState>(ProState(), env.dispatchers) {
     private var started = false
@@ -182,7 +241,7 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
         scope.launch { env.proPurchases.state.collect { sync() } }
         scope.launch {
             state.collect {
-                readExpiry()
+                readMembership()
                 readBlog()
             }
         }
@@ -207,42 +266,37 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
         )
     }
 
-    /** The account (and whether its purchase was delivered) the end date was read for: read again when either changes. */
-    private var expiryReadFor: Pair<String, Boolean>? = null
-    private var expiryJob: Job? = null
+    /** The account, whether its purchase was delivered and whether it is a member: read for again when one changes. */
+    private var membershipReadFor: Triple<String, Boolean, Boolean>? = null
+    private var membershipJob: Job? = null
 
     /**
-     * The member's end date (#3636) from the Points API's `pro.expires`, once per account, and again once a purchase
-     * extended it. Only the newest read lands (an older one is cancelled); a failed read is tried again
-     * [EXPIRY_TRIES] times in all, then shows no date.
+     * The account's own membership from the Points API (#3636): its end date (`pro.expires`), and that it is a member
+     * where the public list is behind. Once per account, and again once a purchase extended or started it. Only the
+     * newest read lands (an older one is cancelled); a failed read is tried again [MEMBERSHIP_TRIES] times in all, then
+     * shows no date.
      */
-    private fun readExpiry() {
+    private fun readMembership() {
         val s = current
-        val account = s.account
-        if (account == null || !s.member) {
-            expiryReadFor = null
-            expiryJob?.cancel()
-            if (s.expiresMillis != null) setState { it.copy(expiresMillis = null) }
-            return
-        }
-        val key = account to s.purchased
-        if (key == expiryReadFor) return
-        expiryReadFor = key
-        expiryJob?.cancel()
-        expiryJob = scope.launch {
+        val key = s.account?.let { Triple(it, s.purchased, s.member) }
+        if (key == membershipReadFor) return
+        membershipReadFor = key
+        membershipJob?.cancel()
+        val account = s.account ?: return
+        membershipJob = scope.launch {
             var ends: Long? = null
-            for (attempt in 1..EXPIRY_TRIES) {
+            for (attempt in 1..MEMBERSHIP_TRIES) {
                 try {
-                    ends = env.walletApi.proMembership(account)?.takeIf { it.active }?.expiresMillis
+                    ends = env.proMembers.membership(account)?.takeIf { it.active }?.expiresMillis
                     break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     // not reported: retried, the expiry stays unknown
-                    if (attempt < EXPIRY_TRIES) delay(EXPIRY_RETRY_MILLIS)
+                    if (attempt < MEMBERSHIP_TRIES) delay(MEMBERSHIP_RETRY_MILLIS)
                 }
             }
-            if (expiryReadFor == key && current.account == account) setState { it.copy(expiresMillis = ends) }
+            if (membershipReadFor == key && current.account == account) setState { it.copy(expiresMillis = ends) }
         }
     }
 
@@ -262,6 +316,7 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
 
     fun open() {
         setState { it.copy(open = true) }
+        env.proPurchases.lookAgain()
         if (current.price == null) loadPrice()
     }
 
@@ -435,8 +490,8 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
     }
 
     companion object {
-        /** End date reads in all when they fail, this far apart. */
-        const val EXPIRY_TRIES = 3
-        const val EXPIRY_RETRY_MILLIS = 5_000L
+        /** Reads of the membership in all when they fail, this far apart. */
+        const val MEMBERSHIP_TRIES = 3
+        const val MEMBERSHIP_RETRY_MILLIS = 5_000L
     }
 }

@@ -176,6 +176,32 @@ final class LockUITests: XCTestCase {
         XCTAssertFalse(again.staticTexts["pin-message"].exists)
     }
 
+    /// The lock screen takes the place of a PIN pad over the open app, without what was asked there.
+    func testTheForgottenPinQuestionGoesWhenTheAppLocks() throws {
+        let app = launch(lockTimeoutSeconds: 0)
+        XCTAssertTrue(app.staticTexts["pin-message"].waitForExistence(timeout: 15))
+        type(app, "1234")
+        let menu = app.buttons["account-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        openSettings(app, menu)
+        app.buttons["menu-change-pin"].tap()
+        XCTAssertTrue(app.buttons["pin-close"].waitForExistence(timeout: 10))
+        app.buttons["pin-forgot"].tap()
+        let question = app.alerts["Warning"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        // iPhone Duo's simulator ignores the Home button (the app stays in the foreground): nothing to relock
+        if !app.wait(for: .runningBackgroundSuspended, timeout: 10) && app.state == .runningForeground {
+            throw XCTSkip("the Home button left the app in the foreground")
+        }
+        app.activate()
+        XCTAssertTrue(app.buttons["pin-close"].waitForNonExistence(timeout: 15), "this is the lock screen")
+        XCTAssertTrue(question.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(message(app), "Enter PIN to unlock")
+        type(app, "1234")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
+    }
+
     /// A sheet (the reply composer) is open when the app goes away: the lock comes back above it.
     func testARelockCoversAnOpenSheet() throws {
         let app = launch(lockTimeoutSeconds: 0)

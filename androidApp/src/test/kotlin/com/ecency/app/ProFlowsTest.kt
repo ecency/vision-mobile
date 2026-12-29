@@ -45,7 +45,7 @@ class ProFlowsTest {
     private val store = DemoStore(PurchaseService.PLAY)
     private val env by lazy { node.env().also { it.store = store } }
 
-    /** Ecency's Pro roster; an accepted Pro order puts its account on it. */
+    /** Ecency's Pro members, as the roster and each account's own status say; an accepted Pro order adds its account. */
     private val roster = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     @Volatile private var orderStatus = 201
@@ -128,7 +128,7 @@ class ProFlowsTest {
         val o = Json.parseToJsonElement(orders().single().body!!).jsonObject
         assertEquals("1999pro", o.getValue("product").jsonPrimitive.content)
         assertEquals("tester", o.getValue("user").jsonPrimitive.content)
-        // activating, then the success once the roster (read again past its cache) has the account
+        // activating, then the success once the account's own status says it is a member
         compose.await("the success") { exists("proSuccess") }
         assertTrue(hasText(ProCopy.SUCCESS_TITLE) && hasText(ProCopy.SUCCESS_BODY))
         assertFalse("no second buy button after the purchase", exists("proBuy"))

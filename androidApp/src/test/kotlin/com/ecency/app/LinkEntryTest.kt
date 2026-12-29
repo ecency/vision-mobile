@@ -16,8 +16,13 @@ import coil3.request.ImageResult
 import com.ecency.app.ui.NavigationViewModel
 import com.ecency.app.ui.Navigator
 import com.ecency.core.app.AppScreen
+import com.ecency.core.app.HiveAuthStep
+import com.ecency.core.app.Questions
+import com.ecency.core.auth.HiveSignerMessages
+import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.PinLock
+import com.ecency.core.secure.VaultAccount
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -239,6 +244,128 @@ class LinkEntryTest {
         assertEquals(listOf<AppScreen>(post), navigator(scenario).screens)
         assertFalse("nothing of the post shows over the lock", exists("postTitle"))
         assertTrue(exists("pinScreen"))
+        scenario.close()
+    }
+
+    // ---- #3819: the "1-Click login" link of the account e-mail ----
+
+    private val code by lazy { HiveSignerMessages.code("tester", node.key, env.nowMillis()) }
+    private val loginLink by lazy { "https://ecency.com/auth/app?username=tester&code=$code" }
+
+    private fun click(tag: String) = compose.onNode(hasTestTag(tag), useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+
+    /** How often the link's code went out to be exchanged. */
+    private fun exchanges() = node.auth.requests.count { code in it.body.orEmpty() }
+
+    /** Approves the open question once it was in view for its moment, and waits for the sign-in. */
+    private fun approveAndSignIn() {
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(Questions.WAIT_MILLIS))
+        compose.waitForIdle()
+        assertEquals("nothing goes out before the tap", 0, exchanges())
+        click("linkApprove")
+        compose.await("signed in") { idle(); env.session.current.username == "tester" }
+        assertEquals(1, exchanges())
+    }
+
+    @Test
+    fun theLoginLinkStartsTheAppWithItsQuestionAndSignsIn() {
+        val scenario = ActivityScenario.launch<MainActivity>(link(loginLink))
+        compose.await("exists(\"codeLogin\")") { idle(); exists("codeLogin") }
+        assertEquals(null, env.session.current.username)
+        approveAndSignIn()
+        assertTrue(navigator(scenario).state.atRoot)
+        assertFalse(exists("codeLogin"))
+        scenario.recreate() // the launch intent is not handled again
+        idle()
+        assertEquals(null, env.authLinks.current.prompt)
+        scenario.close()
+    }
+
+    @Test
+    fun theLoginLinkUnderTheWelcomeScreenAsksOnceTheTermsAreAccepted() {
+        env.prefs.putString(com.ecency.core.app.WelcomeGate.LAST_VERSION, "")
+        env.prefs.putString(com.ecency.core.app.WelcomeGate.TERMS, "")
+        ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSharedPreferences("ecency.ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("termsAccepted", false).commit()
+        val scenario = ActivityScenario.launch<MainActivity>(link(loginLink))
+        compose.await("exists(\"welcome\")") { idle(); exists("welcome") }
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2 * Questions.WAIT_MILLIS))
+        assertFalse("no question before the terms", exists("codeLogin"))
+        click("welcomeTerms")
+        click("welcomeStart")
+        compose.await("exists(\"codeLogin\")") { idle(); exists("codeLogin") }
+        approveAndSignIn()
+        scenario.close()
+    }
+
+    @Test
+    fun theLoginLinkToTheRunningAppAsksOverTheLoginScreenWhichClosesAfterIt() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") }
+        scenario.onActivity { navigator(scenario).push(AppScreen.Register()); navigator(scenario).push(AppScreen.Login) }
+        compose.await("exists(\"login\")") { idle(); exists("login") }
+        scenario.onActivity { it.handleLink(link(loginLink)) } // what onNewIntent calls
+        compose.await("exists(\"codeLogin\")") { idle(); exists("codeLogin") }
+        click("linkCancel")
+        compose.await("the question is gone") { idle(); !exists("codeLogin") }
+        assertEquals("Cancel leaves everything as it was", listOf(AppScreen.Register(), AppScreen.Login), navigator(scenario).screens)
+
+        // also while a wallet is asked on the login screen
+        click("loginHiveAuth")
+        scenario.onActivity { env.session.startHiveAuth("other") }
+        compose.await("the wallet's request") { idle(); env.session.current.hiveAuth?.step == HiveAuthStep.WAITING && exists("hiveAuthSheet") }
+        scenario.onActivity { it.handleLink(link(loginLink)) }
+        compose.await("exists(\"codeLogin\")") { idle(); exists("codeLogin") }
+        approveAndSignIn()
+        compose.await("the login and register screens closed") { idle(); navigator(scenario).state.atRoot }
+        assertFalse(exists("hiveAuthSheet"))
+        assertEquals(null, env.session.current.hiveAuth)
+        scenario.close()
+    }
+
+    @Test
+    fun theLoginLinkWaitsBehindTheLock() {
+        KeyVault(node.store).run {
+            save(VaultAccount("other", AuthType.POSTING_KEY, postingKey = node.key.toWif()))
+            setCurrentUsername("other")
+            PinLock(this, PinLock.DEFAULT_ITERATIONS).setPin("1234")
+        }
+        val scenario = ActivityScenario.launch<MainActivity>(link(loginLink))
+        compose.await("exists(\"pinScreen\")") { idle(); exists("pinScreen") }
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2 * Questions.WAIT_MILLIS))
+        assertFalse(exists("codeLogin"))
+        "1234".forEach { click("pinKey$it") }
+        compose.await("exists(\"codeLogin\")") { idle(); exists("codeLogin") }
+        assertEquals("other", env.session.current.username)
+        approveAndSignIn()
+        scenario.close()
+    }
+
+    /** Reopened from the recent apps, Android hands a finished activity the intent that once started it. */
+    @Test
+    fun aLinkIsNotAskedAboutAgainWhenTheAppIsReopenedFromTheRecentApps() {
+        val scenario = ActivityScenario.launch<MainActivity>(link(loginLink).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") }
+        assertEquals(null, env.authLinks.current.prompt)
+        // a post it was opened with is still a fine place to come back to
+        scenario.onActivity { it.handleLink(link("https://ecency.com/@alice/trending-one").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)) }
+        compose.await("the post") { idle(); navigator(scenario).screens == listOf<AppScreen>(post) }
+        scenario.close()
+    }
+
+    /** With a `state` it is the website's own HiveSigner answer: its page reads it, in the browser. */
+    @Test
+    fun theWebsitesOwnAnswerOnTheLoginPathGoesOnInTheBrowser() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") }
+        val url = "https://ecency.com/auth/app?username=tester&code=abc&state=xyz"
+        scenario.onActivity { activity ->
+            shadowOf(activity).clearNextStartedActivities()
+            activity.handleLink(link(url))
+            assertNotABareView(shadowOf(activity).nextStartedActivity, url)
+        }
+        idle()
+        assertEquals(null, env.authLinks.current.prompt)
         scenario.close()
     }
 

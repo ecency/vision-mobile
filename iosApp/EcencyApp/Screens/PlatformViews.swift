@@ -29,7 +29,7 @@ final class BridgeReplier: NSObject, DappBrowserModelBridgeReply {
 /// The browser's web views, one per tab, owned by the screen: they keep their pages while other tabs show.
 /// Explore has its own persistent website data store, apart from HiveSigner's pages (non-persistent) and the players.
 @MainActor
-final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
     let model: DappBrowserModel
     private var views: [Int32: WKWebView] = [:]
     private var loaded: [Int32: Int32] = [:]
@@ -66,6 +66,12 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
         view.accessibilityIdentifier = "dapp-page"
+        // only listens: every touch goes on to the page as ever
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
         let id = tab.id
         observers[id] = [
             view.observe(\.url) { [weak self] v, _ in MainActor.assumeIsolated { self?.report(id, v) } },
@@ -82,9 +88,9 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     func webView(_ id: Int32) -> WKWebView? { views[id] }
 
-    /// Loads [tab]'s URL when the app asked for it ([BrowserTab.load] changed since the last load).
+    /// Loads what the app asked for in [tab] ([BrowserTab.load] changed since the last load).
     func loadIfAsked(_ tab: BrowserTab) {
-        guard let url = tab.url, let view = views[tab.id], loaded[tab.id] != tab.load else { return }
+        guard let url = tab.asked, let view = views[tab.id], loaded[tab.id] != tab.load else { return }
         loaded[tab.id] = tab.load
         #if DEBUG
         if Self.demo && url == DemoDapp.shared.URL {
@@ -118,7 +124,15 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         model.pageChanged(tabId: id, url: view.url?.absoluteString, title: view.title, canGoBack: view.canGoBack, canGoForward: view.canGoForward)
     }
 
-    private func tabId(of view: WKWebView?) -> Int32? { views.first { $0.value === view }?.key }
+    private func tabId(of view: UIView?) -> Int32? { views.first { $0.value === view }?.key }
+
+    /// The user's own tap in a page: a hive:// or ecency:// link there opens after one (shared `DappBrowserModel.pageTapped`).
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        if let id = tabId(of: tap.view) { model.pageTapped(tabId: id) }
+    }
+
+    /// Next to WebKit's own recognisers, never in their place.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     /// A bridge message: the frame's origin as WebKit reports it (never what the page says), main frame or not.
     fileprivate func received(_ message: WKScriptMessage) {
@@ -135,18 +149,19 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let id = tabId(of: webView), let url = navigationAction.request.url?.absoluteString else { return decisionHandler(.cancel) }
         let main = navigationAction.targetFrame?.isMainFrame ?? true
-        // the page that asked is the frame that started this navigation, as WebKit reports it (never the tab's URL,
-        // which already follows a navigation that only started)
-        let source = Self.sourceHost(navigationAction)
-        let allowed = model.shouldLoad(tabId: id, url: url, isMainFrame: main, userGesture: navigationAction.navigationType == .linkActivated, sourceHost: source)
-        decisionHandler(allowed ? .allow : .cancel)
+        decisionHandler(allows(navigationAction, tabId: id, url: url, isMainFrame: main) ? .allow : .cancel)
+    }
+
+    private func allows(_ action: WKNavigationAction, tabId id: Int32, url: String, isMainFrame: Bool) -> Bool {
+        // the page that asked is the frame that started this navigation, as WebKit reports it
+        model.shouldLoad(tabId: id, url: url, isMainFrame: isMainFrame, linkActivated: action.navigationType == .linkActivated,
+                         assisted: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning, sourceHost: Self.sourceHost(action))
     }
 
     /// A page's new window (target=_blank, window.open after a tap) opens in the same tab, as RN's WebView does.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let id = tabId(of: webView), let url = navigationAction.request.url?.absoluteString,
-           model.shouldLoad(tabId: id, url: url, isMainFrame: true, userGesture: navigationAction.navigationType == .linkActivated,
-                            sourceHost: Self.sourceHost(navigationAction)) {
+           allows(navigationAction, tabId: id, url: url, isMainFrame: true) {
             webView.load(navigationAction.request)
         }
         return nil
@@ -159,21 +174,26 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // a new document (WebKit does not commit a history update of the same one)
-        if let id = tabId(of: webView) {
-            model.documentStarted(tabId: id, url: webView.url?.absoluteString)
-            model.pageCommitted(tabId: id, url: webView.url?.absoluteString)
-        }
+        // the page that opened is the history's current item: the web view's own `url` names a load the app asked for
+        // since, although this commit is not it (an HTML string has no item)
+        let page = webView.backForwardList.currentItem?.url ?? webView.url
+        if let id = tabId(of: webView) { model.pageCommitted(tabId: id, url: page?.absoluteString) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
-        if let id = tabId(of: webView) { model.pageFailed(tabId: id) }
+        failed(webView, error as NSError)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
-        if let id = tabId(of: webView) { model.pageFailed(tabId: id) }
+        failed(webView, error as NSError)
+    }
+
+    private func failed(_ webView: WKWebView, _ error: NSError) {
+        if error.code == NSURLErrorCancelled { return }
+        // "frame load interrupted": the address was no page (a file), so Retry opens the page before it again
+        let noPage = error.domain == "WebKitErrorDomain" && error.code == 102
+        let url = noPage ? nil : (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString
+        if let id = tabId(of: webView) { model.pageFailed(tabId: id, url: url) }
     }
 
     /// The page's web process ended (a crash, or memory pressure): the tab shows the failed state; Retry loads it again.
@@ -286,8 +306,15 @@ struct DappBrowserScreen: View {
         .onChange(of: state.notice) { _, notice in
             if let notice { _ = app.env.ui.toast(text: notice); model.consumeNotice() }
         }
-        .themedSheet(item: Binding(get: { state.prompt.map(PromptItem.init) }, set: { if $0 == nil { model.reject() } })) { item in
-            BridgeConfirmSheet(prompt: item.prompt, onConfirm: { model.confirm() }, onReject: { model.reject() })
+        // a link of the app pressed without a tap the app saw; its buttons answer, so the binding has nothing to do
+        .alert(BrowserCopy.shared.OPEN_LINK, isPresented: Binding(get: { state.link != nil }, set: { _ in }), presenting: state.link) { link in
+            Button(BrowserCopy.shared.OPEN) { model.openLink(id: link.id) }.accessibilityIdentifier("open-link")
+            Button(BrowserCopy.shared.CANCEL, role: .cancel) { model.closeLink(id: link.id) }.accessibilityIdentifier("open-link-cancel")
+        } message: { link in Text(link.message) }
+        // every answer names the request it was given to
+        .themedSheet(item: Binding(get: { state.prompt.map(PromptItem.init) }, set: { if $0 == nil, let asked = state.prompt { model.reject(id: asked.id) } })) { item in
+            BridgeConfirmSheet(prompt: item.prompt, questions: app.env.questions, onConfirm: { model.confirm(id: item.id) }, onReject: { model.reject(id: item.id) })
+                .id(item.id)
                 .fittedDetents()
         }
         .overlay {
@@ -321,6 +348,8 @@ struct DappBrowserScreen: View {
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.go).onSubmit { model.submitUrl() }
                         .scaledFont(14)
+                        // the end of a long host is what says whose page it is
+                        .truncationMode(.head)
                         .leftToRightField()
                         .accessibilityIdentifier("browser-url")
                     if urlFocused && !state.urlText.isEmpty {
@@ -452,14 +481,18 @@ private struct DappHomeView: View {
 /// RN SignConfirmSheet: what the page asks, from where (the web view's origin), with what key. Dismissing rejects.
 struct BridgeConfirmSheet: View {
     let prompt: BridgePrompt
+    let questions: Questions
     let onConfirm: () -> Void
     let onReject: () -> Void
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.motion) private var motion
+    /// Whether the last row is in view; nil until the rows were laid out.
+    @State private var endInView: Bool?
 
     var body: some View {
-        // the details scroll; Confirm and Cancel stay pinned below them with the phishing warning, so the answer and
-        // the warning are always on screen, whatever the text size
+        // the details scroll; Confirm and Cancel stay pinned below them, whatever the text size, and the warnings with them
+        // until an accessibility size. Confirm works once the last row was in view too
         VStack(spacing: 0) {
         FittedSheetScroll {
         VStack(spacing: 0) {
@@ -467,11 +500,12 @@ struct BridgeConfirmSheet: View {
             Text(prompt.title).scaledFont(18, weight: .bold).foregroundStyle(theme.text).padding(.top, 12).accessibilityAddTraits(.isHeader).accessibilityIdentifier("bridge-title")
             HStack(spacing: 6) {
                 Image(appIcon: .globe).foregroundStyle(theme.icon).accessibilityHidden(true)
-                Text(prompt.host).scaledFont(13).foregroundStyle(theme.secondary).lineLimit(2).truncationMode(.middle).accessibilityIdentifier("bridge-host")
+                Text(prompt.host).scaledFont(13).foregroundStyle(theme.secondary).accessibilityIdentifier("bridge-host")
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Capsule().fill(theme.lightBackground))
+            .background(RoundedRectangle(cornerRadius: 20).fill(theme.lightBackground))
             .padding(.top, 8).padding(.bottom, 16)
+            if typeSize.isAccessibilitySize { warnings }
             VStack(spacing: 0) {
                     row(BrowserCopy.shared.ACCOUNT, "@\(prompt.username)")
                     row(BrowserCopy.shared.AUTHORITY, prompt.authority, id: "bridge-authority")
@@ -481,39 +515,22 @@ struct BridgeConfirmSheet: View {
                         ForEach(Array(op.fields.enumerated()), id: \.offset) { _, f in row(f.name, f.value, mono: true) }
                     }
             }
+            .overlay(alignment: .bottom) {
+                Color.clear.frame(height: 1)
+                    .onGeometryChange(for: Bool.self) { ($0.bounds(of: .scrollView)?.maxY ?? 0) >= 0 } action: { endInView = $0 }
+            }
             .padding(.bottom, 16)
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 16)
         }
+        .overlay(alignment: .bottom) { if !typeSize.isAccessibilitySize { moreBelow } }
             VStack(spacing: 0) {
-            if prompt.blacklisted != nil {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(appIcon: .warning, filled: true).foregroundStyle(theme.dangerText).accessibilityHidden(true)
-                    // the theme's text on the danger fill (RN's red text was 3.4:1 on its pink)
-                    Text(BrowserCopy.shared.PHISHING).scaledFont(13, weight: .semibold).foregroundStyle(theme.text)
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(theme.dangerBackground))
-                .padding(.bottom, 12)
-                .announces(BrowserCopy.shared.PHISHING)
-                .accessibilityIdentifier("bridge-phishing")
-            }
-            if let warning = prompt.warning {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(appIcon: .warning, filled: true).foregroundStyle(theme.dangerText).accessibilityHidden(true)
-                    Text(warning).scaledFont(13, weight: .semibold).foregroundStyle(theme.text)
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(theme.dangerBackground))
-                .padding(.bottom, 12)
-                .announces(warning)
-                .accessibilityIdentifier("bridge-warning")
-            }
-            Button(action: onConfirm) {
+            // at an accessibility text size the hint is as high as lines of the warning: a place of its own, over nothing
+            if typeSize.isAccessibilitySize { moreBelow } else { warnings }
+            YesButton(questions: questions, id: prompt.id, seen: endInView == true, action: onConfirm) {
                 Text(BrowserCopy.shared.CONFIRM).scaledFont(16, weight: .bold).frame(maxWidth: .infinity).frame(minHeight: 44)
             }
-            .buttonStyle(.prominentFill)
             .accessibilityIdentifier("bridge-confirm")
             Button(BrowserCopy.shared.CANCEL, action: onReject).padding(.top, 10).accessibilityIdentifier("bridge-cancel")
             }
@@ -522,6 +539,44 @@ struct BridgeConfirmSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bridge-sheet")
+    }
+
+    /// A page on RN's phishing list, and what the request gives away. At an accessibility text size the two can be higher
+    /// than the sheet: they scroll with the request then, before its rows (as on Android), so that these keep their room.
+    @ViewBuilder private var warnings: some View {
+        if prompt.blacklisted != nil { warning(BrowserCopy.shared.PHISHING, id: "bridge-phishing") }
+        if let text = prompt.warning { warning(text, id: "bridge-warning") }
+    }
+
+    /// The theme's text on the danger fill (RN's red text was 3.4:1 on its pink), always whole.
+    private func warning(_ text: String, id: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(appIcon: .warning, filled: true).foregroundStyle(theme.dangerText).accessibilityHidden(true)
+            Text(text).scaledFont(13, weight: .semibold).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(theme.dangerBackground))
+        .padding(.bottom, 12)
+        .announces(text)
+        .accessibilityIdentifier(id)
+    }
+
+    /// Why Confirm does not work yet. A sheet that still grows to its request cuts it for a moment, so not at once.
+    private var moreBelow: some View {
+        ZStack {
+            if endInView == false {
+                HStack(spacing: 6) {
+                    Image(appIcon: .arrowDown).accessibilityHidden(true)
+                    Text(BrowserCopy.shared.MORE_BELOW).accessibilityIdentifier("bridge-more")
+                }
+                .scaledFont(12, weight: .semibold).foregroundStyle(theme.text)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(theme.lightBackground, in: Capsule())
+                .padding(.bottom, 8)
+                .allowsHitTesting(false)
+            }
+        }
+        .animation(endInView == false ? (motion.fade() ?? .linear(duration: 0)).delay(0.5) : motion.fade(), value: endInView)
     }
 
     private func row(_ label: String, _ value: String, mono: Bool = false, id: String? = nil) -> some View {

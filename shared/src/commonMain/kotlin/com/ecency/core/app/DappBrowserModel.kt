@@ -2,14 +2,18 @@ package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.broadcast.OperationJson
+import com.ecency.core.api.json.SafeJson
+import com.ecency.core.auth.AuthLinks
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.auth.LoginMethod
 import com.ecency.core.auth.loginMethod
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.l10n.L
+import com.ecency.core.l10n.LocaleFormat
+import com.ecency.core.render.url.WebUrl
+import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -37,7 +41,7 @@ enum class BrowserNavigation {
     /** Nothing happens. */
     BLOCK,
 
-    /** A hive:// or ecency:// link the user tapped: the app's link handling takes it (and asks first). */
+    /** A link of this app ([BrowserPolicy.navigation]) the user tapped: the app's link handling takes it (asks first, or refuses it). */
     APP_LINK,
 }
 
@@ -47,15 +51,18 @@ object BrowserPolicy {
     /**
      * Only http and https load in a page's main frame. about:, data: and blob: load in frames only (pages build
      * frames that way); a hive:// or ecency:// link the user tapped goes to the app's link handling, which confirms
-     * every request; a page cannot fire one by itself. javascript:, file:, content:, intent: and every other
-     * scheme are blocked.
+     * every request; a page cannot fire one by itself (iOS: [DappBrowserModel.pageTapped]). The login link of the
+     * account e-mail ([AuthLinks.isAppLogin]) is this app's too: refused with the reason, never loaded as a page.
+     * javascript:, file:, content:, intent: and every other scheme are blocked.
      */
     fun navigation(url: String, isMainFrame: Boolean, userGesture: Boolean): BrowserNavigation {
         val scheme = url.substringBefore(':', "").lowercase()
+        val web = scheme == "https" || scheme == "http"
         return when {
-            scheme == "https" || scheme == "http" -> if (url.contains("://")) BrowserNavigation.LOAD else BrowserNavigation.BLOCK
+            isMainFrame && (scheme == "hive" || scheme == "ecency" || web && AuthLinks.isAppLogin(url)) ->
+                if (userGesture) BrowserNavigation.APP_LINK else BrowserNavigation.BLOCK
+            web -> if (url.contains("://")) BrowserNavigation.LOAD else BrowserNavigation.BLOCK
             scheme in SUBFRAME_ONLY -> if (isMainFrame) BrowserNavigation.BLOCK else BrowserNavigation.LOAD
-            (scheme == "hive" || scheme == "ecency") && isMainFrame && userGesture -> BrowserNavigation.APP_LINK
             else -> BrowserNavigation.BLOCK
         }
     }
@@ -98,14 +105,14 @@ object BrowserPolicy {
         }
     }
 
-    /** The URL bar text when not editing: the page's host, else the URL (RN _getDisplayUrl). */
+    /** The URL bar text when not editing: the page's host as a web view reads it, else the URL (RN _getDisplayUrl). */
     fun displayHost(url: String?): String {
         if (url == null) return ""
-        val rest = url.substringAfter("://", "")
-        if (rest.isEmpty()) return url
-        val host = rest.substringBefore('/').substringBefore('?').substringBefore('#').substringAfter('@').substringBefore(':')
-        return host.ifEmpty { url }
+        return WebUrl.parse(url)?.hostname?.ifEmpty { null } ?: url
     }
+
+    /** Scheme, host and port of a web page's address, or null when it is none: two pages with the same one are one site here. */
+    fun webOrigin(url: String?): String? = url?.let(WebUrl::parse)?.takeIf { it.scheme == "https" || it.scheme == "http" }?.origin
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -113,21 +120,23 @@ object BrowserPolicy {
 
 data class BrowserTab(
     val id: Int,
-    /** Null: the home screen (the dApp directory). */
+    /**
+     * The address the tab shows: the page that is open in it, or the one the app asked for ([asked]) until a page
+     * answers; never a navigation the page only started. Null: the home screen (the dApp directory).
+     */
     val url: String? = null,
     val title: String = HOME_TITLE,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val hasError: Boolean = false,
-    /** Bumped when the app asks the web view to load [url] (typed, picked, retried): the UI loads on every change. */
+    /** Bumped when the app asks the web view to load [asked] (typed, picked, retried, restored): the UI loads on every change. */
     val load: Int = 0,
     /** 0..1 while loading, 0 when idle. */
     val progress: Float = 0f,
-    /**
-     * The page whose document is live in the tab ([DappBrowserModel.pageCommitted]). [url] also follows a navigation
-     * that only started, while the old document still runs; whatever names "the page" uses this one.
-     */
+    /** The page whose document is live in the tab ([DappBrowserModel.pageCommitted]). */
     val committedUrl: String? = null,
+    /** What [load] loads: a field of its own, as [url] can name the open page again before the platform asked its web view. */
+    val asked: String? = url,
 ) {
     companion object {
         val HOME_TITLE: String get() = L.native.dappBrowser.homeTitle
@@ -150,13 +159,18 @@ data class BridgePrompt(
     /** "POSTING" or "ACTIVE". */
     val authority: String,
     val operations: List<BridgeOperationView> = emptyList(),
-    /** Extra rows: the message of a sign request, the page's own description of a custom operation. */
+    /** Extra rows: how many operations when there are several, the message of a sign request, the page's own words. */
     val details: List<LinkField> = emptyList(),
     /** The listed phishing domain the page is (or is under), shown as a warning. */
     val blacklisted: String? = null,
     /** A line shown above the confirmation, e.g. that a signed message gives another app lasting permission. */
     val warning: String? = null,
 )
+
+/** iOS: a link of this app, pressed in a page without a tap the app saw. The user is asked whether to open it ([DappBrowserModel.openLink]). */
+data class OfferedLink(val id: Long, val tabId: Int, val url: String, val host: String) {
+    val message: String get() = L.native.dappBrowser.openLinkDesc(host = host)
+}
 
 data class DappBrowserState(
     val tabs: List<BrowserTab>,
@@ -168,6 +182,8 @@ data class DappBrowserState(
     val working: Boolean = false,
     /** A short message for a toast. */
     val notice: String? = null,
+    /** A link waiting for the user's Open. */
+    val link: OfferedLink? = null,
 ) {
     val activeTab: BrowserTab get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
 
@@ -251,7 +267,8 @@ internal class ExploreTabs {
  * Bridge rules (beyond RN):
  * - A request counts only from the active tab's main frame, over https, from the origin the tab shows
  *   ([BrowserPolicy.bridgeOrigin]); the confirmation names that origin, never the `domain` the page sends.
- * - One request at a time: a request while another waits for the user, or is being signed, is answered busy.
+ * - One question at a time: a request while another question waits for the user (a link's too, [Questions]), or while
+ *   one is being signed, is answered busy.
  * - Every signature needs the confirmation; operations are shown as they will be signed (built here, not as the
  *   page describes them); owner and key changes are refused before any prompt ([BridgeGuards]).
  * - A confirmed broadcast is one action with its own id ([WalletSends]): a retry resumes it, a send that may have
@@ -274,7 +291,6 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 
     /** Which session of Explore's kept tabs this browser belongs to ([ExploreTabs.keep]). */
     private val tabsGeneration = restored.generation
-    private var nextPromptId = 1L
     private var pending: PendingRequest? = null
 
     private sealed interface Work {
@@ -289,7 +305,7 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
     private val connectApprovals = mutableSetOf<String>()
 
     /**
-     * Connects the user refused, by tab and origin, kept while the tab stays on that site ([documentStarted]): the
+     * Connects the user refused, by tab and origin, kept while the tab stays on that site ([pageCommitted]): the
      * page cannot ask again and again, not even by reloading itself. A load of another site in the tab, or another
      * signed-in account ([forgetConnectsUnlessFor]), clears the refusal, and the site may ask once more.
      */
@@ -422,20 +438,32 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
     /** RN _navigateTo: [input] normalised ([Dapps.normalizeUrl]) and loaded in the active tab. */
     fun navigate(input: String) {
         val url = Dapps.normalizeUrl(input) ?: return
-        if (BrowserPolicy.navigation(url, isMainFrame = true, userGesture = true) != BrowserNavigation.LOAD) return
+        when (BrowserPolicy.navigation(url, isMainFrame = true, userGesture = true)) {
+            BrowserNavigation.LOAD -> Unit
+            BrowserNavigation.BLOCK -> return
+            // the app's own login link: refused, with the reason
+            BrowserNavigation.APP_LINK -> {
+                env.authLinks.handleFromContent(url)
+                return
+            }
+        }
         val id = current.activeTabId
         dropPendingFor(id)
-        updateTab(id) { it.copy(url = url, hasError = false, title = BrowserTab.LOADING_TITLE, load = it.load + 1) }
+        updateTab(id) { it.copy(url = url, asked = url, hasError = false, title = BrowserTab.LOADING_TITLE, load = it.load + 1) }
         setState { it.copy(urlText = url, urlFocused = false) }
     }
 
-    /** RN header's first button: home in a page, else false (the UI closes the browser). */
+    /**
+     * RN header's first button: home in a page, else false (the UI closes the browser). The page goes with its web view,
+     * as RN unmounts it: a new tab takes its place, so the platform drops the old view, whatever that page still
+     * reports finds no tab, and the next pick is a load of its own.
+     */
     fun home(): Boolean {
-        val tab = current.activeTab
-        if (tab.url == null) return false
-        dropPendingFor(tab.id)
-        updateTab(tab.id) { BrowserTab(id = it.id) }
-        setState { it.copy(urlText = "") }
+        val left = current.activeTab
+        if (left.url == null) return false
+        dropPendingFor(left.id)
+        val tab = BrowserTab(id = nextTabId++)
+        setState { s -> s.copy(tabs = s.tabs.map { if (it.id == left.id) tab else it }, activeTabId = tab.id, urlText = "") }
         return true
     }
 
@@ -465,40 +493,41 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
     /** RN _switchTab. A request waiting on the tab left behind is answered as rejected. */
     fun switchTab(id: Int) {
         val tab = current.tabs.firstOrNull { it.id == id } ?: return
-        pending?.takeIf { it.tabId != id && current.prompt != null }?.let { reject() }
+        pending?.takeIf { it.tabId != id }?.let { reject(it.promptId) }
         setState { it.copy(activeTabId = id, urlText = tab.url.orEmpty(), urlFocused = false) }
     }
 
     /**
-     * The web view of [tabId] changed (RN onNavigationStateChange). A tab whose page moved to another origin drops a
-     * request it made, unanswered (the page that asked is gone).
+     * The web view of [tabId] changed (RN onNavigationStateChange). Its own idea of the address ([url]) also follows a
+     * navigation that only started, so it counts within the open page's site only: a history update, which iOS reports
+     * nowhere else, or the open page again once a load ended without a page.
      */
-    fun pageChanged(tabId: Int, url: String?, title: String?, canGoBack: Boolean, canGoForward: Boolean) {
-        if (url != null) pending?.takeIf { it.tabId == tabId && BrowserPolicy.httpsOrigin(url) != it.origin }?.let { dropPendingFor(tabId) }
-        updateTab(tabId) { t ->
-            t.copy(
-                url = url?.takeIf { it.isNotEmpty() && BrowserPolicy.navigation(it, true, false) == BrowserNavigation.LOAD } ?: t.url,
-                title = title?.takeIf { it.isNotBlank() } ?: t.title,
-                canGoBack = canGoBack,
-                canGoForward = canGoForward,
-            )
-        }
-        if (tabId == current.activeTabId && !current.urlFocused) setState { it.copy(urlText = it.activeTab.url.orEmpty()) }
+    fun pageChanged(tabId: Int, url: String?, title: String?, canGoBack: Boolean, canGoForward: Boolean) = updateAddress(tabId) { t ->
+        val open = if (t.hasError) null else BrowserPolicy.webOrigin(t.committedUrl)
+        t.copy(
+            url = if (open != null && BrowserPolicy.webOrigin(url) == open) url else t.url,
+            title = title?.takeIf { it.isNotBlank() } ?: t.title,
+            canGoBack = canGoBack,
+            canGoForward = canGoForward,
+        )
     }
 
     fun progress(tabId: Int, value: Float) = updateTab(tabId) { it.copy(progress = if (value >= 1f) 0f else value.coerceIn(0f, 1f)) }
 
-    /** RN _onError. */
-    fun pageFailed(tabId: Int) = updateTab(tabId) { it.copy(hasError = true, progress = 0f) }
-
-    /** [tabId]'s page ended with its renderer: the failed state, and a request it was waiting on goes unanswered. */
-    fun pageGone(tabId: Int) {
+    /**
+     * RN _onError: the failed state takes the page's place, with [url], the address that did not load, for Retry (null:
+     * the address the tab shows). A request the page was waiting on goes unanswered.
+     */
+    fun pageFailed(tabId: Int, url: String?) {
         dropPendingFor(tabId)
-        pageFailed(tabId)
+        updateAddress(tabId) { it.copy(url = url.takeIf(::isPage) ?: it.url, hasError = true, progress = 0f) }
     }
 
+    /** [tabId]'s page ended with its renderer. */
+    fun pageGone(tabId: Int) = pageFailed(tabId, null)
+
     /** RN _onRetry. */
-    fun retry() = updateTab(current.activeTabId) { it.copy(hasError = false, load = it.load + 1) }
+    fun retry() = updateTab(current.activeTabId) { it.copy(asked = it.url, hasError = false, load = it.load + 1) }
 
     /**
      * Asked by the platform before every navigation of [tabId]'s web view: true to load it. A hive:// or ecency://
@@ -508,44 +537,110 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         shouldLoad(tabId, url, isMainFrame, userGesture, null)
 
     /**
-     * As above, with [sourceHost]: the host of the frame that started the navigation, as the web view reports it
-     * (iOS `sourceFrame.securityOrigin`). Without it the tab's committed page names the requester, never a
-     * navigation that only started.
+     * As above for iOS: a hive:// or ecency:// link that was pressed ([linkActivated]) opens after a tap of the user in
+     * this page ([pageTapped]); without one the user is asked whether to open it ([offer]). [assisted]: VoiceOver or
+     * Switch Control is on, which press a link without a touch.
+     * [sourceHost]: the host of the frame that started the navigation, as the web view reports it
+     * (`sourceFrame.securityOrigin`).
      */
-    fun shouldLoad(tabId: Int, url: String, isMainFrame: Boolean, userGesture: Boolean, sourceHost: String?): Boolean =
+    fun shouldLoad(tabId: Int, url: String, isMainFrame: Boolean, linkActivated: Boolean, assisted: Boolean, sourceHost: String?): Boolean {
+        val isAppLink = BrowserPolicy.navigation(url, isMainFrame, linkActivated) == BrowserNavigation.APP_LINK
+        if (isAppLink && tabId == current.activeTabId && !takesAppLink(tabId, assisted)) {
+            offer(tabId, url, sourceHost)
+            return false
+        }
+        return shouldLoad(tabId, url, isMainFrame, linkActivated, sourceHost)
+    }
+
+    /** Without a [sourceHost] the page open in the tab names the requester. */
+    private fun shouldLoad(tabId: Int, url: String, isMainFrame: Boolean, userGesture: Boolean, sourceHost: String?): Boolean =
         when (BrowserPolicy.navigation(url, isMainFrame, userGesture)) {
             BrowserNavigation.LOAD -> true
             BrowserNavigation.BLOCK -> false
             BrowserNavigation.APP_LINK -> {
-                if (tabId == current.activeTabId) {
-                    val page = sourceHost?.takeIf { it.isNotEmpty() }
-                        ?: current.tabs.firstOrNull { it.id == tabId }?.committedUrl?.let(BrowserPolicy::displayHost)
-                    env.authLinks.handle(url, page)
-                }
+                if (tabId == current.activeTabId) open(tabId, url, requester(sourceHost))
                 false
             }
         }
 
-    /**
-     * [tabId]'s web view started a new document (Android onPageStarted, iOS didCommit; a history update of the same
-     * document is not one): a Peak Vault connect the user refused may be asked again once the tab is on another site.
-     */
-    fun documentStarted(tabId: Int, url: String?) {
-        // a refusal holds while the tab stays on that site: a page that reloads itself does not get to ask again
-        val origin = url?.let { com.ecency.core.render.url.WebUrl.parse(it) }?.let { "${it.protocol}//${it.host}".lowercase() }
-        connectRefusals.removeAll { it.first == tabId && it.second.lowercase() != origin }
+    private fun requester(sourceHost: String?): String =
+        sourceHost?.takeIf { it.isNotEmpty() } ?: current.activeTab.let { BrowserPolicy.displayHost(it.committedUrl ?: it.url) }
+
+    /** The user pressed [url] in [tabId]'s page: it takes the place of a link that page offered, which may offer another then. */
+    private fun open(tabId: Int, url: String, host: String) {
+        setState { it.copy(link = null) }
+        offered -= tabId
+        env.authLinks.handle(url, host)
     }
 
-    /** The web view of [tabId] committed [url]: its document is the one running now (load commit, history update). */
-    fun pageCommitted(tabId: Int, url: String?) {
-        if (url == null || BrowserPolicy.navigation(url, true, false) != BrowserNavigation.LOAD) return
-        updateTab(tabId) { it.copy(committedUrl = url) }
+    /** The tabs whose page offered a link: it offers no other until the user opened one of its links or a page opens in the tab. */
+    private val offered = mutableSetOf<Int>()
+
+    /**
+     * Asks whether to open [url], a link of this app pressed in [tabId]'s page without a tap: with a keyboard, by voice,
+     * or by the page itself some time after the tap. The question stays when the page moves on, as a tapped link's does.
+     */
+    private fun offer(tabId: Int, url: String, sourceHost: String?) {
+        if (tabId in offered || locked || pending != null || current.working || current.link != null || env.questions.isOpen || AuthLinks.parse(url) == null) return
+        offered += tabId
+        setState { it.copy(link = OfferedLink(env.questions.nextId(), tabId, url, requester(sourceHost))) }
     }
+
+    /** The user opens the offered link [id]: a press of their own, so it goes where a tapped one goes. */
+    fun openLink(id: Long) {
+        current.link?.takeIf { it.id == id }?.let { open(it.tabId, it.url, it.host) }
+    }
+
+    /** The offered link [id] stays closed. */
+    fun closeLink(id: Long) = setState { if (it.link?.id == id) it.copy(link = null) else it }
+
+    /** The tab whose page the user tapped last, and when; null once that tap opened an app link or its page went. */
+    private var tap: Pair<Int, Long>? = null
+    private var lastUntapped: Long? = null
+
+    /** The user tapped the page of [tabId] (iOS; Android's web view itself tells a navigation the user started). */
+    fun pageTapped(tabId: Int) {
+        tap = tabId to env.security.monotonicMillis()
+    }
+
+    /** One tap opens one app link, within [TAP_MILLIS]; an [assisted] one needs no tap, but that long without another try. */
+    private fun takesAppLink(tabId: Int, assisted: Boolean): Boolean {
+        val now = env.security.monotonicMillis()
+        val tapped = tap?.takeIf { it.first == tabId }?.also { tap = null }
+        if (tapped != null && now - tapped.second <= TAP_MILLIS) return true
+        val before = lastUntapped
+        lastUntapped = now
+        return assisted && (before == null || now - before > TAP_MILLIS)
+    }
+
+    /**
+     * The web view of [tabId] opened [url]: its document is the one running now (Android doUpdateVisitedHistory, iOS
+     * didCommit). A page of another site ends what the tab's page before it left: its waiting request goes unanswered
+     * (the page that asked is gone), and a Peak Vault connect the user refused may be asked again. A page that loads
+     * itself again keeps both, so it does not get to ask again and again.
+     */
+    fun pageCommitted(tabId: Int, url: String?) {
+        if (tap?.first == tabId) tap = null
+        if (!isPage(url)) return
+        offered -= tabId
+        val origin = BrowserPolicy.webOrigin(url)
+        if (pending?.origin != origin) dropPendingFor(tabId)
+        connectRefusals.removeAll { it.first == tabId && it.second != origin }
+        updateAddress(tabId) { it.copy(url = url, committedUrl = url) }
+    }
+
+    private fun isPage(url: String?) = url != null && BrowserPolicy.navigation(url, isMainFrame = true, userGesture = false) == BrowserNavigation.LOAD
 
     fun consumeNotice() = setState { it.copy(notice = null) }
 
     private fun updateTab(id: Int, transform: (BrowserTab) -> BrowserTab) =
         setState { s -> s.copy(tabs = s.tabs.map { if (it.id == id) transform(it) else it }) }
+
+    /** [updateTab] for a change of the address: the URL bar's text follows it unless the user is editing. */
+    private fun updateAddress(id: Int, transform: (BrowserTab) -> BrowserTab) {
+        updateTab(id, transform)
+        if (id == current.activeTabId && !current.urlFocused) setState { it.copy(urlText = it.activeTab.url.orEmpty()) }
+    }
 
     // ---- the bridge (RN useHiveBridgeHandler) ----
 
@@ -555,7 +650,7 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
      */
     fun bridgeMessage(tabId: Int, frameOrigin: String, isMainFrame: Boolean, message: String, reply: BridgeReply) {
         if (message.length > MAX_MESSAGE) return
-        val parsed = runCatching { Json.parseToJsonElement(message) as? JsonObject }.getOrNull() ?: return
+        val parsed = SafeJson.parseOrNull(message) as? JsonObject ?: return
         val name = (parsed["name"] as? JsonPrimitive)?.contentOrNull ?: return
         val tab = current.tabs.firstOrNull { it.id == tabId } ?: return
         val origin = BrowserPolicy.bridgeOrigin(frameOrigin, isMainFrame, tab.url) ?: return
@@ -583,10 +678,11 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         }
     }
 
+    private val locked: Boolean get() = env.appLock.current.let { if (env.appLock.hasStarted) it.hidesContent else it.isLocked }
+
     /** Only the active tab, one request at a time, never behind the app lock. */
     private fun admit(tabId: Int, answer: Answerer): Boolean {
-        val lock = env.appLock.current
-        if (if (env.appLock.hasStarted) lock.hidesContent else lock.isLocked) {
+        if (locked) {
             answer.error(LOCKED)
             return false
         }
@@ -644,7 +740,7 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
             // word); after a refusal the page may ask again only from a new page load
             if (connectApproved(origin, user)) return answer.success(JsonArray(listOf(JsonPrimitive(user))))
             if (connectRefused(tabId, origin, user)) return answer.error(REJECTED)
-            return prompt(PendingRequest(nextPromptId++, tabId, origin, user, answer, Work.Connect), connectTitle(BrowserPolicy.host(origin)), emptyList(), null)
+            return prompt(PendingRequest(env.questions.nextId(), tabId, origin, user, answer, Work.Connect), loadOf(tabId), connectTitle(BrowserPolicy.host(origin)), emptyList(), null)
         }
         if (requested != null && requested != user) return answer.error(mismatch(requested, user))
         when (single) {
@@ -676,6 +772,20 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         askBroadcast(tabId, loadOf(tabId), origin, user, BridgeLabels.of("broadcast"), standard, listOfNotNull(pageTitle?.let { pageSays(origin, it) }), answer)
     }
 
+    /** [user]'s account for a page's request; null once the page was told that there is none, or that it cannot be read now. */
+    private suspend fun signer(user: String, answer: Answerer): VaultAccount? {
+        val account = try {
+            env.accounts.vaultAccount(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            answer.error(AppError.from(e, "dappBrowser.signer").message)
+            return null
+        }
+        if (account == null) answer.error(NO_ACCOUNT)
+        return account
+    }
+
     /** [load]: the load of [tabId]'s page that asked ([BrowserTab.load]); a request of an earlier one is not shown. */
     private fun askBroadcast(tabId: Int, load: Int?, origin: String, user: String, title: String, ops: JsonArray, details: List<LinkField>, answer: Answerer) {
         // the sheet shows every field whole, so a request too large to show is refused, and the user told
@@ -684,7 +794,7 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
             return answer.error(TOO_LARGE)
         }
         scope.launch {
-            val account = env.accounts.vaultAccount(user) ?: return@launch answer.error(NO_ACCOUNT)
+            val account = signer(user, answer) ?: return@launch
             val signsHere = account.authType?.loginMethod() == LoginMethod.KEY
             BridgeGuards.refusal(ops, signsHere)?.let { return@launch answer.error(it) }
             // signed here: the sheet shows and the app signs the binary form's own JSON, so a field the chain does not
@@ -698,12 +808,10 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
             } else {
                 ops
             }
-            // the page may have moved on or another request taken the slot while the account was read
-            if (!stillAsking(tabId, origin, user, load)) return@launch answer.error(BUSY)
             val authority = com.ecency.core.auth.OperationAuthority.required(shown)
             prompt(
-                PendingRequest(nextPromptId++, tabId, origin, user, answer, Work.Broadcast(shown, authority)),
-                title, details, shown,
+                PendingRequest(env.questions.nextId(), tabId, origin, user, answer, Work.Broadcast(shown, authority)),
+                load, title, details, shown,
             )
         }
     }
@@ -722,13 +830,12 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         if (!ownLogin && BridgeSignatures.reserved(message)) return answer.error(RESERVED_MESSAGE)
         val load = loadOf(tabId)
         scope.launch {
-            val account = env.accounts.vaultAccount(user) ?: return@launch answer.error(NO_ACCOUNT)
+            val account = signer(user, answer) ?: return@launch
             val wif = if (authority == KeyRole.ACTIVE) account.activeKey else account.postingKey
             if (wif.isNullOrEmpty()) return@launch answer.error("${if (authority == KeyRole.ACTIVE) "Active" else "Posting"} key not available.")
-            if (!stillAsking(tabId, origin, user, load)) return@launch answer.error(BUSY)
             prompt(
-                PendingRequest(nextPromptId++, tabId, origin, user, answer, Work.SignBuffer(message, authority)),
-                BridgeLabels.of("signBuffer"), listOf(LinkField(MESSAGE, BridgeDisplay.shown(message))), null,
+                PendingRequest(env.questions.nextId(), tabId, origin, user, answer, Work.SignBuffer(message, authority)),
+                load, BridgeLabels.of("signBuffer"), listOf(LinkField(MESSAGE, BridgeDisplay.shown(message))), null,
                 // another app's posting or offline message works as a lasting HiveSigner token for that app
                 warning = BridgeSignatures.lastingGrantApp(message)?.let { lastingPermission(BridgeDisplay.shown(it)) },
             )
@@ -739,12 +846,15 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 
     // a tab whose page failed or ended ([pageGone]) asks nothing: the page that asked is gone, also once Retry or a
     // navigation loaded it again ([load] moved on)
-    private fun stillAsking(tabId: Int, origin: String, user: String, load: Int?): Boolean =
-        pending == null && !current.working && tabId == current.activeTabId &&
-            current.tabs.firstOrNull { it.id == tabId }?.takeIf { !it.hasError && it.load == load }?.url?.let(BrowserPolicy::httpsOrigin) == origin &&
-            env.session.current.username == user
+    private fun stillAsking(request: PendingRequest, load: Int?): Boolean =
+        pending == null && !current.working && current.link == null && !env.questions.isOpen && request.tabId == current.activeTabId &&
+            current.activeTab.takeIf { !it.hasError && it.load == load }?.url?.let(BrowserPolicy::httpsOrigin) == request.origin &&
+            env.session.current.username == request.username
 
-    private fun prompt(request: PendingRequest, title: String, details: List<LinkField>, ops: JsonArray?, warning: String? = null) {
+    /** [load]: the load of the tab's page that asked ([BrowserTab.load]). */
+    private fun prompt(request: PendingRequest, load: Int?, title: String, details: List<LinkField>, ops: JsonArray?, warning: String? = null) {
+        // the page may have moved on, or another question come up, while the account was read
+        if (!stillAsking(request, load)) return request.answer.error(BUSY)
         pending = request
         val authority = when (val w = request.work) {
             is Work.Broadcast -> w.authority.value.uppercase()
@@ -752,6 +862,9 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
             Work.Connect -> CONNECT_AUTHORITY
         }
         val host = BrowserPolicy.host(request.origin)
+        val views = ops.orEmpty().mapNotNull { op -> (op as? JsonArray)?.let(::view) }
+        // several: how many comes first, and each has its number
+        val several = views.size > 1
         setState {
             it.copy(
                 prompt = BridgePrompt(
@@ -761,8 +874,8 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
                     host = host,
                     username = request.username,
                     authority = authority,
-                    operations = ops.orEmpty().mapNotNull { op -> (op as? JsonArray)?.let(::view) },
-                    details = details,
+                    operations = if (several) views.mapIndexed { i, op -> op.copy(title = BrowserCopy.operationNumber(i + 1, views.size, op.title)) } else views,
+                    details = if (several) listOf(LinkField(BrowserCopy.OPERATIONS, LocaleFormat.integer(views.size.toLong()))) + details else details,
                     blacklisted = DappBlacklist.check(host),
                     warning = warning,
                 ),
@@ -781,12 +894,14 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         else -> v.toString()
     }
 
-    /** RN Confirm: the request is signed (and broadcast) for the account it was shown for. */
-    fun confirm() {
-        val request = pending ?: return
-        if (current.working) return
-        pending = null
-        setState { it.copy(prompt = null, working = true) }
+    /**
+     * RN Confirm, given to question [id] ([BridgePrompt.id]): the request is signed (and broadcast) for the account it
+     * was shown for. Nothing happens when another one waits by now or its yes does not work yet ([Questions]).
+     */
+    fun confirm(id: Long) {
+        if (id != pending?.promptId || current.working || !env.questions.takesYes(id)) return
+        val request = take() ?: return
+        setState { it.copy(working = true) }
         scope.launch {
             try {
                 if (env.session.current.username != request.username) return@launch request.answer.error(ACCOUNT_CHANGED)
@@ -808,11 +923,10 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
         }
     }
 
-    /** RN Cancel or a dismissed sheet: "User rejected the request." */
-    fun reject() {
-        val request = pending ?: return
-        pending = null
-        setState { it.copy(prompt = null) }
+    /** RN Cancel or a dismissed sheet, given to question [id]: "User rejected the request." */
+    fun reject(id: Long) {
+        if (id != pending?.promptId) return
+        val request = take() ?: return
         if (request.work == Work.Connect && env.session.current.username == request.username) {
             rememberConnectRefusal(request.tabId, request.origin, request.username)
         }
@@ -835,21 +949,19 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 
     private suspend fun broadcast(request: PendingRequest, w: Work.Broadcast) {
         val id = env.idempotencyKey()
-        val final = CompletableDeferred<WalletSend>()
-        withContext(env.dispatchers.main) {
-            env.walletSends.send(request.username, w.ops, w.authority, id) { final.complete(it) }
-        }
         val checking = scope.launch {
             env.walletSends.state.first { it.sends[id]?.phase is SendPhase.Checking }
             setState { it.copy(notice = com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE) }
         }
         val result = try {
-            final.await()
+            env.walletSends.outcomeOf(request.username, w.ops, w.authority, id)
         } finally {
             checking.cancel()
             withContext(NonCancellable + env.dispatchers.main) { env.walletSends.disown(id) }
         }
-        when (val phase = result.phase) {
+        when (val phase = result?.phase) {
+            // the account left the phone, and its payment may still go in
+            null -> request.answer.error(com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE)
             is SendPhase.Done -> request.answer.success(
                 buildJsonObject {
                     phase.txId?.let {
@@ -874,9 +986,16 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 
     /** A waiting request of [tabId] is dropped: its page is gone, nobody is answered. */
     private fun dropPendingFor(tabId: Int) {
-        if (pending?.tabId != tabId) return
+        if (pending?.tabId == tabId) take()
+    }
+
+    /** Takes the open question off the screen and hands back the request it was about. */
+    private fun take(): PendingRequest? {
+        val request = pending ?: return null
+        env.questions.gone(request.promptId)
         pending = null
         setState { it.copy(prompt = null) }
+        return request
     }
 
     /** RN: savings withdraw and convert ids are seconds since the epoch plus a random 0..999, as uint32. */
@@ -884,8 +1003,7 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 
     override fun close() {
         // the screen went away: a waiting request is refused, a confirmed one finishes in the app (WalletSends)
-        pending?.answer?.error(REJECTED)
-        pending = null
+        take()?.answer?.error(REJECTED)
         // its tabs come back when Explore opens again in this session (ExploreTabs)
         env.exploreTabs.keep(current, tabsGeneration)
         super.close()
@@ -915,6 +1033,9 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
             val tab = if (start != null) BrowserTab(id = id, url = start, title = BrowserTab.LOADING_TITLE, load = 1) else BrowserTab(id = id)
             return DappBrowserState(tabs = kept?.tabs.orEmpty() + tab, activeTabId = id, urlText = start.orEmpty())
         }
+
+        /** How long after a tap a page may still open an app link (iOS). */
+        const val TAP_MILLIS = 5_000L
 
         /** Larger messages are ignored (a post body fits many times over). */
         const val MAX_MESSAGE = 2_000_000
@@ -960,7 +1081,8 @@ class DappBrowserModel private constructor(private val env: AppEnvironment, init
 /**
  * What the confirm sheet shows of a value the user signs: all of it. A run of blanks that could push the rest out
  * of view (more than [MAX_RUN] blank characters or more than [MAX_BREAKS] line breaks) shows as a counted marker, and
- * every bidi control shows as "[U+202E]" (one alone can reorder what the user reads).
+ * every bidi control shows as "[U+202E]" (one alone can reorder what the user reads). An empty value shows as "[none]",
+ * such as the proxy of a request that ends the witness proxy (RN signConfirmSheet: "(remove)").
  * Display only: the signed value is never changed.
  */
 object BridgeDisplay {
@@ -983,6 +1105,7 @@ object BridgeDisplay {
         )
 
     fun shown(text: String): String {
+        if (text.isEmpty()) return L.native.dappBrowser.noValue
         if (text.none { it.looksBlank() || it in BIDI }) return text
         val out = StringBuilder(text.length)
         var i = 0
@@ -1022,11 +1145,13 @@ object BridgeSignatures {
      * logins on other dApps use them. Parsed leniently, so spacing, key order and escapes do not matter; JSON text
      * inside a JSON string is read too. A duplicate key reads as its last value, as JS `JSON.parse` does. A
      * `signed_message` that is not an object, or an `app` or `type` that is not a string, is refused. Text that does
-     * not parse is refused when it names `signed_message` and `ecency.app`, `code` or `refresh`.
+     * not parse is refused when it names `signed_message` and `ecency.app`, `code` or `refresh`. JSON nested too deep to
+     * be read is refused: what it says cannot be told.
      */
     fun reserved(message: String): Boolean = when (val read = read(message)) {
         is Read.Object -> reservedObject(read.obj)
         is Read.Unparsed -> unparsedReserved(read.text)
+        Read.TooDeep -> true
         Read.Other -> false
     }
 
@@ -1063,6 +1188,7 @@ object BridgeSignatures {
     private sealed interface Read {
         class Object(val obj: JsonObject) : Read
         class Unparsed(val text: String) : Read
+        data object TooDeep : Read
         data object Other : Read
     }
 
@@ -1070,6 +1196,7 @@ object BridgeSignatures {
     private fun read(message: String): Read {
         var text = message
         repeat(MAX_NESTING) {
+            if (SafeJson.depthExceeds(text, SafeJson.MAX_DEPTH)) return Read.TooDeep
             val parsed = runCatching { lenient.parseToJsonElement(text) }.getOrNull() ?: return Read.Unparsed(text)
             when (parsed) {
                 is JsonObject -> return Read.Object(parsed)

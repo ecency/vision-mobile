@@ -137,6 +137,21 @@ class BackgroundMediaFlowsTest {
         assertEquals(setOf(WidgetSnapshot.KEY), stored.keys)
     }
 
+    /** The widgets' scheduler starts from `EcencyApplication`, with a configuration that only reports a failed start. */
+    @Test
+    fun aWidgetSchedulerThatCannotStartDoesNotEndTheApp() {
+        val startup = context.packageManager.getProviderInfo(
+            ComponentName(context, "androidx.startup.InitializationProvider"), PackageManager.GET_META_DATA,
+        ).metaData.keySet().toSet()
+        assertTrue("$startup", "androidx.lifecycle.ProcessLifecycleInitializer" in startup)
+        // not from the manifest
+        assertFalse("$startup", "androidx.work.WorkManagerInitializer" in startup)
+        assertTrue("does not start with the app", androidx.work.WorkManager.isInitialized())
+        val failed = (context as? androidx.work.Configuration.Provider)?.workManagerConfiguration?.initializationExceptionHandler
+        assertNotNull("throws when it cannot start", failed)
+        failed?.accept(IllegalStateException("no space"))
+    }
+
     @Test
     fun theWidgetReceiversAreDeclaredWithTheirProviderInfo() {
         for (receiver in listOf(NotificationsWidgetReceiver::class.java, StreakWidgetReceiver::class.java, ComposeWidgetReceiver::class.java)) {

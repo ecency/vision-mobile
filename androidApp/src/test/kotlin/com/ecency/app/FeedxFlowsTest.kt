@@ -300,6 +300,7 @@ class FeedxFlowsTest {
         waitFor("card:alice/trending-one")
         compose.onAllNodes(hasTestTag("voters") and hasAnyAncestor(hasTestTag("card:alice/trending-one")))[0].performClick()
         waitFor("votersScreen")
+        assertFalse("voters are searched by name", compose.mayCorrect("votersSearch"))
         compose.await("exists(\"voter:x\") && exists(\"voter:y\")") { exists("voter:x") && exists("voter:y") }
         // $1.500 shared by rshares 1000 and -200 over the sum 800
         assertTrue(compose.onAllNodes(hasText("$ 1.875")).fetchSemanticsNodes().isNotEmpty())

@@ -10,7 +10,7 @@ import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.api.search.SearchSort
 import com.ecency.core.api.waves.WavesFeedParams
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -96,7 +96,8 @@ class AnswerParsingTest {
     @Test
     fun theAnswerToABroadcastIsReadWhereItArrives() = runTest {
         val app = TestApp(this) { FakeTransport.result(it, "{}") }
-        app.env.api.client.broadcast("condenser_api.broadcast_transaction", JsonArray(emptyList()), failoverUntilMillis = 0)
+        val transaction = """[{"ref_block_num":1,"ref_block_prefix":1,"expiration":"2026-10-06T12:01:00","operations":[],"extensions":[],"signatures":[]}]"""
+        app.env.api.client.broadcast("condenser_api.broadcast_transaction", Json.parseToJsonElement(transaction), failoverUntilMillis = 0)
         assertEquals(0, app.render.dispatches)
     }
 }

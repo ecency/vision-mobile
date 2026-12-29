@@ -60,9 +60,9 @@ import com.ecency.core.app.UiCopy
  * RN backupKeysScreen ("Manage Authorities") over [BackupKeysModel], which holds the gate (PIN or biometrics,
  * or RN's "set a PIN first" warning), the rows and the import. The screen only draws: it leaves when the model
  * says [KeysPhase.CLOSED] (cancelled PIN, lock, background, another account). The window is FLAG_SECURE while
- * this screen is composed, through the end of its exit animation, and its dialogs are secure windows too. It is the
- * only screen kept out of screenshots: login, the auth upgrade and HiveSigner's pages hide what is typed and stay
- * capturable for bug reports. A private key is copied
+ * this screen is composed, through the end of its exit animation, and its dialogs are secure windows too. Only the
+ * owner key question ([OwnerKeySheetHost]) is kept out of screenshots as well: login, the auth upgrade and HiveSigner's
+ * pages hide what is typed and stay capturable for bug reports. A private key is copied
  * through [AppHost.copySensitive] (the expiring key clipboard) only after the warning.
  */
 @Composable
@@ -112,7 +112,7 @@ fun BackupKeysScreen(env: AppEnvironment, host: AppHost, model: BackupKeysModel,
             onDismissRequest = model::cancelCopy,
             properties = secure,
             title = { Text(BackupKeysCopy.WARNING) },
-            text = { Text(BackupKeysCopy.COPY_WARNING, modifier = Modifier.testTag("keyCopyWarning")) },
+            text = { KeyCopyWarning(BackupKeysCopy.COPY_WARNING, "keyCopyWarning") },
             confirmButton = {
                 TextButton(onClick = { model.confirmCopy()?.let { host.copySensitive(it.text) } }, modifier = Modifier.testTag("keyCopyConfirm")) { Text(BackupKeysCopy.COPY) }
             },
@@ -133,6 +133,11 @@ fun BackupKeysScreen(env: AppEnvironment, host: AppHost, model: BackupKeysModel,
     }
 }
 
+/** The warning before a private key is copied: iOS clears it by itself, here only the app in front can ([KeyClipboard]). */
+@Composable
+internal fun KeyCopyWarning(text: String, tag: String) =
+    Text("$text\n\n${AndroidCopy.KEY_CLEARED_LATER}", modifier = Modifier.verticalScroll(rememberScrollState()).testTag(tag))
+
 /** RN TextBoxWithCopy: label and the reveal or import button above, the value and the copy button below. */
 @Composable
 private fun KeyBox(row: KeyRow, onButton: () -> Unit, onCopy: () -> Unit) {
@@ -144,7 +149,7 @@ private fun KeyBox(row: KeyRow, onButton: () -> Unit, onCopy: () -> Unit) {
             val note = row.note
             if (note != null) {
                 // the owner row: public only, nothing to reveal and nothing to import (RN offers "Import Private")
-                Text(note, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp).testTag("keyNote:${row.role.name}"))
+                Text(note, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, end = 4.dp).padding(vertical = 8.dp).testTag("keyNote:${row.role.name}"))
             } else {
                 Text(
                     row.button, color = colors.blueText, fontSize = 13.sp,
@@ -158,12 +163,14 @@ private fun KeyBox(row: KeyRow, onButton: () -> Unit, onCopy: () -> Unit) {
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                // One line, as RN. A public key is ordinary text. A private key is drawn but not given to
-                // accessibility services (TalkBack, and any app with accessibility access, would otherwise read
-                // it): its semantics are replaced by a description that only says it is showing.
+                // One line, as RN, but all of a private key that cannot be copied: it can only be read. A public key is
+                // ordinary text. A private key is drawn but not given to accessibility services (TalkBack, and any app
+                // with accessibility access, would otherwise read it): its semantics are replaced by a description that
+                // only says it is showing.
                 val tag = "keyValue:${row.role.name}"
                 Text(
-                    row.value, color = colors.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    row.value, color = colors.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                    maxLines = if (canCopy) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                     modifier = if (row.isSensitive) {
                         Modifier.clearAndSetSemantics {
                             testTag = tag

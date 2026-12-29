@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.auth.LoginMethod
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.l10n.L
+import com.ecency.core.l10n.LocaleFormat
 
 /** The login screen's copy (RN en-US login.*), for both apps. */
 object LoginCopy {
@@ -68,9 +69,10 @@ object AccountCopy {
         if (username != null) L.deepLink.authRequestAsUser(requester = requester, username = username)
         else L.deepLink.authRequestAsCurrent(requester = requester)
 
-    fun authTransfer(username: String): String = L.qr.authTransferConfirm(username = username)
+    /** The question of a sign-in link (RN qr.auth_transfer_confirm asked to "confirm transfer", which reads like a payment). */
+    fun authTransfer(username: String): String = L.native.authLink.signInConfirm(username = username)
 
-    /** What happens to an account already signed in here (empty: none is), as a paragraph after [authTransfer]. */
+    /** What a sign-in link does to an account already signed in here (empty: none is), as a paragraph after its question ([authTransfer], the e-mail's "Easy Login"). */
     fun authTransferStored(username: String, method: LoginMethod?): String = when (method) {
         null -> ""
         LoginMethod.KEY -> "\n\n" + L.native.ui.auth.storedKey(username = username)
@@ -110,4 +112,16 @@ object BrowserCopy {
     val ACCOUNT: String get() = L.native.ui.browser.account
     val AUTHORITY: String get() = L.native.ui.browser.authority
     val PHISHING: String get() = L.native.ui.browser.phishing
+    val OPERATIONS: String get() = L.native.dappBrowser.operations
+
+    /** Operation [number] of a request with [count] of them, such as "1 of 2: Transfer". */
+    fun operationNumber(number: Int, count: Int, operation: String): String =
+        L.native.dappBrowser.operationNumber(number = LocaleFormat.integer(number.toLong()), count = LocaleFormat.integer(count.toLong()), operation = operation)
+
+    /** On iOS, where Confirm stays in view below a request longer than its sheet. */
+    val MORE_BELOW: String get() = L.native.dappBrowser.moreBelow
+
+    /** Over [OfferedLink.message], with [OPEN] and [CANCEL]. */
+    val OPEN_LINK: String get() = L.native.dappBrowser.openLinkTitle
+    val OPEN: String get() = L.native.settings.open
 }

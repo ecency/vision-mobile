@@ -32,7 +32,7 @@ private struct CloseOn: ViewModifier {
     }
 }
 
-private struct WalletField: View {
+struct WalletField: View {
     let label: String
     @Binding var text: String
     var number = false
@@ -65,7 +65,12 @@ private struct WalletField: View {
     }
 
     private var input: some View {
-        TextField(label, text: $text)
+        // a refused digit changes nothing in the form's state, so SwiftUI has no reason to draw the field again: what the form
+        // kept is put back at once, in the same call, however fast the keys come
+        TextField(label, text: Binding(get: { text }, set: { new in
+            if new != text { text = new }
+            if text != new { UIApplication.shared.sendAction(#selector(UITextField.showKeptText(_:)), to: nil, from: text, for: nil) }
+        }))
             .keyboardType(number ? .decimalPad : .default)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .disabled(disabled)
@@ -75,7 +80,13 @@ private struct WalletField: View {
     @Environment(\.layoutDirection) private var layoutDirection
 }
 
-private func binding(_ value: String, _ set: @escaping (String) -> Void) -> Binding<String> { Binding(get: { value }, set: set) }
+private extension UITextField {
+    /// Sent to the first responder, the field being typed in: it shows [kept] instead of what was typed.
+    @objc func showKeptText(_ kept: NSString) { text = kept as String }
+}
+
+/// [value] is read anew each time: a field reads the model itself (`model.current`), whose answer is there before the next state is drawn.
+private func binding(_ value: @autoclosure @escaping () -> String, _ set: @escaping (String) -> Void) -> Binding<String> { Binding(get: value, set: set) }
 
 /// RN TransferView.
 struct TransferFormView: View {
@@ -122,6 +133,8 @@ struct TransferFormView: View {
             }
         } message: {
             if let a = s.prompt as? TransferPromptAlert { Text(a.message) }
+            else if let c = s.prompt as? TransferPromptConfirm { Text(c.summary) }
+            else if let d = s.prompt as? TransferPromptConfirmDeleteSchedule { Text(d.question) }
         }
         .themedSheet(isPresented: $favorites) { FavoritesSheet(env: app.env) { model.setRecipient(text: $0); favorites = false } }
         .themedFullScreenCover(isPresented: $scanning) {
@@ -148,7 +161,7 @@ struct TransferFormView: View {
                 }
                 }
                 .accessibilityIdentifier("transfer-avatars")
-                WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(s.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "transfer-to")
+                WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(model.current.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "transfer-to")
                 HStack {
                     Button(copy.PICK_FAVORITE) { favorites = true }.font(.footnote).disabled(s.busy).accessibilityIdentifier("transfer-favorites")
                     Spacer()
@@ -174,7 +187,7 @@ struct TransferFormView: View {
 
     @ViewBuilder private func amountSection(_ s: TransferState) -> some View {
         Section {
-            WalletField(label: "\(tcopy.AMOUNT) (\(s.displayFund))", text: binding(s.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "transfer-amount")
+            WalletField(label: "\(tcopy.AMOUNT) (\(s.displayFund))", text: binding(model.current.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "transfer-amount")
             AdaptiveStack {
                 let balanceText: String = s.balanceFailed ? tcopy.BALANCE_FAILED : "\(tcopy.BALANCE) \(s.balance ?? "...") \(s.displayFund)"
                 Button { if s.balanceFailed { model.retryBalance() } } label: { Text(balanceText).multilineTextAlignment(.leading) }
@@ -199,7 +212,7 @@ struct TransferFormView: View {
             }
             .accessibilityIdentifier("transfer-schedule")
             if s.isRecurrent {
-                WalletField(label: tcopy.EXECUTIONS_PLACEHOLDER, text: binding(s.executions) { model.setExecutions(text: $0) }, number: true, disabled: s.busy, id: "transfer-executions")
+                WalletField(label: tcopy.EXECUTIONS_PLACEHOLDER, text: binding(model.current.executions) { model.setExecutions(text: $0) }, number: true, disabled: s.busy, id: "transfer-executions")
             }
             if let date = s.existingScheduleDate {
                 Button(tcopy.DELETE_RECURRENT + String(date.prefix(10))) { model.deleteSchedule() }.foregroundStyle(theme.dangerText).accessibilityIdentifier("delete-schedule")
@@ -209,7 +222,7 @@ struct TransferFormView: View {
 
     @ViewBuilder private func memoSection(_ s: TransferState) -> some View {
         Section(footer: Text(tcopy.MEMO_DESC)) {
-            WalletField(label: tcopy.MEMO_PLACEHOLDER, text: binding(s.memo) { model.setMemo(text: $0) }, disabled: s.busy, machine: false, id: "transfer-memo")
+            WalletField(label: tcopy.MEMO_PLACEHOLDER, text: binding(model.current.memo) { model.setMemo(text: $0) }, disabled: s.busy, machine: false, id: "transfer-memo")
             // the memo last sent to this exchange: offered, never filled in by itself
             if let saved = s.savedExchangeMemo, let ex = s.exchange, !s.busy {
                 Button(tcopy.useSavedMemo(exchange: ex, memo: saved)) { model.useSavedMemo() }
@@ -268,6 +281,7 @@ private struct StakeAlertModifier: ViewModifier {
         } message: {
             if let a = prompt as? StakePromptAlert { Text(a.message) }
             else if let r = prompt as? StakePromptReview { Text(r.summary + (r.overwrite.map { "\n\n" + $0 } ?? "")) }
+            else if let p = prompt as? StakePromptConfirmPowerDown { Text(p.summary) }
         }
     }
 
@@ -286,6 +300,7 @@ private struct StakeAlertModifier: ViewModifier {
 struct DelegateFormView: View {
     @StateObject private var observed: Observed<DelegateState>
     @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
 
     init(model: DelegateModel) {
         _observed = StateObject(wrappedValue: Observed(model, ownsModel: true))
@@ -297,13 +312,13 @@ struct DelegateFormView: View {
         let s = observed.state
         ThemedForm {
             Section {
-                WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(s.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "delegate-to")
+                WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(model.current.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "delegate-to")
                 ForEach(s.suggestions, id: \.self) { n in Button("@\(n)") { model.pickSuggestion(name: n) } }
                 if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true) }
                 if let hp = s.existingHp { Text("\(scopy.ALREADY_DELEGATED)\(bidiValue("@" + s.recipient))  \(bidiValue("\(hp) HP"))").font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("already-delegated") }
             }
             Section {
-                WalletField(label: scopy.AMOUNT_HP, text: binding(s.hp) { model.setHp(text: $0) }, number: true, disabled: s.busy, id: "delegate-hp")
+                WalletField(label: scopy.AMOUNT_HP, text: binding(model.current.hp) { model.setHp(text: $0) }, number: true, disabled: s.busy, id: "delegate-hp")
                 AdaptiveStack {
                     Text("\(scopy.REMAIN_HP): \(bidiValue(s.remainingHp))").font(.footnote).foregroundStyle(theme.secondary)
                     FormRowGap()
@@ -311,7 +326,7 @@ struct DelegateFormView: View {
                 }
                 Slider(value: Binding(get: { min(1, (Double(s.hp) ?? 0) / max(s.maxHp, 0.001)) }, set: { model.setFraction(f: $0) })).disabled(s.busy)
             }
-            SendPhaseView(phase: s.phase) {}
+            SendPhaseView(phase: s.phase) { dismiss() }
             if !s.busy { Button(scopy.REVIEW) { model.review() }.frame(maxWidth: .infinity).disabled(!s.reviewEnabled).accessibilityIdentifier("delegate-review") }
         }
         .navigationTitle(scopy.DELEGATE).navigationBarTitleDisplayMode(.inline)
@@ -327,6 +342,7 @@ struct DelegateFormView: View {
 struct PowerDownFormView: View {
     @StateObject private var observed: Observed<PowerDownState>
     @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
     @State private var routeName = ""
     @State private var routePercent = "25"
     @State private var autoVest = false
@@ -348,7 +364,7 @@ struct PowerDownFormView: View {
                         if let info = s.nextInfo { Text(info).font(.footnote).accessibilityIdentifier("next-power-down") }
                         if !s.busy { Button(scopy.STOP, role: .destructive) { model.stop() }.accessibilityIdentifier("power-down-stop") }
                     } else if s.loaded {
-                        WalletField(label: scopy.AMOUNT_HP, text: binding(s.hp) { model.setHp(text: $0) }, number: true, disabled: s.busy, id: "power-down-hp")
+                        WalletField(label: scopy.AMOUNT_HP, text: binding(model.current.hp) { model.setHp(text: $0) }, number: true, disabled: s.busy, id: "power-down-hp")
                         AdaptiveStack {
                             Text("\(scopy.ESTIMATED_WEEKLY): \(scopy.weekly(hive: s.weekly))").font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("weekly")
                             FormRowGap()
@@ -359,7 +375,7 @@ struct PowerDownFormView: View {
                     } else {
                         ProgressView()
                     }
-                    SendPhaseView(phase: s.phase) {}
+                    SendPhaseView(phase: s.phase) { dismiss() }
                 }
             }
             if s.showRoutes {
@@ -437,7 +453,7 @@ struct TradeView: View {
                 Section { TradeDoneView(state: s, onNew: { model.reset() }, onDone: { dismiss() }) }
             } else {
                 Section {
-                    WalletField(label: "\(tcopy.FROM) (\(s.from))", text: binding(s.fromAmount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "trade-from")
+                    WalletField(label: "\(tcopy.FROM) (\(s.from))", text: binding(model.current.fromAmount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "trade-from")
                     Button(UiCopy.shared.balance(amount: "\(LocaleFormat.shared.toFixed(value: s.balance, decimals: 3)) \(s.from)")) { model.useBalance() }.font(.footnote).accessibilityIdentifier("trade-balance")
                     Button { model.flip() } label: { Image(appIcon: .sort).tapTarget() }.accessibilityLabel(WalletUiCopy.shared.SWAP).frame(maxWidth: .infinity).disabled(s.busy).accessibilityIdentifier("trade-flip")
                     Text("\(tcopy.TO) (\(bidiValue(s.to))): \(bidiValue(LocaleFormat.shared.toFixed(value: s.toAmount, decimals: 3)))").bold().accessibilityIdentifier("trade-to")
@@ -538,7 +554,7 @@ struct RedeemView: View {
                 Text(s.balance.map { rc.points(value: LocaleFormat.shared.toFixed(value: $0.doubleValue, decimals: 3)) } ?? "--").bold().foregroundStyle(theme.accentText).accessibilityIdentifier("redeem-balance")
                 if s.kind == .rcTopup { Text(rc.RC_DESC).font(.footnote).foregroundStyle(theme.secondary) }
                 if s.kind == .promote {
-                    WalletField(label: rc.PERMLINK_PLACEHOLDER, text: binding(s.permlink) { model.setPermlink(text: $0) }, disabled: s.busy, id: "redeem-permlink")
+                    WalletField(label: rc.PERMLINK_PLACEHOLDER, text: binding(model.current.permlink) { model.setPermlink(text: $0) }, disabled: s.busy, id: "redeem-permlink")
                         .anchorPreference(key: PromoteFieldKey.self, value: .bounds) { $0 }
                 }
                 if let until = s.boostedUntil { Text(rc.alreadyBoosted(date: until)).font(.footnote).foregroundStyle(theme.dangerText).announces(rc.alreadyBoosted(date: until), debounce: true) }
@@ -640,41 +656,52 @@ struct ManageAssetsView: View {
 
     var body: some View {
         let s = observed.state
-        List {
-            Section(copy.SELECTED_ASSETS) {
-                if s.selected.isEmpty { Text(copy.NO_SELECTED_ASSETS).font(.footnote).foregroundStyle(theme.secondary) }
-                ForEach(s.selected, id: \.symbol) { a in
-                    Button { model.toggle(symbol: a.symbol) } label: {
-                        HStack { Image(appIcon: .checkbox, filled: true).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
-                    }
-                    .accessibilityAddTraits(.isSelected)
-                    .accessibilityIdentifier("selected-\(a.symbol)")
-                }
-                .onMove { from, to in if let f = from.first { model.move(from: Int32(f), to: Int32(to > f ? to - 1 : to)) } }
+        Group {
+            // the search field comes with the list, as on Android
+            if let error = s.loadError {
+                List { ErrorStateView(error: error) { model.retry() } }.themedList()
+            } else {
+                List { sections(s) }
+                    .themedList()
+                    .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
             }
-            .themedCardRow()
-            Section(copy.AVAILABLE_ASSETS) {
-                ForEach(s.visibleAvailable, id: \.symbol) { a in
-                    Button { model.toggle(symbol: a.symbol) } label: {
-                        HStack { Image(appIcon: .checkbox).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
-                    }
-                    .accessibilityIdentifier("available-\(a.symbol)")
-                }
-            }
-            .themedCardRow()
         }
-        .themedList()
-        .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
         .overlay { if s.isLoading { ProgressView() } }
         .navigationTitle(copy.MANAGE_ASSETS).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            EditButton()
-            if s.saving { ProgressView() } else { Button(copy.CONFIRM) { model.confirm() }.disabled(s.user == nil || s.isLoading).accessibilityIdentifier("assets-confirm") }
+            if s.loadError == nil {
+                EditButton()
+                if s.saving { ProgressView() } else { Button(copy.CONFIRM) { model.confirm() }.disabled(s.user == nil || s.isLoading).accessibilityIdentifier("assets-confirm") }
+            }
         }
         .onAppear { model.start() }
         .modifier(CloseOn(closed: s.closed))
         .alert(s.error ?? "", isPresented: Binding(get: { s.error != nil }, set: { if !$0 { model.dismissError() } })) { Button(UiCopy.shared.OK) { model.dismissError() } }
         .accessibilityIdentifier("manage-assets")
+    }
+
+    @ViewBuilder private func sections(_ s: ManageAssetsState) -> some View {
+        Section(copy.SELECTED_ASSETS) {
+            if s.selected.isEmpty { Text(copy.NO_SELECTED_ASSETS).font(.footnote).foregroundStyle(theme.secondary) }
+            ForEach(s.selected, id: \.symbol) { a in
+                Button { model.toggle(symbol: a.symbol) } label: {
+                    HStack { Image(appIcon: .checkbox, filled: true).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
+                }
+                .accessibilityAddTraits(.isSelected)
+                .accessibilityIdentifier("selected-\(a.symbol)")
+            }
+            .onMove { from, to in if let f = from.first { model.move(from: Int32(f), to: Int32(to > f ? to - 1 : to)) } }
+        }
+        .themedCardRow()
+        Section(copy.AVAILABLE_ASSETS) {
+            ForEach(s.visibleAvailable, id: \.symbol) { a in
+                Button { model.toggle(symbol: a.symbol) } label: {
+                    HStack { Image(appIcon: .checkbox).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
+                }
+                .accessibilityIdentifier("available-\(a.symbol)")
+            }
+        }
+        .themedCardRow()
     }
 }
 
@@ -723,15 +750,15 @@ struct TipSheet: View {
                     }
                 }
                 Section(footer: Text(tc.maxDecimals(n: s.selected.precision))) {
-                    WalletField(label: tc.AMOUNT, text: binding(s.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "tip-amount")
+                    WalletField(label: tc.AMOUNT, text: binding(model.current.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "tip-amount")
                 }
                 if s.user == nil { Text(tc.LOGIN_REQUIRED).foregroundStyle(theme.dangerText) }
-                SendPhaseView(phase: s.phase) { dismiss() }
+                SendPhaseView(phase: s.phase, sheet: true) { dismiss() }
                 if !s.busy { Button(tc.SEND) { model.send() }.frame(maxWidth: .infinity).disabled(!s.sendEnabled).accessibilityIdentifier("tip-send") }
             }
             .navigationTitle(tc.TITLE).navigationBarTitleDisplayMode(.inline)
         }
-        .interactiveDismissDisabled(s.busy)
+        .interactiveDismissDisabled(!s.closable)
         .onAppear { model.start() }
         .modifier(CloseOn(closed: s.closed))
         .alert(tc.CONFIRM_TITLE, isPresented: Binding(get: { s.confirming }, set: { if !$0 { model.dismissConfirm() } })) {
@@ -779,10 +806,10 @@ struct RcDelegateSheet: View {
                         }
                     }
                     Section(footer: footer(s)) {
-                        WalletField(label: rc.AMOUNT_LABEL, text: binding(s.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "rc-delegate-amount", suffix: rc.UNIT)
+                        WalletField(label: rc.AMOUNT_LABEL, text: binding(model.current.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "rc-delegate-amount", suffix: rc.UNIT)
                     }
                 }
-                SendPhaseView(phase: s.phase) { dismiss() }
+                SendPhaseView(phase: s.phase, sheet: true) { dismiss() }
                 if !s.busy {
                     Button(rc.DELEGATE) { model.review() }.frame(maxWidth: .infinity).disabled(!s.reviewEnabled).accessibilityIdentifier("rc-delegate-review")
                     if s.canRemove {
@@ -792,7 +819,7 @@ struct RcDelegateSheet: View {
             }
             .navigationTitle(rc.title(username: s.to)).navigationBarTitleDisplayMode(.inline)
         }
-        .interactiveDismissDisabled(s.busy)
+        .interactiveDismissDisabled(!s.closable)
         .onAppear { model.start() }
         .modifier(CloseOn(closed: s.closed))
         .alert(rc.CONFIRM_TITLE, isPresented: Binding(get: { review != nil }, set: { if !$0 { model.dismissPrompt() } })) {

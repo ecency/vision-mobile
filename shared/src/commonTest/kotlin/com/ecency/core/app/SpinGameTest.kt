@@ -7,6 +7,7 @@ import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -52,6 +53,7 @@ class SpinGameTest {
                 r.url.endsWith("/private-api/get-game") -> HttpResult(200, statuses.removeFirstOrNull()?.also { lastStatus = it } ?: lastStatus)
                 r.url.endsWith("/private-api/post-game") -> claimAnswer()
                 r.url.endsWith("/private-api/quests") -> HttpResult(200, "{}")
+                r.url.endsWith("/private-api/purchase-order") -> HttpResult(201, "{}")
                 else -> null
             }
         }
@@ -308,6 +310,143 @@ class SpinGameTest {
         model.spin()
         testScheduler.runCurrent()
         assertTrue(app.calls("/post-game").isEmpty(), "never claimed with the account that is gone")
+        model.close()
+    }
+
+    private val noneLeft = """{"status":18,"remaining":0,"next_date":"2026-10-07T00:00:00Z"}"""
+    private val fiveLeft = """{"status":3,"key":"pack-key","remaining":5,"next_date":"2026-10-07T00:00:00Z"}"""
+
+    /** Ecency took the order of a paid 5 spins pack; it adds the spins from a queue, later. */
+    private fun TestScope.packPaid(app: TestApp, product: String = PurchaseSkus.SPINS) {
+        val orders = app.calls("/purchase-order").size
+        val store = FakeStore(PurchaseService.PLAY)
+        app.env.store = store
+        launch { app.env.purchases.process(store.paid(product).copy(token = "token-$orders"), fromBuy = false) }
+        testScheduler.runCurrent()
+        assertEquals(orders + 1, app.calls("/purchase-order").size)
+    }
+
+    @Test
+    fun aPaidPackShowsItsSpinsOnTheOpenScreen() = runTest {
+        // the queue's usual seconds, and a store check that took a minute more
+        for (after in listOf(4_000L, 70_000L)) {
+            statuses += noneLeft
+            val app = app()
+            val model = started(app)
+            assertTrue(model.current.showProducts)
+            packPaid(app)
+            testScheduler.advanceTimeBy(after)
+            assertTrue(model.current.showProducts, "not added yet")
+            statuses += fiveLeft
+            testScheduler.advanceTimeBy(20_000)
+            assertTrue(model.current.showButton, "no spins $after ms after the order and 20 s more")
+            assertEquals(5, model.current.gameRight)
+            // and nothing more is asked
+            val asked = app.calls("/get-game").size
+            testScheduler.advanceUntilIdle()
+            assertEquals(asked, app.calls("/get-game").size)
+            model.close()
+        }
+    }
+
+    /** Back to the game, or opened for the first time, while the spins of a paid pack are still on their way. */
+    @Test
+    fun aScreenOpenedRightAfterThePaymentShowsThePackToo() = runTest {
+        statuses += noneLeft
+        val app = app()
+        packPaid(app)
+        // the phone's clock is corrected meanwhile
+        app.now += 24 * 60 * 60 * 1000L
+        app.monotonic += 3_000
+        val model = started(app)
+        assertTrue(model.current.showProducts)
+        statuses += fiveLeft
+        testScheduler.advanceTimeBy(20_000)
+        assertTrue(model.current.showButton)
+        model.close()
+        // later on, an opened screen asks once, as always
+        statuses += noneLeft
+        app.monotonic += 10 * 60_000
+        val asked = app.calls("/get-game").size
+        val later = started(app)
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked + 1, app.calls("/get-game").size)
+        later.close()
+    }
+
+    @Test
+    fun aPackThatNeverShowsIsAskedForABoundedNumberOfTimes() = runTest {
+        statuses += noneLeft
+        val app = app()
+        val model = started(app)
+        val start = testScheduler.currentTime
+        packPaid(app)
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.calls("/get-game").size in 5..8, "asked ${app.calls("/get-game").size} times")
+        assertTrue(testScheduler.currentTime - start < 180_000)
+        assertTrue(model.current.showProducts)
+        model.close()
+    }
+
+    /** The payment went through: a look that fails is no reason to alarm the buyer, and the next one counts. */
+    @Test
+    fun aFailedLookForAPackAlertsNothing() = runTest {
+        statuses += noneLeft
+        val app = app()
+        val model = started(app)
+        val served = app.authBackend.rest!!
+        app.authBackend.rest = { r -> if (r.url.endsWith("/get-game")) HttpResult(500, """{"message":"spin service down"}""") else served(r) }
+        packPaid(app)
+        testScheduler.advanceTimeBy(3_000)
+        assertNull(model.current.alert)
+        app.authBackend.rest = served
+        statuses += fiveLeft
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.showButton)
+        assertNull(model.current.alert)
+        model.close()
+    }
+
+    /** A pack that arrives while a spin is left: a press meanwhile claims, as only the newest status hands out its key. */
+    @Test
+    fun aLookForAPackNeverTakesAPressItsKey() = runTest {
+        val app = app()
+        val model = started(app)
+        packPaid(app)
+        testScheduler.advanceTimeBy(1_000)
+        val answer = CompletableDeferred<Unit>()
+        holds[statusCount + 1] = answer
+        model.spin()
+        testScheduler.advanceTimeBy(8_000)
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(1, app.calls("/post-game").size, "the press claimed nothing")
+        model.close()
+    }
+
+    @Test
+    fun theLooksForAPackEndWithItsAccountAndItsScreen() = runTest {
+        statuses += noneLeft
+        val app = app()
+        val model = started(app)
+        packPaid(app)
+        app.env.session.switchTo(bob)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.calls("/get-game").count { it.field("code") == "access-spike-bob" }, "bob bought nothing")
+        packPaid(app)
+        val asked = app.calls("/get-game").size
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, app.calls("/get-game").size, "the closed screen asks nothing")
+    }
+
+    @Test
+    fun anotherPaidProductAsksForNoSpins() = runTest {
+        val app = app()
+        val model = started(app)
+        packPaid(app, "999points")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.calls("/get-game").size)
         model.close()
     }
 

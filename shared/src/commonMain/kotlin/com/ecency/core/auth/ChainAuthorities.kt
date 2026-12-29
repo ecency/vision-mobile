@@ -115,10 +115,19 @@ fun interface ChainAccounts {
      */
     @Throws(Exception::class)
     suspend fun confirmedAuthorities(username: String): ChainAuthorities? = throw UnconfirmedChainRead(username)
+
+    /**
+     * The account's whole row as two nodes on different hosts give it, for an operation that writes parts of it back
+     * under the user's key: alike in what [read] takes from it (null: this row cannot be read, as if the node gave
+     * none). When two differ, further hosts are asked until two agree, so one node that lags or answers wrongly does
+     * not stand in the way. Throws [UnconfirmedChainRead] when no two do.
+     */
+    @Throws(Exception::class)
+    suspend fun confirmedRow(username: String, read: (JsonObject) -> String?): JsonObject = throw UnconfirmedChainRead(username)
 }
 
-/** Two nodes could not be asked, or they disagree about an account's owner keys: nothing is decided. */
-class UnconfirmedChainRead(val username: String) : com.ecency.core.api.EcencyException("the nodes did not agree about @$username")
+/** Two nodes could not be asked, or no two of them agree ([disagree]) about an account: nothing is decided. */
+class UnconfirmedChainRead(val username: String, val disagree: Boolean = false) : com.ecency.core.api.EcencyException("the nodes did not agree about @$username")
 
 /** [ChainAccounts] over the app's node pool: `condenser_api.get_accounts`. */
 class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
@@ -129,21 +138,45 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
             buildJsonArray { add(buildJsonArray { add(JsonPrimitive(username)) }) },
             validate = HiveRpcClient.IS_ARRAY,
         )
-        return parse(result, username)
+        return ChainAuthorities.fromJson(row(result, username))
+    }
+
+    @Throws(Exception::class)
+    override suspend fun confirmedAuthorities(username: String): ChainAuthorities? {
+        val answers = mutableListOf<ChainAuthorities?>()
+        askHosts(username) { row ->
+            answers += ChainAuthorities.fromJson(row)
+            answers.size == 2
+        }
+        if (answers.size < 2) throw UnconfirmedChainRead(username)
+        val (first, second) = answers
+        if (first?.owner?.toSet() != second?.owner?.toSet()) throw UnconfirmedChainRead(username, disagree = true)
+        return first
+    }
+
+    @Throws(Exception::class)
+    override suspend fun confirmedRow(username: String, read: (JsonObject) -> String?): JsonObject {
+        val seen = mutableSetOf<String>()
+        var agreed: JsonObject? = null
+        askHosts(username) { row ->
+            val said = row?.let(read)
+            if (said != null && !seen.add(said)) agreed = row
+            agreed != null
+        }
+        return agreed ?: throw UnconfirmedChainRead(username, disagree = seen.size > 1)
     }
 
     /**
-     * Asks the nodes one by one, healthiest first and without failover, until two on different hosts answered;
-     * their owner keys must match. Nodes the pool knows to be down come last, so they do not hold the user up.
+     * Asks the nodes one by one, healthiest first and without failover, one answer per host, until [enough] of the
+     * account's rows came (null: that node does not know the account). Nodes the pool knows to be down come last, so
+     * they do not hold the user up.
      */
-    @Throws(Exception::class)
-    override suspend fun confirmedAuthorities(username: String): ChainAuthorities? {
+    private suspend fun askHosts(username: String, enough: (JsonObject?) -> Boolean) {
         val params = buildJsonArray { add(buildJsonArray { add(JsonPrimitive(username)) }) }
-        val answers = mutableListOf<Pair<String, ChainAuthorities?>>()
-        val ordered = client.health.orderedNodes(client.nodes, NodeHealthTracker.apiOf(GET_ACCOUNTS), probe = false)
-        for (node in ordered) {
+        val answered = mutableSetOf<String>()
+        for (node in client.health.orderedNodes(client.nodes, NodeHealthTracker.apiOf(GET_ACCOUNTS), probe = false)) {
             val host = hostOf(node)
-            if (answers.any { it.first == host }) continue
+            if (host in answered) continue
             val result = try {
                 client.ask(node, GET_ACCOUNTS, params, client.readTimeoutMillis)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -153,17 +186,13 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
                 continue
             }
             if (result !is JsonArray) continue
-            answers += host to parse(result, username)
-            if (answers.size == 2) break
+            answered += host
+            if (enough(row(result, username))) return
         }
-        if (answers.size < 2) throw UnconfirmedChainRead(username)
-        val (first, second) = answers.map { it.second }
-        if (first?.owner?.toSet() != second?.owner?.toSet()) throw UnconfirmedChainRead(username)
-        return first
     }
 
-    private fun parse(result: JsonElement, username: String): ChainAuthorities? =
-        (result as? JsonArray).orEmpty().mapNotNull(ChainAuthorities::fromJson).firstOrNull { it.username == username }
+    private fun row(result: JsonElement, username: String): JsonObject? =
+        (result as? JsonArray).orEmpty().filterIsInstance<JsonObject>().firstOrNull { (it["name"] as? JsonPrimitive)?.contentOrNull == username }
 
     private fun hostOf(node: String): String =
         node.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()

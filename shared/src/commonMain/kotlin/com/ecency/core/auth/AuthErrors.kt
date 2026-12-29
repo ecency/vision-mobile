@@ -86,8 +86,11 @@ sealed class AuthException(message: String, cause: Throwable? = null) : EcencyEx
     class HiveSignerApi(val status: Int, val error: String?, val description: String?) :
         AuthException("HiveSigner error ${error ?: status}${description?.let { ": $it" } ?: ""}")
 
-    /** HiveAuth: the wallet rejected, the request expired, or the relay reported an error. */
-    class HiveAuth(val reason: Reason, val detail: String? = null, cause: Throwable? = null) :
+    /**
+     * HiveAuth: the wallet rejected, the request expired, or the relay reported an error. [signIn]: it was a sign in that
+     * failed. That signs nothing, so nothing is in doubt whatever the [reason].
+     */
+    class HiveAuth(val reason: Reason, val detail: String? = null, cause: Throwable? = null, val signIn: Boolean = false) :
         AuthException("HiveAuth ${reason.name.lowercase()}${detail?.let { ": $it" } ?: ""}", cause) {
         companion object {
             /** [Reason.SESSION_EXPIRED]'s detail when no HiveAuth key is stored at all (not a session that ended). */
@@ -106,6 +109,9 @@ sealed class AuthException(message: String, cause: Throwable? = null) : EcencyEx
 
             /** The wallet signed but did not broadcast: nothing went on chain (RN throws on it too). */
             NOT_BROADCAST,
+
+            /** The relay has no session of the account's wallet (any more) and gave the request to nobody: a sign in brings one. */
+            NO_SESSION,
         }
     }
 }

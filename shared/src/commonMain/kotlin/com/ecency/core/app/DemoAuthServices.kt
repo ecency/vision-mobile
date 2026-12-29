@@ -5,9 +5,12 @@ import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.HasSocket
 import com.ecency.core.auth.HasSocketFactory
 import com.ecency.core.auth.HiveSignerMessages
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -70,6 +73,8 @@ object DemoAuthServices {
             }
             if (!request.url.endsWith("/auth-api/hs-token-refresh")) return@AuthHttp HttpResult(503, "offline")
             val code = runCatching { Json.parseToJsonElement(request.body ?: "{}").jsonObject["code"]?.jsonPrimitive?.content }.getOrNull().orEmpty()
+            // a refresh token "offline-..." gets no answer, as without a connection
+            if (code.startsWith("offline-")) return@AuthHttp HttpResult(503, "offline")
             val user = if (code.startsWith("refresh-")) code.removePrefix("refresh-")
             else runCatching { HiveSignerMessages.decode(code).authors.first() }.getOrNull()
             if (user == null) HttpResult(400, "{}")
@@ -254,20 +259,21 @@ object DemoAuthServices {
             path == "spotlights" -> HttpResult(200, demoSpotlights)
             // waves gaps: one quest already done today, and the check-in is taken
             path == "quests" -> HttpResult(200, demoQuests)
-            // perks: a spin with a synthetic key until it was claimed in this run, then none left; nothing is paid
+            // perks: a spin with a synthetic key until it was claimed in this run, then those of a demo pack; nothing is paid
             path == "get-game" -> HttpResult(
                 200,
-                if (demoSpinUsed) """{"status":18,"remaining":0,"next_date":"2099-01-01T05:04:03Z","wait_secs":0}"""
-                else """{"status":1,"key":"demo-spin-key","remaining":1,"next_date":"2099-01-01T05:04:03Z","wait_secs":0}""",
+                if (!demoSpinUsed) """{"status":1,"key":"demo-spin-key","remaining":1,"next_date":"2099-01-01T05:04:03Z","wait_secs":0}"""
+                else if (demoPackSpins > 0) """{"status":3,"key":"demo-pack-key","remaining":$demoPackSpins,"next_date":"2099-01-01T05:04:03Z","wait_secs":0}"""
+                else """{"status":18,"remaining":0,"next_date":"2099-01-01T05:04:03Z","wait_secs":0}""",
             )
-            path == "post-game" -> HttpResult(200, """{"score":25}""").also { demoSpinUsed = true }
+            path == "post-game" -> HttpResult(200, """{"score":25}""").also { if (demoSpinUsed) demoPackSpins-- else demoSpinUsed = true }
             path == "streak-freeze/buy" -> HttpResult(200, """{"owned":2,"points":950.5}""")
             path == "usr-activity" -> HttpResult(200, "{}")
             path.startsWith("pro-members") -> HttpResult(200, buildJsonObject {
                 put("members", buildJsonArray { demoProMembers.forEach { add(JsonPrimitive(it)) } })
                 put("count", demoProMembers.size)
             }.toString())
-            // a demo Pro purchase puts its account on the roster (Ecency's Pro fulfilment); nothing is charged
+            // a demo Pro purchase puts its account on the roster (Ecency's Pro fulfilment), a pack adds its spins; nothing is charged
             path == "purchase-order" -> {
                 if (demoOrderLost > 0) {
                     demoOrderLost--
@@ -275,7 +281,10 @@ object DemoAuthServices {
                 }
                 HttpResult(demoOrderStatus, demoOrderBody).also {
                     val o = runCatching { Json.parseToJsonElement(body ?: "{}").jsonObject }.getOrNull()
-                    if (demoOrderStatus == 201 && o?.get("product")?.jsonPrimitive?.content == PurchaseSkus.PRO) o["user"]?.jsonPrimitive?.content?.let { demoProMembers += it }
+                    if (demoOrderStatus == 201 && !demoOrdersWait) when (o?.get("product")?.jsonPrimitive?.content) {
+                        PurchaseSkus.PRO -> o["user"]?.jsonPrimitive?.content?.let { demoProMembers += it }
+                        PurchaseSkus.SPINS -> demoPackSpins += 5
+                    }
                 }
             }
             path.startsWith("favorites-check") -> HttpResult(200, "false")
@@ -405,8 +414,14 @@ object DemoAuthServices {
     /** The body of that answer (a 422 `receipt_held` carries the order number; tests). */
     var demoOrderBody: String = "{}"
 
+    /** Debug `demoOrdersWait`: an accepted demo order delivers nothing yet, as while Ecency's queue is behind. */
+    var demoOrdersWait: Boolean = false
+
     /** The demo spin was claimed in this run. */
     var demoSpinUsed: Boolean = false
+
+    /** The spins left of the packs bought in this run. */
+    private var demoPackSpins = 0
 
     /** The email digest subscriptions demo runs list (none unless a run sets [SAMPLE_DIGESTS]). */
     var demoDigests: String = "[]"
@@ -501,5 +516,49 @@ object DemoAuthServices {
     suspend fun demoUpgrade(env: AppEnvironment) {
         val user = env.session.current.username ?: return
         runCatching { env.signing.broadcast(user, transferOps(user, "spike-bob"), com.ecency.core.hive.KeyRole.ACTIVE, env.idempotencyKey()) }
+    }
+
+    /**
+     * Debug demo, before the lock starts: the current account's stored key (of a public throwaway password) is its owner key
+     * too, so the app asks about it ([OwnerKeysModel]). [step] goes on from there by itself: `shown`, `copy` and `remove`
+     * open that far, `both` gives every demo account such a key, anything else stays at the question. An account whose key is
+     * not the demo's keeps it: a debug build may hold one of its user's own.
+     */
+    @Throws(Exception::class)
+    fun demoOwnerKey(env: AppEnvironment, step: String) {
+        if (step.startsWith("oldapp")) return demoKeptOwnerKey(env, step.removePrefix("oldapp").removePrefix("-"))
+        val vault = env.vault.vault
+        fun key(of: String, role: com.ecency.core.hive.KeyRole) = com.ecency.core.hive.PrivateKey.fromLogin(of, DemoHiveTransport.PASSWORD, role).toWif()
+        val accounts = vault.accounts().filter { a ->
+            (step == "both" || a.username == vault.currentUsername()) &&
+                a.postingKey in setOf(key(a.username, com.ecency.core.hive.KeyRole.POSTING), key(a.username, com.ecency.core.hive.KeyRole.OWNER))
+        }
+        for (account in accounts) vault.save(account.copy(postingKey = key(account.username, com.ecency.core.hive.KeyRole.OWNER)))
+        env.prefs.putNames(OwnerKeysModel.CHECK, accounts.map { it.username })
+        goOnTo(step, env)
+    }
+
+    /** [demoOwnerKey]'s `oldapp`, `oldapp-shown`, ...: the same about a key the RN app kept, for accounts with the demo's key. */
+    private fun demoKeptOwnerKey(env: AppEnvironment, step: String) {
+        val vault = env.vault.vault
+        for (account in vault.accounts()) {
+            fun key(role: com.ecency.core.hive.KeyRole) = com.ecency.core.hive.PrivateKey.fromLogin(account.username, DemoHiveTransport.PASSWORD, role).toWif()
+            val (posting, owner) = key(com.ecency.core.hive.KeyRole.POSTING) to key(com.ecency.core.hive.KeyRole.OWNER)
+            if (step != "both" && account.username != vault.currentUsername() || account.postingKey !in setOf(posting, owner)) continue
+            vault.save(account.copy(postingKey = posting).keeping(listOf(owner), fromRn = true))
+        }
+        goOnTo(step, env)
+    }
+
+    private fun goOnTo(step: String, env: AppEnvironment) {
+        if (step !in setOf("shown", "copy", "remove")) return
+        val keys = env.ownerKeys
+        CoroutineScope(env.dispatchers.main).launch {
+            env.rootPrompts.state.first { it.prompt == RootPrompt.OWNER_KEY }
+            keys.show()
+            keys.state.first { it.shown != null }
+            if (step == "copy") keys.askCopy()
+            if (step == "remove") keys.askRemove()
+        }
     }
 }

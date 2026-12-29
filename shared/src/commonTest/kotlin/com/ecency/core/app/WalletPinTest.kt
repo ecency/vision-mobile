@@ -47,7 +47,7 @@ class WalletPinTest {
         m.setAmount(amount)
         testScheduler.advanceUntilIdle()
         m.next()
-        assertEquals(TransferPrompt.Confirm, m.current.prompt)
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
         m.confirm()
         return m
     }

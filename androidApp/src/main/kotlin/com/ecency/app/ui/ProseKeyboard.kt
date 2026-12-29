@@ -9,3 +9,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
  * nothing unless told. Names, tags, searches, amounts and keys keep their own options.
  */
 val ProseKeyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+
+/**
+ * Account names, permlinks and searches by name: the keyboard neither corrects nor capitalizes what is typed (RN
+ * `autoCorrect={false}`), as a corrected name can be somebody else's account. Compose lets it correct unless told.
+ */
+val NameKeyboard = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)

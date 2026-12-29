@@ -80,7 +80,7 @@ import com.ecency.core.app.WalletUiCopy
 /** RN walletScreen (the Wallet tab): header with the estimated balance, quick actions, journal notices, asset cards. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WalletTab(env: AppEnvironment, username: String, list: LazyListState, push: (AppScreen) -> Unit, openExternal: (String) -> Unit = {}) {
+fun WalletTab(env: AppEnvironment, host: AppHost, username: String, list: LazyListState, push: (AppScreen) -> Unit) {
     val colors = LocalEcencyColors.current
     val model = env.wallet
     val state by model.state.collectAsState()
@@ -113,7 +113,7 @@ fun WalletTab(env: AppEnvironment, username: String, list: LazyListState, push: 
                     onGetPoints = { push(AppScreen.of(com.ecency.core.app.RouteName.BOOST, username)) },
                 )
             }
-            if (mine) item(key = "governance") { GovernanceCard(env, openExternal) }
+            if (mine) item(key = "governance") { GovernanceCard(env, host::openExternal) }
             items(journal.forAccount(username), key = { "journal:${it.actionId}" }) { JournalNotice(it, onDismiss = { env.sendJournal.dismiss(it) }) }
             if (state.showError) item(key = "error") {
                 Column(Modifier.fillMaxWidth().padding(16.dp).testTag("walletError"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -129,7 +129,7 @@ fun WalletTab(env: AppEnvironment, username: String, list: LazyListState, push: 
             }
         }
     }
-    if (receive) ReceiveSheet(env, username, onDismiss = { receive = false })
+    if (receive) ReceiveSheet(env, host, username, onDismiss = { receive = false })
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -233,21 +233,24 @@ private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit) {
 /** RN receiveQrSheet. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiveSheet(env: AppEnvironment, username: String, onDismiss: () -> Unit) {
+fun ReceiveSheet(env: AppEnvironment, host: AppHost, username: String, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp).testTag("receiveSheet"), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(WalletCopy.RECEIVE, color = colors.text, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.semantics { heading() })
             Text(WalletCopy.RECEIVE_DESC, color = colors.darkGray, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
             Box(Modifier.background(Color.White).padding(8.dp)) { QrCode(ReceiveQr.uri(username), 200.dp) }
-            Text("@$username", color = colors.blueText, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clickable(role = Role.Button) { env.ui.toast(WalletCopy.COPIED) }.testTag("receiveCopy"))
+            Text("@$username", color = colors.blueText, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp).clickable(role = Role.Button) { host.copy(username); env.ui.toast(WalletCopy.COPIED) }.testTag("receiveCopy"))
         }
     }
 }
 
-/** A send that may already have gone through: the spinner while the chain is asked, or the final word. */
+/**
+ * A send that may already have gone through: the spinner while the chain is asked, or the final word. In a [sheet]
+ * Close is there while the chain is asked too (a screen has its back button, which asks first).
+ */
 @Composable
-fun SendPhasePanel(phase: SendPhase?, onClose: () -> Unit) {
+fun SendPhasePanel(phase: SendPhase?, onClose: () -> Unit, sheet: Boolean = false) {
     val colors = LocalEcencyColors.current
     when (phase) {
         is SendPhase.Sending -> Row(Modifier.fillMaxWidth().padding(16.dp).testTag("sending"), verticalAlignment = Alignment.CenterVertically) {
@@ -259,6 +262,7 @@ fun SendPhasePanel(phase: SendPhase?, onClose: () -> Unit) {
                 Text(WalletCopy.CHECKING, color = colors.text, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 10.dp))
             }
             Text(phase.message, color = colors.text, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            if (sheet) TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End).testTag("checkClose")) { Text(UiCopy.CLOSE, color = colors.blueText) }
         }
         is SendPhase.Unconfirmed -> Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(colors.grayBackground).padding(16.dp).testTag("unconfirmed")) {
             Text(phase.message, color = colors.text, fontSize = 13.sp)
@@ -362,6 +366,7 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                                 state.isLoading || state.isLoadingMore -> Spinner()
                                 state.historyFailed -> Text(WalletCopy.ACTIVITIES_FAILED, color = colors.darkGray, textAlign = TextAlign.Center, modifier = Modifier.testTag("historyFailed"))
                                 state.isEmpty -> Text(WalletCopy.NO_ACTIVITIES, color = colors.darkGray, modifier = Modifier.testTag("historyEmpty"))
+                                state.showsLoadMore -> TextButton(onClick = model::loadMore, modifier = Modifier.testTag("historyMore")) { Text(UiCopy.LOAD_MORE, color = colors.blueText) }
                             }
                         }
                     }
@@ -373,7 +378,7 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
         AlertDialog(
             onDismissRequest = model::dismissPrompt,
             title = { Text(WalletCopy.CONFIRM) },
-            text = { Text(if (p is DetailsPrompt.DeleteRecurrent) RecurrentCopy.unsubscribe(p.schedule.to) else WalletCopy.label("limit_order_cancel") + "?") },
+            text = { Text(if (p is DetailsPrompt.DeleteRecurrent) p.question else WalletCopy.label("limit_order_cancel") + "?") },
             confirmButton = { TextButton(onClick = model::confirmPrompt, modifier = Modifier.testTag("detailsConfirm")) { Text(WalletCopy.CONFIRM) } },
             dismissButton = { TextButton(onClick = model::dismissPrompt) { Text(WalletCopy.CANCEL) } },
         )
@@ -526,7 +531,7 @@ private fun RecurrentSheet(list: List<RecurrentSchedule>, onUser: (String) -> Un
                         Text(r.amount, color = colors.text)
                         Text(RecurrentCopy.remaining(r.remainingExecutions), color = colors.darkGray, fontSize = 12.sp)
                     }
-                    Box(Modifier.padding(start = 12.dp).clickable(role = Role.Button) { onDelete(r) }.padding(6.dp).testTag("recurrentDelete:${r.to}")) { Glyph(AppIcon.CLOSE, colors.redText, 18.dp, description = UiCopy.DELETE) }
+                    Box(Modifier.padding(start = 12.dp).clickable(role = Role.Button) { onDelete(r) }.padding(6.dp).testTag("recurrentDelete:${r.key}")) { Glyph(AppIcon.CLOSE, colors.redText, 18.dp, description = UiCopy.DELETE) }
                 }
             }
         }
@@ -542,7 +547,7 @@ private fun DelegationsSheet(model: DelegationsModel, onUser: (String) -> Unit, 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).testTag("delegationsSheet")) {
             Text(state.title, color = colors.text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            OutlinedTextField(value = state.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            OutlinedTextField(value = state.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("delegationsSearch"))
             if (state.isLoading) LoadingBlock()
             state.error?.let { ErrorBlock(it, onRetry = model::refresh) }
             LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {

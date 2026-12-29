@@ -362,7 +362,7 @@ class ProfileModel internal constructor(
                     val counts = async { quiet { env.api.hive.followCount(username) } }
                     val relation = async { if (observer != null && !own) quiet { env.api.hive.relationship(observer, username) } else null }
                     val favorite = async { if (observer != null && !own) quiet { env.accountApi.isFavorite(observer, username) } else null }
-                    val pro = async { quiet { username.lowercase() in env.accountApi.proMembers() } }
+                    val pro = async { quiet { env.proMembers.isPro(username) || username.lowercase() in env.accountApi.proMembers() } }
                     Loaded(profile.await(), rcAccount.await(), counts.await(), relation.await(), favorite.await(), pro.await())
                 }
                 account = acc

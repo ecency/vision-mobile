@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
@@ -37,6 +38,8 @@ import com.ecency.core.app.SendPhase
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,7 +92,7 @@ class WalletFlowsTest {
         vault.save(VaultAccount("tester", AuthType.MASTER_PASSWORD, postingKey = node.key.toWif(), activeKey = node.key.toWif(), accessToken = "access-tester"))
         vault.setCurrentUsername("tester")
         node.existingAccounts = listOf("spike-bob", "tester")
-        node.extra = { method, _ ->
+        node.extra = { method, request ->
             when (method) {
                 "condenser_api.get_accounts" ->
                     """[{"name":"tester","balance":"12.345 HIVE","hbd_balance":"5.000 HBD","reward_vesting_balance":"1000.000000 VESTS","vesting_shares":"100000.000000 VESTS",
@@ -99,7 +102,7 @@ class WalletFlowsTest {
                 "condenser_api.get_savings_withdraw_from", "condenser_api.get_conversion_requests", "condenser_api.get_collateralized_conversion_requests",
                 "condenser_api.get_open_orders", "condenser_api.find_recurrent_transfers" -> "[]"
                 "condenser_api.get_dynamic_global_properties" -> """{"head_block_number":100003,"head_block_id":"000186a3${"11".repeat(16)}","time":"2026-10-06T11:59:00","total_vesting_fund_hive":"200000000.000 HIVE","total_vesting_shares":"400000000000.000000 VESTS"}"""
-                else -> null
+                else -> testersProfile(method, request)
             }
         }
         node.auth.rest = { r ->
@@ -174,10 +177,14 @@ class WalletFlowsTest {
         until { exists("asset:HP") }
         compose.onNodeWithTag("asset:HP").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         // the delegation rows open their lists and sit next to each other
-        until { compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("a summary row that opens a list") {
+        val opensAList = androidx.compose.ui.test.SemanticsMatcher("a summary row that opens a list") {
             it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("summary:") == true && it.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        }).fetchSemanticsNodes().size == 2 }
+        }
+        until { compose.onAllNodes(opensAList).fetchSemanticsNodes().size == 2 }
         compose.assertNoCrowdedTargets("hive power details")
+        compose.onAllNodes(opensAList)[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("delegationsSearch") }
+        assertFalse("the people delegated to are searched by name", compose.mayCorrect("delegationsSearch"))
     }
 
     @After
@@ -330,6 +337,26 @@ class WalletFlowsTest {
         assertEquals(AppScreen.Transfer("transfer", "HIVE", "hive", "spike-bob"), navigator.state.top)
     }
 
+    // the check-in and the login are one word in these languages: each way to earn keeps its own place in the row
+    @Test
+    fun thePointsScreenShowsEveryWayToEarnInGerman() = assertEveryWayToEarnShows("de-DE")
+
+    @Test
+    fun thePointsScreenShowsEveryWayToEarnInIndonesian() = assertEveryWayToEarnShows("id-ID")
+
+    private fun assertEveryWayToEarnShows(language: String) {
+        com.ecency.core.l10n.L10n.setLanguage(language)
+        try {
+            launch(Navigator(NavState().selectTab(AppTab.WALLET)))
+            until { exists("asset:POINTS") }
+            compose.onNodeWithTag("asset:POINTS").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            until { exists("pointsEarn") }
+            for (way in com.ecency.core.app.WalletCopy.POINTS_EARN) compose.scrollListTo("pointsEarn", hasText(way.name) and hasText(way.points))
+        } finally {
+            com.ecency.core.l10n.L10n.setLanguage(com.ecency.core.l10n.L10n.SOURCE)
+        }
+    }
+
     /** A Hive user's request: a reward's details name the post that earned it; tapping that opens it, a long press copies its link. */
     @Test
     fun aRewardsPostLinkInItsDetailsOpensThePost() {
@@ -414,6 +441,26 @@ class WalletFlowsTest {
         until { exists("transferAvatar:spike-bob") }
     }
 
+    /** A corrected account name is another account: the keyboard leaves what is typed there alone. A memo is ordinary text. */
+    @Test
+    fun theKeyboardNeverCorrectsAnAccountNameOrAPermlink() {
+        val navigator = Navigator()
+        launch(navigator)
+        val corrected = listOf(
+            AppScreen.Transfer("transfer", "HIVE", "hive") to "transferTo",
+            AppScreen.Transfer("transfer", "HBD", "hive") to "transferMemo",
+            AppScreen.Transfer("delegate_vesting_shares", "HP", "hive") to "delegateTo",
+            AppScreen.Transfer("set_withdraw_vesting_route", "HP", "hive") to "routeAccount",
+            AppScreen.Redeem("promote") to "redeemPermlink",
+        ).filter { (screen, field) ->
+            compose.runOnUiThread { navigator.pushGated(screen, loggedIn = true) }
+            until { navigator.state.top == screen && compose.onAllNodes(hasTestTag(field)).fetchSemanticsNodes().size == 1 }
+            compose.onNodeWithTag(field).performScrollTo()
+            compose.mayCorrect(field)
+        }
+        assertEquals(listOf("transferMemo"), corrected.map { it.second })
+    }
+
     /** The memo last sent to an exchange is offered under the memo field, and filled in only on a tap. */
     @Test
     fun theMemoLastSentToAnExchangeIsOfferedAndFilledOnATap() {
@@ -487,6 +534,7 @@ class WalletFlowsTest {
         try { until { exists("transferConfirm") } } catch (e: AssertionError) {
             throw AssertionError("state=${navigator.top.peek<com.ecency.core.app.TransferModel>("transfer")?.current}")
         }
+        assertEquals("the question names what is signed", "Amount: 1.500 HIVE\nTo: @spike-bob\nMemo: thanks", text("continueSummary"))
         compose.onNodeWithTag("transferConfirm").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         try {
             until { node.broadcasts().isNotEmpty() && navigator.state.top == null }
@@ -656,6 +704,109 @@ class WalletFlowsTest {
             sent.contains(""""to":"carol","amount":"1.000 HIVE","memo":"Tip for @carol/re-one""""))
     }
 
+    /** Rows of another asset between two of HIVE's: the list says there is more, and a tap reads on until the older one shows. */
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun aHistoryWithAQuietStretchOffersToGoOnAndFindsTheOlderRow() {
+        val base = node.extra
+        node.extra = { m, r ->
+            if (m == "condenser_api.get_account_history") {
+                val start = r.getValue("params").jsonArray[1].jsonPrimitive.content.toLong()
+                val newest = if (start < 0) 101L else start
+                listOf(newest - 1, newest).filter { it >= 0 }.joinToString(",", "[", "]") { n ->
+                    """[$n,{"trx_id":"${"ab".repeat(20)}","timestamp":"2026-10-05T10:00:00","op":["transfer",{"from":"spike-bob","to":"tester","amount":"$n.000 ${if (n == 101L || n == 80L) "HIVE" else "HBD"}","memo":""}]}]"""
+                }
+            } else {
+                base?.invoke(m, r)
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.AssetDetails("HIVE"))))
+        fun shows(amount: String) = compose.onAllNodes(hasText(amount), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        until { shows("101.000 HIVE") }
+        compose.await("the list says there is more") { exists("historyMore") }
+        assertFalse("read as far as one look goes", shows("80.000 HIVE"))
+        compose.onNodeWithTag("historyMore").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { shows("80.000 HIVE") }
+    }
+
+    /** The sheet handle's own dismissal (injected touches do not reach a sheet window under Robolectric). */
+    private fun dismissSheet() {
+        compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.Dismiss), useUnmergedTree = true).onLast()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.Dismiss)
+        repeat(60) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); compose.mainClock.advanceTimeByFrame() }
+    }
+
+    private fun tipHeldOnItsWay(): kotlinx.coroutines.CompletableDeferred<Unit> {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>().also { node.broadcastGate = it }
+        launch(Navigator(NavState().push(AppScreen.Post("alice", "trending-one"))))
+        until { exists("tip") }
+        compose.onAllNodes(hasTestTag("tip"), useUnmergedTree = true).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("tipSheet") }
+        compose.onNodeWithTag("tipAmount").performTextInput("1")
+        compose.onNodeWithTag("tipSend").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("tipConfirm") }
+        compose.onNodeWithTag("tipConfirm").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { node.broadcasts().isNotEmpty() }
+        return gate
+    }
+
+    /** The tip sheet covers the whole app: it waits while the tip goes out, and closes once only the chain's word is missing. */
+    @Test
+    fun aTipsSheetStaysWhileItSendsAndHasACloseButtonWhileTheChainIsAsked() {
+        val gate = tipHeldOnItsWay()
+        until { exists("sending") }
+        dismissSheet()
+        assertTrue("the tip is on its way", exists("tipSheet"))
+        node.broadcastDown = true
+        gate.complete(Unit)
+        until { exists("checkWallet") }
+        assertTrue("a way out while the chain is asked", exists("checkClose"))
+        compose.onNodeWithTag("checkClose").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { !exists("tipSheet") }
+    }
+
+    @Test
+    fun aTipsSheetCanBeSwipedAwayWhileTheChainIsAsked() {
+        val gate = tipHeldOnItsWay()
+        node.broadcastDown = true
+        gate.complete(Unit)
+        until { exists("checkWallet") }
+        dismissSheet()
+        assertFalse("the app is not locked behind the sheet", exists("tipSheet"))
+    }
+
+    @Test
+    fun anRcDelegationsSheetClosesWhileTheChainIsAsked() {
+        val base = node.extra
+        node.extra = { m, r ->
+            when (m) {
+                "rc_api.find_rc_accounts" -> """{"rc_accounts":[{"account":"tester","rc_manabar":{"current_mana":"50000000000","last_update_time":1791288000},"max_rc":"100000000000","received_delegated_rc":0}]}"""
+                "rc_api.list_rc_direct_delegations" -> """{"rc_direct_delegations":[]}"""
+                else -> base?.invoke(m, r)
+            }
+        }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>().also { node.broadcastGate = it }
+        compose.runOnUiThread { env.session.start() }
+        val model = env.rcDelegateModel("spike-bob")
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { EcencyTheme(dark = false) { if (open.value) com.ecency.app.ui.RcDelegateSheet(model, onDismiss = { open.value = false }) } }
+        until { exists("rcDelegateAvailable") }
+        compose.onNodeWithTag("rcDelegateAmount").performTextInput("10")
+        compose.onNodeWithTag("rcDelegateReview").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("rcDelegateConfirm") }
+        compose.onNodeWithTag("rcDelegateConfirm").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { node.broadcasts().isNotEmpty() && exists("sending") }
+        dismissSheet()
+        assertTrue("the delegation is on its way", open.value)
+        node.broadcastDown = true
+        gate.complete(Unit)
+        until { exists("checkWallet") }
+        assertTrue("a way out while the chain is asked", exists("checkClose"))
+        dismissSheet()
+        assertFalse("the app is not locked behind the sheet", open.value)
+        model.close()
+    }
+
     @Test
     fun aPointsTipOnACommentSendsAPointTransferToTheCommentsAuthor() {
         launch(Navigator(NavState().push(AppScreen.Post("alice", "trending-one"))))
@@ -728,8 +879,10 @@ class WalletFlowsTest {
         until { exists("transferFavorites") }
         compose.onNodeWithTag("transferFavorites").performClick()
         until { exists("favorite:spike-bob") }
+        assertFalse(compose.mayCorrect("favoritesSearch"))
         compose.onNodeWithTag("favoritesAddToggle").performClick()
         until { exists("favoritesAddName") }
+        assertFalse(compose.mayCorrect("favoritesAddName"))
         compose.onNodeWithTag("favoritesAddName").performTextInput("@Carol")
         compose.onNodeWithTag("favoritesAddSave").performClick()
         until { exists("favorite:carol") }
@@ -738,6 +891,87 @@ class WalletFlowsTest {
         compose.onNodeWithTag("favorite:carol").performClick()
         until { !exists("favoritesSheet") }
         assertTrue(compose.onAllNodes(hasTestTag("transferTo") and hasText("carol", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** Tokens that could not be read are an error to try again from: nothing looks unpicked and nothing can be saved. */
+    @Test
+    fun manageAssetsOffersARetryWhenTheTokensCannotBeRead() {
+        var known = false
+        node.extra.let { base ->
+            node.extra = { m, r -> if (m == "condenser_api.get_accounts" && !known) "[]" else base?.invoke(m, r) }
+        }
+        launch(Navigator(NavState().push(AppScreen.AssetsSelect)))
+        until { exists("manageAssets") && !exists("loading") }
+        assertTrue("an error with a retry", exists("retry"))
+        assertFalse("nothing to save", exists("assetsConfirm"))
+        known = true
+        compose.onNodeWithTag("retry").performClick()
+        until { exists("assetsConfirm") && !exists("loading") }
+        assertFalse(exists("retry"))
+        assertEquals(0, node.broadcasts().size)
+    }
+
+    @Test
+    fun deletingAScheduleNamesThePersonFirst() {
+        node.extra.let { base ->
+            node.extra = { m, r ->
+                if (m == "condenser_api.find_recurrent_transfers") {
+                    """[{"id":4,"trigger_date":"2026-10-07T00:00:00","from":"tester","to":"spike-bob","amount":"1.500 HIVE","memo":"m","recurrence":168,"consecutive_failures":0,"remaining_executions":5}]"""
+                } else {
+                    base?.invoke(m, r)
+                }
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.Transfer("transfer", "HIVE", "hive", "spike-bob"))))
+        until { exists("transferForm") && exists("schedule:DAILY") }
+        compose.onNodeWithTag("schedule:DAILY").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("deleteSchedule") }
+        compose.onNodeWithTag("deleteSchedule").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("deleteScheduleConfirm") }
+        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(node.broadcasts().isEmpty())
+    }
+
+    @Test
+    fun oneOfTwoSchedulesToAPersonIsEnded() {
+        node.extra.let { base ->
+            node.extra = { m, r ->
+                if (m == "condenser_api.find_recurrent_transfers") {
+                    listOf("""4,"amount":"1.500 HIVE","pair_id":0""", """5,"amount":"2.000 HIVE","pair_id":7""").joinToString(",", "[", "]") {
+                        """{"id":$it,"trigger_date":"2026-10-07T00:00:00","from":"tester","to":"spike-bob","memo":"","recurrence":24,"consecutive_failures":0,"remaining_executions":5}"""
+                    }
+                } else {
+                    base?.invoke(m, r)
+                }
+            }
+        }
+        launch(Navigator(NavState().push(AppScreen.AssetDetails("HIVE"))))
+        val row = "summary:${com.ecency.core.app.WalletCopy.TOTAL_RECURRENT}"
+        until { exists(row) }
+        compose.onNodeWithTag(row).performScrollTo().performClick()
+        until { exists("recurrentDelete:spike-bob") && exists("recurrentDelete:spike-bob:7") }
+        compose.onNodeWithTag("recurrentDelete:spike-bob:7").performClick()
+        until { exists("detailsConfirm") }
+        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 2.000 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(node.broadcasts().isEmpty())
+        compose.onNodeWithTag("detailsConfirm").performClick()
+        until { node.broadcasts().isNotEmpty() }
+        assertTrue(node.broadcasts().single().contains(""""to":"spike-bob","amount":"0.000 HIVE","memo":"","recurrence":24,"executions":2,"extensions":[{"type":1,"value":{"pair_id":7}}]"""))
+    }
+
+    @Test
+    fun aPowerDownNamesItsAmountFirst() {
+        node.extra.let { base ->
+            node.extra = { m, r -> if (m == "condenser_api.get_withdraw_routes") "[]" else base?.invoke(m, r) }
+        }
+        launch(Navigator(NavState().push(AppScreen.Transfer("withdraw_vesting", "HP", "hive"))))
+        until { exists("powerDownHp") }
+        compose.onNodeWithTag("powerDownHp").performTextInput("10")
+        until { compose.onAllNodes(hasTestTag("powerDownNext")).fetchSemanticsNodes().firstOrNull()?.config?.contains(SemanticsProperties.Disabled) == false }
+        compose.onNodeWithTag("powerDownNext").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("stakeConfirm") }
+        assertEquals("Amount: 10.000 HP", text("continueSummary"))
+        assertTrue(node.broadcasts().isEmpty())
     }
 
     @Test
@@ -852,6 +1086,10 @@ class WalletFlowsTest {
         compose.onNodeWithTag("walletReceive").performClick()
         until { exists("receiveSheet") }
         compose.awaitScrolledTo("receiveCopy").performClick()
+        compose.waitForIdle()
+        // the bare name, as RN and iOS: what a sender types into the recipient field
+        assertEquals(listOf("tester"), copied)
+        assertEquals(com.ecency.core.app.WalletCopy.COPIED, env.ui.current.toast?.text)
     }
 
     @Test

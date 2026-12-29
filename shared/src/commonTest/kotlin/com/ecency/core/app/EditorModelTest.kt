@@ -111,6 +111,9 @@ class EditorModelTest {
         var postingAuthsByRead: ((Int) -> String)? = null
         var accountReads = 0
 
+        /** What the first server makes of the account row, each time it is asked; the others give it as it is. */
+        var firstServerSays: (String) -> String = { it }
+
         /** The node accepted [req]: what the chain holds follows the first operation, json_metadata as sent. */
         fun land(req: Sent) {
             val op = req.params.jsonArray.single().jsonObject["operations"]!!.jsonArray[0].jsonArray[1].jsonObject
@@ -149,7 +152,7 @@ class EditorModelTest {
                     req, """[{"name":"$user","posting":{"weight_threshold":1,"account_auths":[],"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"memo_key":"${GoldenVectors.PUBLIC_KEY}","json_metadata":""}]""",
                 ) else FakeTransport.result(
                     req,
-                    """[{"name":"$user","posting":{"weight_threshold":1,"account_auths":${postingAuthsByRead?.let { it(accountReads++) } ?: (if (accountReads++ > 0 && secondReadAdds != null) """[["$secondReadAdds",1]]""" else postingAuths)},"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"active":{"weight_threshold":1,"account_auths":[],"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"owner":{"weight_threshold":1,"account_auths":[],"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"memo_key":"${GoldenVectors.PUBLIC_KEY}","json_metadata":"{\"legacy\":true}"}]""",
+                    """[{"name":"$user","posting":{"weight_threshold":1,"account_auths":${postingAuthsByRead?.let { it(accountReads++) } ?: (if (accountReads++ > 0 && secondReadAdds != null) """[["$secondReadAdds",1]]""" else postingAuths)},"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"active":{"weight_threshold":1,"account_auths":[],"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"owner":{"weight_threshold":1,"account_auths":[],"key_auths":[["${GoldenVectors.PUBLIC_KEY}",1]]},"memo_key":"${GoldenVectors.PUBLIC_KEY}","json_metadata":"{\"legacy\":true}"}]""".let { if (req.node == com.ecency.core.api.NODES[0]) firstServerSays(it) else it },
                 )
                 "bridge.get_account_posts" -> {
                     val p = req.params.jsonObject
@@ -1696,6 +1699,84 @@ class EditorModelTest {
         assertEquals("peakd/1", meta["app"]!!.jsonPrimitive.content, "an edit keeps the app the post was written with")
         assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "golden-post")), m.current.done)
         assertTrue(w.activities().isEmpty(), "an edit earns nothing")
+    }
+
+    /** This device holds the only copy of an edit until the chain has it. */
+    @Test
+    fun anEditWhoseAnswerWasLostKeepsItsTextUntilItIsSentAgain() = runTest {
+        val w = World(this)
+        w.app.clocksOnTestTime()
+        w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", "the old text")
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+        m.setBody("written anew from the first word", TextSelection(0))
+        w.broadcastAnswer = { kotlinx.coroutines.awaitCancellation() }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done)
+        suspend fun kept() = w.app.env.localDrafts.load(user, LocalDrafts.edit(user, "golden-post"))?.body
+        assertEquals("written anew from the first word", kept())
+        fun sent() = w.app.broadcasts().map { it.params.toString() }.distinct().size
+        assertEquals(1, sent())
+
+        // the connection is back: the chain cannot say yet whether the first one went in
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        w.app.txStatus = { "unknown" }
+        testScheduler.advanceTimeBy(50_000)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done, "the post is on chain with its old text: that is no answer")
+        assertEquals("written anew from the first word", kept())
+        assertEquals(1, sent())
+
+        // it did not go in: sent again, and only then the copy goes
+        w.app.txStatus = { "expired_irreversible" }
+        testScheduler.advanceTimeBy(20_000)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, sent())
+        assertEquals("written anew from the first word", field(w.ops().last(), 0, "body"))
+        assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "golden-post")), m.current.done)
+        assertNull(kept())
+    }
+
+    /** The other end of a lost answer: the edit is in, so the post "changed" since the editor opened, into exactly this. */
+    @Test
+    fun anEditThatWentInWithItsAnswerLostIsDone() = runTest {
+        for (fromLocalCopy in listOf(false, true)) for (asPatch in listOf(false, true)) {
+            val w = World(this)
+            val old = if (asPatch) "The quick brown fox jumps over the lazy dog. ".repeat(20).trim() else "the old text"
+            if (fromLocalCopy) {
+                w.hivemindLags += "$user/my-first-post"
+                val first = w.newPost(this)
+                w.fill(first, this, body = old)
+                w.broadcastAnswer = { w.land(it); FakeTransport.result(it, "{}") }
+                first.submit()
+                testScheduler.advanceUntilIdle()
+            } else {
+                w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", old)
+            }
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+            assertEquals(old, m.current.body)
+            val edited = if (asPatch) "$old One more sentence.\n" else "written anew from the first word"
+            m.setBody(edited, TextSelection(0))
+            w.broadcastAnswer = { req ->
+                w.land(req)
+                val key = "$user/my-first-post"
+                w.posts[key] = JsonObject(Json.parseToJsonElement(w.posts.getValue(key)).jsonObject + ("body" to kotlinx.serialization.json.JsonPrimitive(edited.trim()))).toString()
+                throw IllegalStateException("connection reset by peer")
+            }
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            val case = "from the local copy: $fromLocalCopy, patch: $asPatch"
+            assertNull(m.current.done, case)
+            assertEquals(asPatch, field(w.ops().last(), 0, "body").startsWith("@@ -"), case)
+            val sent = w.app.broadcasts().size
+            w.app.env.ui.clear()
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done, "$case: ${w.app.env.ui.current.toast?.text}")
+            assertEquals(sent, w.app.broadcasts().size, "$case: nothing is sent a second time")
+        }
     }
 
     @Test
@@ -3349,10 +3430,10 @@ class EditorModelTest {
     }
 
     @Test
-    fun theGrantIsRefusedWhenTwoReadsAgreeOnNamesButNotOnWeights() = runTest {
+    fun theGrantIsRefusedWhenTheServersAgreeOnNamesButNotOnWeights() = runTest {
         val w = World(this)
-        // the same account auth in every read, its weight different from one read to the next
-        w.postingAuthsByRead = { n -> """[["peakd.app",${1 + n % 2}]]""" }
+        // the same account auth in every read, its weight another one in each
+        w.postingAuthsByRead = { n -> """[["peakd.app",${1 + n}]]""" }
         KeyVault(w.app.store).save(VaultAccount(user, AuthType.MASTER_PASSWORD, postingKey = GoldenVectors.WIF, activeKey = GoldenVectors.WIF, accessToken = "token-$user"))
         val m = w.newPost(this)
         w.fill(m, this)
@@ -3366,10 +3447,51 @@ class EditorModelTest {
         assertEquals(0, w.api.count { it.first == "schedules-add" })
     }
 
+    /** Schedules a post for an account that can sign the grant and says yes to it, with [firstServerSays] at one server. */
+    private fun grantWith(scope: TestScope, firstServerSays: (String) -> String): World {
+        val w = World(scope)
+        w.postingAuths = """[["peakd.app",1]]"""
+        w.firstServerSays = firstServerSays
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.MASTER_PASSWORD, postingKey = GoldenVectors.WIF, activeKey = GoldenVectors.WIF, accessToken = "token-$user"))
+        w.broadcastAnswer = { req -> FakeTransport.result(req, "{}") }
+        val m = w.newPost(scope)
+        w.fill(m, scope)
+        m.setSchedule("2026-11-01T10:00:00+02:00")
+        m.submit()
+        scope.testScheduler.advanceUntilIdle()
+        m.confirmPostingGrant()
+        scope.testScheduler.advanceUntilIdle()
+        return w
+    }
+
     @Test
-    fun theGrantFingerprintCoversWeightsThresholdAndMemoWhateverTheOrder() {
-        fun row(threshold: Int = 1, keys: String = """[["STM1",1],["STM2",1]]""", accounts: String = """[["a",1],["b",2]]""", memo: String = "STMmemo") =
-            Json.parseToJsonElement("""{"name":"x","posting":{"weight_threshold":$threshold,"account_auths":$accounts,"key_auths":$keys},"memo_key":"$memo"}""")
+    fun theGrantNeedsTwoServersThatListTheSameAccounts() = runTest {
+        val w = grantWith(this) { it.replace("""["peakd.app",1]""", """["peakd.app",1],["someone.else",1]""") }
+        assertTrue(w.app.broadcasts().isEmpty(), w.ops().toString())
+        assertTrue(w.toasts().single().contains("disagree"))
+        assertEquals(0, w.api.count { it.first == "schedules-add" })
+    }
+
+    @Test
+    fun theMemoKeyAndTheMetadataOfTheGrantAreWhatTwoServersSay() = runTest {
+        val otherKey = com.ecency.core.hive.PrivateKey.fromSeed("ecency-native-spike-other-memo-key").publicKey().toString()
+        val answers: List<(String) -> String> = listOf(
+            { it.replace(""""memo_key":"${GoldenVectors.PUBLIC_KEY}"""", """"memo_key":"$otherKey"""") },
+            { it.replace("""{\"legacy\":true}""", "") },
+        )
+        for (answer in answers) {
+            val op = grantWith(this, answer).ops().single().single().jsonArray
+            assertEquals("account_update", op[0].jsonPrimitive.content)
+            assertEquals(GoldenVectors.PUBLIC_KEY, op[1].jsonObject["memo_key"]!!.jsonPrimitive.content)
+            assertEquals("""{"legacy":true}""", op[1].jsonObject["json_metadata"]!!.jsonPrimitive.content)
+            assertEquals("""[["ecency.app",1],["peakd.app",1]]""", op[1].jsonObject["posting"]!!.jsonObject["account_auths"].toString())
+        }
+    }
+
+    @Test
+    fun theGrantFingerprintCoversAllThatIsWrittenBackWhateverTheOrder() {
+        fun row(threshold: Int = 1, keys: String = """[["STM1",1],["STM2",1]]""", accounts: String = """[["a",1],["b",2]]""", memo: String = "STMmemo", metadata: String = "{}") =
+            Json.parseToJsonElement("""{"name":"x","posting":{"weight_threshold":$threshold,"account_auths":$accounts,"key_auths":$keys},"memo_key":"$memo","json_metadata":"$metadata"}""")
         val grant = com.ecency.core.api.broadcast.PostingGrant
         val base = grant.fingerprint(row())
         assertNotNull(base)
@@ -3378,6 +3500,7 @@ class EditorModelTest {
         assertTrue(base != grant.fingerprint(row(keys = """[["STM1",2],["STM2",1]]""")), "a key's weight")
         assertTrue(base != grant.fingerprint(row(accounts = """[["a",1],["b",1]]""")), "an account's weight")
         assertTrue(base != grant.fingerprint(row(memo = "STMother")))
+        assertTrue(base != grant.fingerprint(row(metadata = "")), "the metadata is written back too")
         assertTrue(base != grant.fingerprint(row(accounts = """[["a",1]]""")))
         assertNull(grant.fingerprint(Json.parseToJsonElement("""{"name":"x"}""")))
         assertNull(grant.fingerprint(null))

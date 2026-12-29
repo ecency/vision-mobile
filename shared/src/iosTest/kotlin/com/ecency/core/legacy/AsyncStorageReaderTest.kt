@@ -1,11 +1,16 @@
 package com.ecency.core.legacy
 
+import com.ecency.core.hive.PrivateKey
+import com.ecency.core.secure.InMemorySecureStore
+import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.VaultAccount
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import platform.Foundation.NSFileImmutable
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSString
 import platform.Foundation.NSTemporaryDirectory
@@ -70,7 +75,10 @@ class AsyncStorageReaderTest {
         val storage = AsyncStorageReader(dir)
         storage.remove("user")
         storage.write("persist:root", "y".repeat(3000))
+        // a file that nothing points to goes with the next write of its key
+        write("$dir/${AsyncStorageReader.md5Hex("auth")}", "left over")
         storage.write("auth", "short")
+        assertFalse(NSFileManager.defaultManager.fileExistsAtPath("$dir/${AsyncStorageReader.md5Hex("auth")}"))
         storage.remove("never-there")
         val fresh = AsyncStorageReader(dir)
         assertNull(fresh.read("user"))
@@ -80,6 +88,60 @@ class AsyncStorageReaderTest {
         assertEquals("keep", fresh.read("draft"))
         assertTrue(LegacyCleanup.scrub(fresh))
         assertNull(AsyncStorageReader(dir).read("auth"))
+    }
+
+    /** An owner key its user saved goes from the values in the manifest and from those in files of their own. */
+    @Test
+    fun aSavedOwnerKeyLeavesTheStorageOnDisk() {
+        val dir = storageDir(mapOf("persist:root" to LegacyFixtures.PERSIST_ROOT, "user" to LegacyFixtures.USERS))
+        fun master() = LegacyImporter.import(AsyncStorageReader(dir)::read, LegacyFixtures.PIN_KEY).accounts.single { it.username == "spike-master" }
+        assertEquals(listOf<String?>(LegacyFixtures.PASSWORD, LegacyFixtures.OWNER), listOf(master().masterPassword, master().ownerKey))
+        val saved = VaultAccount("spike-master", null, savedOwnerKeys = listOf(PrivateKey.fromWif(LegacyFixtures.OWNER).publicKey().toString()))
+        LegacyMigration.forgetKeys(KeyVault(InMemorySecureStore()), AsyncStorageReader(dir), LegacyFixtures.PIN_KEY, null, saved)
+        assertEquals(listOf<String?>(null, null), listOf(master().masterPassword, master().ownerKey))
+        assertEquals(listOf<String?>(LegacyFixtures.POSTING, LegacyFixtures.ACTIVE, LegacyFixtures.MEMO), master().run { listOf(postingKey, activeKey, memoKey) })
+    }
+
+    /** The manifest of [dir] takes no write while [block] runs. */
+    private fun withLockedManifest(dir: String, block: () -> Unit) {
+        fun lock(on: Boolean) = NSFileManager.defaultManager.setAttributes(mapOf<Any?, Any?>(NSFileImmutable to on), "$dir/manifest.json", null)
+        assertTrue(lock(true))
+        try { block() } finally { assertTrue(lock(false)) }
+    }
+
+    /** A value that gets shorter is there at every moment, the old one or the new one, also when nothing else can be written. */
+    @Test
+    fun aLongValueThatGetsShorterIsReplacedInOneStep() {
+        val long = "x".repeat(5000)
+        val dir = storageDir(mapOf("user" to long, "draft" to "keep"))
+        withLockedManifest(dir) { runCatching { AsyncStorageReader(dir).write("user", "short") } }
+        val after = runCatching { AsyncStorageReader(dir).read("user") }
+        assertTrue(after.getOrNull() in listOf(long, "short"), "neither the old value nor the new one reads")
+        AsyncStorageReader(dir).write("user", "short")
+        val fresh = AsyncStorageReader(dir)
+        assertEquals(listOf<String?>("short", "keep"), listOf(fresh.read("user"), fresh.read("draft")))
+        // and it can grow again, and go
+        fresh.write("user", long)
+        assertEquals(long, AsyncStorageReader(dir).read("user"))
+        fresh.remove("user")
+        assertNull(AsyncStorageReader(dir).read("user"))
+        assertFalse(NSFileManager.defaultManager.fileExistsAtPath("$dir/${AsyncStorageReader.md5Hex("user")}"))
+    }
+
+    /** What could not be written is not taken for written: the reader goes on with what is on the disk. */
+    @Test
+    fun aRefusedWriteChangesNothing() {
+        val long = "x".repeat(5000)
+        val dir = storageDir(mapOf("user" to long, "auth" to "{}"))
+        val storage = AsyncStorageReader(dir)
+        assertEquals("{}", storage.read("auth"))
+        withLockedManifest(dir) {
+            assertFailsWith<LegacyImportError.StorageUnreadable> { storage.write("auth", "other") }
+            assertFailsWith<LegacyImportError.StorageUnreadable> { storage.remove("user") }
+        }
+        for (reader in listOf(storage, AsyncStorageReader(dir))) {
+            assertEquals(listOf<String?>("{}", long), listOf(reader.read("auth"), reader.read("user")))
+        }
     }
 
     @Test
