@@ -858,6 +858,31 @@ class WalletModelsTest {
         assertTrue(d.current.recurrent.isEmpty())
     }
 
+    /** An order's number is its owner's choice: another account's order with the same one is not the cancelled one. */
+    @Test
+    fun aCancelledOrderIsNotHiddenForAnotherAccount() = runTest {
+        val w = world(this)
+        KeyVault(w.app.store).save(VaultAccount("spike-other", AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF))
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        w.rpc["condenser_api.get_open_orders"] = {
+            """[{"id":911,"created":"2026-10-06T00:00:00","expiration":"2026-10-07T00:00:00","seller":"spike-voter","orderid":911,"for_sale":1000,"sell_price":{"base":"1.000 HIVE","quote":"0.300 HBD"}}]"""
+        }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        d.cancelOrder(911)
+        d.confirmPrompt()
+        testScheduler.advanceTimeBy(2_500)
+        assertTrue(d.current.pending.isEmpty())
+        w.env.session.switchTo("spike-other")
+        testScheduler.runCurrent()
+        d.refresh()
+        testScheduler.runCurrent()
+        assertEquals("spike-other", d.current.account)
+        assertEquals(listOf(911L), d.current.pending.map { it.trxIndex })
+    }
+
     /** A node a block behind lists a cancelled order once more, and one that fails says nothing about the others. */
     @Test
     fun aCancelledOrderLeavesTheRequestsAndAFailedReadKeepsTheOthers() = runTest {

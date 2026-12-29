@@ -162,7 +162,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         }
         scope.launch {
             env.events.collect { e ->
-                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); setState { AssetDetailsState(symbol) } }
+                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
                 if (e is AppEvent.WalletSent && e.username == current.account) readAfterSend()
             }
         }

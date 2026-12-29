@@ -521,6 +521,34 @@ class FeedxTest {
         assertNull(app.env.ui.current.toast)
     }
 
+    /** The answer to a favourite belongs to the account that tapped: the next one sees neither its star nor its message. */
+    @Test
+    fun aFavouriteAnsweredAfterASwitchSaysNothingToTheNextAccount() = runTest {
+        for (status in listOf(200, 500)) {
+            val app = TestApp(this, handler = reads())
+            val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+            app.authBackend.gate = { r -> if ("/favorites-add" in r.url) held.await() }
+            app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(status, "{}") else null }
+            KeyVault(app.store).save(VaultAccount("bob", AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-bob"))
+            signedIn(app)
+            val sheet = app.env.quickProfileModel("alice")
+            sheet.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            sheet.toggleFavorite()
+            testScheduler.runCurrent()
+            app.env.session.switchTo("bob")
+            testScheduler.runCurrent()
+            app.env.ui.clear()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(sheet.current.isFavorite)
+            assertFalse(sheet.current.actionRunning)
+            assertNull(app.env.ui.current.toast, "$status")
+            sheet.close()
+        }
+    }
+
     /** Follow in the author sheet and swiped away at once: the follow is sent and said all the same. */
     @Test
     fun aQuickProfileFollowGoesThroughWhenTheSheetIsClosedAtOnce() = runTest {

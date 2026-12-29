@@ -146,14 +146,16 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         finish(env) {
             try {
                 if (!s.isFavorite) env.accountApi.addFavorite(me, s.username) else env.accountApi.deleteFavorite(me, s.username)
-                setState { it.copy(actionRunning = false, isFavorite = !s.isFavorite) }
-                env.ui.toast(PostActionsModel.SUCCESS)
+                // the account changed meanwhile: as with a follow, this result belongs to the previous one
+                val same = env.session.current.username == me
+                setState { it.copy(actionRunning = false, isFavorite = if (same) !s.isFavorite else it.isFavorite) }
+                if (same) env.ui.toast(PostActionsModel.SUCCESS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "profileSheet.favorite")
                 setState { it.copy(actionRunning = false) }
-                env.ui.toast(PostActionsModel.FAIL)
+                if (env.session.current.username == me) env.ui.toast(PostActionsModel.FAIL)
             }
         }
     }
