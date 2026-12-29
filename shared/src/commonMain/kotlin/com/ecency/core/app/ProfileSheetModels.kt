@@ -216,13 +216,18 @@ class SimilarEntriesModel internal constructor(private val env: AppEnvironment) 
     }
 
     companion object {
-        /** SDK similar-entries body: no images, link text kept, no tags or bare URLs, spaces collapsed, 3000 chars. */
-        fun strip(body: String): String = MarkupScan.links(body, "![") { " " }
+        /**
+         * SDK toMltExcerpt: no images, link text kept, no tags or bare URLs, spaces collapsed, 3000 chars. Only the start of
+         * the body is read. The SDK bounds each piece of markup besides, as its regexes would read on from every opener;
+         * [MarkupScan] reads once.
+         */
+        fun strip(body: String): String = MarkupScan.links(body.take(30_000), "![") { " " }
             .let { text -> MarkupScan.links(text) { it } }
             .let { MarkupScan.spans(it, "<", ">", " ") }
             .replace(Regex("https?://\\S+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(3000)
+            .trimEnd()
     }
 }
