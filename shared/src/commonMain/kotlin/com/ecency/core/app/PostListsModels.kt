@@ -260,13 +260,14 @@ class ReblogsModel internal constructor(private val env: AppEnvironment, val key
 
     /**
      * The button: reblog, or undo when already reblogged; the menu action's toasts. A tap before the list was read waits for
-     * it, and does nothing when the list says that what the button offered is done already.
+     * it, and does nothing when the list says that what the button offered is done already, or for another account.
      */
     fun toggle() {
+        val user = env.session.current.username
         val undo = current.rebloggedByMe
         scope.launch {
             if (!loaded) job?.join()
-            if (current.rebloggedByMe != undo) return@launch
+            if (current.rebloggedByMe != undo || env.session.current.username != user) return@launch
             env.postActions.select(if (undo) PostMenuItem.UNDO_REBLOG else PostMenuItem.REBLOG, Post(author = key.author, permlink = key.permlink))
         }
     }

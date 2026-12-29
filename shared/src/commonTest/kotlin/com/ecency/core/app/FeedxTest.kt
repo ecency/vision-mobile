@@ -1717,6 +1717,30 @@ class FeedxTest {
         }
     }
 
+    /** The tap that waits belongs to the account that made it: the one that comes in meanwhile reblogs nothing. */
+    @Test
+    fun aReblogThatWaitsIsNotSentByAnotherAccount() = runTest {
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = TestApp(this) { req ->
+            if (req.method == "condenser_api.get_reblogged_by") { held.await(); FakeTransport.result(req, """["x"]""") } else reads()(req)
+        }
+        KeyVault(app.store).save(VaultAccount("bob", AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF))
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        model.start()
+        testScheduler.runCurrent()
+        model.toggle()
+        testScheduler.runCurrent()
+        app.env.session.switchTo("bob")
+        testScheduler.runCurrent()
+        held.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("bob", app.env.session.current.username)
+        assertEquals(0, app.broadcasts().size)
+        assertEquals("Reblog Post", model.current.buttonLabel)
+        model.close()
+    }
+
     @Test
     fun aReblogAndItsUndoShowOnTheReblogsScreenAtOnce() = runTest {
         var answer = listOf("x", "y")
