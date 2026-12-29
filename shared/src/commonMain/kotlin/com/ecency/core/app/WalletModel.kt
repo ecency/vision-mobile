@@ -178,16 +178,20 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
 
     /**
      * RN _delayedRefreshCoinsData: the portfolio again 3 s after a broadcast (the chain and the API need a moment). Open
-     * asset histories read theirs then too ([AppEvent.WalletSent]): RN left them as they were until a pull.
+     * asset histories read theirs then too ([AppEvent.WalletSent]): RN left them as they were until a pull. And once more,
+     * quietly, [SIDE_CHAIN_DELAY_MILLIS] later: the side chain and the Points can be further behind.
      */
     fun refreshLater() {
         val user = current.account ?: return
         scope.launch {
             delay(AFTER_BROADCAST_DELAY_MILLIS)
-            if (owns(user)) {
-                load(refresh = true)
-                env.emit(AppEvent.WalletSent(user))
-            }
+            if (!owns(user)) return@launch
+            load(refresh = true)
+            env.emit(AppEvent.WalletSent(user))
+            delay(SIDE_CHAIN_DELAY_MILLIS)
+            if (!owns(user)) return@launch
+            refreshQuietly()
+            env.emit(AppEvent.WalletSent(user))
         }
     }
 
@@ -803,6 +807,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         val CLAIM_REREAD_MILLIS = listOf(2_000L, 3_000L, 5_000L, 10_000L, 20_000L)
 
         const val AFTER_BROADCAST_DELAY_MILLIS = 3_000L
+
+        /** From the first read after a send to the second (web reads at 6 and 20 s). */
+        const val SIDE_CHAIN_DELAY_MILLIS = 17_000L
 
         /** A balance that could not be read is asked for again this soon, [UNREAD_ASKS] times at most: the poll goes on after. */
         const val UNREAD_ASK_MILLIS = 5_000L

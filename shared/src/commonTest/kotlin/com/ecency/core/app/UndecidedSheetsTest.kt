@@ -71,7 +71,7 @@ class UndecidedSheetsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(WalletCopy.SUCCESSFUL, w.env.ui.current.toast?.text, "the outcome is told")
         assertEquals("3", post.current.countText, "the post counts it")
-        assertEquals(1, walletRead, "the balance is read again")
+        assertEquals(2, walletRead, "the balance is read again, and once more for the side chain")
     }
 
     /** The forms on screens of their own can be left while a send runs: the balance follows the same way. */
@@ -95,7 +95,7 @@ class UndecidedSheetsTest {
         form.close()
         w.statusAnswer = { "\"within_irreversible_block\"" }
         testScheduler.advanceUntilIdle()
-        assertEquals(1, walletRead, "the balance is read again")
+        assertEquals(2, walletRead, "the balance is read again, and once more for the side chain")
     }
 
     @Test

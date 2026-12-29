@@ -221,4 +221,15 @@ class WalletUnreadBalanceTest {
         w.http["/private-api/engine-api"] = { HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"LEO","balance":"3.5","stake":"7.25","delegationsOut":"2.00"}]}""") }
         assertEquals("2", form("undelegate").current.balance, "the wallet was never read here")
     }
+
+    /** The side chain, and the Points, take a moment more than a block. */
+    @Test
+    fun theBalancesAreReadASecondTimeAfterASend() = runTest {
+        val w = opened(portfolio())
+        w.env.wallet.refreshLater()
+        testScheduler.advanceTimeBy(4_000)
+        w.answer(WalletWorld.PORTFOLIO.replace("\"balance\":3.5", "\"balance\":2.5"))
+        testScheduler.advanceTimeBy(20_000)
+        assertEquals("2.500", w.row("LEO").balanceText)
+    }
 }
