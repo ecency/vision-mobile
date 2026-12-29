@@ -571,6 +571,75 @@ class ChatsListTest {
     }
 
     @Test
+    fun whoMayWriteIsNotGuessedWhenItCannotBeRead() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.privacy = "none"
+        f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(502, "") else null }
+        val p = f.env.chat.privacyModel()
+        p.start()
+        assertFalse(p.current.loaded || p.current.failed, "not while it is read")
+        f.idle()
+        assertFalse(p.current.loaded)
+        assertTrue(p.current.failed)
+        f.before = null
+        p.start()
+        assertFalse(p.current.failed, "asked again")
+        f.idle()
+        assertTrue(p.current.loaded)
+        assertEquals(DmPrivacy.NONE, p.current.value)
+        // read again on a return: what was read stays when that fails
+        f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(502, "") else null }
+        p.start()
+        f.idle()
+        assertTrue(p.current.loaded)
+        assertFalse(p.current.failed)
+        assertEquals(DmPrivacy.NONE, p.current.value)
+        p.close()
+    }
+
+    /** The answer to a read that was on its way says what was there before the choice. */
+    @Test
+    fun aChoiceOfWhoMayWriteStaysWhateverWasReadBefore() = runTest {
+        for (answer in listOf("before the choice is saved", "after it")) {
+            val f = ChatFixture(this)
+            f.start()
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            val read = f.holdNext { it.method == "GET" && it.url.endsWith("/me/dm-privacy") }
+            p.start()
+            f.run(1)
+            p.select(DmPrivacy.NONE)
+            if (answer == "after it") f.run(1)
+            read.complete(Unit)
+            f.idle()
+            assertEquals("none", f.chat.privacy, answer)
+            assertEquals(DmPrivacy.NONE, p.current.value, answer)
+            assertFalse(p.current.saving, answer)
+            p.close()
+        }
+    }
+
+    /** Settings closed right after the choice: it is saved and said all the same. */
+    @Test
+    fun aChoiceOfWhoMayWriteIsSavedAfterSettingsClosed() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this)
+            f.start()
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            p.select(DmPrivacy.NONE)
+            p.close()
+            f.idle()
+            assertEquals(if (fails) "all" else "none", f.chat.privacy)
+            assertEquals(if (fails) ChatPrivacyModel.FAILED else ChatPrivacyModel.UPDATED, f.env.ui.current.toast?.text)
+        }
+    }
+
+    @Test
     fun anAccountChangeDropsTheRowsAndPrivacyFollowsRn() = runTest {
         val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
         f.start()

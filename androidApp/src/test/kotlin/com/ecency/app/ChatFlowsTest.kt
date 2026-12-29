@@ -799,12 +799,30 @@ class ChatFlowsTest {
         waitUntil { !exists("dmWarning") }
         navigator.push(AppScreen.Settings)
         waitFor("settings:dmPrivacy")
-        waitUntil { node.chatCalls().any { it == "GET me/dm-privacy" } }
+        waitUntil { hasTextNode("Everyone") }
         compose.onNodeWithTag("settings:dmPrivacy").performClick()
         waitFor("dmPrivacy:FOLLOWERS")
         tap("dmPrivacy:FOLLOWERS")
         waitUntil { node.chat.privacy == "followers" }
         compose.onNodeWithTag("settings:dmPrivacy:value", useUnmergedTree = true).assertTextContains("Only people I follow")
+    }
+
+    /** Nothing says who may write before the choice was read. */
+    @Test
+    fun whoMayWriteIsShownOnceItWasRead() {
+        node.signIn()
+        node.chat.privacy = "none"
+        node.chat.refuse["me/dm-privacy"] = 502 to "{}"
+        launch()
+        waitFor("chatRow:ch-dm-alice")
+        compose.runOnUiThread { navigator.push(AppScreen.Settings) }
+        waitFor("settings:dmPrivacy:retry")
+        assertFalse(hasTextNode("Everyone"))
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("settings:dmPrivacy:retry").performClick()
+        waitFor("settings:dmPrivacy")
+        waitUntil { hasTextNode("No one") }
+        assertFalse(exists("settings:dmPrivacy:retry"))
     }
 
     @Test

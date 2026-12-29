@@ -233,8 +233,10 @@ private fun ChatPrivacyRow(env: AppEnvironment, username: String?) {
         onDispose { model.close() }
     }
     val s by model.state.collectAsState()
+    if (s.failed && !s.loaded) return ButtonRow(com.ecency.core.app.ChatPrivacyModel.TITLE, com.ecency.core.app.UiCopy.RETRY, "settings:dmPrivacy:retry") { model.start() }
     DropdownRow(
-        com.ecency.core.app.ChatPrivacyModel.TITLE, DmPrivacyLabels, s.value.ordinal, null, "settings:dmPrivacy", enabled = !s.saving,
+        // no choice shows before it was read
+        com.ecency.core.app.ChatPrivacyModel.TITLE, DmPrivacyLabels, s.value.ordinal, if (s.loaded) null else "", "settings:dmPrivacy", enabled = s.loaded && !s.saving,
         itemTag = { "dmPrivacy:${com.ecency.core.api.chat.DmPrivacy.entries[it].name}" },
     ) { model.select(com.ecency.core.api.chat.DmPrivacy.entries[it]) }
 }

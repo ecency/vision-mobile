@@ -1733,7 +1733,7 @@ struct MembersSheet: View {
 
 // MARK: - settings
 
-/// RN settings "Chat Privacy" (signed in): who may send direct messages.
+/// RN settings "Chat Privacy" (signed in): who may send direct messages, once it was read.
 struct ChatPrivacyRow: View {
     @StateObject private var model: Observed<ChatPrivacyState>
 
@@ -1745,15 +1745,27 @@ struct ChatPrivacyRow: View {
 
     var body: some View {
         let s = model.state
-        Picker(ChatPrivacyModel.companion.TITLE, selection: Binding(get: { s.value.apiValue }, set: { value in
-            if value != s.value.apiValue, let choice = DmPrivacy.entries.first(where: { $0.apiValue == value }) { privacy.select(privacy: choice) }
-        })) {
-            ForEach(DmPrivacy.entries, id: \.apiValue) { Text($0.label).tag($0.apiValue) }
+        Group {
+            if s.loaded {
+                Picker(ChatPrivacyModel.companion.TITLE, selection: Binding(get: { s.value.apiValue }, set: { value in
+                    if value != s.value.apiValue, let choice = DmPrivacy.entries.first(where: { $0.apiValue == value }) { privacy.select(privacy: choice) }
+                })) {
+                    ForEach(DmPrivacy.entries, id: \.apiValue) { Text($0.label).tag($0.apiValue) }
+                }
+                .pickerStyle(.menu)
+                .disabled(s.saving)
+                .accessibilityIdentifier("settings-dm-privacy")
+            } else {
+                LabeledContent(ChatPrivacyModel.companion.TITLE) {
+                    if s.failed {
+                        Button(UiCopy.shared.RETRY) { privacy.start() }.accessibilityIdentifier("settings-dm-privacy-retry")
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
         }
-        .pickerStyle(.menu)
-        .disabled(s.saving)
         .onAppear { privacy.start() }
-        .accessibilityIdentifier("settings-dm-privacy")
     }
 }
 

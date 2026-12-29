@@ -417,23 +417,28 @@ class ChatService internal constructor(private val env: AppEnvironment) {
 data class ChatPrivacyState(
     val account: String? = null,
     val value: DmPrivacy = DmPrivacy.ALL,
+    /** [value] is the account's choice; before that it is only what the chat takes without one, and is not shown. */
     val loaded: Boolean = false,
+    /** The choice could not be read: Retry ([ChatPrivacyModel.start]). */
+    val failed: Boolean = false,
     val saving: Boolean = false,
 )
 
 /**
  * RN settings "Chat Privacy" (`settings.dm-privacy`): who may send the signed-in account direct messages. Read when
- * the settings screen shows; a change is sent at once with RN's toasts. Signed out it shows nothing.
+ * the settings screen shows; a change is sent at once with RN's toasts. Signed out it shows nothing. What could not be
+ * read is not guessed (RN shows "Everyone" then): the row has no value until it was.
  */
 class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : StateModel<ChatPrivacyState>(ChatPrivacyState(), env.dispatchers) {
     private var job: Job? = null
 
-    /** The screen shows: the account's setting (RN getMattermostDmPrivacy; best effort, the default stays on failure). */
+    /** The screen shows, or Retry: the account's setting (RN getMattermostDmPrivacy). One read before stays when it cannot be read again. */
     fun start() {
         val user = env.session.current.username
         if (user != current.account) setState { ChatPrivacyState(account = user) }
-        user ?: return
+        if (user == null || current.saving) return
         job?.cancel()
+        setState { it.copy(failed = false) }
         job = scope.launch {
             try {
                 val value = env.chat.call(user) { env.chat.api.dmPrivacy(it.token) }
@@ -442,7 +447,7 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatPrivacy.load")
-                // RN keeps the default
+                if (current.account == user) setState { it.copy(failed = !it.loaded) }
             }
         }
     }
@@ -450,19 +455,22 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
     /** RN DM_PRIVACY: `PUT /me/dm-privacy`, "DM privacy settings updated successfully" or "Failed to update DM privacy settings". */
     fun select(privacy: DmPrivacy) {
         val user = current.account ?: return
-        if (current.saving) return
-        setState { it.copy(saving = true) }
-        scope.launch {
+        // nothing to choose before it was read; one save at a time
+        if (!current.loaded || current.saving) return
+        // a read on its way says what was there before this choice
+        job?.cancel()
+        setState { it.copy(saving = true, failed = false) }
+        finish(env) {
             try {
                 val saved = env.chat.call(user) { env.chat.api.setDmPrivacy(it.token, privacy) }
                 if (current.account == user) setState { it.copy(value = saved, saving = false, loaded = true) }
-                env.ui.toast(UPDATED)
+                if (env.session.current.username == user) env.ui.toast(UPDATED)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "chatPrivacy.save")
-                setState { it.copy(saving = false) }
-                env.ui.toast(FAILED)
+                if (current.account == user) setState { it.copy(saving = false) }
+                if (env.session.current.username == user) env.ui.toast(FAILED)
             }
         }
     }
