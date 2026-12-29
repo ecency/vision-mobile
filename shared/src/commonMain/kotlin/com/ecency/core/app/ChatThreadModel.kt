@@ -1522,14 +1522,14 @@ class ChatThreadModel internal constructor(
             delay(PREVIEW_DEBOUNCE_MILLIS)
             val first = ChatText.firstLink(text)
             if (first == null) {
-                setState { it.copy(preview = null) }
+                setState { it.copy(preview = null, fetchingPreview = false) }
                 return@launch
             }
             val parsed = PostUrlParser.parse(first)
             val key = parsed?.let { p -> p.author?.let { a -> p.permlink?.let { pl -> SafeTarget.post(a, pl)?.let { PostKey(a, pl) } } } }
             if (key == null) {
                 // RN also reads other pages' metadata here; the app asks no third-party site while someone types
-                setState { it.copy(preview = null) }
+                setState { it.copy(preview = null, fetchingPreview = false) }
                 return@launch
             }
             setState { it.copy(fetchingPreview = true) }
@@ -1574,6 +1574,8 @@ class ChatThreadModel internal constructor(
      * message or empty, so text typed for the next message stays.
      */
     private fun finishComposer(sent: ChatSent) {
+        // the card still looked for belongs to the text that goes
+        if (sent.hasAllOf(current.text)) previewJob?.cancel()
         setState { s ->
             val clearText = sent.hasAllOf(s.text)
             s.copy(
@@ -1581,7 +1583,8 @@ class ChatThreadModel internal constructor(
                 textVersion = if (clearText) s.textVersion + 1 else s.textVersion,
                 editingId = if (s.editingId == sent.editing) null else s.editingId,
                 replyTo = if (s.replyTo?.postId == sent.replyTo) null else s.replyTo,
-                preview = if (s.preview?.url == sent.previewUrl) null else s.preview,
+                preview = if (clearText || s.preview?.url == sent.previewUrl) null else s.preview,
+                fetchingPreview = s.fetchingPreview && !clearText,
                 mentions = if (clearText || s.mentions == sent.mentions) emptyList() else s.mentions,
                 wideMentions = if (clearText) emptyList() else s.wideMentions,
                 wideMentionsLimited = s.wideMentionsLimited && !clearText,

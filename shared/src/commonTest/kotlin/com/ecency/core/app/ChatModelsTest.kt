@@ -733,6 +733,41 @@ class ChatThreadTest {
         }
     }
 
+    /** The card belongs to the link in the text: it never comes over a message box the link has left. */
+    @Test
+    fun theLinkCardDoesNotComeBackAfterTheMessageWasSent() = runTest {
+        val link = "https://ecency.com/@spike-alice/fake-post-1"
+        for (how in listOf("sent at once", "sent while the post is read", "read while it is sent", "taken out")) {
+            val f = ChatFixture(this)
+            f.start()
+            val m = thread(f, "ch-ecency", "O", "Ecency")
+            val post = CompletableDeferred<Unit>()
+            f.holdPosts = post
+            m.setText("see $link")
+            if (how != "sent at once") f.run(1_000)
+            when (how) {
+                "taken out" -> m.setText("see")
+                "read while it is sent" -> {
+                    val sent = f.holdNext { it.method == "POST" && it.url.endsWith("/posts") }
+                    m.send()
+                    f.run(1)
+                    post.complete(Unit)
+                    f.run(1)
+                    sent.complete(Unit)
+                }
+                else -> m.send()
+            }
+            f.run(1_000)
+            post.complete(Unit)
+            f.run(1_000)
+            assertNull(m.current.preview, how)
+            assertFalse(m.current.fetchingPreview, how)
+            assertEquals(if (how == "taken out") "see" else "", m.current.text, how)
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** An edit told late never undoes a later one the conversation shows already. */
     @Test
     fun anOlderEditToldLateChangesNothing() = runTest {
