@@ -304,6 +304,8 @@ internal object Cards {
         val original = post.crossPostOriginal
         // a taken down original is quoted by its notice on the sharer's own card
         val display = original ?: post
+        // the original's moderation covers the card (RN); one of the cross-post alone still does
+        val covered = if (subject.isMuted) subject else post
         val image = renderer.cardImage(display)
         val nsfw = nsfwWarn && NsfwMode.isNsfw(display)
         return PostCard(
@@ -327,7 +329,7 @@ internal object Cards {
             votedByMe = vote.votedByMe,
             downvotedByMe = vote.downvotedByMe,
             isPinned = post.stats.isPinned,
-            isMuted = post.isMuted,
+            isMuted = covered.isMuted,
             rebloggedBy = post.rebloggedBy,
             crossPostAuthor = if (original != null) post.author else null,
             isPromoted = promoted,
@@ -335,7 +337,7 @@ internal object Cards {
             isNsfw = nsfw,
             // an NSFW card shows the NSFW image alone, never a carousel
             images = if (nsfw) listOfNotNull(image) else renderer.cardImages(display, image),
-            mutedText = if (post.isMuted) MutedReveals.text(post.moderationReason, post.community) else null,
+            mutedText = if (covered.isMuted) MutedReveals.text(covered.moderationReason, covered.community) else null,
             reblogs = subject.reblogs,
             isPinnedBlog = post.stats.isPinnedBlog == true,
             crossPostLabel = if (original != null) L.post.crossPost(username = post.author, community = post.communityTitle ?: post.community ?: post.category) else null,

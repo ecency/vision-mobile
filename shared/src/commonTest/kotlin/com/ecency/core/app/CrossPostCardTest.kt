@@ -190,4 +190,48 @@ class CrossPostCardTest {
             feed.close()
         }
     }
+
+    /** Mute / Block hides an author's posts also where someone else shared them, on the screen and in a later read. */
+    @Test
+    fun aMutedAuthorsPostIsNotBroughtBackByACrossPost() = runTest {
+        for (muted in listOf("alice", "bob")) {
+            val app = app(feed = { array(shared(), entry("carol", "other")) })
+            val feed = feed(app)
+            assertEquals(listOf(share.toString(), "carol/other"), feed.current.items.map { it.rowKey.toString() })
+            app.env.setAuthorMuted(muted, true)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("carol/other"), feed.current.items.map { it.rowKey.toString() }, "$muted, muted from the card's menu")
+            feed.close()
+            assertEquals(listOf("carol/other"), feed(app).also { it.close() }.current.items.map { it.rowKey.toString() }, "$muted, a new read")
+        }
+    }
+
+    @Test
+    fun theMuteListArrivingLateTakesACrossPostOfAMutedAuthorAway() = runTest {
+        val app = app(feed = { array(shared(), entry("carol", "other")) })
+        val feed = feed(app)
+        app.env.mutedAuthors += "alice"
+        app.env.emit(AppEvent.MutesLoaded)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("carol/other"), feed.current.items.map { it.rowKey.toString() })
+        feed.close()
+    }
+
+    /** The card shows the original, so the original's moderation covers it; a cross-post its community muted stays covered too. */
+    @Test
+    fun aCrossPostIsCoveredWhenTheOriginalOrTheCrossPostIs() = runTest {
+        val gray = { json: String -> json.replace("\"gray\":false", "\"gray\":true") }
+        assertTrue("\"gray\":true" in gray(original), "the fixture has the flag")
+        for ((name, app) in listOf("the original" to app(original = { gray(original) }), "the cross-post" to app(feed = { array(gray(shared())) }))) {
+            val feed = feed(app)
+            val card = feed.current.items.single()
+            assertEquals(article, card.key)
+            assertTrue(card.isMuted, name)
+            assertTrue(!card.mutedText.isNullOrEmpty(), name)
+            feed.close()
+        }
+        val plain = feed(app())
+        assertFalse(plain.current.items.single().isMuted)
+        plain.close()
+    }
 }

@@ -137,13 +137,16 @@ class FeedModel internal constructor(
 
     private fun display(): List<PostCard> {
         // a pin the viewer muted since it loaded is hidden like the author's other cards
-        val pin = pinnedCard?.takeIf { it.author !in env.mutedAuthors }
+        val pin = pinnedCard?.takeIf { !it.isByMuted() }
         val own = if (pin == null) base else listOf(pin) + base.filter { it.rowKey != pin.rowKey }
         // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
         // entry, and a page whose cards were made before the delete landed
         val gone = deleted + env.api.posts.deletedRecently()
-        return Promoted.inject(own.filter { !it.isOneOf(gone) }, promotedCards, { it.key }) { it.author in env.mutedAuthors || it.isOneOf(gone) }
+        return Promoted.inject(own.filter { !it.isOneOf(gone) }, promotedCards, { it.key }) { it.isByMuted() || it.isOneOf(gone) }
     }
+
+    /** The author of the post shown, or who shared it, is on the reader's mute list: a cross-post brings neither back. */
+    private fun PostCard.isByMuted() = author in env.mutedAuthors || crossPostAuthor in env.mutedAuthors
 
     /** One of [keys] is the card's post or, for a cross-post, the row itself (RN matches a delete on the post shown). */
     private fun PostCard.isOneOf(keys: Set<PostKey>) = key in keys || rowKey in keys
@@ -249,13 +252,9 @@ class FeedModel internal constructor(
                     promotedPosts = promotedPosts - event.key
                     redisplay()
                 }
-                // RN drops a muted author's posts from the list at once
-                if (event is AppEvent.MutesLoaded) {
-                    base = base.filter { it.author !in env.mutedAuthors }
-                    redisplay()
-                }
-                if (event is AppEvent.AuthorMuted) {
-                    base = base.filter { it.author != event.author }
+                // RN drops a muted author's posts from the list at once (the author is in the mute list by now)
+                if (event is AppEvent.MutesLoaded || event is AppEvent.AuthorMuted) {
+                    base = base.filter { !it.isByMuted() }
                     redisplay()
                 }
             }
@@ -509,7 +508,8 @@ class FeedModel internal constructor(
     private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
         val deletedHere = env.api.posts.deletedRecently()
         return posts.filter {
-            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
+            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) &&
+                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors &&
                 listOf(it.key, it.subject.key).none { key -> key in deleted || key in deletedHere }
         }
     }
