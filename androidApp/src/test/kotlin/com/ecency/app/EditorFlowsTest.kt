@@ -242,6 +242,8 @@ class EditorFlowsTest {
             proxyBase = "https://i.ecency.com",
             debugKeyImport = true,
             nowMillis = { clock },
+            // the length of a recording: the device's own steady clock stands still in these tests
+            security = com.ecency.core.app.SecurityConfig(monotonicMillis = { clock }),
             auth = AuthServices(http, node.auth.services.sockets),
         ).also {
             it.prefs.putString(com.ecency.core.app.FeedTabs.PREFS_KEY, "trending,hot,created,friends,communities")
