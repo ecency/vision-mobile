@@ -5,6 +5,8 @@ import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.api.rpc.KtorTransport
+import com.ecency.core.api.rpc.textAtMost
 import com.ecency.core.auth.ClientIdentity
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.hive.PrivateKey
@@ -15,9 +17,8 @@ import io.ktor.client.plugins.onUpload
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.header
-import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.async
@@ -114,7 +115,7 @@ class KtorImageUploadTransport(client: HttpClient, val userAgent: String) : Imag
 
     @Throws(Exception::class)
     override suspend fun upload(url: String, authorization: String, file: UploadFile, onProgress: (Long, Long) -> Unit): HttpResult {
-        val response = client.post(url) {
+        return client.preparePost(url) {
             header(HttpHeaders.Authorization, authorization)
             // the build's name goes to Ecency's own hosts only, never to a host it does not run
             if (ClientIdentity.isFirstPartyHost(url)) header(HttpHeaders.UserAgent, userAgent)
@@ -132,8 +133,7 @@ class KtorImageUploadTransport(client: HttpClient, val userAgent: String) : Imag
                 ),
             )
             onUpload { sent, total -> onProgress(sent, total ?: file.bytes.size.toLong()) }
-        }
-        return HttpResult(response.status.value, response.bodyAsText())
+        }.execute { response -> HttpResult(response.status.value, response.textAtMost(KtorTransport.DEFAULT_MAX_RESPONSE_BYTES)) }
     }
 }
 

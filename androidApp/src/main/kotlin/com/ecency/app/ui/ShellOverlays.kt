@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -105,12 +107,12 @@ fun <T : Any> Guarded(prepare: () -> T, content: @Composable (T) -> Unit) {
     })
 }
 
-/** RN "Are you sure you want to logout?" with Cancel and Logout. */
+/** RN "Are you sure you want to logout?" with Cancel and Logout; [message] can say more (`OwnerKeysModel.logoutMessage`). */
 @Composable
-fun LogoutDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun LogoutDialog(message: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        text = { Text(SideMenu.LOGOUT_TITLE) },
+        text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState())) },
         dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("logoutCancel")) { Text(UiCopy.CANCEL) } },
         confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("logoutConfirm")) { Text(UiCopy.LOGOUT) } },
         modifier = Modifier.testTag("logoutDialog"),

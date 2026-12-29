@@ -361,6 +361,8 @@ object WalletUiCopy {
 /** Sign-in, lock and key screens beyond [LoginCopy], [HiveAuthCopy] and [AccountCopy]. */
 object AuthUiCopy {
     val APPROVE_THE_REQUEST_IN: String get() = L.native.ui.auth.approveTheRequestInYourWallet
+    val APPROVE_THE_SIGN_IN_FIRST: String get() = L.native.ui.auth.approveTheSignInFirst
+    val APPROVE_THE_REQUEST_AFTER_SIGN_IN: String get() = L.native.ui.auth.approveTheRequestAfterSignIn
     val AUTHENTICATION_FAILED: String get() = L.hiveauth.authFail
     val CLEAR_USER_DATA_CONFIRM: String get() = L.alert.clearUserAlert
     val CURRENT_ACCOUNT: String get() = L.native.ui.auth.currentAccount

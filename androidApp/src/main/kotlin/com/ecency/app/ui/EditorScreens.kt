@@ -1083,6 +1083,7 @@ private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorS
                     )
                     OutlinedTextField(
                         benefAccount, { benefAccount = it.trim().lowercase(); benefError = null }, placeholder = { Text(EditorUiCopy.USERNAME) }, singleLine = true,
+                        keyboardOptions = NameKeyboard,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("benefAccount"),
                     )
                     TextButton(

@@ -164,6 +164,8 @@ class AppEnvironment(
         EcencyTokenApi(auth.http, auth.tokenHost), nowMillis, dispatchers.io,
         // a signed-out account's RN entry goes too and is never imported again
         beforeRemove = { com.ecency.core.legacy.LegacyMigration.forget(vault.vault, legacy?.storage, it) },
+        // and so do an owner key its user saved and the password it comes from
+        forgetOwnerKeys = { account -> legacy?.run { com.ecency.core.legacy.LegacyMigration.forgetKeys(vault.vault, storage, pinKey, defaultPin, account) } },
     )
 
     /** The HiveAuth relay client (sign-in and wallet signing). */
@@ -248,6 +250,9 @@ class AppEnvironment(
 
     /** Wallet broadcasts in flight, one per user action, app-wide ([WalletSends]). */
     val walletSends: WalletSends by lazy { WalletSends(this) }
+
+    /** The questions of links and pages, and of a payment made again: when their yes works, one at a time ([Questions]). One per app. */
+    val questions: Questions by lazy { Questions(this) }
 
     /** hive://, ecency:// and ecency.com auth links. One per app. */
     val authLinks: AuthLinkModel by lazy { AuthLinkModel(this) }
@@ -389,6 +394,9 @@ class AppEnvironment(
     /** Notices about an account's keys on this device (no signing key left, password missing roles, key shared with owner). One per app. */
     val accountNotices: AccountNoticesModel by lazy { AccountNoticesModel(this) }
 
+    /** The question about a stored key that is also its account's owner key. One per app. */
+    val ownerKeys: OwnerKeysModel by lazy { OwnerKeysModel(this) }
+
     /** RN's "Delete Account" (Settings): the confirmation, the request and the sign-out. One per app. */
     val deleteAccount: DeleteAccountModel by lazy { DeleteAccountModel(this) }
 
@@ -474,6 +482,8 @@ class AppEnvironment(
         api.client.parseOn = dispatchers.render
         // a private call refused with a session no renewal fixes: ask to sign in again (SessionModel.expiredSession)
         accounts.onSessionRefused = { session.sessionRefused(it) }
+        // a sign-in or an import put other keys in place: what it replaced may be the account's owner key
+        accounts.onKeysToCheck = { ownerKeys.check(it) }
     }
 
     /** Store products, purchases and Ecency orders. One per app. */
@@ -491,7 +501,7 @@ class AppEnvironment(
     fun proModel(): ProModel = ProModel(this)
 
     /** The latest Pro purchase per account (Pro.kt). One per app. */
-    val proPurchases: ProPurchases by lazy { ProPurchases(dispatchers) { proMembers.isPro(it) } }
+    val proPurchases: ProPurchases by lazy { ProPurchases(this) }
 
     fun spinGameModel(): SpinGameModel = SpinGameModel(this)
 
@@ -1252,7 +1262,8 @@ class AppEnvironment(
         ): AppEnvironment {
             val dispatchers = AppDispatchers.platform()
             return AppEnvironment(
-                api = if (hive != null) EcencyApi(listOf("https://demo-hive.invalid"), hive) else EcencyApi(),
+                // two demo hosts: a stored key that is the owner key too is asked about once two nodes agree
+                api = if (hive != null) EcencyApi(listOf("https://demo-hive.invalid", "https://demo-hive-2.invalid"), hive) else EcencyApi(),
                 vault = KeyVaultAsync(KeyVault(store), dispatchers.io),
                 renderer = RenderHelperPostBodyRenderer(ImageProxy.DEFAULT_BASE, platform),
                 dispatchers = dispatchers,

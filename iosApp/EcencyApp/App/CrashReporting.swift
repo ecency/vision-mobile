@@ -83,6 +83,28 @@ enum CrashReporting {
         return Reporter.event(report)
     }
 
+    /// What the launch's install check did with stored entries that had no mark of an earlier run (README "Secure
+    /// storage"): it can run before there are shared reports, so this goes straight to Sentry too.
+    static func captureInstallFinding(_ finding: InstallFinding) {
+        guard started else { return }
+        SentrySDK.capture(event: installFindingEvent(finding))
+    }
+
+    /// A removal is a count (a reinstall is nothing unusual); entries that outlived every mark are worth a look.
+    static func installFindingEvent(_ finding: InstallFinding) -> Event {
+        let removed = finding == .wiped
+        return Reporter.event(CrashReport(
+            type: "InstallCheck",
+            message: removed ? "install check: an earlier installation's entries removed" : "install check: no mark left, entries kept",
+            tags: ["where": "secureStore.install"],
+            fingerprint: ["secureStore.install", finding.name],
+            contextName: "",
+            context: [:],
+            isMessage: true,
+            level: removed ? "info" : "warning"
+        ))
+    }
+
     /// A span's description to send, or nil to drop the span: network, file and database spans never go (their
     /// descriptions are URLs, paths and queries, and transactions skip `beforeSend`); the rest is scrubbed.
     static func spanDescription(op: String, description: String?) -> String?? {

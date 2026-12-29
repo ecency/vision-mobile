@@ -259,7 +259,7 @@ fun SearchFiltersSheet(initial: SearchFilters, validate: (SearchFilters) -> Stri
             @Composable
             fun field(label: String, placeholder: String, value: String, tag: String, set: (String) -> Unit) {
                 Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                OutlinedTextField(value, { error = null; set(it) }, placeholder = { Text(placeholder) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("filter:$tag"))
+                OutlinedTextField(value, { error = null; set(it) }, placeholder = { Text(placeholder) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().testTag("filter:$tag"))
             }
             field(SearchCopy.AUTHOR, SearchCopy.AUTHOR_PLACEHOLDER, f.author, "author") { f = f.copy(author = it) }
             field(SearchCopy.CATEGORY, SearchCopy.CATEGORY_PLACEHOLDER, f.category, "category") { f = f.copy(category = it) }

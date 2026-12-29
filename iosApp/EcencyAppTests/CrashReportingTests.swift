@@ -128,6 +128,16 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertNil(start.exceptions?.first?.mechanism)
     }
 
+    /// The launch's install check says what it did: a removal is a count, a kept store without any mark a warning.
+    func testWhatTheInstallCheckFoundIsReported() {
+        let wiped = CrashReporting.installFindingEvent(.wiped), kept = CrashReporting.installFindingEvent(.keptUnmarked)
+        XCTAssertEqual(wiped.level, .info)
+        XCTAssertEqual(kept.level, .warning)
+        XCTAssertEqual(wiped.tags?["where"], "secureStore.install")
+        XCTAssertNotEqual(wiped.message?.formatted, kept.message?.formatted)
+        XCTAssertNotEqual(wiped.fingerprint, kept.fingerprint)
+    }
+
     func testRequestBodyHeadersAndCookiesAreNotSent() {
         let event = Event()
         let request = SentryRequest()

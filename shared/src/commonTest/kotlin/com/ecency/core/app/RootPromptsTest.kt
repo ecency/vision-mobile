@@ -73,11 +73,12 @@ class RootPromptsTest {
     @Test
     fun theRuleItself() {
         val all = RootPrompt.entries.toSet()
-        assertEquals(listOf(RootPrompt.ACCOUNT_NOTICE, RootPrompt.UPDATE, RootPrompt.ANNOUNCEMENT, RootPrompt.DIGEST), RootPrompt.entries.toList(), "the order of turns")
+        assertEquals(listOf(RootPrompt.OWNER_KEY, RootPrompt.ACCOUNT_NOTICE, RootPrompt.UPDATE, RootPrompt.ANNOUNCEMENT, RootPrompt.DIGEST), RootPrompt.entries.toList(), "the order of turns")
         assertNull(RootPromptRule.pick(null, blocked = true, pending = all))
         assertNull(RootPromptRule.pick(RootPrompt.UPDATE, blocked = true, pending = all), "a lock takes the prompt on screen down too")
         assertNull(RootPromptRule.pick(null, blocked = false, pending = emptySet()))
-        assertEquals(RootPrompt.ACCOUNT_NOTICE, RootPromptRule.pick(null, blocked = false, pending = all))
+        assertEquals(RootPrompt.OWNER_KEY, RootPromptRule.pick(null, blocked = false, pending = all))
+        assertEquals(RootPrompt.ACCOUNT_NOTICE, RootPromptRule.pick(null, blocked = false, pending = all - RootPrompt.OWNER_KEY))
         assertEquals(RootPrompt.ANNOUNCEMENT, RootPromptRule.pick(null, blocked = false, pending = setOf(RootPrompt.DIGEST, RootPrompt.ANNOUNCEMENT)))
         assertEquals(RootPrompt.DIGEST, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, pending = all), "the one on screen is never replaced")
         assertEquals(RootPrompt.UPDATE, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, pending = setOf(RootPrompt.UPDATE)), "an answered one gives way")
@@ -215,6 +216,50 @@ class RootPromptsTest {
         assertFalse(app.env.rootPrompts.mayAskForRating())
         app.env.setWelcomeDone(true)
         assertEquals(RootPrompt.ACCOUNT_NOTICE, shown(app))
+    }
+
+    /** After an update the phone may ask about notifications, and the lock may have something to say: both come first. */
+    @Test
+    fun theOwnerKeyQuestionComesAfterWhatAnUpdateAsks() = runTest {
+        val app = app(pin = true)
+        unlock(app)
+        var answer: ((Boolean) -> Unit)? = null
+        app.env.pushPlatform = object : PushPlatform by PushPlatform.None {
+            override val isConfigured = true
+            override fun permission(request: Boolean, done: (Boolean) -> Unit) { answer = done }
+        }
+        app.env.push.start()
+        KeyVault(app.store).run { save(account(alice)!!.copy(keysToCheck = listOf(AppTestKeys.wif(alice, KeyRole.OWNER)), keptByRn = true)) }
+        app.env.ownerKeys.check(alice)
+        // not until idle: the phone's question is given up on after two minutes
+        testScheduler.runCurrent()
+        assertTrue(app.env.ownerKeys.current.question != null)
+        assertNull(app.env.rootPrompts.current.prompt, "not over the phone's own question")
+        assertFalse(app.env.rootPrompts.mayAskForRating(), "it waits, so it counts")
+        answer!!(false)
+        testScheduler.runCurrent()
+        assertEquals(RootPrompt.OWNER_KEY, app.env.rootPrompts.current.prompt)
+
+        // what the lock says while the question is up does not take it down: "Show key" asked for that pad
+        app.env.ownerKeys.show()
+        testScheduler.runCurrent()
+        app.env.appLock.biometricInvalidated()
+        testScheduler.runCurrent()
+        assertTrue(app.env.appLock.current.notice != null)
+        assertEquals(RootPrompt.OWNER_KEY, app.env.rootPrompts.current.prompt)
+        unlock(app)
+        assertTrue(app.env.ownerKeys.current.shown != null, "the pad's yes shows the key")
+
+        // but it does not open over it
+        app.env.appLock.startDisable()
+        testScheduler.runCurrent()
+        assertNull(app.env.rootPrompts.current.prompt)
+        unlock(app)
+        assertNull(app.env.appLock.current.prompt)
+        assertTrue(app.env.appLock.current.notice != null)
+        assertNull(app.env.rootPrompts.current.prompt)
+        app.env.appLock.clearNotice()
+        assertEquals(RootPrompt.OWNER_KEY, shown(app))
     }
 
     @Test

@@ -69,6 +69,7 @@ class UniformBackgroundTest {
     @Before
     fun setUp() {
         acceptTerms()
+        node.extra = ::testersProfile
         SingletonImageLoader.setUnsafe { ctx ->
             ImageLoader.Builder(ctx).components {
                 add(object : Interceptor {

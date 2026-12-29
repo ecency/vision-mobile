@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.HasSocket
 import com.ecency.core.auth.HasSocketFactory
@@ -1486,6 +1487,8 @@ class PushTest {
         assertNull(PushPayload.fromSocket("""{"event":"notify","type":"vote","source":"a"}""", 1), "not in the websocket list")
         assertNull(PushPayload.fromSocket("""{"event":"other","type":"reply"}""", 1))
         assertNull(PushPayload.fromSocket("""[1,2]""", 1))
+        val deep = "[".repeat(SafeJson.MAX_DEPTH) + "]".repeat(SafeJson.MAX_DEPTH)
+        assertNull(PushPayload.fromSocket("""{"event":"notify","type":"reply","source":"$bob","target":"$alice","extra":$deep}""", 1), "nested too deep to be read")
     }
 
     @Test

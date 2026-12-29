@@ -461,6 +461,19 @@ class EditorFlowsTest {
         assertEquals(listOf("a", "b", "c"), model().current.tags)
     }
 
+    /** A beneficiary's name is paid from the post: the keyboard may not turn it into another one. */
+    @Test
+    fun theKeyboardNeverCorrectsABeneficiarysName() {
+        launchSignedIn()
+        compose.onNodeWithTag("createFab").performClick()
+        waitFor("editorBody")
+        write()
+        compose.onNodeWithTag("postOptions").performClick()
+        waitFor("optionsSheet")
+        compose.awaitScrolledTo("benefAccount")
+        assertFalse(compose.mayCorrect("benefAccount"))
+    }
+
     /** Issue #3701: "Later" alone schedules the post at the time it shows; the date picker need not be opened. */
     @Test
     fun laterSchedulesThePostWithoutOpeningThePicker() {

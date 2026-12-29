@@ -334,6 +334,8 @@ class ScreenCopyTest {
         "WalletUiCopy.SCAN_QR_RECIPIENT" to { WalletUiCopy.SCAN_QR_RECIPIENT },
         "WalletUiCopy.SWAP" to { WalletUiCopy.SWAP },
         "AuthUiCopy.APPROVE_THE_REQUEST_IN" to { AuthUiCopy.APPROVE_THE_REQUEST_IN },
+        "AuthUiCopy.APPROVE_THE_SIGN_IN_FIRST" to { AuthUiCopy.APPROVE_THE_SIGN_IN_FIRST },
+        "AuthUiCopy.APPROVE_THE_REQUEST_AFTER_SIGN_IN" to { AuthUiCopy.APPROVE_THE_REQUEST_AFTER_SIGN_IN },
         "AuthUiCopy.AUTHENTICATION_FAILED" to { AuthUiCopy.AUTHENTICATION_FAILED },
         "AuthUiCopy.CLEAR_USER_DATA_CONFIRM" to { AuthUiCopy.CLEAR_USER_DATA_CONFIRM },
         "AuthUiCopy.CURRENT_ACCOUNT" to { AuthUiCopy.CURRENT_ACCOUNT },

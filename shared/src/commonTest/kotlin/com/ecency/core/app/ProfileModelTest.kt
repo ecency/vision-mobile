@@ -718,7 +718,7 @@ class ProfileModelTest {
     @Test
     fun rejectedFollowShowsTheFailAlertAndKeepsState() = runTest {
         val app = app(rpc = { req ->
-            if (req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000, "rejected: out of bandwidth") else null
+            if (req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000, "Assert Exception:has_bandwidth: rejected: out of bandwidth") else null
         })
         with(ProfileFixtures) { signIn(app) }
         val model = app.env.profileModel("alice", "")

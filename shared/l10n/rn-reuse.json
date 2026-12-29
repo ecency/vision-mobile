@@ -1008,7 +1008,6 @@
   "transfer.to": "To",
   "transfer.to_bad_actor": "Use caution sending to this account. Please double check your spelling for possible phishing.",
   "transfer.to_placeholder": "Username",
-  "transfer.too_many_usernames": "Max 5 usernames allowed.",
   "transfer.transfer_to_vesting": "Stake",
   "transfer.transfer_token": "Transfer",
   "transfer.username_alert": "Username Error!",

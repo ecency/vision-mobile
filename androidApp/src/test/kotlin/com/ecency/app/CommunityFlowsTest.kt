@@ -484,6 +484,8 @@ class CommunityFlowsTest {
         compose.onNodeWithTag("searchTab:POSTS").performClick()
         compose.onNodeWithTag("searchFilters").performClick()
         waitFor("filtersSheet")
+        compose.onNodeWithTag("filter:author").performScrollTo()
+        assertFalse("an author is a name", compose.mayCorrect("filter:author"))
         compose.onNodeWithTag("filter:tags").performScrollTo().performTextInput("a b c d e f")
         tap("applyFilters")
         waitFor("filterError")

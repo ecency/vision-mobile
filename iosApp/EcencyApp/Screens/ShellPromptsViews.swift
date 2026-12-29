@@ -45,7 +45,7 @@ struct ShellPromptsHost: View {
             Color.clear.alert(copy.CONFIRM_TITLE, isPresented: Binding(get: { deletion.state.asking != nil }, set: { if !$0 { env.deleteAccount.cancel() } })) {
                 Button(copy.CANCEL, role: .cancel) { env.deleteAccount.cancel() }.accessibilityIdentifier("delete-cancel")
                 Button(copy.DELETE, role: .destructive) { env.deleteAccount.confirm() }.accessibilityIdentifier("delete-confirm")
-            } message: { Text(copy.CONFIRM_BODY) }
+            } message: { Text(env.ownerKeys.logoutMessage(text: copy.CONFIRM_BODY, names: [deletion.state.asking].compactMap { $0 }) ?? "") }
             Color.clear.alert(copy.FAIL, isPresented: Binding(get: { deletion.state.error != nil }, set: { if !$0 { env.deleteAccount.clearError() } })) {
                 Button(UiCopy.shared.OK, role: .cancel) {}
             } message: { Text(deletion.state.error ?? "") }

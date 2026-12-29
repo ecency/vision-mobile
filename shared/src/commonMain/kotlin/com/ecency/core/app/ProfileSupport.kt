@@ -1,7 +1,7 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.wallet.ProMembership
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -21,8 +21,9 @@ class AvatarStamps internal constructor(dispatchers: AppDispatchers) : StateMode
 }
 
 /**
- * Ecency Pro members (RN useProMembersQuery / ProBadge): loaded once on first use, from the public list.
- * A failed load leaves the set empty (no badges) and is tried again on an [ensureLoaded] after [RETRY_AFTER_MILLIS].
+ * Ecency Pro members (RN useProMembersQuery / ProBadge): loaded once on first use, from the public list, and every
+ * account whose own status said so ([membership]), since the list is cached.
+ * A failed load adds nobody (no badges) and is tried again on an [ensureLoaded] after [RETRY_AFTER_MILLIS].
  */
 class ProMembersModel internal constructor(private val env: AppEnvironment) : StateModel<Set<String>>(emptySet(), env.dispatchers) {
     private var job: Job? = null
@@ -39,7 +40,7 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
                 val members = env.accountApi.proMembers()
                 loaded = true
                 failedAt = 0L
-                setState { members }
+                setState { it + members }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -52,49 +53,11 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
 
     fun isPro(username: String): Boolean = username.lowercase() in current
 
-    private var activation: Job? = null
-
-    /** Accounts waiting to show on the roster after a Pro purchase, with the reads each has left. */
-    private val activating = mutableMapOf<String, Int>()
-
-    /**
-     * A Pro purchase for [username] was accepted: the roster is read again past its cache now and every
-     * [ACTIVATION_POLL_MILLIS] while an account waits for it, each account for at most [ACTIVATION_POLLS] reads
-     * (Ecency delivers the order from a queue and its public list is edge cached for a few minutes). Several accounts
-     * wait together; a new one never drops another's reads. Main thread.
-     */
-    fun activate(username: String) {
-        val name = username.lowercase().takeIf { it.isNotEmpty() } ?: return
-        activating[name] = ACTIVATION_POLLS
-        // a read now for the new account (the others keep their counts)
-        activation?.cancel()
-        activation = scope.launch {
-            var first = true
-            while (activating.isNotEmpty()) {
-                if (!first) delay(ACTIVATION_POLL_MILLIS)
-                first = false
-                try {
-                    val members = env.accountApi.proMembers(fresh = true)
-                    loaded = true
-                    setState { members }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ErrorReports.quiet(e, "profileSupport.poll")
-                    // read again at the next poll
-                }
-                activating.keys.toList().forEach { n ->
-                    val left = (activating[n] ?: 0) - 1
-                    if (n in current || left <= 0) activating.remove(n) else activating[n] = left
-                }
-            }
-        }
-    }
+    /** [username]'s own membership, which no cache holds back: an active one is a member everywhere from now on. Main thread. */
+    internal suspend fun membership(username: String): ProMembership? =
+        env.walletApi.proMembership(username)?.also { m -> if (m.active) setState { it + username.lowercase() } }
 
     companion object {
-        const val ACTIVATION_POLL_MILLIS = 30_000L
-        const val ACTIVATION_POLLS = 12
-
         /** After a failed read, the roster is asked again only after this pause (not by every row that appears). */
         const val RETRY_AFTER_MILLIS = 60_000L
     }

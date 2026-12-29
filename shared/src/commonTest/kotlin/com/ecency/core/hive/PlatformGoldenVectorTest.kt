@@ -104,6 +104,17 @@ class PlatformGoldenVectorTest {
         assertTrue(build("transfer", """{"to":"a","amount":"1.000","currency":"HIVE","memo":"thanks"}""").toString().contains("thanks"))
     }
 
+    /** Keychain's `pair_id` names one of several schedules to a person. */
+    @Test
+    fun aPagesRecurrentTransferKeepsItsPairId() {
+        fun extensions(pair: String) = ((BridgeOps.build(
+            "recurrentTransfer", Json.parseToJsonElement("""{"to":"a","amount":"0.000","currency":"HIVE","memo":"","recurrence":24,"executions":2$pair}""") as JsonObject, u, { 500.0 }, { 1L },
+        )[0] as JsonArray)[1] as JsonObject)["extensions"].toString()
+        assertEquals("""[{"type":1,"value":{"pair_id":7}}]""", extensions(""","pair_id":7"""))
+        listOf("", ""","pair_id":null""", ""","pair_id":0""").forEach { assertEquals("[]", extensions(it), it) }
+        listOf("256", "-1", "1.5", "\"7\"").forEach { bad -> assertFailsWith<BridgeRefused>(bad) { extensions(""","pair_id":$bad""") } }
+    }
+
     @Test
     fun theBridgeRefusesAmountsItWouldHaveToRound() {
         fun build(type: String, json: String) = BridgeOps.build(type, Json.parseToJsonElement(json) as JsonObject, u, { 500.0 }, { 1L })

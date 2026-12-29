@@ -171,6 +171,9 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
     private var started = false
     private var foreground = true
 
+    /** From [start] until the system's question about notifications was answered, or nothing had to be asked. */
+    internal val asksPermission = MutableStateFlow(false)
+
     /** Releases queued or running; registrations wait for 0. */
     private val releases = MutableStateFlow(0)
 
@@ -200,6 +203,7 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
         if (started) return
         started = true
         setState { it.copy(settings = PushSettings.load(env.prefs)) }
+        asksPermission.value = platform.isConfigured
         scope.launch {
             env.session.awaitLoaded()
             if (platform.isConfigured) platform.clearDelivered()
@@ -246,7 +250,12 @@ class PushModel internal constructor(private val env: AppEnvironment) : StateMod
     // ---- availability and permission ----
 
     private suspend fun checkAvailability(request: Boolean): Boolean {
-        val ok = platform.isConfigured && permission(request) && token() != null
+        val allowed = try {
+            platform.isConfigured && permission(request)
+        } finally {
+            asksPermission.value = false
+        }
+        val ok = allowed && token() != null
         setState { it.copy(available = ok) }
         return ok
     }

@@ -1,8 +1,8 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.SafeTarget
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -115,7 +115,7 @@ data class PushPayload(
          * RN's websocket bridge builds. Null for anything that is not a notify event of a known type.
          */
         fun fromSocket(text: String, nowMillis: Long): PushPayload? {
-            val o = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return null
+            val o = SafeJson.parseOrNull(text) as? JsonObject ?: return null
             fun str(obj: JsonObject?, key: String) = (obj?.get(key) as? JsonPrimitive)?.takeIf { it.isString || it.content != "null" }?.content.orEmpty()
             if (str(o, "event") != "notify") return null
             val type = str(o, "type")

@@ -1,6 +1,8 @@
 package com.ecency.app.ui
 
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.LiveRegionMode
 
 import androidx.compose.ui.semantics.liveRegion
@@ -87,6 +89,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import com.ecency.core.app.StorageResetModel
 import com.ecency.core.app.UiCopy
 
 /** What the app needs from the platform: browser, toasts, clipboard. */
@@ -570,7 +573,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         if (lock.hidesContent) {
             val prompt = lock.prompt
             if (prompt != null) LockPrompt(env, host, lock, prompt, biometricAvailable)
-            else LockCover(lock.error?.text, onRetry = { env.appLock.clearError(); env.appLock.start() })
+            else LockCover(
+                lock.error?.text, onRetry = { env.appLock.clearError(); env.appLock.start() },
+                onRemove = env.storageReset::ask.takeIf { lock.offersReset },
+            )
             LockNotice(env, lock) // e.g. biometric unlock went off because the enrollment changed
             return@Box
         }
@@ -808,7 +814,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                 AnimatedNavHost(navigator, Modifier.fillMaxSize()) { entry ->
                     if (entry.screen?.fillsTheWindow == true) drawScreen(entry)
                     else if (entry.screen != null) ReadableWidth { drawScreen(entry) }
-                    else if (!navigator.wide) TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = false)
+                    else if (!navigator.wide) TabsRoot(env, host, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, wide = false)
                     else PanedRoot(
                         navigator,
                         rail = { TabRail(nav.tab, badges, navigator::selectTab) },
@@ -823,7 +829,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                                 maxWidth = menuWidth,
                             )
                         },
-                        list = { TabsRoot(env, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, host::openExternal, wide = true) },
+                        list = { TabsRoot(env, host, entry, nav.tab, session.username, now, listActions, listPush, navigator, wavesUi, wide = true) },
                         pane = { paneEntry -> ReadableWidth { drawScreen(paneEntry) } },
                     )
                 }
@@ -870,6 +876,8 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         }
         // RN newsletterDigestSheet: the email digest offer after an account's first post
         DigestSheetHost(env, session.username)
+        // a stored key that is also the owner key: saved by its user, then removed
+        OwnerKeySheetHost(env, host)
         // RN ShareIntentSheet: content another app shared, once the app is unlocked and the accounts were read
         val share by env.share.state.collectAsState()
         if (share.choosing) ShareChooserSheet(onChoose = env.share::choose)
@@ -901,12 +909,13 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         }
         if (confirmLogout) {
             LogoutDialog(
+                env.ownerKeys.logoutMessage(SideMenu.LOGOUT_TITLE, listOfNotNull(session.username)).orEmpty(),
                 onConfirm = {
                     confirmLogout = false
                     navigator.closeDrawer()
                     scope.launch { runCatching { env.session.signOut() }.onFailure { env.ui.toast(it.message ?: com.ecency.core.app.AccountCopy.LOGOUT_FAILED) } }
                 },
-                onDismiss = { confirmLogout = false },
+                onDismiss = { confirmLogout = false; env.ownerKeys.askAgain(listOfNotNull(session.username)) },
             )
         }
 
@@ -915,7 +924,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             env, host, onAddAccount = { navigator.push(AppScreen.Login) }, onDismiss = { accounts = false },
             onCreateAccount = { accounts = false; navigator.push(AppScreen.Register()) },
         )
-        AuthOverlays(env, host, onOpenLogin = { navigator.push(AppScreen.Login) }, onOpenSignup = { navigator.push(AppScreen.Register(it)) }, onOpenScreen = { routes.push(it) })
+        AuthOverlays(
+            env, host, onOpenLogin = { navigator.push(AppScreen.Login) }, onOpenSignup = { navigator.push(AppScreen.Register(it)) }, onOpenScreen = { routes.push(it) },
+            onSignedIn = { while (navigator.state.top.let { it == AppScreen.Login || it is AppScreen.Register }) navigator.pop() },
+        )
         // ---- accounts and shell gaps: delete confirmation, update prompt, announcement (ShellPrompts.kt) ----
         ShellPrompts(env, host, onEntry = { navigator.open(it, loggedIn) })
 
@@ -961,6 +973,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
 @Composable
 private fun TabsRoot(
     env: AppEnvironment,
+    host: AppHost,
     root: StackEntry,
     tab: AppTab,
     username: String?,
@@ -969,7 +982,6 @@ private fun TabsRoot(
     push: (AppScreen) -> Unit,
     navigator: Navigator,
     waves: WavesUi,
-    openExternal: (String) -> Unit,
     /** Beside a pane on a wide window: the tabs are the rail there, and the account button toggles the menu column. */
     wide: Boolean,
 ) {
@@ -1041,7 +1053,7 @@ private fun TabsRoot(
                             onTarget = { target ->
                                 when (target) {
                                     is com.ecency.core.app.AnnouncementTarget.InApp -> navigator.open(target.entry, username != null)
-                                    is com.ecency.core.app.AnnouncementTarget.Web -> openExternal(target.url)
+                                    is com.ecency.core.app.AnnouncementTarget.Web -> host.openExternal(target.url)
                                 }
                             },
                         )
@@ -1049,7 +1061,7 @@ private fun TabsRoot(
                     CreateFab(onClick = { push(AppScreen.of(RouteName.EDITOR)) }, modifier = Modifier.align(Alignment.BottomEnd))
                 }
                 tab == AppTab.WAVES -> WavesTabScreen(env, root, username, now, actions, waves)
-                tab == AppTab.WALLET && username != null -> WalletTab(env, username, root.get("walletList") { LazyListState() }, push, openExternal)
+                tab == AppTab.WALLET && username != null -> WalletTab(env, host, username, root.get("walletList") { LazyListState() }, push)
                 tab == AppTab.CHATS && username != null -> ChatsTab(env, root, username, push)
                 else -> ComingSoon(tab.title)
             }
@@ -1168,28 +1180,32 @@ private fun HomeFeeds(env: AppEnvironment, entry: StackEntry, now: Long, actions
 }
 
 /**
- * "Secure storage was reset on this device. Sign in again.": blocks the app (no back, no tap outside) until the
- * user confirms; only that confirmation removes the device's accounts ([com.ecency.core.app.StorageResetModel]).
+ * The device's secure storage was reset and the user has to sign in again: blocks the app (no back, no tap outside) until
+ * the user confirms; only that confirmation removes the device's accounts ([StorageResetModel]).
+ * Asked for on the lock cover (the storage keeps failing), it can be closed again.
  */
 @Composable
 private fun StorageResetPrompt(env: AppEnvironment) {
     val reset by env.storageReset.state.collectAsState()
     if (!reset.needed) return
     AlertDialog(
-        onDismissRequest = {},
-        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text(com.ecency.core.app.StorageResetModel.TITLE) },
+        onDismissRequest = env.storageReset::cancel,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = reset.asked, dismissOnClickOutside = false),
+        title = { Text(if (reset.asked) StorageResetModel.REMOVE else StorageResetModel.TITLE) },
         text = {
-            Column {
-                Text(com.ecency.core.app.StorageResetModel.MESSAGE, modifier = Modifier.testTag("storageResetMessage"))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(reset.message, modifier = Modifier.testTag("storageResetMessage"))
                 reset.error?.let { Text(it, color = LocalEcencyColors.current.redText, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 8.dp).testTag("storageResetError")) }
             }
         },
         confirmButton = {
-            TextButton(onClick = { env.storageReset.confirm() }, enabled = !reset.working, modifier = Modifier.testTag("storageResetConfirm")) {
-                Text(com.ecency.core.app.StorageResetModel.CONFIRM)
+            TextButton(destructive = reset.asked, onClick = { env.storageReset.confirm() }, enabled = !reset.working, modifier = Modifier.testTag("storageResetConfirm")) {
+                Text(if (reset.asked) UiCopy.REMOVE else StorageResetModel.CONFIRM)
             }
         },
+        dismissButton = if (!reset.asked) null else ({
+            TextButton(onClick = { env.storageReset.cancel() }, enabled = !reset.working, modifier = Modifier.testTag("storageResetCancel")) { Text(UiCopy.CANCEL) }
+        }),
     )
 }
 
@@ -1225,7 +1241,10 @@ private fun LockPrompt(env: AppEnvironment, host: AppHost, lock: AppLockState, p
         env.appLock.consumeAutoBiometric()
         actions.onBiometric()
     }
-    PinScreen(lock.copy(biometricEnabled = lock.biometricEnabled && biometricAvailable), prompt, lockAvatar(lock.username, env.proxyBase), actions)
+    PinScreen(
+        lock.copy(biometricEnabled = lock.biometricEnabled && biometricAvailable), prompt,
+        env.appLock.padMessage(prompt), env.appLock.forgotMessage(prompt), lockAvatar(lock.username, env.proxyBase), actions,
+    )
 }
 
 /** Toasts and the banner, read here so a new message never recomposes the root. */

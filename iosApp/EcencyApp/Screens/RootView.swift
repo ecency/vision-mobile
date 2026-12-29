@@ -30,6 +30,7 @@ struct RootView: View {
                 SideMenuDrawer()
                 MessagesOverlay(ui: app.ui, onOpen: { app.push($0) }, onEntry: { app.open(entry: $0) })
                 DigestSheetHost(env: app.env) // RN newsletterDigestSheet: the offer after an account's first post
+                OwnerKeySheetHost(env: app.env) // a stored key that is also the owner key: saved by its user, then removed
                 ShareSheetHost(env: app.env) // RN ShareIntentSheet: content another app shared (PlatformViews.swift)
             }
             if !connectivity.state.online { OfflineBanner() }
@@ -97,8 +98,12 @@ struct RootView: View {
         }
         .modifier(MenuFailureAlert(actions: app.postActions))
         .alert(SideMenu.shared.LOGOUT_TITLE, isPresented: $app.confirmLogout) {
-            Button(UiCopy.shared.CANCEL, role: .cancel) {}.accessibilityIdentifier("logout-cancel")
+            // a key it named can be saved now
+            Button(UiCopy.shared.CANCEL, role: .cancel) { _ = app.env.ownerKeys.askAgain(names: [app.session.state.username].compactMap { $0 }) }
+                .accessibilityIdentifier("logout-cancel")
             Button(UiCopy.shared.LOGOUT, role: .destructive) { app.signOut() }.accessibilityIdentifier("logout-confirm")
+        } message: {
+            if let warning = app.env.ownerKeys.logoutMessage(text: nil, names: [app.session.state.username].compactMap { $0 }) { Text(warning) }
         }
         // ---- login and accounts: expired session, link toasts, first-run terms, auth links ----
         .alert(AccountCopy.shared.WARNING, isPresented: Binding(get: { app.session.state.expiredSession != nil },

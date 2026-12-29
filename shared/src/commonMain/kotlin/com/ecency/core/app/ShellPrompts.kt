@@ -77,8 +77,10 @@ class DeleteAccountModel internal constructor(private val env: AppEnvironment) :
     }
 
     fun cancel() {
+        val user = current.asking ?: return
         if (current.isSending) return
         setState { DeleteAccountState() }
+        env.ownerKeys.askAgain(listOf(user))
     }
 
     fun clearError() = setState { it.copy(error = null) }

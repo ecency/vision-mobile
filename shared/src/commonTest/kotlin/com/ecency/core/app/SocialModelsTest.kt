@@ -293,7 +293,7 @@ class SocialModelsTest {
     @Test
     fun rejectedSaveKeepsTheEditOpenWithTheError() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
-            if (req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000 + 1000, "account_update2: invalid metadata") else null
+            if (req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000, "Assert Exception:is_valid: account_update2: invalid metadata") else null
         }, accounts = mapOf(TestApp.USER to ProfileFixtures.account(TestApp.USER, posting = chainProfile))))
         with(ProfileFixtures) { signIn(app) }
         val edit = app.env.profileEditModel()
