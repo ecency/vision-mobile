@@ -77,11 +77,15 @@ data class SendJournalState(
     val checking: Boolean = false,
     /** Actions whose first transaction is on its way ([SendJournal.sending]): nothing is in doubt, so no notice. This run only. */
     internal val sending: Set<String> = emptySet(),
+    /** Actions the chain said nothing about for as long as it was asked. This run only: the next start asks again. */
+    internal val unanswered: Set<String> = emptySet(),
 ) {
-    /** What [account] should see: its entries, undecided first. */
+    /** What [account] should see: its entries, undecided first. An unanswered one can be closed, so no spinner stays for good. */
     fun forAccount(account: String?): List<JournalEntry> =
         if (account == null) emptyList()
-        else entries.filter { it.account == account && it.actionId !in sending && (it.inDoubt || it.outcome != null) }.sortedBy { it.outcome != null }
+        else entries.filter { it.account == account && it.actionId !in sending && (it.inDoubt || it.outcome != null) }
+            .map { if (it.outcome == null && it.actionId in unanswered) it.copy(outcome = JournalOutcome.UNCONFIRMED) else it }
+            .sortedBy { it.outcome != null }
 }
 
 /**
@@ -244,7 +248,11 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
                     val open = open()
                     // one that came in meanwhile, also in the last pause, has all the rounds
                     if (asked.addAll(open.map { it.txId })) round = 0
-                    if (open.isEmpty() || round >= MAX_ROUNDS) break
+                    if (open.isEmpty()) break
+                    if (round >= MAX_ROUNDS) {
+                        setState { it.copy(unanswered = open.map { e -> e.actionId }.toSet()) }
+                        break
+                    }
                     for (e in open) {
                         val outcome = decide(e) ?: continue
                         // the user heard already that one a node took is sent: only that it never got in is news

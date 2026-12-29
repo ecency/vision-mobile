@@ -361,6 +361,39 @@ class SendJournalRunningTest {
         assertEquals(notConfirmed, w.asked())
     }
 
+    /** The screen stopped waiting: the journal goes on asking, and its notice ends with what it hears. */
+    @Test
+    fun aPaymentTheScreenGaveUpOnIsStillFollowed() = runTest {
+        for ((status, outcome) in listOf("within_irreversible_block" to JournalOutcome.WENT_THROUGH, "expired_irreversible" to JournalOutcome.NOT_SENT)) {
+            val w = world(this)
+            w.broadcastAnswer = lost
+            w.statusAnswer = { "\"unknown\"" }
+            send(w)
+            pass(WalletSends.CHECK_BOUND_MILLIS + 120_000)
+            assertIs<SendPhase.Unconfirmed>(w.env.walletSends.phase("a1"))
+            assertEquals(listOf<JournalOutcome?>(null), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
+            w.statusAnswer = { "\"$status\"" }
+            pass(60_000)
+            assertEquals(listOf<JournalOutcome?>(outcome), w.env.sendJournal.current.forAccount(w.user).map { it.outcome }, status)
+        }
+    }
+
+    /** Without an answer for an hour nobody asks any more, and the notice says so; the next look asks the chain anew. */
+    @Test
+    fun aNoticeSaysThatNobodyCouldTell() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = lost
+        w.statusAnswer = { "\"unknown\"" }
+        send(w)
+        pass(WalletSends.CHECK_BOUND_MILLIS + 2 * 3_600_000)
+        assertFalse(w.env.sendJournal.current.checking)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.UNCONFIRMED), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
+        w.statusAnswer = { "\"within_irreversible_block\"" }
+        w.env.sendJournal.recheck()
+        pass(1_000)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.WENT_THROUGH), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
+    }
+
     /** The chain's clock ends the wait, or no server remembers so far back: nobody knows more than before then either. */
     @Test
     fun aPaymentTheChainCannotTellAboutKeepsItsNoticeAndIsAskedAbout() = runTest {

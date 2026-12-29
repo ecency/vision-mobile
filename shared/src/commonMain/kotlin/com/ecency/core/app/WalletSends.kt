@@ -150,6 +150,8 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
                 if (final.isFinal && !retryable) successHooks.remove(actionId)?.let { hook -> if (final.phase is SendPhase.Done) runCatching { hook() } }
                 if (final.isFinal && !retryable) outcomeHooks.remove(actionId)?.let { hook -> runCatching { hook(final) } }
                 if (final.isFinal && final.phase !is SendPhase.Failed) running.remove(actionId)
+                // nobody waits here any more: the journal goes on asking, now and not only at the next start
+                if (final.phase is SendPhase.Unconfirmed) env.sendJournal.recheck()
                 if (onDone == null && (owners[actionId] ?: 0) == 0) orphanDone(final)
             }
             // an onDone caller hears the outcome itself
@@ -442,7 +444,7 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
         /** Fields of a payment that differ between two equal ones ([paymentOf]). */
         private val MADE_ANEW = setOf("requestid", "request_id", "orderid", "expiration", "min_to_receive", "exchange_rate")
 
-        /** After this long without an answer the screen stops waiting; the restart journal keeps asking at launch. */
+        /** After this long without an answer the screen stops waiting; the restart journal goes on asking. */
         const val CHECK_BOUND_MILLIS = 15 * 60_000L
 
         val CHECK_LATER: String get() = L.native.walletSends.checkLater
