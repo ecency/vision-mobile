@@ -1649,11 +1649,11 @@ class EditorModelTest {
         m.retryLoad()
         testScheduler.advanceUntilIdle()
         assertEquals("a week of news", m.current.body)
-        // the list of such posts cannot be read or written: the text is kept all the same
+        // the list such posts are found by cannot be read or written: the text is kept all the same, and the editor says so
         refusing(w, "ownSlots") { true }
         m.setBody("a week of news, and more", TextSelection(24))
         testScheduler.advanceUntilIdle()
-        assertFalse(m.current.localSaveFailed)
+        assertTrue(m.current.localSaveFailed)
         assertEquals("a week of news, and more", w.app.env.localDrafts.load(user, slot)?.body)
     }
 
@@ -2555,6 +2555,27 @@ class EditorModelTest {
         editor.close()
         testScheduler.advanceUntilIdle()
         assertEquals("only in memory", w.app.env.localDrafts.load(user, LocalDrafts.reply("alice", "root"))?.body)
+    }
+
+    /** The app goes to the background while the device refuses the text: the editor says so on return and writes it next time. */
+    @Test
+    fun textTheDeviceRefusedInTheBackgroundIsSaidAndWrittenNextTime() = runTest {
+        val w = World(this)
+        val drafts = RefusingDrafts()
+        w.app.env.draftStorage = drafts
+        w.posts["alice/root"] = entry("alice", "root", "Root", "root body")
+        testScheduler.advanceUntilIdle()
+        val editor = w.newPost(this, EditorArgs(EditorKind.REPLY, "alice", "root"))
+        drafts.refuse = true
+        editor.setBody("only in memory", TextSelection(14))
+        editor.flush()
+        testScheduler.advanceUntilIdle()
+        assertTrue(editor.current.localSaveFailed)
+        drafts.refuse = false
+        editor.flush()
+        testScheduler.advanceUntilIdle()
+        assertEquals("only in memory", w.app.env.localDrafts.load(user, LocalDrafts.reply("alice", "root"))?.body)
+        assertFalse(editor.current.localSaveFailed)
     }
 
     /** Greptile on #3756: the editor's send whose answer was lost is asked about from the sheet, never sent again. */

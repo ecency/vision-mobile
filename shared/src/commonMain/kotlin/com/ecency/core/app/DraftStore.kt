@@ -240,18 +240,14 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     }
 
     /**
-     * False when the device refused the write (disk full), and for an account that left the device ([departed]):
+     * False when the device refused the write (disk full) or could not list it ([keep]), and for an account that left the device ([departed]):
      * the caller keeps the text in memory and says so. A screen that closes after a logout or a wipe flushes its
      * text on the way out; that late write must not put back what the teardown just deleted.
      */
     suspend fun save(account: String, slot: String, draft: LocalDraft): Boolean = withContext(dispatchers.io) {
         // one writer or clear at a time: a write that got in before a clear is deleted by it, one after is refused
         gate.withLock {
-            !hasLeft(account) && runCatching {
-                // listed first: a text that is kept can always be found. A list that cannot be written keeps no text away
-                runCatching { list(account, slot, kept = true) }
-                storage.write(account, slot, draft.encode())
-            }.isSuccess
+            !hasLeft(account) && runCatching { keep(account, slot, draft.encode()) }.isSuccess
         }
     }
 
@@ -305,11 +301,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** As [save]: refused for an account that left the device. */
     suspend fun saveRaw(account: String, slot: String, value: String): Boolean = withContext(dispatchers.io) {
         gate.withLock {
-            !hasLeft(account) && runCatching {
-                // as [save]: listed first
-                runCatching { list(account, slot, kept = true) }
-                storage.write(account, slot, value)
-            }.isSuccess
+            !hasLeft(account) && runCatching { keep(account, slot, value) }.isSuccess
         }
     }
 
@@ -322,6 +314,16 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
                 }
             }
         }
+    }
+
+    /**
+     * Writes a slot, listed first: what is kept can always be found. A list the device refuses keeps no text away; it is
+     * tried once more after the text, and refused again the slot does not count as kept, so its writer tries again.
+     */
+    private fun keep(account: String, slot: String, value: String) {
+        val listed = runCatching { list(account, slot, kept = true) }.isSuccess
+        storage.write(account, slot, value)
+        if (!listed) list(account, slot, kept = true)
     }
 
     /**

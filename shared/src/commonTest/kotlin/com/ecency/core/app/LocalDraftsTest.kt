@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Nothing written here outlives its account, also when the device refuses to delete it at first. */
@@ -20,7 +21,18 @@ class LocalDraftsTest {
 
     /** Runs while an account's drafts are deleted. */
     private var onClear: (account: String) -> Unit = {}
+
+    /** How often the device still refuses to write the list an account's own posts are found by. */
+    private var listRefusals = 0
     private val storage = object : DraftStorage by disk {
+        override fun write(account: String, slot: String, value: String?) {
+            if (slot == "ownSlots" && listRefusals > 0) {
+                listRefusals--
+                error("no room")
+            }
+            disk.write(account, slot, value)
+        }
+
         override fun clear(account: String) {
             check(!stuck)
             onClear(account)
@@ -44,6 +56,23 @@ class LocalDraftsTest {
 
     private suspend fun TestApp.write(account: String) =
         assertTrue(env.localDrafts.save(account, LocalDrafts.NEW_POST, LocalDraft(title = "by $account", updated = 1)))
+
+    /** A post that no list names cannot be found again, so it does not count as kept; the text itself always is. */
+    @Test
+    fun aPostThatCouldNotBeListedDoesNotCountAsKept() = runTest {
+        val drafts = start(alice).env.localDrafts
+        val slot = LocalDrafts.template("t1")
+        listRefusals = 1
+        assertTrue(drafts.save(alice, slot, LocalDraft(body = "first", updated = 1)), "the list went in at the second try")
+        assertEquals(listOf("first"), drafts.unsynced(alice).map { it.draft.body })
+
+        disk.clearAll()
+        listRefusals = 2
+        assertFalse(drafts.save(alice, slot, LocalDraft(body = "second", updated = 2)), "refused twice")
+        assertEquals("second", drafts.load(alice, slot)?.body, "the text is on the device all the same")
+        assertTrue(drafts.save(alice, slot, LocalDraft(body = "third", updated = 3)))
+        assertEquals(listOf("third"), drafts.unsynced(alice).map { it.draft.body })
+    }
 
     private fun writers(): Set<String> = disk.values.keys.map { it.split('/')[1] }.toSet()
 

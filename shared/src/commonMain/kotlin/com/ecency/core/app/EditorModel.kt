@@ -1395,6 +1395,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             env.localDrafts.update(owner, key) { it.takeIf(LocalDraft::aheadOfServer)?.copy(aheadOfServer = false) }
         }
         if (ok && args.kind == EditorKind.REPLY) env.replyDraftWrittenElsewhere(PostKey(args.author, args.permlink))
+        localSaved(ok, owner)
+    }
+
+    /** How a write of the text to the device ended. */
+    private fun localSaved(ok: Boolean, owner: String) {
         // a save refused because the account left the device (logout, wipe) is the teardown at work, not a failure to report
         val failed = !ok && !env.localDrafts.hasLeft(owner)
         // the text is still only in memory: typing not saved yet, written on leaving
@@ -1419,7 +1424,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // a reply only: an edit of one writes its own slot
         val reply = if (args.kind == EditorKind.REPLY) PostKey(args.author, args.permlink) else null
         env.background.launch {
-            if (env.localDrafts.save(owner, key, draft) && reply != null) env.replyDraftWrittenElsewhere(reply)
+            val ok = env.localDrafts.save(owner, key, draft)
+            localSaved(ok, owner)
+            if (ok && reply != null) env.replyDraftWrittenElsewhere(reply)
         }
     }
 
