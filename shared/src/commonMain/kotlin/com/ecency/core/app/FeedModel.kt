@@ -142,7 +142,9 @@ class FeedModel internal constructor(
         // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
         // entry, and a page whose cards were made before the delete landed
         val gone = deleted + env.api.posts.deletedRecently()
-        return Promoted.inject(own.filter { !it.isOneOf(gone) }, promotedCards, { it.key }) { it.isByMuted() || it.isOneOf(gone) }
+        // a promoted cross-post is the sharer's card, its row in the list the original's: the same row must not come twice
+        val rows = own.mapTo(HashSet()) { it.rowKey }
+        return Promoted.inject(own.filter { !it.isOneOf(gone) }, promotedCards, { it.key }) { it.isByMuted() || it.isOneOf(gone) || it.rowKey in rows }
     }
 
     /** The author of the post shown, or who shared it, is on the reader's mute list: a cross-post brings neither back. */

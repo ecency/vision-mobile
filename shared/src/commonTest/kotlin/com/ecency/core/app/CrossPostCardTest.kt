@@ -89,6 +89,20 @@ class CrossPostCardTest {
         feed.close()
     }
 
+    /** A list draws every row once, by its [PostCard.rowKey]: the promoted entry of a cross-post in the list is left out. */
+    @Test
+    fun aPromotedCrossPostThatIsInTheListIsNotThereTwice() = runTest {
+        val app = app(feed = { array(shared(), *Array(6) { entry("p$it", "post") }) })
+        app.authBackend.rest = { r -> if (r.url.endsWith("/private-api/promoted-entries")) HttpResult(200, array(shared(), entry("promo", "ad"))) else null }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.TRENDING), withPromoted = true)
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        val rows = feed.current.items.map { it.rowKey }
+        assertTrue(PostKey("promo", "ad") in rows, "the promoted entries are in: $rows")
+        assertEquals(rows.distinct(), rows)
+        feed.close()
+    }
+
     @Test
     fun aVoteOnACrossPostGoesToTheOriginalAndShowsOnBothCards() = runTest {
         val unvoted = { original.replace("""{"voter":"${TestApp.USER}","rshares":100}""", """{"voter":"x3","rshares":100}""") }
