@@ -41,6 +41,8 @@ enum CrashReporting {
         o.sessionReplay.onErrorSampleRate = 0
         o.attachScreenshot = false
         o.attachViewHierarchy = false
+        // on by default: the trail and the traces of a tapped control would carry its identifier, which can hold a name
+        o.reportAccessibilityIdentifier = false
         // RN does not turn failed HTTP answers into events
         o.enableCaptureFailedRequests = false
         o.beforeSend = { event in beforeSend(event) }
@@ -160,9 +162,17 @@ enum CrashReporting {
         if var data = crumb.data {
             // the SDK notes each screen by its class and its title: a post's, or a person's name
             if crumb.category == "ui.lifecycle" { data["title"] = nil }
+            // and each tapped control: only its kind goes, never its identifier, its label or UIKit's description of
+            // it, which can hold an account's name or a typed text
+            if crumb.category == "touch" { data = (data["view"] as? String).map { ["view": viewKind($0)] } ?? [:] }
             crumb.data = deep(data, depth: 0)
         }
         return crumb
+    }
+
+    /// The class in UIKit's description of a view (`<UIButton: 0x1; frame = ...; text = '...'>`).
+    private static func viewKind(_ description: String) -> String {
+        String(description.drop { $0 == "<" }.prefix { $0 != ":" && $0 != ";" })
     }
 
     /// RN `redactDeep` (depth 6).

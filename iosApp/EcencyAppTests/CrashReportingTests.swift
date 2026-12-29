@@ -28,6 +28,23 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertEqual(CrashReporting.scrub(screen).data as? [String: String], ["screen": "HostingController"])
     }
 
+    /// Whose name or button was tapped before an error is no part of its report.
+    func testATappedControlLeavesOnlyItsKind() {
+        let options = Options()
+        CrashReporting.configure(options, dsn: "", bundleId: "app", version: "1", build: "1", debug: false)
+        XCTAssertFalse(options.reportAccessibilityIdentifier)
+        let tap = Breadcrumb(level: .info, category: "touch")
+        tap.message = "buttonPressed:"
+        tap.data = [
+            "view": "<UIButton: 0x1; frame = (0 0; 44 44); text = 'tester'; layer = <CALayer: 0x2>>",
+            "accessibilityIdentifier": "reblogger:tester",
+            "title": "@tester",
+        ]
+        let kept = CrashReporting.scrub(tap)
+        XCTAssertEqual(kept.data as? [String: String], ["view": "UIButton"])
+        XCTAssertEqual(kept.message, "buttonPressed:")
+    }
+
     func testSpansWithUrlsPathsOrQueriesAreDroppedAndTheRestScrubbed() {
         // Bitcoin wiki example key, controls nothing
         let wif = "5JdeC9P7Pbd1uGdFVEsJ41EkEnADbbHGq6p1BwFxm6txNBsQnsw"
