@@ -24,6 +24,9 @@ object PostTags {
     /** RN communityValidation isCommunity (unanchored start), which tagContainer tests before looking a title up. */
     private val COMMUNITY = Regex("hive-[1-3]\\d{4,6}$")
 
+    /** The most pills a post gets: more than an editor writes. */
+    const val MAX_NAMES = 20
+
     fun isCommunity(name: String): Boolean = COMMUNITY.containsMatchIn(name)
 
     /** What `bridge.get_ranked_posts` takes as a tag; anything else it refuses as "invalid tag" (Sentry ECENCY-MOBILE-3YF). */
@@ -33,12 +36,13 @@ object PostTags {
      * `json_metadata.tags` (read leniently by [com.ecency.core.api.model.PostMetadata]: an array or a string, junk and
      * blank entries dropped, each once), with the category first when it is not already among them. Unlike RN, each
      * is trimmed and lowered (the node keeps tags in lower case), and a tag the node would refuse (`3speak,`, `café`,
-     * written by other apps) has no pill: it would open a feed that can only fail.
+     * written by other apps) has no pill: it would open a feed that can only fail. The first [MAX_NAMES] only: the
+     * row draws every pill at once and looks up each community's title.
      */
     fun names(post: Post): List<String> {
-        val tags = post.metadata.tags.mapNotNull(::openable).distinct()
+        val tags = post.metadata.tags.asSequence().mapNotNull(::openable).distinct().take(MAX_NAMES).toList()
         val category = openable(post.category)
-        return if (category != null && category !in tags) listOf(category) + tags else tags
+        return if (category != null && category !in tags) (listOf(category) + tags).take(MAX_NAMES) else tags
     }
 
     /** The SDK's normalizeTag: trimmed, one leading "#" dropped, lowered. */

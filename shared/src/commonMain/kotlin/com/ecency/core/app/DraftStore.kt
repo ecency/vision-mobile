@@ -122,6 +122,8 @@ data class LocalDraft(
      * draft opens again whatever the server's time says, until a save that holds them answers.
      */
     val aheadOfServer: Boolean = false,
+    /** Still what was staged ([LocalDrafts.STAGED]), nothing changed by its author: the next staged post replaces it. */
+    val asStaged: Boolean = false,
 ) {
     /** RN: an id-less draft counts when it has a title, tags or a body. */
     val hasContent: Boolean get() = title.isNotEmpty() || body.isNotEmpty() || tags.isNotEmpty()
@@ -152,6 +154,7 @@ data class LocalDraft(
         if (videoThumbs.isNotEmpty()) putJsonArray("videoThumbs") { videoThumbs.forEach { add(buildJsonArray { add(JsonPrimitive(it.embedUrl)); add(JsonPrimitive(it.thumbUrl)) }) } }
         replyImage?.let { put("replyImage", it) }
         if (aheadOfServer) put("ahead", true)
+        if (asStaged) put("asStaged", true)
     }.toString()
 
     companion object {
@@ -184,6 +187,7 @@ data class LocalDraft(
                 aiTools = o["aiTools"].arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.filter { it in AI_TOOLS },
                 replyImage = o.str("replyImage")?.takeIf { it.isNotEmpty() },
                 aheadOfServer = o.bool("ahead") == true,
+                asStaged = o.bool("asStaged") == true,
             )
         }
 
@@ -242,7 +246,13 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
      */
     suspend fun save(account: String, slot: String, draft: LocalDraft): Boolean = withContext(dispatchers.io) {
         // one writer or clear at a time: a write that got in before a clear is deleted by it, one after is refused
-        gate.withLock { !hasLeft(account) && runCatching { storage.write(account, slot, draft.encode()) }.isSuccess }
+        gate.withLock {
+            !hasLeft(account) && runCatching {
+                // listed first: a text that is kept can always be found. A list that cannot be written keeps no text away
+                runCatching { list(account, slot, kept = true) }
+                storage.write(account, slot, draft.encode())
+            }.isSuccess
+        }
     }
 
     /**
@@ -251,6 +261,17 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
      */
     suspend fun read(account: String, slot: String): Result<LocalDraft?> = withContext(dispatchers.io) {
         runCatching { storage.read(account, slot)?.let { LocalDraft.decode(it) ?: error("unreadable draft") } }
+    }
+
+    /** The new posts of [account] that are only on this device, the last changed first. */
+    suspend fun unsynced(account: String): List<UnsyncedDraft> {
+        val own = withContext(dispatchers.io) { runCatching { ownSlots(account) }.getOrDefault(emptyList()) }
+        val editors = listOf(NEW_POST to EditorArgs(EditorKind.NEW_POST), STAGED to EditorArgs(EditorKind.NEW_POST, staged = true)) + own.map {
+            it to if (it.startsWith(TEMPLATE)) EditorArgs(EditorKind.NEW_POST, templateId = it.removePrefix(TEMPLATE)) else EditorArgs(EditorKind.NEW_POST, draftId = it.removePrefix(CLEARED))
+        }
+        return editors
+            .mapNotNull { (slot, args) -> load(account, slot)?.takeIf { it.updated > 0 && it.hasContent }?.let { UnsyncedDraft(slot, it, args) } }
+            .sortedByDescending { it.draft.updated }
     }
 
     /**
@@ -271,18 +292,63 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { storage.read(account, slot) }
     }
 
-    /** A value that is not a draft (an unfinished paid request), under the same rules as [load]. */
+    /**
+     * A value that is not a draft (an unfinished paid request), under the same rules as [load]. Found, it is in its
+     * list from then on: a version that kept no lists left it in none.
+     */
     suspend fun loadRaw(account: String, slot: String): String? = withContext(dispatchers.io) {
-        runCatching { storage.read(account, slot) }.getOrNull()
+        gate.withLock {
+            runCatching { storage.read(account, slot) }.getOrNull()?.also { if (!hasLeft(account)) runCatching { list(account, slot, kept = true) } }
+        }
     }
 
     /** As [save]: refused for an account that left the device. */
     suspend fun saveRaw(account: String, slot: String, value: String): Boolean = withContext(dispatchers.io) {
-        gate.withLock { !hasLeft(account) && runCatching { storage.write(account, slot, value) }.isSuccess }
+        gate.withLock {
+            !hasLeft(account) && runCatching {
+                // as [save]: listed first
+                runCatching { list(account, slot, kept = true) }
+                storage.write(account, slot, value)
+            }.isSuccess
+        }
     }
 
     suspend fun delete(account: String, slot: String) {
-        withContext(dispatchers.io) { gate.withLock { runCatching { storage.write(account, slot, null) } } }
+        withContext(dispatchers.io) {
+            gate.withLock {
+                runCatching {
+                    storage.write(account, slot, null)
+                    list(account, slot, kept = false)
+                }
+            }
+        }
+    }
+
+    /**
+     * Keeps the lists in step with a slot of theirs written or deleted (called under the lock): the storage names its
+     * files by a hash, so what it holds cannot be listed.
+     */
+    private fun list(account: String, slot: String, kept: Boolean) {
+        val index = indexOf(slot) ?: return
+        val slots = listed(account, index)
+        if ((slot in slots) == kept) return
+        storage.write(account, index, (if (kept) slots + slot else slots - slot).joinToString("\n").ifEmpty { null })
+    }
+
+    /** The list [slot] is kept in, null for one that is always known by its name. */
+    private fun indexOf(slot: String): String? = when {
+        slot.startsWith(TEMPLATE) || slot.startsWith(CLEARED) -> OWN_SLOTS
+        slot.startsWith(PAID) -> PAID_SLOTS
+        else -> null
+    }
+
+    private fun listed(account: String, index: String): List<String> = storage.read(account, index)?.split('\n').orEmpty().filter { indexOf(it) == index }
+
+    private fun ownSlots(account: String): List<String> = listed(account, OWN_SLOTS)
+
+    /** Where [account]'s paid requests are ([PaidIntents]); null when the storage refused, which is not "none". */
+    suspend fun paidSlots(account: String): List<String>? = withContext(dispatchers.io) {
+        runCatching { gate.withLock { listed(account, PAID_SLOTS) } + PAID_UNLISTED }.getOrNull()
     }
 
     /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time. */
@@ -352,6 +418,31 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
          * content over apart from the composer's draft too, use-publish-handoff.ts).
          */
         const val STAGED = "staged"
+
+        private const val TEMPLATE = "template:"
+
+        /**
+         * A new post started from the template [id], until it is saved as a draft: a slot of its own, so the unfinished
+         * post in [NEW_POST] is not written over, and the template is never applied over what was written from it.
+         */
+        fun template(id: String) = TEMPLATE + id
+
+        private const val CLEARED = "cleared:"
+
+        /** What was written after the editor of the saved draft [id] was cleared, until it is saved: the draft stays as it is. */
+        fun cleared(id: String) = CLEARED + id
+
+        /** The slots of [template] and [cleared] in use, one a line ([unsynced]). */
+        private const val OWN_SLOTS = "ownSlots"
+
+        /** Before the kind and the editor of a paid request's slot ([PaidIntents]). */
+        internal const val PAID = "paid:"
+
+        /** The [PAID] slots in use, one a line ([paidSlots]). */
+        private const val PAID_SLOTS = "paidSlots"
+
+        /** Where a version that kept no list yet may have left a recording's request. */
+        private val PAID_UNLISTED = listOf(NEW_POST, STAGED, WaveComposeModel.PAID_SCOPE).map { "$PAID${DictationModel.KIND}:$it" }
 
         fun draft(id: String) = "id:$id"
 

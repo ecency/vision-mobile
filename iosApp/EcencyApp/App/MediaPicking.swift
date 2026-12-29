@@ -47,12 +47,15 @@ enum MediaPicking {
 }
 
 /// Media that is still being loaded after a pick (an iCloud-only photo or video is downloaded first): its progress,
-/// a cancel, and a message when it failed. One at a time; shown by `MediaLoadingOverlay` over the app.
+/// a cancel, and a message when it failed. One at a time; shown by `MediaLoadingOverlay` over the app, and by a
+/// `MediaLoadingNotice` in a sheet that stays open while its pick loads (it covers the app's).
 @Observable
 final class MediaLoading {
     static let shared = MediaLoading()
     private(set) var fraction: Double?
     private(set) var message: String?
+    /// There is something for `MediaLoadingNotice` to show.
+    var isShown: Bool { fraction != nil || message != nil }
     private var progress: Progress?
     private var observation: NSKeyValueObservation?
     /// The load shown now, and loads that finished before their progress was handed over (a local file answers at once).
@@ -100,8 +103,13 @@ final class MediaLoading {
     }
 }
 
-/// The loading bar with its cancel, and a failed load's message.
+/// The loading bar over the app's tab bar.
 struct MediaLoadingOverlay: View {
+    var body: some View { MediaLoadingNotice().padding(.bottom, 90).padding(.horizontal, 16) }
+}
+
+/// The loading bar with its cancel, and a failed load's message.
+struct MediaLoadingNotice: View {
     @State private var loading = MediaLoading.shared
     @Environment(\.appTheme) private var theme
     @Environment(\.motion) private var motion
@@ -127,7 +135,6 @@ struct MediaLoadingOverlay: View {
                     .accessibilityIdentifier("media-loading-message")
             }
         }
-        .padding(.bottom, 90).padding(.horizontal, 16)
         .animation(motion.fade(), value: loading.fraction != nil)
     }
 }
@@ -212,6 +219,7 @@ struct MediaFileImporter: ViewModifier {
                 }
                 if target.kind == .video {
                     video = EditorVideos.keep(url, suggestedName: url.deletingPathExtension().lastPathComponent)
+                    if video == nil { refused = MediaPicking.loadFailed }
                 } else if let image = EditorImages.prepare(file: url, name: url.lastPathComponent, index: index) {
                     images.append(image)
                 }

@@ -25,6 +25,7 @@ import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -128,6 +129,10 @@ class EditorModelTest {
         var stripped = false
         val storage = InMemoryDraftStorage()
 
+        /** While true the lists answer 20 rows from the offset asked for, as the server pages them. */
+        var paged = false
+        val images = mutableListOf<JsonObject>()
+
         /** Holds the editor's RC read (the last part of its load) until completed. */
         var rcGate: CompletableDeferred<Unit>? = null
 
@@ -189,7 +194,15 @@ class EditorModelTest {
             val body = Json.parseToJsonElement(r.body ?: "{}").jsonObject
             api += path to body
             fun wrapped(items: List<JsonObject>) = HttpResult(200, """{"data":${JsonArray(items)},"pagination":{"total":${items.size},"limit":20,"offset":0,"has_next":false}}""")
+            fun row(rows: MutableList<JsonObject>) = rows.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
             return when {
+                paged && "offset=" in path -> {
+                    val rows = if (path.startsWith("drafts?")) drafts else if (path.startsWith("schedules?")) schedules else images
+                    val offset = path.substringAfter("offset=").substringBefore("&").toInt()
+                    val page = rows.drop(offset).take(20)
+                    HttpResult(200, """{"data":${JsonArray(page)},"pagination":{"total":${rows.size},"limit":20,"offset":$offset,"has_next":${offset + 20 < rows.size}}}""")
+                }
+                paged && path == "images-delete" -> HttpResult(200, "{}").also { row(images) }
                 path.startsWith("drafts?") && repeatingPages ->
                     HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
                 path.startsWith("schedules?") && repeatingPages ->
@@ -278,6 +291,48 @@ class EditorModelTest {
 
     // ---- new post ----
 
+    /** What was recorded or paid for in a post and not used by the time it went out is offered in the next new post. */
+    @Test
+    fun aRequestThatIsLeftWhenItsPostGoesOutWaitsInTheNextNewPost() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        val what = kotlinx.serialization.json.buildJsonObject { put("clip", kotlinx.serialization.json.JsonPrimitive("one.m4a")) }
+        val left = w.app.env.paidIntents.hold(user, DictationModel.KIND, m.paidScope, what, "closed")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.ops().size)
+        val next = w.newPost(this)
+        assertEquals(left.key, w.app.env.paidIntents.load(user, DictationModel.KIND, next.paidScope)?.key)
+        assertEquals(1, w.storage.values.count { it.value.contains(left.key) }, "in one place only")
+    }
+
+    /** The system ended the app over a post that was saved: the editor comes back on that post. */
+    @Test
+    fun aSavedPostOpensAgainOnItsDraft() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        assertEquals(m.args, m.reopenArgs)
+        w.fill(m, this)
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        val id = m.current.draftId!!
+        assertEquals(EditorArgs(EditorKind.NEW_POST, draftId = id), m.reopenArgs)
+        m.setBody("Typed after the save.", TextSelection(21))
+        testScheduler.advanceUntilIdle()
+        val again = w.app.env.editorModel(m.reopenArgs)
+        again.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("Typed after the save.", again.current.body)
+        assertEquals(m.current.title, again.current.title)
+        assertEquals(again.args, again.reopenArgs)
+        // emptied, it is another new post, which has no draft
+        m.clear()
+        assertEquals(m.args, m.reopenArgs)
+    }
+
     @Test
     fun aStagedPostStartsCleanAndNeverTouchesTheUnfinishedNewPost() = runTest {
         val w = World(this)
@@ -302,6 +357,112 @@ class EditorModelTest {
         // and a paid request (an AI tool, dictation) of one is never restored in the other
         assertEquals(LocalDrafts.STAGED, m.paidScope)
         assertEquals(LocalDrafts.NEW_POST, plain.paidScope)
+    }
+
+    /** A saved draft on the server, as the drafts screen opens it. */
+    private fun savedDraft(id: String, title: String, body: String = "body of $title", tags: String = "ecency", meta: String = "{}") =
+        Json.parseToJsonElement("""{"_id":"$id","title":"$title","body":"$body","tags":"$tags","created":"2026-10-06T10:00:00.000Z","modified":"2026-10-06T11:00:00.000Z","meta":$meta}""").jsonObject
+
+    private fun template(id: String, body: String = "template text", tags: String = "weekly", meta: String = "") =
+        savedDraft(id, "Template $id", body, tags, """{"postTemplate":true,"templateName":"Weekly"$meta}""")
+
+    @Test
+    fun aSavedDraftThatGoesOutLeavesTheUnfinishedNewPostOnTheDevice() = runTest {
+        for (scheduled in listOf(false, true)) {
+            val w = World(this)
+            w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+            w.drafts += savedDraft("d9", "Saved draft")
+            val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+            if (scheduled) m.setSchedule("2026-11-01T10:00:00+00:00")
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(if (scheduled) EditorDone.Scheduled else EditorDone.Published(user, "saved-draft", "d9"), m.current.done, w.toasts().toString())
+            assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "scheduled: $scheduled")
+            assertNull(w.app.env.localDrafts.load(user, LocalDrafts.draft("d9")), "the draft's own copy goes")
+        }
+    }
+
+    @Test
+    fun aPostWrittenFromATemplateComesBackAsItWasLeft() = runTest {
+        val w = World(this)
+        w.drafts += template("t1", meta = ""","ai_tools":{"writing_edit":true}""")
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        val args = EditorArgs(EditorKind.NEW_POST, templateId = "t1")
+        val m = w.newPost(this, args)
+        assertEquals("template text", m.current.body)
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "a template opened never writes over the unfinished post")
+        m.setBody("template text and a week of news", TextSelection(32))
+        testScheduler.advanceUntilIdle()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        // the screen is built again from the same address (the app lock, or a new process)
+        w.app.env.ui.clear()
+        val again = w.newPost(this, args)
+        assertEquals("template text and a week of news", again.current.body, "never the template over what was written")
+        assertNull(w.app.env.ui.current.toast, "the template is not applied a second time")
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "typing never writes over it either")
+        // what the template said about AI tools goes out with the post
+        again.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("""{"writing_edit":true}""", Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject["ai_tools"].toString())
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body, "nor does publishing it")
+        // it went out: the template starts the next post
+        assertEquals("template text", w.newPost(this, args).current.body)
+    }
+
+    @Test
+    fun aTemplateThatCannotBeReadNeverWritesOverTheUnfinishedNewPost() = runTest {
+        val w = World(this)
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        w.draftsListDown = true
+        val args = EditorArgs(EditorKind.NEW_POST, templateId = "t1")
+        val m = w.newPost(this, args)
+        assertEquals("", m.current.body)
+        m.setBody("typed instead", TextSelection(13))
+        testScheduler.advanceUntilIdle()
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body)
+        // the template can be read again: what was typed still comes first
+        w.draftsListDown = false
+        w.drafts += template("t1")
+        assertEquals("typed instead", w.newPost(this, args).current.body)
+    }
+
+    @Test
+    fun aPostFromATemplateThatCouldNotBeSavedShowsAmongTheDraftsAndOpensAgain() = runTest {
+        val w = World(this)
+        w.drafts += template("t1")
+        w.drafts += template("t2")
+        // a template only looked at is no unfinished post
+        w.newPost(this, EditorArgs(EditorKind.NEW_POST, templateId = "t2")).close()
+        val args = EditorArgs(EditorKind.NEW_POST, templateId = "t1")
+        val m = w.newPost(this, args)
+        w.app.now += 1000
+        m.setBody("template text and a week of news", TextSelection(32))
+        testScheduler.advanceUntilIdle()
+        // left without a connection: the save fails, the text stays on the device
+        w.apiDown = true
+        m.leave()
+        m.close()
+        testScheduler.advanceUntilIdle()
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Half written", body = "my own words", updated = 1))
+        // still without one: neither the templates nor the drafts can be read
+        val list = w.app.env.draftsModel(0)
+        list.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("template text and a week of news", "my own words"), list.current.unsynced.map { it.draft.body }, "newest first")
+        assertEquals(listOf(args, EditorArgs(EditorKind.NEW_POST)), list.current.unsynced.map { it.args }, "each opens its own editor")
+        assertFalse(list.current.showsEmpty)
+        // opened from there and saved: it is a saved draft now
+        w.apiDown = false
+        val again = w.newPost(this, list.current.unsynced.first().args)
+        assertEquals("template text and a week of news", again.current.body)
+        again.leave()
+        testScheduler.advanceUntilIdle()
+        list.refreshLocalDraft()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("my own words"), list.current.unsynced.map { it.draft.body })
+        assertEquals("template text and a week of news", w.api.last { it.first == "drafts-add" }.second["body"]!!.jsonPrimitive.content)
+        list.close()
     }
 
     @Test
@@ -1190,6 +1351,36 @@ class EditorModelTest {
     }
 
     @Test
+    fun aRecapPostThatCouldNotBeSavedIsFoundAgainAndNeverReplaced() = runTest {
+        val w = World(this)
+        w.app.env.session.awaitLoaded()
+        val args = EditorArgs(EditorKind.NEW_POST, staged = true)
+        for (edited in listOf(true, false)) {
+            w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap of today", listOf("recap"))
+            val m = w.newPost(this, args)
+            if (edited) m.setBody("the recap of today, and what it meant to me", TextSelection(0))
+            testScheduler.advanceUntilIdle()
+            // left without a connection: it stays on the device
+            w.apiDown = true
+            m.leave()
+            m.close()
+            testScheduler.advanceUntilIdle()
+            w.apiDown = false
+            val list = w.app.env.draftsModel(0)
+            list.start()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(args), list.current.unsynced.map { it.args }, "it has a row, edited: $edited")
+            list.close()
+            // Publish on the recap again, some days later
+            w.app.env.stagePostPrefill(user, "My 2026 on Hive", "the recap of a later day", listOf("recap"))
+            val again = w.newPost(this, args)
+            assertEquals(if (edited) "the recap of today, and what it meant to me" else "the recap of a later day", again.current.body)
+            again.leave()
+            testScheduler.advanceUntilIdle()
+        }
+    }
+
+    @Test
     fun aStagedPublishOlderThanADayIsNotReopened() = runTest {
         val w = World(this)
         w.app.env.session.awaitLoaded()
@@ -1435,6 +1626,28 @@ class EditorModelTest {
                 return w.storage.read(account, slot2)
             }
         }
+    }
+
+    @Test
+    fun aPostFromATemplateThatCannotBeReadIsNeverWrittenOverByTheTemplate() = runTest {
+        val w = World(this)
+        w.drafts += template("t1")
+        val slot = LocalDrafts.template("t1")
+        w.app.env.localDrafts.save(user, slot, LocalDraft(title = "Week 40", body = "a week of news", updated = 1))
+        var unreadable = true
+        refusing(w, slot) { unreadable }
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, templateId = "t1"))
+        assertTrue(m.current.showsLoadError, "the load error with Retry, not the template")
+        unreadable = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("a week of news", m.current.body)
+        // the list of such posts cannot be read or written: the text is kept all the same
+        refusing(w, "ownSlots") { true }
+        m.setBody("a week of news, and more", TextSelection(24))
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.localSaveFailed)
+        assertEquals("a week of news, and more", w.app.env.localDrafts.load(user, slot)?.body)
     }
 
     @Test
@@ -2424,6 +2637,268 @@ class EditorModelTest {
         assertTrue(w.storage.values.isEmpty())
     }
 
+    private fun media(status: com.ecency.core.editor.MediaInsertStatus, url: String = "") =
+        listOf(com.ecency.core.editor.MediaInsert(url = url, filename = "a.jpg", status = status))
+
+    /** A key can reach the model before the field took over the text the model just wrote: both changes stay. */
+    @Test
+    fun aKeyThatComesWithAFinishedUploadKeepsThePicture() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setBody("Look: ", TextSelection(6), m.current.bodyRevision)
+        m.insertMedia(media(com.ecency.core.editor.MediaInsertStatus.UPLOADING))
+        // the field shows the placeholder, then the upload finishes under two keys and a moved caret
+        val shown = m.current.bodyRevision
+        val field = m.current.body
+        m.insertMedia(media(com.ecency.core.editor.MediaInsertStatus.READY, "https://images.example/a.jpg"))
+        val done = m.current.body
+        assertTrue("https://images.example/a.jpg" in done)
+        m.setBody(field + "s", TextSelection(field.length + 1), shown)
+        m.setBody(field + "so", TextSelection(field.length + 2), shown)
+        assertEquals(done + "so", m.current.body)
+        assertEquals(TextSelection(done.length + 2), m.current.selection)
+        assertTrue(m.current.bodyRevision > shown + 1, "the field takes both over")
+        m.setBody(field + "so", TextSelection(2), shown)
+        assertEquals(done + "so", m.current.body, "a caret that moved brings no old text back")
+        assertEquals(TextSelection(2), m.current.selection)
+        // the field caught up: its text is the text
+        m.setBody("all new", TextSelection(7), m.current.bodyRevision)
+        assertEquals("all new", m.current.body)
+    }
+
+    /** What nothing uploads any more is a broken picture for every reader: publishing asks first. */
+    @Test
+    fun aTextWithAnUnfinishedUploadIsNotPublishedUnasked() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setBody("Before\n![](Uploading... a.jpg)\nafter", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.uploadUnfinished)
+        assertTrue(w.ops().isEmpty())
+        m.dismissUploadUnfinished()
+        assertFalse(m.current.uploadUnfinished)
+        m.submit()
+        m.publishWithoutUpload()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.uploadUnfinished)
+        assertEquals("Before\nafter", field(w.ops().single(), 0, "body"))
+    }
+
+    private fun poll(end: String) = PollDraft(title = "Q?", choices = listOf("a", "b"), endTime = end)
+
+    private fun pollEnd(ops: JsonArray) = Json.parseToJsonElement(field(ops, 0, "json_metadata")).jsonObject["end_time"]!!.jsonPrimitive.content.toLong()
+
+    /** A poll that would be over when its post goes out asks for a new end; nothing is sent, nothing else changes. */
+    @Test
+    fun aPollThatWouldBeOverIsNotPublished() = runTest {
+        // published now with an end that passed, or cannot be read; planned for a day after the end
+        for ((end, planned) in listOf("2026-10-06T11:59:00.000Z" to null, "" to null, "2026-10-13T12:00:00.000Z" to "2026-10-14T10:00:00+02:00")) {
+            val w = World(this)
+            val m = w.newPost(this)
+            w.fill(m, this)
+            m.setPoll(poll(end))
+            m.setSchedule(planned)
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.pollEnded, "end $end, planned $planned")
+            assertNull(m.current.done)
+            assertFalse(m.current.isSending)
+            assertTrue(w.ops().isEmpty() && w.api.none { it.first == "schedules-add" })
+            m.dismissPollEnded()
+            assertFalse(m.current.pollEnded)
+            // the sheet opens with a new end, a week after the post goes out; the rest of the poll as it was
+            val again = m.current.pollToEdit(w.app.now)!!
+            assertEquals(poll(if (planned == null) "2026-10-13T12:00:00.000Z" else "2026-10-21T08:00:00.000Z"), again)
+            m.setPoll(again)
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(m.current.done)
+        }
+        // a poll that is still open keeps its end
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.setPoll(poll("2026-10-06T12:30:00.000Z"))
+        assertEquals("2026-10-06T12:30:00.000Z", m.current.pollToEdit(w.app.now)?.endTime)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1_791_289_800, pollEnd(w.ops().single()))
+    }
+
+    /** A post that may be out already is looked for first: the question is only for one that is still to be made. */
+    @Test
+    fun aPollThatEndedAfterALostAnswerDoesNotHideThePublishedPost() = runTest {
+        for (landed in listOf(true, false)) {
+            val w = World(this)
+            val m = w.newPost(this)
+            w.fill(m, this)
+            m.setPoll(poll("2026-10-06T12:30:00.000Z"))
+            w.broadcastAnswer = { req ->
+                if (landed) w.land(req)
+                throw IllegalStateException("timeout")
+            }
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.done)
+            val sent = w.ops().size
+            w.app.now += 60 * 60 * 1000
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(!landed, m.current.pollEnded, "landed: $landed")
+            assertEquals(landed, m.current.done != null)
+            assertEquals(sent, w.ops().size, "no second broadcast")
+        }
+    }
+
+    /** A template's poll runs as long in the new post as it did in the template. */
+    @Test
+    fun aTemplatesPollKeepsItsLengthNotItsDate() = runTest {
+        fun templateWith(end: String) = template("t1", meta = ""","poll":{"title":"Q?","choices":["a","b"],"endTime":"$end"}""")
+        // the template was made on 6 October 2026, 10:00; it is used at 12:00 that day, or a month later
+        for ((end, later, expected) in listOf(
+            Triple("2026-10-09T10:00:00.000Z", 0L, "2026-10-09T12:00:00.000Z"),
+            Triple("2026-10-09T10:00:00.000Z", 30L, "2026-11-08T12:00:00.000Z"),
+            // over before the template was made, or no date: the usual week
+            Triple("2026-10-01T10:00:00.000Z", 0L, "2026-10-13T12:00:00.000Z"),
+            Triple("", 0L, "2026-10-13T12:00:00.000Z"),
+        )) {
+            val w = World(this)
+            w.app.now += later * 24 * 60 * 60 * 1000
+            w.drafts += templateWith(end)
+            val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, templateId = "t1"))
+            assertEquals(expected, m.current.poll?.endTime, "end $end, $later days later")
+            assertEquals("Q?", m.current.poll?.title)
+            // a saved draft keeps the date its author chose
+            val draft = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "t1"))
+            assertEquals(end, draft.current.poll?.endTime)
+        }
+    }
+
+    /** The trash button leaves an editor as a new one opens: no co-author, poll, planned time or reward of the old post. */
+    @Test
+    fun aClearedEditorIsAsANewOne() = runTest {
+        val w = World(this)
+        w.supportPercent = 5
+        val m = w.newPost(this)
+        testScheduler.advanceUntilIdle()
+        val fresh = m.current
+        w.fill(m, this)
+        m.setReward(RewardType.DECLINE)
+        m.setSchedule("2026-11-01T10:00:00+02:00")
+        m.setReblog(true)
+        m.setDescription("about it")
+        m.setThumb("https://images.example/a.jpg")
+        m.setPoll(PollDraft(title = "Old question?", choices = listOf("a", "b"), endTime = "2026-10-19T12:00:00.000Z"))
+        assertNull(m.addBeneficiary("bob", 50))
+        testScheduler.advanceUntilIdle()
+        m.clear()
+        testScheduler.advanceUntilIdle()
+        assertEquals(fresh.copy(bodyRevision = m.current.bodyRevision), m.current)
+        assertTrue(w.storage.values.isEmpty())
+        w.fill(m, this, title = "Something else", body = "Other text")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val ops = w.ops().single()
+        assertEquals("1000000.000 HBD", field(ops, 1, "max_accepted_payout"))
+        assertEquals("""[[0,{"beneficiaries":[{"account":"ecency","weight":500}]}]]""", ops[1].jsonArray[1].jsonObject["extensions"].toString())
+        assertFalse("Old question?" in field(ops, 0, "json_metadata"))
+    }
+
+    /** Clear with a saved draft open: the draft stays on the server as it is, what is written next is another post. */
+    @Test
+    fun whatIsWrittenAfterClearingASavedDraftIsAPostOfItsOwn() = runTest {
+        val w = World(this)
+        w.drafts += savedDraft("d9", "Saved draft")
+        val args = EditorArgs(EditorKind.NEW_POST, draftId = "d9")
+        w.app.env.session.awaitLoaded()
+        w.app.env.localDrafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Unfinished", body = "my own words", updated = 1))
+        val m = w.newPost(this, args)
+        m.clear()
+        testScheduler.advanceUntilIdle()
+        // cleared and left: nothing to keep
+        val untouched = w.newPost(this, args)
+        assertEquals("body of Saved draft", untouched.current.body)
+        untouched.close()
+        m.setBody("another post", TextSelection(0))
+        testScheduler.advanceUntilIdle()
+        // the screen built again (the app lock, a new process) goes on with it
+        m.close()
+        val again = w.newPost(this, args)
+        assertEquals("another post", again.current.body)
+        assertNull(again.current.draftId)
+        val list = w.app.env.draftsModel(0)
+        list.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("another post" to args, "my own words" to EditorArgs(EditorKind.NEW_POST)), list.current.unsynced.map { it.draft.body to it.args })
+        list.close()
+        again.leave()
+        testScheduler.advanceUntilIdle()
+        again.close()
+        assertEquals(listOf("body of Saved draft", "another post"), w.drafts.map { it["body"]!!.jsonPrimitive.content })
+        // saved online now: the draft opens as itself, and the unfinished post was never touched
+        assertEquals("body of Saved draft", w.newPost(this, args).current.body)
+        assertEquals("my own words", w.app.env.localDrafts.load(user, LocalDrafts.NEW_POST)?.body)
+    }
+
+    /** Clear while the draft is being saved: that draft keeps the old text, and what is written next stays apart from it. */
+    @Test
+    fun clearingDuringADraftSaveKeepsWhatIsWrittenNextApart() = runTest {
+        for (existing in listOf(false, true)) {
+            val w = World(this)
+            w.updateModified = "2026-10-06T12:00:00.000Z"
+            if (existing) w.drafts += savedDraft("d9", "Saved draft")
+            val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = if (existing) "d9" else ""))
+            if (existing) m.setBody("changed", TextSelection(0)) else w.fill(m, this)
+            val gate = CompletableDeferred<Unit>()
+            w.app.authBackend.gate = { r -> if ("/drafts-" in r.url) gate.await() }
+            m.saveDraft()
+            // not until idle: the request would time out
+            testScheduler.advanceTimeBy(1_000)
+            m.clear()
+            m.setBody("another post", TextSelection(0))
+            testScheduler.advanceTimeBy(1_000)
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.draftId, "existing: $existing")
+            assertEquals("another post", m.current.body)
+            assertFalse(m.current.isDraftSaving || m.current.isDraftSaved)
+            val list = w.app.env.localDrafts.unsynced(user)
+            assertEquals(listOf("another post"), list.map { it.draft.body }, "still on the device, existing: $existing")
+            assertFalse(list.single().draft.aheadOfServer)
+            m.leave()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(if (existing) "changed" else "Hello world", "another post"), w.drafts.map { it["body"]!!.jsonPrimitive.content })
+        }
+    }
+
+    /** Cleared during a save and left empty: no empty draft is made. */
+    @Test
+    fun clearingDuringADraftSaveAndLeavingMakesNoEmptyDraft() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if ("/drafts-" in r.url) gate.await() }
+        m.saveDraft()
+        testScheduler.advanceTimeBy(1_000)
+        m.clear()
+        m.leave()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Hello world"), w.drafts.map { it["body"]!!.jsonPrimitive.content })
+        // cleared before the save even began
+        val w2 = World(this)
+        val m2 = w2.newPost(this)
+        w2.fill(m2, this)
+        m2.saveDraft()
+        m2.clear()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w2.drafts.isEmpty())
+        assertFalse(m2.current.isDraftSaving)
+    }
+
     /**
      * A snippet or a link goes in at the caret and the caret ends after it, so what is inserted next (a gallery
      * image, another snippet) goes in after it. RN's applySnippet left the inserted text selected, and the next
@@ -2453,6 +2928,79 @@ class EditorModelTest {
 
     // ---- beneficiaries ----
 
+    /** Post options lists every account that gets a share, before anything is signed, and that list goes out. */
+    @Test
+    fun theSharesShownAreTheSharesPublished() = runTest {
+        val w = World(this)
+        w.supportPercent = 5
+        fun shares(m: EditorModel) = m.current.routes.associate { it.account to it.weight }
+        suspend fun published(m: EditorModel): String {
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            return w.ops().single()[1].jsonArray[1].jsonObject["extensions"].toString()
+        }
+        val m = w.newPost(this)
+        w.fill(m, this)
+        assertEquals(mapOf("ecency" to 500), shares(m), "the saved support")
+        assertEquals(9500, m.current.authorWeight)
+        assertTrue(m.current.supportsEcency)
+        m.setBody("Watch this: https://play.3speak.tv/embed?v=spike-alice/vid123", TextSelection(0))
+        assertEquals(mapOf("threespeakfund" to 1100, "ecency" to 500), shares(m), "and the video service's")
+        assertEquals(8400, m.current.authorWeight)
+        // what is added joins what is shown
+        assertEquals("Invalid percent", m.addBeneficiary("bob", 85), "more than the author has left")
+        assertEquals("Beneficiary exists already", m.addBeneficiary("ecency", 1))
+        assertNull(m.addBeneficiary("bob", 10))
+        assertEquals(mapOf("threespeakfund" to 1100, "ecency" to 500, "bob" to 1000), shares(m))
+        assertEquals("""[[0,{"beneficiaries":[{"account":"bob","weight":1000},{"account":"ecency","weight":500},{"account":"threespeakfund","weight":1100}]}]]""", published(m))
+        m.close()
+
+        // without the video its share is gone too; taking Ecency's row away leaves the rest
+        val w2 = World(this)
+        w2.supportPercent = 5
+        val m2 = w2.newPost(this)
+        w2.fill(m2, this)
+        m2.setBody("Watch this: https://play.3speak.tv/embed?v=spike-alice/vid123", TextSelection(0))
+        assertNull(m2.addBeneficiary("bob", 10))
+        m2.setBody("no video any more", TextSelection(0))
+        m2.removeBeneficiary("ecency")
+        assertEquals(mapOf("bob" to 1000), shares(m2))
+        assertFalse(m2.current.supportsEcency)
+        // the chip turned off and on again
+        m2.toggleSupport()
+        assertEquals(mapOf("bob" to 1000, "ecency" to 500), shares(m2))
+        m2.toggleSupport()
+        testScheduler.advanceUntilIdle()
+        assertEquals(mapOf("bob" to 1000), shares(m2))
+        assertEquals(9000, m2.current.authorWeight)
+    }
+
+    @Test
+    fun anAccountAddedTwiceAtOnceIsListedOnce() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        val first = async { m.addBeneficiary("bob", 10) }
+        val second = async { m.addBeneficiary("bob", 10) }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(null, "Beneficiary exists already"), listOf(first.await(), second.await()))
+        assertEquals(listOf(BeneficiaryRoute("bob", 1000)), m.current.beneficiaries)
+    }
+
+    /** The saved support could not be read when the editor opened: publishing reads it, as RN did. */
+    @Test
+    fun aSupportShareThatCouldNotBeReadIsReadWhenPublishing() = runTest {
+        val w = World(this)
+        w.supportPercent = 5
+        w.apiDown = true
+        val m = w.newPost(this)
+        w.fill(m, this)
+        assertTrue(m.current.routes.isEmpty())
+        w.apiDown = false
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals("""[[0,{"beneficiaries":[{"account":"ecency","weight":500}]}]]""", w.ops().single()[1].jsonArray[1].jsonObject["extensions"].toString())
+    }
+
     @Test
     fun beneficiariesAndTheEcencySupportRoute() = runTest {
         val w = World(this)
@@ -2474,8 +3022,9 @@ class EditorModelTest {
         assertNull(m2.addBeneficiary("@Bob", 10))
         assertEquals("Beneficiary exists already", m2.addBeneficiary("bob", 5))
         assertEquals("Beneficiary exists already", m2.addBeneficiary(user, 5))
-        assertEquals(9000, m2.current.authorWeight)
+        assertEquals(8500, m2.current.authorWeight)
         m2.removeBeneficiary("bob")
+        m2.removeBeneficiary("ecency")
         assertTrue(m2.current.beneficiariesExplicit, "an emptied list is the author's choice")
         m2.submit()
         testScheduler.advanceUntilIdle()
@@ -3219,7 +3768,7 @@ class EditorModelTest {
         assertEquals(listOf("Draft one"), m.current.drafts.map { it.title })
         assertEquals(listOf("Weekly"), m.current.templates.map { it.templateName })
         assertEquals("Pending", m.current.schedules.single().statusLabel)
-        assertEquals("Unsynced", m.current.localDraft?.title)
+        assertEquals("Unsynced", m.current.unsynced.single().draft.title)
         m.cloneDraft("d1")
         testScheduler.advanceUntilIdle()
         assertEquals("Copy of Draft one", w.api.last { it.first == "drafts-add" }.second["title"]!!.jsonPrimitive.content)
@@ -3240,7 +3789,7 @@ class EditorModelTest {
         w.app.env.session.switchTo(other)
         testScheduler.advanceUntilIdle()
         assertEquals(other, m.current.username)
-        assertNull(m.current.localDraft)
+        assertTrue(m.current.unsynced.isEmpty())
     }
 
     /**
@@ -3297,6 +3846,65 @@ class EditorModelTest {
         m.close()
     }
 
+    private fun rows(count: Int, more: String = "") = (1..count).map {
+        Json.parseToJsonElement("""{"_id":"r$it","title":"Row $it","body":"b","permlink":"p$it","tags":"a","url":"https://images.example/$it.jpg","schedule":"2026-11-01T10:00:00+00:00","status":1,"modified":"2026-10-01T11:00:00.000Z","meta":{}$more}""").jsonObject
+    }
+
+    /** The lists page by offset: what was deleted moved the rest up, and the next page must not skip as many others. */
+    @Test
+    fun nothingIsMissingFurtherDownAfterRowsWereDeleted() = runTest {
+        val w = World(this)
+        w.paged = true
+        w.drafts += rows(65)
+        w.schedules += rows(25)
+        w.images += rows(45)
+        val m = w.app.env.draftsModel(0)
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.deleteDraft("r1")
+        testScheduler.advanceUntilIdle()
+        listOf("r2", "r3").forEach(m::toggleSelected)
+        m.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals((4..40).map { "r$it" }, m.current.drafts.map { it.id })
+        // everything shown goes: what is behind comes by itself, never "nothing here"
+        m.current.drafts.forEach { m.toggleSelected(it.id) }
+        m.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        assertEquals((41..60).map { "r$it" }, m.current.drafts.map { it.id })
+        // deleted while the next page is on its way, read before or after it
+        val gate = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if ("offset=" in r.url) gate.await() }
+        m.loadMore()
+        testScheduler.runCurrent()
+        m.deleteDraft("r60")
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals((41..65).map { "r$it" } - "r60", m.current.drafts.map { it.id })
+        assertTrue(m.current.draftsEnd)
+        m.setTab(1)
+        m.deleteSchedule("r2")
+        testScheduler.advanceUntilIdle()
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals((1..25).map { "r$it" } - "r2", m.current.schedules.map { it.id })
+        val gallery = w.app.env.uploadsModel(w.newPost(this))
+        gallery.start()
+        testScheduler.advanceUntilIdle()
+        listOf("r1", "r5").forEach(gallery::toggleSelected)
+        gallery.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        repeat(2) {
+            gallery.loadMore()
+            testScheduler.advanceUntilIdle()
+        }
+        assertEquals((1..45).map { "r$it" } - "r1" - "r5", gallery.current.images.map { it.id })
+        m.close()
+    }
+
     /**
      * #3782 review: the drafts list pages as it scrolls and stops for a failed load until Retry; each list stops only
      * for its own failure, so schedules that fail never stop older drafts from loading.
@@ -3326,6 +3934,50 @@ class EditorModelTest {
         m.close()
     }
 
+    /** Two planned posts whose titles start alike never share an address: the chain knows neither of them yet. */
+    @Test
+    fun plannedPostsWithTitlesThatStartAlikeGetAddressesOfTheirOwn() = runTest {
+        val w = World(this)
+        var made = 0
+        w.app.env.randomString = { "rnd${++made}" }
+        for (city in listOf("Berlin", "Paris")) {
+            val m = w.newPost(this)
+            w.fill(m, this)
+            m.setTitle("My weekly photo walk in $city")
+            m.setSchedule("2026-11-01T10:00:00+02:00")
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(EditorDone.Scheduled, m.current.done)
+            m.close()
+        }
+        val sent = w.api.filter { it.first == "schedules-add" }.map { it.second["permlink"]!!.jsonPrimitive.content }
+        assertEquals(2, sent.toSet().size, "$sent")
+        assertTrue(sent.all { it.startsWith("my-weekly-photo-walk-in-") }, "$sent")
+    }
+
+    @Test
+    fun suggestedTagsJoinTheOnesThereAndThePostKeepsItsCommunity() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setTagInput("hive-125125 bees ")
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.applyAiResult("suggest_tags", "", listOf("travel", "bees", "hive-150000", "photography")))
+        assertEquals(listOf("hive-125125", "bees", "travel", "photography"), m.current.tags)
+        assertEquals("hive-125125", m.current.community?.name)
+        // without a community the author's own list stays without one: where a post goes is the author's choice
+        m.selectCommunity(null)
+        listOf("travel", "photography").forEach(m::removeTag)
+        assertEquals(listOf("bees"), m.current.tags)
+        assertTrue(m.applyAiResult("suggest_tags", "", listOf("hive-150000", "travel")))
+        assertEquals(listOf("bees", "travel"), m.current.tags)
+        assertNull(m.current.community)
+        // ten at most, and a full list takes none
+        assertTrue(m.applyAiResult("suggest_tags", "", List(20) { "tag$it" }))
+        assertEquals(listOf("bees", "travel") + List(8) { "tag$it" }, m.current.tags)
+        assertFalse(m.applyAiResult("suggest_tags", "", listOf("another")))
+        assertEquals(10, m.current.tags.size)
+    }
+
     @Test
     fun schedulingSendsTheOptionsAndNeedsThePostingAuthority() = runTest {
         val w = World(this)
@@ -3337,7 +3989,7 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertTrue(w.app.broadcasts().isEmpty(), "a schedule is not a broadcast")
         val add = w.api.single { it.first == "schedules-add" }.second
-        assertEquals("my-first-post", add["permlink"]!!.jsonPrimitive.content)
+        assertEquals("my-first-post-rnd1", add["permlink"]!!.jsonPrimitive.content)
         assertEquals("2026-11-01T10:00:00+02:00", add["schedule"]!!.jsonPrimitive.content)
         assertEquals("false", add["reblog"]!!.jsonPrimitive.content)
         assertEquals("1000000.000 HBD", add["options"]!!.jsonObject["max_accepted_payout"]!!.jsonPrimitive.content)
@@ -3712,6 +4364,74 @@ class EditorModelTest {
         assertEquals(0, m.current.uploading)
     }
 
+    /** A picture taken in the app is nowhere else: a failed upload keeps it until it is sent again or given up. */
+    @Test
+    fun aPictureWhoseUploadFailedCanBeSentAgain() = runTest {
+        val w = World(this)
+        val host = FakeImageHost()
+        w.app.env.imageTransport = host
+        w.app.env.imageHost = "https://images.example"
+        w.app.env.uploadRetryDelay = { 1 }
+        val m = w.newPost(this)
+        m.setBody("text", TextSelection(4))
+        val uploads = w.app.env.uploadsModel(m)
+        val video = w.app.env.videoUploadModel(m)
+        host.answers.add { HttpResult(500, "") }
+        uploads.upload(listOf(image("photo.jpg")), insert = true)
+        testScheduler.advanceUntilIdle()
+        assertNotNull(uploads.current.alert)
+        assertTrue(uploads.current.canRetry)
+        assertEquals("text", m.current.body.trim())
+        assertNotNull(m.leavingQuestion(uploads, video))
+        uploads.retry()
+        assertNull(uploads.current.alert)
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertFalse(uploads.current.canRetry)
+        assertNull(m.leavingQuestion(uploads, video))
+        // one the server cannot take is not offered again; a message that was closed gives the picture up
+        host.answers.add { HttpResult(413, "") }
+        uploads.upload(listOf(image("big.jpg")), insert = true)
+        testScheduler.advanceUntilIdle()
+        assertNotNull(uploads.current.alert)
+        assertFalse(uploads.current.canRetry)
+        host.answers.add { HttpResult(500, "") }
+        uploads.upload(listOf(image("c.jpg")), insert = true)
+        testScheduler.advanceUntilIdle()
+        uploads.clearAlert()
+        assertFalse(uploads.current.canRetry)
+        assertNull(m.leavingQuestion(uploads, video))
+    }
+
+    /** Leaving asks while something uploads, and no saved draft ever holds the placeholder. */
+    @Test
+    fun leavingAsksWhileAPictureUploadsAndSavesNoPlaceholder() = runTest {
+        val w = World(this)
+        val host = FakeImageHost()
+        host.gate = CompletableDeferred()
+        w.app.env.imageTransport = host
+        w.app.env.imageHost = "https://images.example"
+        val m = w.newPost(this)
+        val uploads = w.app.env.uploadsModel(m)
+        val video = w.app.env.videoUploadModel(m)
+        uploads.upload(listOf(image("a.jpg")), insert = true)
+        testScheduler.runCurrent()
+        m.saveDraft()
+        testScheduler.runCurrent()
+        assertTrue(w.api.none { it.first == "drafts-add" }, "nothing but the placeholder: nothing to save")
+        assertFalse(m.current.isDraftSaving)
+        m.setTitle("A title")
+        m.setBody("Text\n" + m.current.body, TextSelection(4))
+        assertNotNull(m.leavingQuestion(uploads, video))
+        m.leave()
+        testScheduler.runCurrent()
+        val saved = w.api.single { it.first == "drafts-add" }.second.toString()
+        assertTrue("Text" in saved && "Uploading" !in saved, saved)
+        host.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(m.leavingQuestion(uploads, video))
+    }
+
     @Test
     fun uploadsBelongToTheEditorsAccountAndTokenAccountsSendTheirToken() = runTest {
         val w = World(this)
@@ -3855,6 +4575,52 @@ class EditorModelTest {
         testScheduler.advanceUntilIdle()
         assertTrue(next !== quick, "the sheet's model for that parent is new")
         assertEquals("", next.current.text)
+    }
+
+    /** An edit that takes a picture out of the text takes it off the post's cover too; what the text never held stays. */
+    @Test
+    fun aPictureTakenOutOfThePostIsNoLongerItsCover() = runTest {
+        suspend fun edited(meta: String, body: String, newBody: String): JsonObject {
+            val w = World(this)
+            w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", body)
+                .replace("""{"tags":["ecency","old"],"app":"peakd/1","format":"markdown"}""", """{"tags":["ecency","old"],"app":"peakd/1","format":"markdown",$meta}""")
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+            assertEquals(body, m.current.body)
+            m.setBody(newBody, TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            return Json.parseToJsonElement(field(w.ops().single(), 0, "json_metadata")).jsonObject
+        }
+        val a = "https://images.example/a.jpg"
+        val b = "https://images.example/b.jpg"
+        val cover = "https://images.example/cover.jpg"
+        // the only picture goes: no cover, and nothing that belonged to it
+        val none = edited(""""image":["$a"],"image_ratios":[1.5],"thumbnails":["$a"],"keep":"me"""", "Look\n\n![]($a)", "Look, no picture")
+        assertEquals(setOf("tags", "app", "format", "keep", "links", "type"), none.keys, "$none")
+        // one of two goes
+        val one = edited(""""image":["$a","$b"],"thumbnails":["$a"]""", "![]($a) ![]($b)", "only ![]($b)")
+        assertEquals("""["$b"]""", one["image"].toString())
+        assertFalse("thumbnails" in one, "$one")
+        // a cover that was never in the text stays, without the picture that was
+        val own = edited(""""image":["$cover","$a"],"image_ratios":[2,1.5]""", "![]($a)", "no picture")
+        assertEquals("""["$cover"]""", own["image"].toString())
+        assertFalse("image_ratios" in own, "$own")
+        // the older apps' nested copy goes with it (an edit writes that one over the post's own)
+        val nested = edited(""""meta":{"image":["$a"],"mood":"good"}""", "![]($a)", "no picture")
+        assertFalse(a in nested.toString(), "$nested")
+        assertEquals("good", nested["mood"]!!.jsonPrimitive.content)
+        // the post's only video goes, and with it the thumbnail made for it; a picture in the text stays
+        val video = "https://play.3speak.tv/embed?v=tester/vid123"
+        val noVideo = edited(""""image":["$cover","$a"],"thumbnails":["$cover"]""", "Watch\n$video\n![]($a)", "Read ![]($a)")
+        assertEquals("""["$a"]""", noVideo["image"].toString())
+        assertFalse(cover in noVideo.toString(), "$noVideo")
+        val last = edited(""""image":["$cover"]""", "Watch\n$video", "Read")
+        assertFalse("image" in last, "$last")
+        assertEquals("""["$cover"]""", edited(""""image":["$cover"]""", "Watch\n$video", "Watch it\n$video")["image"].toString())
+        // an edit of the words alone changes nothing about it
+        val words = edited(""""image":["$cover"],"image_ratios":[2]""", "words", "other words")
+        assertEquals("""["$cover"]""", words["image"].toString())
+        assertEquals("[2]", words["image_ratios"].toString())
     }
 
     // ---- edit recovery, cleanup, validation ----

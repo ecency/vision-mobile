@@ -52,6 +52,9 @@ internal class BodyEditTextView(context: Context) : EditText(context) {
     /** Set while the model's text is put in: that text is not a user edit (its selection ends as the model's). */
     var applying = false
 
+    /** The model's revision whose text was put in last. */
+    var revision = 0
+
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         // a cleared selection (-1, an accessibility service's set-selection without arguments) is no position
@@ -62,7 +65,7 @@ internal class BodyEditTextView(context: Context) : EditText(context) {
 /**
  * The body field. [text] and [selection] are the model's; they are put in when [revision] changes (a model edit: a
  * format, an insert, a draft that loads), never on the field's own typing. [onChange] gets every edit and selection
- * change. The focused EditText keeps its caret, and a selection handle being dragged, in view itself: it asks its
+ * change, with the revision the field shows: a key can come before it took over the model's latest. The focused EditText keeps its caret, and a selection handle being dragged, in view itself: it asks its
  * parents for that point and Compose scrolls the editor's column to it (tester report: selecting in a long draft).
  * [revealCaret] changing shows the caret once laid out, through [requester] (back from the preview, not focused).
  *
@@ -78,7 +81,7 @@ internal fun BodyEditText(
     placeholder: String,
     revealCaret: Int,
     requester: BringIntoViewRequester,
-    onChange: (String, TextSelection) -> Unit,
+    onChange: (String, TextSelection, Int) -> Unit,
     onFocus: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +122,7 @@ internal fun BodyEditText(
                 val lineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 24f, resources.displayMetrics)
                 if (Build.VERSION.SDK_INT >= 28) setLineHeight(lineHeight.toInt()) else setLineSpacing(lineHeight - textSize * 1.17f, 1f)
                 applying = true
+                this.revision = revision
                 setText(text)
                 setSelection(selection.start.coerceIn(0, text.length), selection.end.coerceIn(0, text.length))
                 applying = false
@@ -134,12 +138,12 @@ internal fun BodyEditText(
                         shown = now
                         shownSelection = TextRange(start, end)
                         if (applying) return
-                        changed(now, TextSelection(start, end))
+                        changed(now, TextSelection(start, end), this@apply.revision)
                     }
                 })
                 onSelection = { start, end ->
                     shownSelection = TextRange(start, end)
-                    changed(this@apply.text.toString(), TextSelection(minOf(start, end), maxOf(start, end)))
+                    if (!applying) changed(this@apply.text.toString(), TextSelection(minOf(start, end), maxOf(start, end)), this@apply.revision)
                 }
                 setOnFocusChangeListener { _, has -> focused = has; focusChanged(has) }
                 view = this
@@ -199,6 +203,7 @@ internal fun BodyEditText(
         val start = selection.start.coerceIn(0, text.length)
         val end = selection.end.coerceIn(0, text.length)
         v.applying = true
+        v.revision = revision
         if (v.text.toString() != text) v.setText(text)
         v.setSelection(start, end)
         v.applying = false

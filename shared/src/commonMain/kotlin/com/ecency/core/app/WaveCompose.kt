@@ -122,7 +122,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         val offer = Offer(open)
         offers += offer
         return WavePickerOffer(
-            picked = { image -> if (openedBy === offer) picked(image) },
+            picked = { prepare -> if (openedBy === offer) waiting?.complete(prepare) },
             withdraw = {
                 offers.remove(offer)
                 if (openedBy === offer) picked(null)
@@ -130,7 +130,8 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         )
     }
 
-    private var waiting: kotlinx.coroutines.CompletableDeferred<PickedImage?>? = null
+    /** The open pick, answered with what prepares the picture, or null when nothing was picked. */
+    private var waiting: kotlinx.coroutines.CompletableDeferred<(suspend () -> PickedImage?)?>? = null
 
     /** The composer whose picker the waiting pick was opened in. */
     private var openedBy: Offer? = null
@@ -140,17 +141,17 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
 
     /** The waiting pick ends: with the prepared image, or null when nothing was picked. Tests; apps use their offer. */
     internal fun picked(image: PickedImage?) {
-        waiting?.complete(image)
+        waiting?.complete(image?.let { { it } })
     }
 
     override suspend fun attach(username: String, source: WaveImageSource): String? {
         val offer = offers.lastOrNull() ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false))
         // a picker left over from an earlier request counts as cancelled
         waiting?.complete(null)
-        val request = kotlinx.coroutines.CompletableDeferred<PickedImage?>()
+        val request = kotlinx.coroutines.CompletableDeferred<(suspend () -> PickedImage?)?>()
         waiting = request
         openedBy = offer
-        val image = try {
+        val prepare = try {
             offer.open(source)
             request.await()
         } finally {
@@ -159,7 +160,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
                 openedBy = null
             }
         }
-        return ImageUploads.upload(env, username, image ?: return null)
+        return ImageUploads.uploadOrKeep(env, username, prepare?.invoke() ?: return null)
     }
 
     companion object {
@@ -177,9 +178,16 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
 }
 
 /** One composer's picker offer ([WaveUploadAttacher.offerPicker]). Main thread. */
-class WavePickerOffer internal constructor(private val picked: (PickedImage?) -> Unit, private val withdraw: () -> Unit) {
+class WavePickerOffer internal constructor(private val picked: ((suspend () -> PickedImage?)?) -> Unit, private val withdraw: () -> Unit) {
     /** This composer's picker closed: with the prepared image, or null when nothing was picked. */
-    fun picked(image: PickedImage?) = picked.invoke(image)
+    fun picked(image: PickedImage?) = picked.invoke(image?.let { { it } })
+
+    /**
+     * This composer's picker closed with a picture that [prepare] still has to read (null: it could not). It is prepared
+     * by the attach, not by the screen: the app lock may take the composer off the screen meanwhile, and a photo from
+     * the camera app exists nowhere else.
+     */
+    fun chosen(prepare: suspend () -> PickedImage?) = picked.invoke(prepare)
 
     /** The composer left: its picker is no longer offered, and a pick it opened is cancelled. */
     fun withdraw() = withdraw.invoke()
@@ -433,7 +441,12 @@ data class WaveComposeState(
      * Posting" and answers with [WaveComposeModel.answerAuthorityPrompt].
      */
     val authorityPrompt: Boolean = false,
+    /** The picture [error] is about, when it may still get through ([WaveComposeModel.retryImage]). */
+    internal val unsentImage: PickedImage? = null,
 ) {
+    /** The error offers "Try again" for the picture; closing it gives the picture up. */
+    val canRetryImage: Boolean get() = error != null && unsentImage != null
+
     /** Without the prefill counter (Swift sees no default arguments; keeps earlier callers compiling). */
     constructor(text: String, imageUrl: String?, isAttaching: Boolean, isSending: Boolean, error: AppError?, errorTitle: String, sent: PostKey?, username: String?) :
         this(text, imageUrl, isAttaching, isSending, error, errorTitle, sent, username, 0)
@@ -639,7 +652,14 @@ class WaveComposeModel internal constructor(
         setState { it.copy(poll = poll, sent = null) }
     }
 
-    fun clearError() = setState { it.copy(error = null) }
+    fun clearError() = setState { it.copy(error = null, unsentImage = null) }
+
+    /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
+    fun retryImage() {
+        val image = current.unsentImage ?: return
+        if (current.isAttaching || current.isSending || refuseOtherAccount()) return
+        upload(image, replaces = true)
+    }
 
     private fun refuseOtherAccount(): Boolean {
         if (owner != null && env.session.current.username == owner) return false
@@ -658,7 +678,7 @@ class WaveComposeModel internal constructor(
             return
         }
         val user = owner ?: return
-        setState { it.copy(isAttaching = true, error = null) }
+        setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
             try {
                 val url = attacher.attach(user, source)
@@ -668,7 +688,8 @@ class WaveComposeModel internal constructor(
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isAttaching = false, error = AppError.from(e, "waveCompose.attach"), errorTitle = SOMETHING_WRONG) }
+                val unsent = e as? ImageNotSent
+                attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attach"), unsent?.image)
             }
         }
     }
@@ -695,20 +716,28 @@ class WaveComposeModel internal constructor(
         val s = current
         if (s.isAttaching || s.isSending || s.imageUrl != null || s.videoEmbedUrl != null) return
         if (refuseOtherAccount()) return
+        upload(image, replaces = false)
+    }
+
+    private fun upload(image: PickedImage, replaces: Boolean) {
         val user = owner ?: return
-        setState { it.copy(isAttaching = true, error = null) }
+        setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
             try {
-                val url = ImageUploads.upload(env, user, image)
-                setState { it.copy(isAttaching = false, imageUrl = it.imageUrl ?: url) }
+                val url = ImageUploads.uploadOrKeep(env, user, image)
+                setState { it.copy(isAttaching = false, imageUrl = if (replaces) url else it.imageUrl ?: url) }
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isAttaching = false, error = AppError.from(e, "waveCompose.attachPrepared"), errorTitle = SOMETHING_WRONG) }
+                val unsent = e as? ImageNotSent
+                attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attachPrepared"), unsent?.image)
             }
         }
     }
+
+    private fun attachFailed(error: AppError, unsent: PickedImage?) =
+        setState { it.copy(isAttaching = false, error = error, errorTitle = SOMETHING_WRONG, unsentImage = unsent) }
 
     fun send() {
         val state = current
@@ -718,6 +747,13 @@ class WaveComposeModel internal constructor(
         // RN posts nothing for an empty body; a body of only spaces is refused here too
         if (Js.trim(body).isEmpty()) {
             setState { it.copy(error = AppError(ErrorKind.INVALID_INPUT, L.native.waveCompose.writeSomethingFirst, false), errorTitle = SOMETHING_WRONG) }
+            return
+        }
+        // a poll that is over already takes no votes; a wave that may be out already ([attempted]) is looked for first
+        fun pollIsOver() = state.poll?.isOverAt(env.nowMillis()) == true
+        fun refusePoll() = setState { it.copy(isSending = false, error = AppError(ErrorKind.INVALID_INPUT, L.native.ui.editor.pollEndedBody, false), errorTitle = SOMETHING_WRONG) }
+        if (!attempted && pollIsOver()) {
+            refusePoll()
             return
         }
         if (refuseOtherAccount()) return
@@ -739,6 +775,11 @@ class WaveComposeModel internal constructor(
                 // (find_comments, the chain state, not hivemind): the same body is the wave, published; another body is an edit,
                 // which must go without comment_options (write-once: resending them fails forever).
                 val onChain = if (attempted) env.api.hive.content(author, wave.permlink)?.body else null
+                // the first try is not out, or the text changed since (that is another wave): asked again before this one goes
+                if (onChain == null && pollIsOver()) {
+                    refusePoll()
+                    return@launch
+                }
                 attempted = true
                 if (onChain != body) {
                     val operations = if (onChain == null) wave.operations else wave.operations.filterNot { it is com.ecency.core.hive.CommentOptions }

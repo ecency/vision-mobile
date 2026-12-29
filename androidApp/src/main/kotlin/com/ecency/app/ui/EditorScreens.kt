@@ -296,14 +296,18 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     val uploads = remember(model) { entry.get("uploads") { env.uploadsModel(model) } }
     val uploadState by uploads.state.collectAsState()
     LaunchedEffect(model) { model.start() }
+    LaunchedEffect(state.draftId) { nav.reopens(model.reopenArgs) }
 
     var confirmSubmit by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    // why leaving asks: what would not be in the post
+    var confirmLeave by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var saveChoice by remember { mutableStateOf(false) }
     var draftPrompt by remember { mutableStateOf<EditorDone.Published?>(null) }
     var showFormats by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<String?>(null) }
+    val openSheet = remember(model) { entry.get("sheet") { OpenSheet() } }
+    var sheet by openSheet
     // debug launch (screenshots): once the editor knows its owner, the asked-for text and sheet
     LaunchedEffect(state.owner) {
         if (state.owner == null) return@LaunchedEffect
@@ -314,10 +318,10 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     val video = remember(model) { entry.get("video") { env.videoUploadModel(model) } }
     var videoNotice by remember { mutableStateOf<String?>(null) }
     // "Record Video": the recording comes back here (also after the lock or in a new process) and opens the sheet
-    val recordVideo = rememberVideoRecord(env, state.owner, "editor") { uri ->
+    val recordVideo = rememberVideoRecord(env, state.owner, "editor:${entry.id}") { uri ->
         val appContext = context.applicationContext
         video.launch {
-            if (video.refusal() != null) com.ecency.app.EditorImages.deleteIfCapture(appContext, uri) else com.ecency.app.EditorVideos.adopt(appContext, video, uri)
+            if (video.refusal() != null) com.ecency.app.EditorImages.deleteIfCapture(appContext, uri) else com.ecency.app.EditorVideos.adopt(appContext, video, uri, recorded = true)
         }
         if (video.refusal() == null) sheet = "video"
     }
@@ -329,8 +333,11 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
 
     fun leave() {
         if (state.isSending) return
+        val question = model.leavingQuestion(uploads, video)
         if (model.leavingLosesChanges) {
             confirmDiscard = true
+        } else if (question != null) {
+            confirmLeave = question
         } else {
             model.leave()
             nav.pop()
@@ -366,8 +373,12 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     }
     uploadState.alert?.let { text ->
         AlertDialog(
-            onDismissRequest = uploads::clearAlert, title = { Text(UiCopy.FAIL) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
-            confirmButton = { TextButton(onClick = uploads::clearAlert) { Text(UiCopy.OK) } },
+            // a tap beside it must not give a picture up
+            onDismissRequest = { if (!uploadState.canRetry) uploads.clearAlert() }, title = { Text(UiCopy.FAIL) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
+            confirmButton = {
+                if (uploadState.canRetry) TextButton(onClick = uploads::retry, modifier = Modifier.testTag("uploadRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = uploads::clearAlert) { Text(UiCopy.OK) }
+            },
+            dismissButton = if (uploadState.canRetry) ({ TextButton(onClick = uploads::clearAlert, modifier = Modifier.testTag("uploadGiveUp")) { Text(UiCopy.CANCEL) } }) else null,
         )
     }
 
@@ -384,8 +395,10 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             if (files.isEmpty()) env.ui.toast(UiCopy.INVALID_IMAGE) else uploads.upload(files, insert = insert)
         }
     }
-    // RN hasSharedIntent: content shared into the app lands in a new post once it loaded (text at the caret, images uploaded)
-    LaunchedEffect(model, state.loading, state.owner) {
+    // RN hasSharedIntent: content shared into the app lands in a new post once it loaded (text at the caret, images
+    // uploaded), also in the one that is open already
+    val shares = env.share.state.collectAsState().value.forEditor
+    LaunchedEffect(model, state.loading, state.owner, shares) {
         if (state.loading || model.args.kind != com.ecency.core.app.EditorKind.NEW_POST) return@LaunchedEffect
         val shared = env.share.takeForEditor(state.owner) ?: return@LaunchedEffect
         if (shared.text.isNotEmpty()) model.insertSnippet(shared.text)
@@ -551,7 +564,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
                             text = state.body, selection = state.selection, revision = state.bodyRevision, enabled = !state.isSending,
                             placeholder = if (state.isReply) EditorUiCopy.ADD_YOUR_REPLY else EditorUiCopy.TELL_US_SOMETHING,
                             revealCaret = revealCaret, requester = caretRequester,
-                            onChange = { text, selection -> model.setBody(text, selection) }, onFocus = { bodyFocused = it },
+                            onChange = model::setBody, onFocus = { bodyFocused = it },
                             modifier = Modifier.fillMaxWidth().heightIn(min = viewport)
                                 .padding(horizontal = 16.dp, vertical = 8.dp).bringIntoViewRequester(caretRequester).testTag("editorBody"),
                         )
@@ -695,6 +708,27 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             dismissButton = { TextButton(onClick = model::dismissPostingGrant) { Text(UiCopy.CANCEL) } },
         )
     }
+    if (state.pollEnded) {
+        AlertDialog(
+            onDismissRequest = model::dismissPollEnded, title = { Text(EditorUiCopy.POLL_ENDED_TITLE) }, text = { Text(EditorUiCopy.POLL_ENDED_BODY, Modifier.testTag("pollEndedText")) },
+            confirmButton = { TextButton(onClick = { model.dismissPollEnded(); sheet = "poll" }, modifier = Modifier.testTag("pollEndedChange")) { Text(EditorUiCopy.POLL_ENDED_CHANGE) } },
+            dismissButton = { TextButton(onClick = model::dismissPollEnded, modifier = Modifier.testTag("pollEndedCancel")) { Text(UiCopy.CANCEL) } },
+        )
+    }
+    confirmLeave?.let { question ->
+        AlertDialog(
+            onDismissRequest = { confirmLeave = null }, title = { Text(EditorUiCopy.LEAVE_TITLE) }, text = { Text(question) },
+            confirmButton = { TextButton(destructive = true, onClick = { confirmLeave = null; model.leave(); nav.pop() }, modifier = Modifier.testTag("leaveYes")) { Text(EditorUiCopy.LEAVE_YES) } },
+            dismissButton = { TextButton(onClick = { confirmLeave = null }, modifier = Modifier.testTag("leaveNo")) { Text(EditorUiCopy.KEEP_EDITING) } },
+        )
+    }
+    if (state.uploadUnfinished) {
+        AlertDialog(
+            onDismissRequest = model::dismissUploadUnfinished, title = { Text(EditorUiCopy.UPLOAD_UNFINISHED_TITLE) }, text = { Text(EditorUiCopy.UPLOAD_UNFINISHED_BODY, Modifier.testTag("uploadUnfinishedText")) },
+            confirmButton = { TextButton(onClick = model::publishWithoutUpload, modifier = Modifier.testTag("publishWithoutUpload")) { Text(EditorUiCopy.UPLOAD_UNFINISHED_PUBLISH) } },
+            dismissButton = { TextButton(onClick = model::dismissUploadUnfinished) { Text(EditorUiCopy.KEEP_EDITING) } },
+        )
+    }
     if (state.recoveryAvailable) {
         AlertDialog(
             onDismissRequest = {},
@@ -741,32 +775,28 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         )
     }
     when (sheet) {
-        "link" -> LinkDialog(state, onInsert = { label, url, type -> model.insertLink(label, url, type) }) { sheet = null }
-        "snippets" -> SnippetsSheet(remember { entry.get("snippets") { env.snippetsModel() } }, onPick = { model.insertSnippet(it); sheet = null }) { sheet = null }
-        "poll" -> PollSheet(state.poll, onAttach = { model.setPoll(it); sheet = null }, onReset = { model.setPoll(null) }) { sheet = null }
+        "link" -> LinkDialog(state, openSheet, onInsert = { label, url, type -> model.insertLink(label, url, type) }) { sheet = null }
+        "snippets" -> SnippetsSheet(remember { entry.get("snippets") { env.snippetsModel() } }, openSheet, onPick = { model.insertSnippet(it); sheet = null }) { sheet = null }
+        "poll" -> PollSheet(state.pollToEdit(System.currentTimeMillis()), openSheet, onAttach = { model.setPoll(it); sheet = null }, onReset = { model.setPoll(null) }) { sheet = null }
         "options" -> OptionsSheet(env, model, state) { sheet = null }
         "aiAssist" -> {
-            val assist = remember { env.aiAssistModel(model) }
-            DisposableEffect(assist) { onDispose { assist.close() } }
+            val assist = openSheet.model { env.aiAssistModel(model) }
             // the AI hub: the image generator and dictation open in its place, each as it opened from the toolbar before
             AiAssistSheet(assist, onImage = { sheet = "aiImage" }, onDictate = { sheet = "dictation" }) { sheet = null }
         }
         "video" -> VideoUploadSheet(video, onRecord = recordVideo) { sheet = null }
         "dictation" -> {
-            // leaving composition (the sheet closed, the editor popped, the app lock covering it) closes the model, which stops the microphone
-            val dictation = remember { env.dictationModel(model) }
-            DisposableEffect(dictation) { onDispose { dictation.close() } }
+            // the sheet closed or the editor popped closes the model, which stops the microphone and keeps the recording
+            val dictation = openSheet.model { env.dictationModel(model) }
             DictationSheet(dictation) { sheet = null }
         }
         "aiImage" -> {
-            val image = remember { env.aiImageModel(model) }
-            DisposableEffect(image) { onDispose { image.close() } }
+            val image = openSheet.model { env.aiImageModel(model) }
             AiImageSheet(image) { sheet = null }
         }
         // a sheet of its own each time it opens (RN mounts it on show): the body it reads is the body of that moment
         "translate" -> {
-            val translate = remember { env.composeTranslateModel(model, env.settings.contentLanguage) }
-            DisposableEffect(translate) { onDispose { translate.close() } }
+            val translate = openSheet.model { env.composeTranslateModel(model, env.settings.contentLanguage) }
             ComposeTranslateSheet(translate) { sheet = null }
         }
         "community" -> CommunitySheet(remember { entry.get("communities") { env.communityPickerModel() } }, onPick = { model.selectCommunity(it); sheet = null }) { sheet = null }
@@ -825,12 +855,12 @@ private fun MentionBar(env: AppEnvironment, model: EditorModel, state: EditorSta
 
 /** RN insertLinkModal: label, url and the type of link; the url must be a web link. */
 @Composable
-private fun LinkDialog(state: EditorState, onInsert: (String, String, EditorFormats.LinkType) -> Boolean, onDismiss: () -> Unit) {
+private fun LinkDialog(state: EditorState, form: OpenSheet, onInsert: (String, String, EditorFormats.LinkType) -> Boolean, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val selected = remember { state.body.substring(state.selection.start.coerceIn(0, state.body.length), state.selection.end.coerceIn(0, state.body.length)) }
-    var label by remember { mutableStateOf(if (EditorFormats.isWebLink(selected)) "" else selected) }
-    var url by remember { mutableStateOf(if (EditorFormats.isWebLink(selected)) selected else "") }
-    var type by remember { mutableStateOf(EditorFormats.LinkType.PLAIN) }
+    var label by form.field("label") { if (EditorFormats.isWebLink(selected)) "" else selected }
+    var url by form.field("url") { if (EditorFormats.isWebLink(selected)) selected else "" }
+    var type by form.field("type") { EditorFormats.LinkType.PLAIN }
     var invalid by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text(EditorUiCopy.INSERT_LINK) },
@@ -859,18 +889,26 @@ private fun LinkDialog(state: EditorState, onInsert: (String, String, EditorForm
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun SnippetsSheet(model: SnippetsModel, form: OpenSheet, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.start() }
-    var editing by remember { mutableStateOf<com.ecency.core.api.ecency.Snippet?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var editing by form.field<com.ecency.core.api.ecency.Snippet?>("editing") { null }
+    var adding by form.field("adding") { false }
+    var title by form.field("title") { "" }
+    var body by form.field("body") { "" }
+    fun write(snippet: com.ecency.core.api.ecency.Snippet?) {
+        title = snippet?.title.orEmpty()
+        body = snippet?.body.orEmpty()
+        editing = snippet
+        adding = snippet == null
+    }
     var deleting by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().testTag("snippetsSheet")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(EditorUiCopy.SNIPPETS, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() }.weight(1f))
-                TextButton(onClick = { adding = true }, modifier = Modifier.testTag("snippetAdd")) { Text(EditorUiCopy.ADD_SNIPPET_BUTTON, color = colors.blueText) }
+                TextButton(onClick = { write(null) }, modifier = Modifier.testTag("snippetAdd")) { Text(EditorUiCopy.ADD_SNIPPET_BUTTON, color = colors.blueText) }
             }
             if (state.showsEmpty) Text(EditorUiCopy.NO_SNIPPETS_FOUND, color = colors.darkGray, modifier = Modifier.padding(vertical = 24.dp).testTag("snippetsEmpty"))
             state.error?.takeIf { state.showsError }?.let { ErrorBlock(it, Modifier.padding(vertical = 16.dp), onRetry = model::refresh) }
@@ -883,7 +921,7 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
                             Text(s.body, color = colors.darkGray, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (s.id.isNotEmpty()) {
-                            Box(Modifier.padding(horizontal = 6.dp).clickable(role = Role.Button) { editing = s }.padding(8.dp).testTag("snippetEdit:${s.title}")) { Glyph(AppIcon.EDIT, colors.darkGray, 18.dp, description = EditorUiCopy.EDIT_SNIPPET) }
+                            Box(Modifier.padding(horizontal = 6.dp).clickable(role = Role.Button) { write(s) }.padding(8.dp).testTag("snippetEdit:${s.title}")) { Glyph(AppIcon.EDIT, colors.darkGray, 18.dp, description = EditorUiCopy.EDIT_SNIPPET) }
                             Box(Modifier.padding(horizontal = 6.dp).clickable(role = Role.Button) { deleting = s.id }.padding(8.dp).testTag("snippetDelete:${s.title}")) { Glyph(AppIcon.CLOSE, colors.darkGray, 18.dp, description = EditorUiCopy.DELETE_SNIPPET) }
                         }
                     }
@@ -893,8 +931,6 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
         }
     }
     if (adding || editing != null) {
-        var title by remember(editing) { mutableStateOf(editing?.title.orEmpty()) }
-        var body by remember(editing) { mutableStateOf(editing?.body.orEmpty()) }
         var incomplete by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { adding = false; editing = null }, title = { Text(if (editing != null) EditorUiCopy.EDIT_SNIPPET else EditorUiCopy.ADD_SNIPPET) },
@@ -923,12 +959,12 @@ private fun SnippetsSheet(model: SnippetsModel, onPick: (String) -> Unit, onDism
 /** RN pollsWizardContent. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PollSheet(current: PollDraft?, onAttach: (PollDraft) -> Unit, onReset: () -> Unit, onDismiss: () -> Unit) {
+internal fun PollSheet(current: PollDraft?, form: OpenSheet, onAttach: (PollDraft) -> Unit, onReset: () -> Unit, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val context = LocalContext.current
-    fun fresh() = PollDraft(endTime = isoString(System.currentTimeMillis() + PollDraft.DEFAULT_DAYS * 24L * 60 * 60 * 1000))
-    var poll by remember { mutableStateOf(current ?: fresh()) }
-    var more by remember { mutableStateOf(false) }
+    fun fresh() = PollDraft.fresh(System.currentTimeMillis())
+    var poll by form.field("poll") { current ?: fresh() }
+    var more by form.field("more") { false }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().testTag("pollSheet")) {
             Text(EditorUiCopy.CREATE_A_POLL, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
@@ -1075,7 +1111,7 @@ private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorS
                 }
                 BenefRow(state.owner.orEmpty(), state.authorWeight, removable = false)
                 val locked = EditorMeta.hasThreeSpeakEmbed(state.body)
-                state.beneficiaries.forEach { BenefRow(it.account, it.weight, removable = !(locked && it.account == EditorMeta.THREESPEAK_ACCOUNT)) }
+                state.routes.forEach { BenefRow(it.account, it.weight, removable = !(locked && it.account == EditorMeta.THREESPEAK_ACCOUNT)) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         benefPercent, { benefPercent = it.filter(Char::isDigit).take(3); benefError = null }, placeholder = { Text("%") },
@@ -1235,6 +1271,9 @@ internal fun UploadsSheet(
 
 // ---- drafts ----
 
+/** A question of the drafts screen: it [moves] a schedule to the drafts, or deletes (never told from its translated text). */
+private data class DraftConfirm(val question: String, val moves: Boolean, val run: () -> Unit)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, nav: ScreenNav) {
@@ -1244,7 +1283,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
         model.start()
         model.refreshLocalDraft()
     }
-    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var confirm by remember { mutableStateOf<DraftConfirm?>(null) }
     var unsynced by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().testTag("drafts")) {
         Column(Modifier.fillMaxSize()) {
@@ -1291,24 +1330,25 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
             Column(Modifier.weight(1f).verticalScroll(scroll).testTag("draftsList")) {
                 when (state.tab) {
                     0 -> {
-                        state.localDraft?.let { local ->
-                            RowCard("", local.title.ifEmpty { EditorUiCopy.UNTITLED }, local.body, local.tags.firstOrNull(), "", false, onClick = { nav.push(AppScreen.Editor()) }) {
+                        state.unsynced.forEach { entry ->
+                            val local = entry.draft
+                            RowCard("", local.title.ifEmpty { EditorUiCopy.UNTITLED }, local.body, local.tags.firstOrNull(), "", false, onClick = { nav.push(AppScreen.Editor(entry.args)) }) {
                                 Icon("unsyncedInfo", EditorUiCopy.UNSYNCED_DRAFT, AppIcon.WARNING) { unsynced = true }
                             }
                         }
                         state.drafts.forEach { d ->
                             RowCard(d.id, d.title, d.body, d.tags.firstOrNull(), d.modified.ifEmpty { d.created }, d.id in state.selectedDrafts, onClick = { nav.push(AppScreen.Editor.of("draft:${d.id}")) }) {
                                 Icon("clone:${d.title}", EditorUiCopy.CLONE, AppIcon.CLIPBOARD) { model.cloneDraft(d.id) }
-                                Icon("delete:${d.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = UiCopy.REMOVE_CONFIRM to { model.deleteDraft(d.id) } }
+                                Icon("delete:${d.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = DraftConfirm(UiCopy.REMOVE_CONFIRM, moves = false, { model.deleteDraft(d.id) }) }
                             }
                         }
                         if (state.showsEmpty) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
                     }
                     1 -> {
                         state.schedules.forEach { s ->
-                            RowCard(s.id, s.title, s.body, s.tags.firstOrNull(), s.schedule, s.id in state.selectedSchedules, onClick = { confirm = EditorUiCopy.MOVE_TO_DRAFTS_CONFIRM to { model.moveScheduleToDrafts(s.id) } }) {
+                            RowCard(s.id, s.title, s.body, s.tags.firstOrNull(), s.schedule, s.id in state.selectedSchedules, onClick = { confirm = DraftConfirm(EditorUiCopy.MOVE_TO_DRAFTS_CONFIRM, moves = true, { model.moveScheduleToDrafts(s.id) }) }) {
                                 Text(s.statusLabel, fontSize = 12.sp, color = when (s.status) { 3 -> Color(0xFF4FD688); 1, 2 -> colors.icon; else -> colors.redText }, modifier = Modifier.padding(end = 4.dp).testTag("scheduleStatus:${s.title}"))
-                                Icon("delete:${s.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = UiCopy.REMOVE_CONFIRM to { model.deleteSchedule(s.id) } }
+                                Icon("delete:${s.title}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = DraftConfirm(UiCopy.REMOVE_CONFIRM, moves = false, { model.deleteSchedule(s.id) }) }
                             }
                         }
                         if (state.showsEmpty) EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.testTag("draftsEmpty"))
@@ -1316,7 +1356,7 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
                     else -> {
                         state.templates.forEach { d ->
                             RowCard(d.id, d.templateName.ifEmpty { EditorUiCopy.UNTITLED_TEMPLATE }, d.body, d.tags.firstOrNull(), d.modified, d.id in state.selectedDrafts, onClick = { nav.push(AppScreen.Editor.of("template:${d.id}")) }) {
-                                Icon("delete:${d.templateName}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = EditorUiCopy.DELETE_TEMPLATE_CONFIRM to { model.deleteDraft(d.id) } }
+                                Icon("delete:${d.templateName}", UiCopy.DELETE, AppIcon.DISCARD) { confirm = DraftConfirm(EditorUiCopy.DELETE_TEMPLATE_CONFIRM, moves = false, { model.deleteDraft(d.id) }) }
                             }
                         }
                         if (state.showsEmpty) Text(EditorUiCopy.TEMPLATES_EMPTY, color = colors.darkGray, modifier = Modifier.padding(24.dp).testTag("draftsEmpty"))
@@ -1330,15 +1370,15 @@ fun DraftsScreen(env: AppEnvironment, model: com.ecency.core.app.DraftsModel, na
         }
         if (state.hasSelection) {
             Button(
-                onClick = { confirm = EditorUiCopy.REMOVE_ALL_CONFIRM to model::deleteSelected },
+                onClick = { confirm = DraftConfirm(EditorUiCopy.REMOVE_ALL_CONFIRM, moves = false, model::deleteSelected) },
                 colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.red), modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(24.dp).testTag("deleteSelected"),
             ) { Text(UiCopy.DELETE, color = Color.White) }
         }
     }
-    confirm?.let { (question, action) ->
+    confirm?.let { (question, moves, action) ->
         AlertDialog(
             onDismissRequest = { confirm = null }, title = { Text(question) },
-            confirmButton = { TextButton(destructive = !question.contains("move"), onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (question.contains("move")) EditorUiCopy.MOVE else UiCopy.DELETE) } },
+            confirmButton = { TextButton(destructive = !moves, onClick = { confirm = null; action() }, modifier = Modifier.testTag("confirmAction")) { Text(if (moves) EditorUiCopy.MOVE else UiCopy.DELETE) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text(UiCopy.CANCEL) } },
         )
     }

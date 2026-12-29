@@ -43,7 +43,7 @@ class UriVideoSource(context: Context, private val uri: Uri, override val name: 
 /** What the editor's video upload needs from the platform: the picked file's facts and a few frames of it. */
 object EditorVideos {
     /** Name, size and duration of a picked video; null when the provider gives no usable size. Off the main thread. */
-    suspend fun describe(context: Context, uri: Uri): PickedVideo? = withContext(Dispatchers.IO) {
+    suspend fun describe(context: Context, uri: Uri, recorded: Boolean = false): PickedVideo? = withContext(Dispatchers.IO) {
         var name: String? = null
         var size = -1L
         runCatching {
@@ -67,23 +67,24 @@ object EditorVideos {
         }.getOrNull()
         val appContext = context.applicationContext
         // the upload model lets go of the video when it is done with it: a recording of ours is deleted then
-        PickedVideo(UriVideoSource(context, uri, com.ecency.core.app.UploadNames.safe(name ?: "video.mp4"), size), duration, uri.toString()) {
+        PickedVideo(UriVideoSource(context, uri, com.ecency.core.app.UploadNames.safe(name ?: "video.mp4"), size), duration, uri.toString(), recorded) {
             EditorImages.deleteIfCapture(appContext, uri)
         }
     }
 
     /**
      * A picked or recorded video into [model]: its facts, then its frames. A video that cannot be read or is not
-     * taken (a short over 60 seconds) leaves no recording behind. False when the model did not take it.
+     * taken (a short over 60 seconds) leaves no recording behind. False when the model did not take it. [recorded]: it
+     * comes from "Record Video". [asked]: [VideoUploadModel.asked] when the picker closed.
      */
-    suspend fun adopt(context: Context, model: VideoUploadModel, uri: Uri): Boolean {
-        val video = describe(context, uri)
+    suspend fun adopt(context: Context, model: VideoUploadModel, uri: Uri, recorded: Boolean = false, asked: Int = model.asked): Boolean {
+        val video = describe(context, uri, recorded)
         if (video == null) {
             EditorImages.deleteIfCapture(context.applicationContext, uri)
             model.pickFailed()
             return false
         }
-        val pick = model.pick(video) ?: return false
+        val pick = model.pick(video, asked) ?: return false
         model.setThumbs(pick, frames(context, uri, video.durationMillis))
         return true
     }

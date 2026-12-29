@@ -40,7 +40,15 @@ data class ReplyState(
     val clipboardChip: Boolean = false,
     /** Bumped when the model replaced the text (dictation, AI assist, expand): the text field takes it. */
     val prefillSeq: Int = 0,
+    /** The picture [error] is about, when it may still get through ([ComposeReplyModel.retryImage]). */
+    internal val unsentImage: PickedImage? = null,
 ) {
+    /** The error offers "Try again" for the picture, not for the reply. */
+    val canRetryImage: Boolean get() = error != null && unsentImage != null
+
+    /** As [TipState.unsent]. */
+    val unsent: Boolean get() = text.isNotBlank() || imageUrl != null || isAttaching || isSending || unsentImage != null
+
     /** RN: an image alone is a reply too (its body is the image line). */
     val canSend: Boolean get() = (text.isNotBlank() || imageUrl != null) && !isSending && !isAttaching
 }
@@ -139,7 +147,15 @@ class ComposeReplyModel internal constructor(
      * image upload (the wave composer's [WaveImageAttacher]), attach one image; a second one replaces it, as RN.
      * Saved with the draft, apart from the text, as RN's reply cache kept it.
      */
-    fun attach(source: WaveImageSource) {
+    fun attach(source: WaveImageSource) = attaching { user, attacher -> attacher.attach(user, source) }
+
+    /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
+    fun retryImage() {
+        val image = current.unsentImage ?: return
+        attaching { user, _ -> ImageUploads.uploadOrKeep(env, user, image) }
+    }
+
+    private fun attaching(upload: suspend (String, WaveImageAttacher) -> String?) {
         val s = current
         if (s.isAttaching || s.isSending) return
         val user = owner
@@ -152,17 +168,18 @@ class ComposeReplyModel internal constructor(
             setState { it.copy(error = AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false)) }
             return
         }
-        setState { it.copy(isAttaching = true, error = null) }
+        setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
             try {
-                val url = attacher.attach(user, source)
+                val url = upload(user, attacher)
                 setState { it.copy(isAttaching = false, imageUrl = url ?: it.imageUrl, sent = null) }
                 if (url != null) saveNow()
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isAttaching = false, error = AppError.from(e, "composeReply.attach")) }
+                val unsent = e as? ImageNotSent
+                setState { it.copy(isAttaching = false, error = AppError.from(unsent?.cause ?: e, "composeReply.attach"), unsentImage = unsent?.image) }
             }
         }
     }
@@ -358,7 +375,7 @@ class ComposeReplyModel internal constructor(
             return
         }
         sends++
-        setState { it.copy(isSending = true, error = null, sent = null, conflict = false, authorityPrompt = false) }
+        setState { it.copy(isSending = true, error = null, sent = null, conflict = false, authorityPrompt = false, unsentImage = null) }
         val authorityRetry = authority.takeRetry()
         val text = bodyOf(state)
         val choice = conflictChoice
@@ -476,7 +493,7 @@ class ComposeReplyModel internal constructor(
         }
     }
 
-    fun clearError() = setState { it.copy(error = null) }
+    fun clearError() = setState { it.copy(error = null, unsentImage = null) }
 
     private fun localPost(author: String, permlink: String, body: String): Post {
         val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)

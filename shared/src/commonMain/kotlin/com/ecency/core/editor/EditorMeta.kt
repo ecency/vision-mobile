@@ -1,5 +1,6 @@
 package com.ecency.core.editor
 
+import com.ecency.core.api.wallet.WalletHistory
 import com.ecency.core.EcencyCore
 import com.ecency.core.api.model.JsValue
 import com.ecency.core.app.ErrorReports
@@ -47,7 +48,29 @@ data class PollDraft(
     /** RN pollsWizardContent: a question and no empty choice. */
     val isValid: Boolean get() = title.isNotEmpty() && choices.none { it.isEmpty() }
 
+    /** Nobody can vote at [millis] any more. An end that cannot be read counts: every reader takes it as long past. */
+    fun isOverAt(millis: Long): Boolean = (EditorMeta.isoMillis(endTime) ?: 0) <= millis
+
+    /** The poll as it is, or with [DEFAULT_DAYS] from [millis] when it would be over by then. */
+    fun renewed(millis: Long): PollDraft = if (isOverAt(millis)) copy(endTime = daysAfter(millis)) else this
+
+    /**
+     * A template's poll for a post begun at [nowMillis]: it runs as long as it did in the template made at [madeMillis]
+     * (RN kept the date, so a poll was over once the template was a week old); [DEFAULT_DAYS] when that is under a day.
+     */
+    internal fun startedAgain(madeMillis: Long?, nowMillis: Long): PollDraft {
+        val length = EditorMeta.isoMillis(endTime)?.let { end -> madeMillis?.let { end - it } }?.takeIf { it >= DAY_MILLIS }
+        return copy(endTime = if (length == null) daysAfter(nowMillis) else WalletHistory.isoOfMillis(nowMillis + length))
+    }
+
     companion object {
+        private const val DAY_MILLIS = 24L * 60 * 60 * 1000
+
+        private fun daysAfter(millis: Long) = WalletHistory.isoOfMillis(millis + DEFAULT_DAYS * DAY_MILLIS)
+
+        /** What the empty poll sheet starts from. */
+        fun fresh(nowMillis: Long) = PollDraft(endTime = daysAfter(nowMillis))
+
         const val NUMBER_OF_VOTES = "number_of_votes"
         const val TOKENS = "tokens"
         const val HP_TOKEN = "HIVE:HP"
@@ -259,7 +282,8 @@ object EditorMeta {
         set("preferred_interpretation", JsValue.Str(poll.interpretation))
         set("end_time", isoMillis(poll.endTime)?.let { JsValue.Num(kotlin.math.floor(it / 1000.0)) } ?: JsValue.Num(Double.NaN))
         set("allow_vote_changes", JsValue.Bool(poll.voteChange))
-        set("hive_votes", JsValue.Bool(poll.hideVotes))
+        // RN writes `hive_votes` and reads `hide_votes`, so its switch did nothing; every reader (web too) looks for this
+        set("hide_votes", JsValue.Bool(poll.hideVotes))
         set("ui_hide_res_until_voted", JsValue.Bool(poll.hideResults))
         set("max_choices_voted", JsValue.Num(poll.maxChoicesVoted.toDouble()))
         set("filters", JsValue.Obj().apply { set("account_age", JsValue.Num(poll.accountAge.toDouble())) })
@@ -376,6 +400,31 @@ object EditorMeta {
             merged.keys.forEach { set(it, merged[it]!!) }
             set("tags", strings(tags))
         }
+    }
+
+    /**
+     * A post's own metadata for an edit from [oldBody] to [newBody], without the pictures the author took out of the
+     * text: [makeJsonMetadataForUpdate] writes `image` only when the new text has one, so the last picture taken out
+     * stayed the post's cover in every feed (RN). Pictures the text never held (another app's cover) stay, but not the
+     * thumbnail of the post's only video once that is out: its first picture, as [restoreVideoThumbs] takes it.
+     */
+    fun withoutRemovedImages(old: JsValue.Obj, oldBody: String, newBody: String): JsValue.Obj {
+        val covers = ((old["image"] as? JsValue.Arr)?.items ?: listOfNotNull(old["image"])).filterIsInstance<JsValue.Str>().map { it.value }
+        val videosLeft = extractVideoEmbedUrls(newBody)
+        val thumb = restoreVideoThumbs(oldBody, covers).singleOrNull()?.takeIf { it.embedUrl !in videosLeft && it.thumbUrl !in oldBody }?.thumbUrl
+        fun removed(it: JsValue) = it is JsValue.Str && it.value.isNotEmpty() && (it.value in oldBody && it.value !in newBody || it.value == thumb)
+        val entries = old.keys.associateWith { old[it]!! }.toMutableMap()
+        for (key in listOf("image", "thumbnails")) {
+            val value = entries[key] ?: continue
+            val list = (value as? JsValue.Arr)?.items ?: listOf(value)
+            val kept = list.filterNot(::removed)
+            if (kept.size == list.size) continue
+            if (kept.isEmpty()) entries -= key else entries[key] = JsValue.Arr(kept)
+            // one ratio a picture, by its place
+            if (key == "image") entries -= "image_ratios"
+        }
+        (entries["meta"] as? JsValue.Obj)?.let { entries["meta"] = withoutRemovedImages(it, oldBody, newBody) }
+        return JsValue.Obj(entries)
     }
 
     /** cleanAiTools: only the truthy disclosure flags, null when there are none. */

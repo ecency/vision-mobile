@@ -819,8 +819,8 @@ struct WaveComposerSheet: View {
         }) { which in
             if let env {
                 switch which {
-                case .assist: AiAssistSheet(editor: model, env: env).environment(\.appTheme, theme)
-                case .dictation: DictationSheet(editor: model, env: env).environment(\.appTheme, theme)
+                case .assist: AiAssistSheet(Observed(env.aiAssistModel(editor: model), ownsModel: true)).environment(\.appTheme, theme)
+                case .dictation: DictationSheet(Observed(env.dictationModel(editor: model), ownsModel: true)).environment(\.appTheme, theme)
                 // the image sheet: a tapped upload is the wave's image (RN UploadsGalleryModal allowMultiple={false})
                 case .uploads:
                     QuickUploadsSheet(env: env, onPick: { model.pickUploaded(url: $0) }, onSource: { pendingSource = $0 })
@@ -835,7 +835,8 @@ struct WaveComposerSheet: View {
             checkClipboard()
         }
         .themedSheet(isPresented: $pollSheet) {
-            PollSheet(current: state.poll, onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
+            let current = state.poll?.renewed(millis: Int64(Date().timeIntervalSince1970 * 1000))
+            PollSheet(current: current, form: SheetForm(PollForm(current)), onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
                 .environment(\.appTheme, theme)
         }
         .onChange(of: state.sent) { _, sent in if sent != nil { onClose() } }
@@ -843,8 +844,10 @@ struct WaveComposerSheet: View {
         .onChange(of: state.prefillSeq) { _, _ in text = composer.state.text }
         // RN: a publish HiveSigner refused for the missing ecency.app authority offers the grant; closing it is a skip
         .postingAuthorityPrompt(isPresented: state.authorityPrompt, onAnswer: { model.answerAuthorityPrompt(grant: $0) }, onDismiss: { model.answerAuthorityPrompt(grant: false) })
-        .alert(state.errorTitle, isPresented: Binding(get: { composer.state.error != nil }, set: { if !$0 { model.clearError() } })) {
-            Button(UiCopy.shared.OK) { model.clearError() }
+        .alert(state.errorTitle, isPresented: Binding(get: { composer.state.error != nil }, set: { _ in })) {
+            // closing the message gives the picture up, so only its own buttons do
+            if state.canRetryImage { Button(UiCopy.shared.TRY_AGAIN) { model.retryImage() } }
+            Button(state.canRetryImage ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearError() }
         } message: {
             Text(state.error?.text ?? "")
         }

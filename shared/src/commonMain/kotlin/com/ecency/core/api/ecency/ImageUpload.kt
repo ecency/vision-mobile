@@ -235,6 +235,9 @@ class ImageUploader(
         const val MAX_RETRIES = 2
         private val RETRY_STATUSES = setOf(502, 503, 504)
 
+        /** Whether the same picture may go through later: not one the server cannot take, nor for a refused account. */
+        fun mayPassLater(e: Throwable): Boolean = !(e is ImageUploadRefused || e is EcencyHttpException && (e.status == 400 || e.status == 413))
+
         /** RN's upload error copy (`alert.decrypt_fail_alert`, `payloadTooLarge`, `quotaExceeded`, `invalidImage`, `fail`), and a refused account. */
         fun message(e: Throwable): String = when {
             e is ImageSigningUnavailable -> L.alert.decryptFailAlert

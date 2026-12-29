@@ -334,6 +334,73 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(element(again, "tag-test").exists, again.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tag-'")).allElementsBoundByIndex.map { "\($0.identifier)=\(String(describing: $0.value))" }.joined(separator: ", "))
     }
 
+    /// What was written from a template and not saved yet has its row among the drafts, and opens as it was left.
+    func testAPostWrittenFromATemplateIsFoundAmongTheDrafts() {
+        var app = launch(["-openScreen", "editor:template:demo-t1"])
+        XCTAssertTrue(body(app).waitForExistence(timeout: 20), app.debugDescription)
+        let loaded = NSPredicate(format: "value BEGINSWITH %@", "## This week")
+        expectation(for: loaded, evaluatedWith: body(app))
+        waitForExpectations(timeout: 10)
+        body(app).focusAndType(" fifty")
+        Thread.sleep(forTimeInterval: 1.5)
+        app.terminate()
+        app = launch(["-keepFakeStore", "YES", "-openScreen", "drafts"])
+        let row = element(app, "draft-row-Weekly update")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+        row.tap()
+        let kept = NSPredicate(format: "value CONTAINS %@", "fifty")
+        expectation(for: kept, evaluatedWith: body(app))
+        waitForExpectations(timeout: 10)
+    }
+
+    /// A draft whose poll is over: the question leads to the poll sheet, which has a new end ready.
+    func testAPollThatIsOverLeadsToThePollSheet() {
+        let app = launch(["-openScreen", "editor:draft:demo-o28"])
+        let title = element(app, "editor-title")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), app.debugDescription)
+        expectation(for: NSPredicate(format: "value == %@", "Older draft 28"), evaluatedWith: title)
+        waitForExpectations(timeout: 10)
+        app.buttons["editor-submit"].tap()
+        XCTAssertTrue(app.alerts["Publishing new post"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Yes"].tap()
+        XCTAssertTrue(app.alerts["Choose a new end for the poll"].waitForExistence(timeout: 5), app.debugDescription)
+        app.alerts.buttons["Change end time"].tap()
+        let attach = app.buttons["poll-attach"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(element(app, "poll-question").value as? String, "Tea or coffee?")
+        attach.tap()
+        XCTAssertTrue(attach.waitForNonExistence(timeout: 10))
+        // the poll is open again: the publish goes on
+        app.buttons["editor-submit"].tap()
+        XCTAssertTrue(app.alerts["Publishing new post"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Yes"].tap()
+        XCTAssertFalse(app.alerts["Choose a new end for the poll"].waitForExistence(timeout: 3))
+    }
+
+    /// An answer for a text that is not in the post: it asks before it replaces what is written.
+    func testAnAiAnswerForAnotherTextAsksBeforeItReplacesThePost() {
+        let app = launch(["-openScreen", "editor"])
+        let text = "This is the body of the post and it is long enough for the writing assistant to accept it as its input text."
+        write(app, title: "Native post", body: text)
+        tapTool(app, "tool-ai-assist")
+        XCTAssertTrue(element(app, "ai-action-improve").waitForExistence(timeout: 10), app.debugDescription)
+        element(app, "ai-action-improve").tap()
+        element(app, "ai-text").focusAndType("Another line. ")
+        app.buttons["ai-submit"].tap()
+        XCTAssertTrue(element(app, "ai-result").waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["ai-apply"].tap()
+        let question = app.alerts["Replace the whole text?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
+        question.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["ai-apply"].exists, "the result stays on the sheet")
+        app.buttons["ai-apply"].tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.buttons["Replace"].tap()
+        expectation(for: NSPredicate(format: "value BEGINSWITH %@", "This is a synthetic answer of the demo assistant."), evaluatedWith: body(app))
+        waitForExpectations(timeout: 10)
+        XCTAssertFalse(app.buttons["ai-apply"].exists)
+    }
+
     func testSnippetsAndGalleryImagesGoInAtTheCaret() {
         let app = launch(["-openScreen", "editor"])
         XCTAssertTrue(body(app).waitForExistence(timeout: 20), app.debugDescription)

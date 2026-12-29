@@ -47,6 +47,19 @@ class PostTagsTest {
         )
     }
 
+    /** The row shows a post's first tags; the rest is neither drawn nor looked up, however many a post carries. */
+    @Test
+    fun theRowEndsAfterAPostsFirstTags() {
+        val written = List(PostTags.MAX_NAMES * 3) { "hive-${100_002 + it}" }
+        val many = post(Json.encodeToString(written))
+        assertEquals(listOf("hive-100001") + written.take(PostTags.MAX_NAMES - 1), PostTags.names(many), "the category first, as ever")
+        assertEquals(PostTags.MAX_NAMES - 1, PostTags.lookups(many).size)
+        assertEquals(PostTags.MAX_NAMES, PostTags.of(many).size)
+        // the category keeps its place when the post names it further on
+        val late = post(Json.encodeToString(written + "hive-100001"))
+        assertEquals("hive-100001", PostTags.names(late).first())
+    }
+
     @Test
     fun aStringOrJunkMetadataStillGivesARow() {
         assertEquals(listOf("hive-100001", "photography"), PostTags.names(post("\"photography\"")))

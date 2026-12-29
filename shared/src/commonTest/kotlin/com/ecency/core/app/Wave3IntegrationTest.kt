@@ -379,7 +379,7 @@ class Wave3IntegrationTest {
             assertTrue(restored.restoredFor(owner = null, current = null).screens.none { it.route.requiresLogin }, "saved by nobody, nobody signed in: a guest gets no saved editor")
         }
         // the saved navigation carries ids only, never a title, a body or a tag the writer typed
-        val line = NavState().push(AppScreen.Editor.of("draft:d1")).encode().last()
+        val line = NavState().push(AppScreen.Editor.of("draft:d1")).encode()[1]
         assertTrue("d1" in line && "NEW_POST" in line)
     }
 
@@ -816,6 +816,48 @@ class Wave3IntegrationTest {
         assertTrue(composer.current.canPublish)
     }
 
+    /** A photo taken in the app is nowhere else: one that did not get through stays with its composer until it does. */
+    @Test
+    fun aPictureThatDidNotGetThroughCanBeSentAgain() = runTest {
+        val w = WaveWorld(this)
+        val composer = w.app.env.waves.composer()
+        val reply = ComposeReplyModel(w.app.env, PostKey("spike-author", "a-post"), com.ecency.core.api.model.Post("spike-author", "a-post"))
+        testScheduler.advanceUntilIdle()
+        val url = "https://images.example/DQm/photo.jpg"
+        fun take(attach: (WaveImageSource) -> Unit) {
+            attach(WaveImageSource.CAMERA)
+            testScheduler.advanceUntilIdle()
+            w.attacher.picked(photo())
+            testScheduler.advanceUntilIdle()
+        }
+        w.host.answer = { HttpResult(503, "") }
+        take(composer::attach)
+        take(reply::attach)
+        assertTrue(composer.current.canRetryImage && reply.current.canRetryImage)
+        // still down: it stays
+        composer.retryImage()
+        reply.retryImage()
+        testScheduler.advanceUntilIdle()
+        assertTrue(composer.current.canRetryImage && reply.current.canRetryImage)
+        w.host.answer = { HttpResult(200, """{"url":"$url"}""") }
+        composer.retryImage()
+        reply.retryImage()
+        testScheduler.advanceUntilIdle()
+        assertEquals(url, composer.current.imageUrl)
+        assertEquals(url, reply.current.imageUrl)
+        assertNull(composer.current.error)
+        assertNull(reply.current.error)
+        // one the host cannot take is not offered again, and a closed message gives the picture up
+        w.host.answer = { HttpResult(413, "") }
+        take(composer::attach)
+        assertNotNull(composer.current.error)
+        assertFalse(composer.current.canRetryImage)
+        w.host.answer = { HttpResult(503, "") }
+        take(composer::attach)
+        composer.clearError()
+        assertFalse(composer.current.canRetryImage)
+    }
+
     @Test
     fun aWaveImageUploadBelongsToTheOwnerEvenWhenTheAccountChangesMeanwhile() = runTest {
         val w = WaveWorld(this)
@@ -953,6 +995,30 @@ class Wave3IntegrationTest {
         assertTrue(second.isActive, "a late dismissal from a composer that left does not cancel another's pick")
         stays.picked(null)
         assertNull(second.await())
+    }
+
+    /** The app lock covers the composer right after the camera app closed: the photo exists nowhere else. */
+    @Test
+    fun aPictureThatWasTakenIsPreparedAndSentAlthoughItsComposerLeftTheScreen() = runTest {
+        val w = WaveWorld(this)
+        w.attacher.onPick = null
+        val offer = w.attacher.offerPicker { }
+        val sent = async { w.attacher.attach(alice, WaveImageSource.CAMERA) }
+        testScheduler.runCurrent()
+        val prepared = CompletableDeferred<PickedImage?>()
+        offer.chosen { prepared.await() }
+        testScheduler.runCurrent()
+        offer.withdraw()
+        testScheduler.runCurrent()
+        prepared.complete(photo())
+        assertEquals("https://images.example/DQm/photo.jpg", sent.await())
+        assertEquals(listOf(alice), w.host.signers)
+        // one that could not be read ends the attach
+        val again = w.attacher.offerPicker { }
+        val none = async { w.attacher.attach(alice, WaveImageSource.CAMERA) }
+        testScheduler.runCurrent()
+        again.chosen { null }
+        assertNull(none.await())
     }
 
     @Test

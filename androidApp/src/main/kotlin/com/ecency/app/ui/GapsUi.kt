@@ -249,8 +249,9 @@ fun androidx.compose.foundation.layout.BoxScope.ScrollTopFab(visible: Boolean, d
  * the same shared model as on the Waves tab; "Post your first Wave" opens the wave composer here.
  */
 @Composable
-fun FeedWavesCard(env: com.ecency.core.app.AppEnvironment, username: String, onCheckIn: () -> Unit) {
-    var composer by remember(username) { mutableStateOf<com.ecency.core.app.WaveComposeModel?>(null) }
+fun FeedWavesCard(env: com.ecency.core.app.AppEnvironment, entry: StackEntry, username: String, onCheckIn: () -> Unit) {
+    val openComposer = remember(entry) { entry.get("feed:composer") { OpenComposer<com.ecency.core.app.WaveComposeModel>() } }
+    var composer by openComposer
     val lock by env.appLock.state.collectAsState()
     androidx.compose.runtime.LaunchedEffect(username, lock.hidesContent) {
         if (!lock.hidesContent) {
@@ -259,7 +260,7 @@ fun FeedWavesCard(env: com.ecency.core.app.AppEnvironment, username: String, onC
         }
     }
     WavesOnboardingCard(env, username, onWave = { composer = env.waves.composer() }, onCheckIn = onCheckIn)
-    composer?.let { c -> if (c.owner == username) WaveComposerSheet(env, c, onDismiss = { composer = null }) }
+    composer?.let { c -> if (c.owner == username) WaveComposerSheet(env, c, openComposer.sheet, onDismiss = { composer = null }) }
 }
 
 /** RN NewsletterSenderInfo: "{weekly} weekly • {monthly} monthly email subscribers", the copy link button and "Manage". */

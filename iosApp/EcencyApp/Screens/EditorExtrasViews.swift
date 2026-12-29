@@ -7,10 +7,8 @@ struct ComposeTranslateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
 
-    init(editor: EditorModel, env: AppEnvironment, language: String) {
-        // a model of its own each time the sheet opens (RN mounts it on show): it reads the body of that moment
-        _translate = StateObject(wrappedValue: Observed(env.composeTranslateModel(editor: editor, appLanguage: language), ownsModel: true))
-    }
+    /// A model of its own each time the sheet opens (RN mounts it on show): it reads the body of that moment.
+    init(_ model: @autoclosure @escaping () -> Observed<ComposeTranslateState>) { _translate = StateObject(wrappedValue: model()) }
 
     private var model: ComposeTranslateModel { translate.model as! ComposeTranslateModel }
 
@@ -131,8 +129,8 @@ struct AiAssistSheet: View {
     private let onImage: (() -> Void)?
     private let onDictate: (() -> Void)?
 
-    init(editor: AiTextTarget, env: AppEnvironment, onImage: (() -> Void)? = nil, onDictate: (() -> Void)? = nil) {
-        _assist = StateObject(wrappedValue: Observed(env.aiAssistModel(editor: editor), ownsModel: true))
+    init(_ model: @autoclosure @escaping () -> Observed<AiAssistState>, onImage: (() -> Void)? = nil, onDictate: (() -> Void)? = nil) {
+        _assist = StateObject(wrappedValue: model())
         self.onImage = onImage
         self.onDictate = onDictate
     }
@@ -158,6 +156,8 @@ struct AiAssistSheet: View {
 
     @ViewBuilder
     private func resultView(_ state: AiAssistState, _ result: AiAssistResult) -> some View {
+        // the last run's result, opened again
+        if let notice = state.notice { Text(notice).font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("ai-notice") }
         Text(EditorUiCopy.shared.RESULT).font(.footnote.bold()).foregroundStyle(theme.secondary)
         if result.isTitles {
             ForEach(Array(result.titles.enumerated()), id: \.offset) { index, title in
@@ -184,7 +184,7 @@ struct AiAssistSheet: View {
                 .buttonStyle(.prominentFill).accessibilityIdentifier("ai-apply")
         }
         AdaptiveStack {
-            Button(EditorUiCopy.shared.COPY) { if let value = model.copyValue { UIPasteboard.general.string = value } }.accessibilityIdentifier("ai-copy")
+            Button(EditorUiCopy.shared.COPY) { if let value = model.copyValue { UIPasteboard.general.string = value; model.copied() } }.accessibilityIdentifier("ai-copy")
             FormRowGap()
             Button(UiCopy.shared.TRY_AGAIN) { model.tryAgain() }.accessibilityIdentifier("ai-try-again")
             FormRowGap()
@@ -237,6 +237,9 @@ struct AiAssistSheet: View {
                 .frame(minHeight: 100, maxHeight: 220).padding(4).overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.border))
                 .disabled(state.unresolved || state.running).accessibilityIdentifier("ai-text")
             Text(state.countText).font(.caption).foregroundStyle(Int(state.text.utf16.count) < Int(state.minInput) ? theme.dangerText : theme.secondary).accessibilityIdentifier("ai-count")
+            if state.partOnly {
+                Text(AiAssistModel.companion.PART_ONLY).font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("ai-part-only")
+            }
         }
         if let insufficient = state.insufficientText {
             Text(insufficient).font(.footnote).foregroundStyle(theme.dangerText).announces(insufficient, debounce: true).accessibilityIdentifier("ai-insufficient")
@@ -263,6 +266,10 @@ struct AiAssistSheet: View {
         .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { assist.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
+        .alert(AiAssistModel.companion.REPLACE_TITLE, isPresented: Binding(get: { assist.state.asksReplace }, set: { if !$0 { model.dismissReplace() } })) {
+            Button(AiAssistModel.companion.REPLACE, role: .destructive) { if model.replaceAll() { dismiss() } }
+            Button(UiCopy.shared.CANCEL, role: .cancel) { model.dismissReplace() }
+        } message: { Text(AiAssistModel.companion.REPLACE_BODY) }
         .onAppear { model.start() }
         .accessibilityIdentifier("ai-assist-sheet")
     }
@@ -278,9 +285,9 @@ struct AiImageSheet: View {
     /// Opened as a screen of its own (the AiImageGeneratorScreen route): no editor, so nothing to insert into.
     private let standalone: Bool
 
-    init(editor: EditorModel?, env: AppEnvironment) {
-        standalone = editor == nil
-        _image = StateObject(wrappedValue: Observed(editor.map { env.aiImageModel(editor: $0) } ?? env.aiImageScreenModel(), ownsModel: true))
+    init(_ model: @autoclosure @escaping () -> Observed<AiImageState>, standalone: Bool = false) {
+        self.standalone = standalone
+        _image = StateObject(wrappedValue: model())
     }
 
     private var model: AiImageModel { image.model as! AiImageModel }
@@ -295,6 +302,7 @@ struct AiImageSheet: View {
 
     @ViewBuilder
     private func resultView(_ state: AiImageState, _ address: String) -> some View {
+        if let notice = state.notice { Text(notice).font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("ai-image-notice") }
         // through the app's image loader (the proxy's Accept header, README "Image formats")
         LoadedImageView(src: address, maxWidth: viewport?.width ?? 600, contentMode: .scaleAspectFit) { _ in }
         .background(theme.lightBackground)
@@ -392,15 +400,13 @@ struct AiImageSheet: View {
 
 /// RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more, and a
 /// swipe down closes it (no Done button: it had nothing left to do). Stop is
-/// the tap that spends points, and says how many. A recording goes on in the background and ends when this sheet
-/// goes away (closing it closes the model, which stops the microphone; README "Background media").
+/// the tap that spends points, and says how many. A recording goes on in the background; when this sheet goes away
+/// it stops, and waits unsent for the next one (README "Background media").
 struct DictationSheet: View {
     @StateObject private var dictation: Observed<DictationState>
     @Environment(\.appTheme) private var theme
 
-    init(editor: AiTextTarget, env: AppEnvironment) {
-        _dictation = StateObject(wrappedValue: Observed(env.dictationModel(editor: editor), ownsModel: true))
-    }
+    init(_ model: @autoclosure @escaping () -> Observed<DictationState>) { _dictation = StateObject(wrappedValue: model()) }
 
     private var model: DictationModel { dictation.model as! DictationModel }
     /// The clock's 44 pt, following Dynamic Type.
@@ -462,6 +468,8 @@ struct DictationSheet: View {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .onAppear { model.start() }
+        // the model may outlive the sheet (EditorWork), a recording never goes on without it
+        .onDisappear { model.sheetHidden() }
         .onChange(of: state.askPermission) { _, ask in
             // the system's microphone prompt, on the first Record
             if ask { IosDictationRecorder.requestPermission { granted in model.permissionAnswered(granted: granted) } }
@@ -480,6 +488,7 @@ struct VideoUploadSheet: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
     @State private var picker: Source?
+    /// The strip and the picked thumbnail as the model has them (it outlives this sheet).
     @State private var frames: [UIImage] = []
     @State private var customThumb: UIImage?
     @State private var notice: String?
@@ -495,25 +504,45 @@ struct VideoUploadSheet: View {
     private func pickedThumb(_ images: [PickedImage]) {
         guard let image = images.first else { notice = UiCopy.shared.INVALID_IMAGE; return }
         model.setCustomThumb(image: image)
-        customThumb = UIImage(data: EditorVideos.data(image.bytes))
+        showThumbs()
+    }
+
+    private func showThumbs() {
+        let state = model.current
+        frames = (0 ..< state.thumbCount).compactMap { model.thumb(index: $0).flatMap { UIImage(data: EditorVideos.data($0.bytes)) } }
+        customThumb = state.customThumb ? model.thumbImage().flatMap { UIImage(data: EditorVideos.data($0.bytes)) } : nil
     }
 
     private var model: VideoUploadModel { video.model as! VideoUploadModel }
 
-    private func picked(_ url: URL?, _ name: String?) {
-        picker = nil
+    private func picked(_ url: URL?, _ name: String?, recorded: Bool = false, asked: Int32) {
         guard let url else { return }
-        Task {
-            frames = []
-            customThumb = nil
-            if let cut = await EditorVideos.adopt(url, name: name, into: model) { frames = cut }
-        }
+        let model = self.model
+        Task { await EditorVideos.adopt(url, name: name, recorded: recorded, asked: asked, into: model) }
     }
 
-    /// A video that was picked or recorded and never sent goes with the sheet (and its copy).
+    /// The library closed: its answer may come much later and only fills the model, whatever is open by then.
+    private func libraryClosed() -> (URL?, String?) -> Void {
+        picker = nil
+        let asked = model.asked
+        return { url, name in picked(url, name, asked: asked) }
+    }
+
+    /// A picked video that was never sent goes with the sheet (and its copy); a recording stays.
     private func close() {
         model.dismissed()
         dismiss()
+    }
+
+    /// Where a video comes from; again under a recording that was not sent, which another video may replace.
+    @ViewBuilder
+    private var sources: some View {
+        Button(VideoUploadModel.companion.RECORD) {
+            if VideoCameraPicker.isAvailable { picker = .camera } else { notice = VideoUploadModel.companion.NO_CAMERA }
+        }
+        .accessibilityIdentifier("video-record")
+        Button(VideoUploadModel.companion.CHOOSE) { picker = .library }.accessibilityIdentifier("video-choose")
+        Button(MediaPickCopy.shared.FILES) { files = .video }.accessibilityIdentifier("video-files")
     }
 
     /// RN `_effectiveThumb`: the image that will be the thumbnail.
@@ -525,17 +554,13 @@ struct VideoUploadSheet: View {
 
     var body: some View {
         let state = video.state
+        let asked = model.asked
         NavigationStack {
             // scrolls when large text needs more than the sheet's height
             FittedSheetScroll {
             VStack(alignment: .leading, spacing: 12) {
                 if !state.hasVideo {
-                    Button(VideoUploadModel.companion.RECORD) {
-                        if VideoCameraPicker.isAvailable { picker = .camera } else { notice = VideoUploadModel.companion.NO_CAMERA }
-                    }
-                    .accessibilityIdentifier("video-record")
-                    Button(VideoUploadModel.companion.CHOOSE) { picker = .library }.accessibilityIdentifier("video-choose")
-                    Button(MediaPickCopy.shared.FILES) { files = .video }.accessibilityIdentifier("video-files")
+                    sources
                     // a video that cannot be used (RN's notice: a short over 60 seconds) is said here
                     if let error = state.error { Text(error).font(.footnote).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier("video-error") }
                 } else {
@@ -582,7 +607,10 @@ struct VideoUploadSheet: View {
                     }
                     ProgressView(value: min(max(state.progress / 100, 0), 1)).tint(theme.accentText).accessibilityIdentifier("video-progress")
                     if let error = state.error { Text(error).font(.footnote).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier("video-error") }
+                    if state.offersSources { sources }
                 }
+                // the video or its thumbnail may be in iCloud only: the app's own bar is under this sheet
+                if MediaLoading.shared.isShown { MediaLoadingNotice() }
                 AdaptiveStack {
                     Button(state.uploading ? UiCopy.shared.CANCEL : UiCopy.shared.CLOSE) { if state.uploading { model.cancel() } else { close() } }.accessibilityIdentifier("video-close")
                     FormRowGap()
@@ -599,26 +627,25 @@ struct VideoUploadSheet: View {
         .interactiveDismissDisabled(state.uploading)
         .themedSheet(item: $picker) { which in
             switch which {
-            case .library: VideoPicker { url, name in picked(url, name) }.ignoresSafeArea()
-            case .camera: VideoCameraPicker { url in picked(url, nil) }.ignoresSafeArea()
+            case .library: VideoPicker { libraryClosed() }.ignoresSafeArea()
+            case .camera: VideoCameraPicker { url in picker = nil; picked(url, nil, recorded: true, asked: model.asked) }.ignoresSafeArea()
             case .thumbnail:
                 // RN _handleOpenImagePicker: prepared like any upload (no metadata, 1920 px), then the signed image upload
-                PhotoPicker(limit: 1, onResults: { count in if count == 0 { picker = nil } }, onPicked: { images in
-                    picker = nil
-                    pickedThumb(images)
-                }).ignoresSafeArea()
+                PhotoPicker(limit: 1, onResults: { _ in picker = nil }, onPicked: { pickedThumb($0) }).ignoresSafeArea()
             }
         }
         .mediaSourceChooser(isPresented: $thumbChoice, title: VideoUploadModel.companion.SELECT_THUMB, options: MediaSourceMenus.shared.attachment(),
                             identifier: { $0 == .files ? "video-thumb-files" : "video-thumb-library" }) { source in
             if source == .files { files = .videoThumbnail } else { picker = .thumbnail }
         }
-        .mediaFileImporter(surface: $files, onImages: { _, images in if !images.isEmpty { pickedThumb(images) } }, onVideo: { url, name in picked(url, name) })
+        .mediaFileImporter(surface: $files, onImages: { _, images in if !images.isEmpty { pickedThumb(images) } }, onVideo: { url, name in picked(url, name, asked: asked) })
         .alert(EditorUiCopy.shared.NOTICE, isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button(UiCopy.shared.OK, role: .cancel) { notice = nil }
         } message: { Text(notice ?? "") }
         // swiped away: the same as Close
         .onDisappear { if !video.state.uploading { model.dismissed() } }
+        // another video, or the sheet again over the same one
+        .onChange(of: "\(state.previewRef ?? "")#\(state.thumbCount)", initial: true) { showThumbs() }
         .onChange(of: state.done) { _, done in if done { dismiss() } }
         .accessibilityIdentifier("video-sheet")
     }

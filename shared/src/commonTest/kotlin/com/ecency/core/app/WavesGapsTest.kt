@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -34,6 +35,7 @@ class WavesGapsTest {
     private var quests = mutableMapOf(alice to """{"daily":[],"streak":{"current":0}}""", bob to """{"daily":[],"streak":{"current":0}}""")
     private var questsDown = false
     private var activityStatus = 200
+    private var refusing = false
 
     private fun chain(): suspend FakeTransport.(Sent) -> HttpResult = { req ->
         when (req.method) {
@@ -44,7 +46,7 @@ class WavesGapsTest {
             "bridge.get_account_posts" -> if ("ecency.waves" in req.body) {
                 FakeTransport.result(req, """[{"author":"ecency.waves","permlink":"waves-2026-10-06","json_metadata":{"tags":["ecency","waves"]}}]""")
             } else FakeTransport.result(req, "[]")
-            "condenser_api.broadcast_transaction" -> FakeTransport.result(req, "null")
+            "condenser_api.broadcast_transaction" -> if (refusing) FakeTransport.error(req, -32000, "not now") else FakeTransport.result(req, "null")
             "condenser_api.get_following" -> FakeTransport.result(req, "[]")
             else -> TestApp.chain(req) ?: HttpResult(500, "")
         }
@@ -323,7 +325,8 @@ class WavesGapsTest {
     // ---- the wave composer: poll and the video seam ----
 
     /** The goldens were recorded with app version 4.0.0; the app writes the version it is. */
-    private fun String.atThisVersion() = replace("\"ecency/4.0.0-mobile\"", "\"ecency/${com.ecency.core.EcencyCore.VERSION}-mobile\"")
+    /** The golden with this app's version, and "Show voters" under the key readers look for (RN wrote `hive_votes`, EditorGoldenTest). */
+    private fun String.atThisVersion() = replace("\"ecency/4.0.0-mobile\"", "\"ecency/${com.ecency.core.EcencyCore.VERSION}-mobile\"").replace("\"hive_votes\":", "\"hide_votes\":")
 
     private fun broadcastComment(app: TestApp) =
         app.broadcasts().last().params.jsonArray[0].jsonObject.getValue("operations").jsonArray.first().jsonArray[1].jsonObject
@@ -379,6 +382,54 @@ class WavesGapsTest {
         composer.setVideoEmbed(embed)
         assertNull(composer.current.videoEmbedUrl, "the owner is not signed in: nothing is attached to their composer")
         assertTrue(composer.current.error != null, "and it is said")
+    }
+
+    @Test
+    fun aWaveIsNotSentWithAPollThatIsOver() = runTest {
+        val app = app()
+        val composer = app.env.waves.composer()
+        composer.setText("What do you drink in the morning? #poll")
+        val poll = PollDraft(title = "Tea or coffee?", choices = listOf("Tea", "Coffee"), endTime = "2026-10-06T12:10:00.000Z")
+        composer.setPoll(poll)
+        app.now += 20 * 60 * 1000
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty())
+        assertNotNull(composer.current.error)
+        assertEquals(poll, composer.current.poll)
+        composer.setPoll(composer.current.poll!!.renewed(app.now))
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+    }
+
+    /** The first try failed, and the poll ended before the next one: a wave that is not out yet does not go with it. */
+    @Test
+    fun aPollThatEndsAfterAFailedTryIsNotSentWithTheNextOne() = runTest {
+        for (changed in listOf(false, true)) {
+            val app = app()
+            val composer = app.env.waves.composer()
+            composer.setText("What do you drink in the morning? #poll")
+            composer.setPoll(PollDraft(title = "Tea or coffee?", choices = listOf("Tea", "Coffee"), endTime = "2026-10-06T12:10:00.000Z"))
+            refusing = true
+            composer.send()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(composer.current.error)
+            val tried = app.broadcasts().size
+            refusing = false
+            composer.clearError()
+            app.now += 20 * 60 * 1000
+            if (changed) composer.setText("What do you drink in the evening? #poll")
+            composer.send()
+            testScheduler.advanceUntilIdle()
+            assertEquals(tried, app.broadcasts().size, "changed: $changed")
+            assertNotNull(composer.current.error)
+            assertFalse(composer.current.isSending)
+            composer.setPoll(composer.current.poll!!.renewed(app.now))
+            composer.send()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(composer.current.sent)
+        }
     }
 
     @Test
