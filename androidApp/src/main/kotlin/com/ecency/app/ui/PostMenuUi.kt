@@ -194,10 +194,12 @@ fun FeedxOverlays(ui: FeedxUi) {
 
     ui.menu?.let { request ->
         val items by produceState<List<PostMenuItem>?>(null, request) { value = env.postActions.menu(request.post, request.context) }
+        // read here, before the sheet: Compose passes on a change only of what was read, and an answer from a worker
+        // thread (tests) can come while the sheet is composed for the first time
+        val list = items
         ModalBottomSheet(onDismissRequest = { ui.menu = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
             // scrolls: the menu is taller than a short window at a larger text size
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp).testTag("postMenu")) {
-                val list = items
                 if (list == null) {
                     LoadingBlock()
                 } else {
