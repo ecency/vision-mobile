@@ -38,6 +38,7 @@ object DemoAuthServices {
             demoChat.http(request)?.let { return@AuthHttp it }
             DemoWallet.http(request.url, request.body)?.let { return@AuthHttp it }
             demoBlog(request.method, request.url, request.body)?.let { return@AuthHttp it }
+            if ("/dmca/dmca-" in request.url) return@AuthHttp demoTakedown(request.url)
             demoRecap(request.url, request.body)?.let { return@AuthHttp it }
             demoPrivateApi(request.url, nowMillis(), request.body)?.let { return@AuthHttp it }
             // the email digest sheet: no subscription yet, and a subscribe that waits for its confirmation mail
@@ -141,11 +142,10 @@ object DemoAuthServices {
 
     /**
      * The year recap (#3811), synthetic: 2026 is a full year and 2025 a quiet one for every demo account, a community has
-     * a 2026 recap and too few posts in 2025, and the DMCA list is empty. The owner is the account the code names
+     * a 2026 recap and too few posts in 2025. The owner is the account the code names
      * (`demo-access-<user>`), else the seeded current account. Nothing reaches the recap API.
      */
     private fun demoRecap(url: String, body: String?): HttpResult? {
-        if (url == com.ecency.core.api.ecency.DmcaPostList.URL) return HttpResult(200, """{"posts":[]}""")
         val path = url.substringAfter("/private-api/recap/", "").takeIf { it.isNotEmpty() } ?: return null
         val o = runCatching { Json.parseToJsonElement(body ?: "{}").jsonObject }.getOrNull()
         val code = o?.get("code")?.jsonPrimitive?.content.orEmpty()
@@ -438,6 +438,15 @@ object DemoAuthServices {
     /** What `/private-api/spotlights` answers in demo runs; empty unless a run sets it (the apps' `demoSpotlight` option). */
     var demoSpotlights: String = "[]"
 
+    /** Demo runs with a post of the feed and an account taken down (the apps' `demoTakedowns` option); else nothing is. */
+    var demoTakedowns: Boolean = false
+
+    private fun demoTakedown(url: String): HttpResult {
+        val list = url.substringAfterLast("dmca-").removeSuffix(".json")
+        val name = if (!demoTakedowns) null else when (list) { "posts" -> "@spike-bob/fake-post-2"; "accounts" -> "spike-dave"; else -> null }
+        return HttpResult(200, """{"$list":[${name?.let { "\"$it\"" }.orEmpty()}]}""")
+    }
+
     /** One synthetic feature spotlight for every signed-in account (UI tests, screenshots). */
     const val SAMPLE_SPOTLIGHT =
         """[{"id":"demo-waves","feature":"waves","title":"Say it in a wave","description":"Short posts with images, polls and video, in the Waves tab.","button_text":"Learn more","button_link":"https://ecency.com/faq","platforms":["mobile"],"weight":1}]"""
@@ -474,7 +483,9 @@ object DemoAuthServices {
         """{"_id":"demo-t1","title":"Weekly update","body":"## This week","tags":"spike","modified":"2026-10-04T10:00:00.000Z","created":"2026-10-04T10:00:00.000Z","meta":{"postTemplate":true,"templateName":"Weekly"}}""",
     ) + (1..28).map { i ->
         val day = (28 - i + 1).toString().padStart(2, '0')
-        """{"_id":"demo-o$i","title":"Older draft $i","body":"An older synthetic draft.","tags":"spike","modified":"2026-09-${day}T10:00:00.000Z","created":"2026-09-${day}T10:00:00.000Z","meta":{}}"""
+        // the oldest has a poll that is over by now (its editor asks for a new end)
+        val meta = if (i == 28) """{"poll":{"title":"Tea or coffee?","choices":["Tea","Coffee"],"endTime":"2026-09-08T10:00:00.000Z"}}""" else "{}"
+        """{"_id":"demo-o$i","title":"Older draft $i","body":"An older synthetic draft.","tags":"spike","modified":"2026-09-${day}T10:00:00.000Z","created":"2026-09-${day}T10:00:00.000Z","meta":$meta}"""
     }
 
     internal fun demoWave(author: String, permlink: String, body: String, video: Boolean = false): String =

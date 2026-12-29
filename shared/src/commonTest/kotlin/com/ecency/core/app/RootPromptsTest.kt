@@ -73,15 +73,17 @@ class RootPromptsTest {
     @Test
     fun theRuleItself() {
         val all = RootPrompt.entries.toSet()
-        assertEquals(listOf(RootPrompt.OWNER_KEY, RootPrompt.ACCOUNT_NOTICE, RootPrompt.UPDATE, RootPrompt.ANNOUNCEMENT, RootPrompt.DIGEST), RootPrompt.entries.toList(), "the order of turns")
-        assertNull(RootPromptRule.pick(null, blocked = true, pending = all))
-        assertNull(RootPromptRule.pick(RootPrompt.UPDATE, blocked = true, pending = all), "a lock takes the prompt on screen down too")
-        assertNull(RootPromptRule.pick(null, blocked = false, pending = emptySet()))
-        assertEquals(RootPrompt.OWNER_KEY, RootPromptRule.pick(null, blocked = false, pending = all))
-        assertEquals(RootPrompt.ACCOUNT_NOTICE, RootPromptRule.pick(null, blocked = false, pending = all - RootPrompt.OWNER_KEY))
-        assertEquals(RootPrompt.ANNOUNCEMENT, RootPromptRule.pick(null, blocked = false, pending = setOf(RootPrompt.DIGEST, RootPrompt.ANNOUNCEMENT)))
-        assertEquals(RootPrompt.DIGEST, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, pending = all), "the one on screen is never replaced")
-        assertEquals(RootPrompt.UPDATE, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, pending = setOf(RootPrompt.UPDATE)), "an answered one gives way")
+        assertEquals(listOf(RootPrompt.SESSION_EXPIRED, RootPrompt.OWNER_KEY, RootPrompt.ACCOUNT_NOTICE, RootPrompt.UPDATE, RootPrompt.ANNOUNCEMENT, RootPrompt.DIGEST), RootPrompt.entries.toList(), "the order of turns")
+        assertNull(RootPromptRule.pick(null, blocked = true, sheetOpen = false, pending = all))
+        assertNull(RootPromptRule.pick(RootPrompt.UPDATE, blocked = true, sheetOpen = false, pending = all), "a lock takes the prompt on screen down too")
+        assertNull(RootPromptRule.pick(null, blocked = false, sheetOpen = false, pending = emptySet()))
+        assertEquals(RootPrompt.SESSION_EXPIRED, RootPromptRule.pick(null, blocked = false, sheetOpen = false, pending = all))
+        assertEquals(RootPrompt.ACCOUNT_NOTICE, RootPromptRule.pick(null, blocked = false, sheetOpen = false, pending = all - RootPrompt.OWNER_KEY - RootPrompt.SESSION_EXPIRED))
+        assertNull(RootPromptRule.pick(null, blocked = false, sheetOpen = true, pending = all), "nothing opens over an open sheet")
+        assertEquals(RootPrompt.DIGEST, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, sheetOpen = true, pending = all), "the sheet may be the prompt's own")
+        assertEquals(RootPrompt.ANNOUNCEMENT, RootPromptRule.pick(null, blocked = false, sheetOpen = false, pending = setOf(RootPrompt.DIGEST, RootPrompt.ANNOUNCEMENT)))
+        assertEquals(RootPrompt.DIGEST, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, sheetOpen = false, pending = all), "the one on screen is never replaced")
+        assertEquals(RootPrompt.UPDATE, RootPromptRule.pick(RootPrompt.DIGEST, blocked = false, sheetOpen = false, pending = setOf(RootPrompt.UPDATE)), "an answered one gives way")
         assertTrue(RootPromptRule.mayAskForRating(blocked = false, foreground = true, pending = emptySet()))
         assertFalse(RootPromptRule.mayAskForRating(blocked = true, foreground = true, pending = emptySet()))
         assertFalse(RootPromptRule.mayAskForRating(blocked = false, foreground = false, pending = emptySet()))
@@ -194,6 +196,45 @@ class RootPromptsTest {
         assertEquals(RootPrompt.ACCOUNT_NOTICE, shown(app))
         second.close()
         assertEquals(RootPrompt.ACCOUNT_NOTICE, shown(app))
+    }
+
+    /** On iPhone a prompt closes the sheet it opens over, a sign-in or a tip with what was typed in it. */
+    @Test
+    fun nothingOpensOverAnOpenSheet() = runTest {
+        val app = app()
+        app.env.sheetOpened()
+        raiseAll(app)
+        app.env.session.sessionRefused(alice)
+        assertNull(shown(app), "the form stays")
+        // one sheet gives way to the next: something is still open
+        app.env.sheetOpened()
+        app.env.sheetClosed()
+        assertNull(shown(app))
+        app.env.sheetClosed()
+        assertEquals(RootPrompt.SESSION_EXPIRED, shown(app), "once it is closed they have their turns")
+        // a prompt that is a sheet itself stays
+        app.env.sheetOpened()
+        assertEquals(RootPrompt.SESSION_EXPIRED, shown(app))
+        app.env.session.dismissExpiredSession()
+        assertNull(shown(app), "the next one waits until it is gone")
+        app.env.sheetClosed()
+        assertEquals(RootPrompt.UPDATE, shown(app))
+    }
+
+    @Test
+    fun theExpiredSessionWaitsForItsTurnAsTheOthersDo() = runTest {
+        val app = app(pin = true)
+        app.env.session.sessionRefused(alice)
+        assertNull(shown(app), "locked")
+        unlock(app)
+        assertEquals(RootPrompt.SESSION_EXPIRED, shown(app))
+        app.env.updates.check()
+        assertEquals(RootPrompt.SESSION_EXPIRED, shown(app))
+        assertFalse(app.env.rootPrompts.mayAskForRating())
+        app.env.session.requestLogin(alice)
+        assertEquals(RootPrompt.UPDATE, shown(app))
+        app.env.updates.later()
+        assertNull(shown(app))
     }
 
     @Test
