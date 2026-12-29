@@ -35,8 +35,10 @@ import coil3.request.ImageResult
 import com.ecency.app.ui.AppHost
 import com.ecency.app.ui.EcencyApp
 import com.ecency.app.ui.EcencyTheme
+import com.ecency.app.ui.FeedActions
 import com.ecency.app.ui.LocalReelPlayer
 import com.ecency.app.ui.ReelPlayer
+import com.ecency.app.ui.ShortsReels
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.api.waves.WavesApi
 import com.ecency.core.auth.AuthHttp
@@ -666,6 +668,28 @@ class WavesFlowsTest {
         compose.await("the first page, then the next one") { reelPages() == 4 }
         repeat(2) { nextReel() }
         compose.await("the next reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s3") }
+    }
+
+    /** The answer comes before the screen drew that it refreshes: what it asks for after a refresh does not depend on that. */
+    @Test
+    fun aRefreshThatIsAnsweredAtOnceAsksForTheNextReelsToo() {
+        nextReels = HttpResult(400, "")
+        val model = env.wavesTabsModel().shorts()
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                CompositionLocalProvider(LocalReelPlayer provides fakePlayer) { ShortsReels(env, model, FeedActions({}, {}, {}, {}), onReply = {}) }
+            }
+        }
+        compose.await("the next reels did not load") { model.current.error != null && !model.current.isLoadingMore }
+        compose.waitForIdle()
+        assertEquals(2, reelPages())
+        nextReels = HttpResult(200, "[${row("erin", "s3", video = true)}]")
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { model.refresh() }
+        compose.await("the first page is there again") { !model.current.isRefreshing }
+        assertEquals(3, reelPages())
+        compose.mainClock.autoAdvance = true
+        compose.await("the next page is asked for", boundMillis = 20_000) { reelPages() == 4 }
     }
 
     @Test

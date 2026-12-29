@@ -870,7 +870,8 @@ fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, o
     // a page after the last reel while the next ones load, or to ask for them again
     val pager = rememberPagerState { state.items.size + if (state.hasMorePage) 1 else 0 }
     LaunchedEffect(pager.settledPage, state.items) { model.setActive(state.items.getOrNull(pager.settledPage)?.key) }
-    LaunchedEffect(pager.settledPage, state.pages, state.items.size, state.isRefreshing) {
+    // hasMorePage: after an error a refresh may be over before it was ever drawn, and nothing else has changed then
+    LaunchedEffect(pager.settledPage, state.pages, state.items.size, state.isRefreshing, state.hasMorePage) {
         if (state.items.isNotEmpty() && pager.settledPage >= state.items.size - 2) model.loadMore()
     }
 
