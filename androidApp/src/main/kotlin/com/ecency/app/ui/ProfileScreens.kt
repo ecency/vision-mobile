@@ -1052,33 +1052,38 @@ fun BookmarksScreen(
         }
         val tab = state.tab
         val listState = remember(tab) { LazyListState() }
-        val count = when (tab) {
-            BookmarksTab.BOOKMARKS -> state.bookmarks.items.size
-            BookmarksTab.FAVORITES -> state.favorites.items.size
-            BookmarksTab.TAGS -> state.tags.items.size
+        val list = when (tab) {
+            BookmarksTab.BOOKMARKS -> state.bookmarks
+            BookmarksTab.FAVORITES -> state.favorites
+            BookmarksTab.TAGS -> state.tags
         }
+        val count = list.items.size
         val nearEnd by remember(listState) {
             derivedStateOf { val info = listState.layoutInfo; info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3 }
         }
-        LaunchedEffect(nearEnd, count, tab) { if (nearEnd) model.loadMore(tab) }
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("blist:${tab.name}")) {
-            val error = state.error(tab)
-            when {
-                count == 0 && state.isLoading(tab) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 32.dp)) }
-                count == 0 && error != null -> item(key = "error") { ErrorBlock(error, Modifier.padding(top = 32.dp), com.ecency.core.esie.EsiePlacement.ERROR) { model.retry(tab) } }
-                state.isEmpty(tab) -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 32.dp)) }
-            }
-            when (tab) {
-                BookmarksTab.BOOKMARKS -> itemsIndexed(state.bookmarks.items, key = { _, b -> "b:${b.id}:${b.author}/${b.permlink}" }) { i, b ->
-                    UserListItem(env, i, b.author, onClick = { onPost(b.author, b.permlink) }, text = "${b.author}/${b.permlink}", onLongClick = { remove = b })
+        // hasMore: a pull can bring a next page while the end stays on screen under as many rows as before
+        LaunchedEffect(nearEnd, count, tab, list.hasMore) { if (nearEnd) model.loadMore(tab) }
+        // a pull reads the lists again (RN had none here); without rows the list shows its own wait, not the indicator
+        PullToRefreshBox(isRefreshing = count > 0 && state.isLoading(tab), onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("blist:${tab.name}")) {
+                val error = state.error(tab)
+                when {
+                    count == 0 && state.isLoading(tab) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 32.dp)) }
+                    count == 0 && error != null -> item(key = "error") { ErrorBlock(error, Modifier.padding(top = 32.dp), com.ecency.core.esie.EsiePlacement.ERROR) { model.retry(tab) } }
+                    state.isEmpty(tab) -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 32.dp)) }
                 }
-                BookmarksTab.FAVORITES -> itemsIndexed(state.favorites.items, key = { _, f -> "f:${f.account}" }) { i, f ->
-                    UserListItem(env, i, f.account, onClick = { onUser(f.account) }, onLongClick = { remove = f })
+                when (tab) {
+                    BookmarksTab.BOOKMARKS -> itemsIndexed(state.bookmarks.items, key = { _, b -> "b:${b.id}:${b.author}/${b.permlink}" }) { i, b ->
+                        UserListItem(env, i, b.author, onClick = { onPost(b.author, b.permlink) }, text = "${b.author}/${b.permlink}", onLongClick = { remove = b })
+                    }
+                    BookmarksTab.FAVORITES -> itemsIndexed(state.favorites.items, key = { _, f -> "f:${f.account}" }) { i, f ->
+                        UserListItem(env, i, f.account, onClick = { onUser(f.account) }, onLongClick = { remove = f })
+                    }
+                    BookmarksTab.TAGS -> items(state.tags.items, key = { "t:${it.tag}" }) { t -> TagRow(t, onClick = { onTag(t.tag) }, onLongClick = { remove = t }) }
                 }
-                BookmarksTab.TAGS -> items(state.tags.items, key = { "t:${it.tag}" }) { t -> TagRow(t, onClick = { onTag(t.tag) }, onLongClick = { remove = t }) }
-            }
-            if (count > 0) {
-                if (state.isLoadingMore(tab)) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error) { model.retry(tab) } }
+                if (count > 0) {
+                    if (state.isLoadingMore(tab)) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error) { model.retry(tab) } }
+                }
             }
         }
     }

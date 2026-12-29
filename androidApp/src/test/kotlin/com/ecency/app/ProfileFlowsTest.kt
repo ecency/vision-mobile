@@ -1163,6 +1163,22 @@ class ProfileFlowsTest {
     }
 
     @Test
+    fun aPullOnTheBookmarksReadsThemAgain() {
+        node.signIn()
+        launch(AppScreen.Bookmarks(0))
+        waitFor("user:alice")
+        // the first read held a page less: what is there now shows after the pull
+        node.moreSaved = true
+        assertEquals(1, node.privateCalls("bookmarks?").size)
+        compose.onNodeWithTag("blist:BOOKMARKS").performTouchInput { swipeDown() }
+        compose.await("read again") { idleMain(); node.privateCalls("bookmarks?format=wrapped&offset=0&").size == 2 }
+        // its next page follows although the end was on screen before and after
+        waitFor("user:carol")
+        assertTrue(exists("user:alice"))
+        compose.await("the indicator is gone") { idleMain(); !exists("refreshing") }
+    }
+
+    @Test
     fun bookmarksNeedAnAccount() {
         launch()
         compose.runOnUiThread { navigator.pushGated(AppScreen.Bookmarks(0), loggedIn = false) }
