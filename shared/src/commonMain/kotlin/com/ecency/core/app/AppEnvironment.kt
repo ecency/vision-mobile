@@ -577,6 +577,9 @@ class AppEnvironment(
     /** RN's app-wide "Not enough Resource Credits" offer ([offerRcIfShort]). One per app. */
     val rcOffer: RcOfferModel by lazy { RcOfferModel(dispatchers) }
 
+    /** Who the transfer and the delegation form warn about. One per app. */
+    val scamAccounts: ScamAccounts by lazy { ScamAccounts(auth.http, { prefs }, security.monotonicMillis) }
+
     /** Online or not, fed by the platform's network monitor. One per app. */
     val connectivity: ConnectivityModel by lazy { ConnectivityModel(dispatchers) }
 

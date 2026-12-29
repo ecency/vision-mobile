@@ -88,6 +88,23 @@ private extension UITextField {
 /// [value] is read anew each time: a field reads the model itself (`model.current`), whose answer is there before the next state is drawn.
 private func binding(_ value: @autoclosure @escaping () -> String, _ set: @escaping (String) -> Void) -> Binding<String> { Binding(get: value, set: set) }
 
+/// What could not be read, said where it would be, with a Retry.
+struct ReadFailedRow: View {
+    let text: String
+    let id: String
+    let retry: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        AdaptiveStack {
+            Text(text).font(.footnote).foregroundStyle(theme.dangerText).announces(text, debounce: true).accessibilityIdentifier(id)
+            FormRowGap()
+            Button(action: retry) { Text(UiCopy.shared.RETRY).foregroundStyle(theme.accentText) }
+                .buttonStyle(.borderless).frame(minHeight: minTapTarget).accessibilityIdentifier("\(id)-retry")
+        }
+    }
+}
+
 /// RN TransferView.
 struct TransferFormView: View {
     @EnvironmentObject private var app: AppContainer
@@ -175,6 +192,7 @@ struct TransferFormView: View {
                 ForEach(s.suggestions, id: \.self) { (n: String) in Button("@\(n)") { model.pickSuggestion(name: n) }.accessibilityIdentifier("suggestion-\(n)") }
             }
             if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true).accessibilityIdentifier("bad-actor") }
+            if s.scamUnchecked { ReadFailedRow(text: tcopy.SCAM_LIST_UNREAD, id: "scam-list-unread") { model.retryScamList() } }
             if s.tooManyRecipients { Text(tcopy.ONE_RECIPIENT).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.ONE_RECIPIENT, debounce: true).accessibilityIdentifier("one-recipient") }
             if !s.tokenChoices.isEmpty {
                 Picker(tcopy.SELECT_TOKEN, selection: binding(s.fund) { model.setFund(symbol: $0) }) {
@@ -214,6 +232,8 @@ struct TransferFormView: View {
             if s.isRecurrent {
                 WalletField(label: tcopy.EXECUTIONS_PLACEHOLDER, text: binding(model.current.executions) { model.setExecutions(text: $0) }, number: true, disabled: s.busy, id: "transfer-executions")
             }
+            if s.schedulesLoading { ProgressView().accessibilityIdentifier("schedules-loading") }
+            if s.schedulesUnread { ReadFailedRow(text: tcopy.SCHEDULES_UNREAD, id: "schedules-unread") { model.retrySchedules() } }
             if let date = s.existingScheduleDate {
                 Button(tcopy.DELETE_RECURRENT + String(date.prefix(10))) { model.deleteSchedule() }.foregroundStyle(theme.dangerText).accessibilityIdentifier("delete-schedule")
             }
@@ -315,6 +335,7 @@ struct DelegateFormView: View {
                 WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(model.current.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "delegate-to")
                 ForEach(s.suggestions, id: \.self) { n in Button("@\(n)") { model.pickSuggestion(name: n) } }
                 if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true) }
+                if s.scamUnchecked { ReadFailedRow(text: tcopy.SCAM_LIST_UNREAD, id: "scam-list-unread") { model.retryScamList() } }
                 if let hp = s.existingHp { Text("\(scopy.ALREADY_DELEGATED)\(bidiValue("@" + s.recipient))  \(bidiValue("\(hp) HP"))").font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("already-delegated") }
             }
             Section {
@@ -371,7 +392,7 @@ struct PowerDownFormView: View {
                             Button(tcopy.MAX) { model.max() }.buttonStyle(.borderless)
                         }
                         Slider(value: Binding(get: { min(1, (Double(s.hp) ?? 0) / max(s.maxHp, 0.001)) }, set: { model.setFraction(f: $0) })).disabled(s.busy)
-                        if !s.busy { Button(tcopy.NEXT) { model.next() }.disabled(!s.amountValid).accessibilityIdentifier("power-down-next") }
+                        if !s.busy { Button(tcopy.NEXT) { model.next() }.disabled(!s.nextEnabled).accessibilityIdentifier("power-down-next") }
                     } else {
                         ProgressView()
                     }
@@ -384,17 +405,18 @@ struct PowerDownFormView: View {
                         AdaptiveStack {
                             Text("@\(r.toAccount)")
                             FormRowGap()
-                            Text(LocaleFormat.shared.percent(value: Double(r.percent) / 100, maxFraction: 1, minFraction: 1) + (r.autoVest ? " HP" : "")).foregroundStyle(theme.secondary)
+                            Text(scopy.routePercent(route: r) + (r.autoVest ? " HP" : "")).foregroundStyle(theme.secondary)
                             Button { model.removeRoute(account: r.toAccount) } label: { Image(appIcon: .close).foregroundStyle(theme.dangerText).tapTarget() }.accessibilityLabel(UiCopy.shared.REMOVE)
                                 .buttonStyle(.borderless).disabled(s.routeBusy).accessibilityIdentifier("route-remove-\(r.toAccount)")
                         }
                     }
+                    if s.routesFailed && !s.routesLoading { ReadFailedRow(text: scopy.ROUTES_UNREAD, id: "routes-unread") { model.retryRoutes() } }
                     WalletField(label: tcopy.TO_PLACEHOLDER, text: $routeName, disabled: s.routeBusy, id: "route-account")
                     WalletField(label: scopy.PERCENT, text: $routePercent, number: true, disabled: s.routeBusy, id: "route-percent")
                     Toggle(scopy.AUTO_VESTS, isOn: $autoVest)
-                    if s.routeBusy { ProgressView() } else {
+                    if s.routeBusy || s.routesLoading { ProgressView() } else {
                         Button(UiCopy.shared.SAVE_CAPS) { model.addRoute(account: routeName, percent: Int32(routePercent) ?? 0, autoVest: autoVest); routeName = "" }
-                            .disabled(routeName.isEmpty || !(1...100).contains(Int(routePercent) ?? 0)).accessibilityIdentifier("route-save")
+                            .disabled(!s.canAddRoute || routeName.isEmpty || !(1...100).contains(Int(routePercent) ?? 0)).accessibilityIdentifier("route-save")
                     }
                 }
             }

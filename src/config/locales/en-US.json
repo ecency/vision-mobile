@@ -2720,7 +2720,9 @@
       "memo_encrypt_from_link": "This request has a memo starting with #, which would go on the blockchain as public text. Ecency encrypts memos only in its own wallet: send this transfer from there.",
       "decrypt_memo": "Decrypt memo",
       "decrypt_memo_failed": "This memo cannot be read with the keys on this device.",
-      "replaces": "Replaces: {amount}, {schedule}"
+      "replaces": "Replaces: {amount}, {schedule}",
+      "schedules_unread": "Your scheduled transfers could not be read: a new one replaces any you already have to the same person.",
+      "scam_list_unread": "The list of known scam accounts could not be checked."
     },
     "dapps": {
       "signing_info": "Ecency acts as your Hive signing extension. When a dApp asks you to log in with a browser extension like Keychain, Keeper, or Peak Vault, select that option. Ecency will handle the signing securely.",
@@ -2989,6 +2991,7 @@
       "delegation_change_zero_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: only 0, to end it, fits what you can delegate.",
       "delegation_unchanged": "Your delegation to @{to} is already {current} HP. Change the amount, or set 0 to end it.",
       "unknown_current": "Your current delegation to @{to} could not be read. This amount replaces it as the new total.",
+      "routes_unread": "Your withdraw accounts could not be read: a power down may go to another account.",
       "delegation_minimum": "Hive needs a delegation of at least {min} HP, and a change to one of at least {step} HP. To end a delegation, set it to 0.",
       "weekly": "+ {hive} HIVE",
       "already_delegated_to": "Already delegated to @{recipient}"

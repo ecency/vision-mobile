@@ -65,12 +65,16 @@ object StakeCopy {
     val SAME_USER: String get() = L.alert.sameUser
     val ADD_ROUTE_FAILED: String get() = L.alert.addWithdrawRouteFailed
     val REMOVE_ROUTE_FAILED: String get() = L.alert.removeWithdrawRouteFailed
+    val ROUTES_UNREAD: String get() = L.native.stake.routesUnread
     val AUTO_VESTS: String get() = L.transfer.autoVests
     val PERCENT: String get() = L.transfer.percent
 
     fun confirmSummary(hp: String, vests: String, to: String) = L.native.stake.confirmSummary(hp = hp, vests = vests, to = to)
 
     fun overwrite(prev: String) = L.transfer.confirmSummaryPara(prev = prev)
+
+    /** A withdraw route's part as shown: "25.0%". */
+    fun routePercent(route: WithdrawRoute): String = LocaleFormat.percent(route.percent / 100.0, 1, 1)
 
     fun nextPowerDown(days: Long, hp: String) = L.native.plurals.transfer.poweringDownInfo(days = days.toInt(), hp = hp)
 
@@ -109,10 +113,10 @@ internal object StakeMath {
 sealed interface StakePrompt {
     data class Alert(val title: String, val message: String) : StakePrompt
 
-    /** Delegation review (RN ACTION_MODAL): [summary] and, updating one, [overwrite]. [delegatee] and [vests] are what is signed. */
+    /** Delegation review (RN ACTION_MODAL): [summary] and, updating one, [overwrite] (with what could not be read). [delegatee] and [vests] are what is signed. */
     data class Review(val summary: String, val overwrite: String?, val vests: String, val delegatee: String) : StakePrompt
 
-    /** RN "Continue transaction?" for a power down; [summary] names the amount, [vests] is what is signed. */
+    /** RN "Continue transaction?" for a power down; [summary] names the amount and (beyond RN) the withdraw accounts, [vests] is what is signed. */
     data class ConfirmPowerDown(val vests: String, val summary: String) : StakePrompt
 
     data object ConfirmStop : StakePrompt
@@ -140,6 +144,8 @@ data class DelegateState(
     /** That read has answered or failed: review waits for it. */
     val existingRead: Boolean = false,
     val badActor: Boolean = false,
+    /** Who is a known scam account could not be read, now or before ([ScamAccounts]). */
+    val scamListFailed: Boolean = false,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -155,6 +161,9 @@ data class DelegateState(
     val remainingHp: String get() = StakeMath.hpDisplay((maxHp - (StakeMath.hp(hp) ?: 0.0)).coerceAtLeast(0.0))
 
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
+
+    /** [recipient] could not be looked up among the known scam accounts. */
+    val scamUnchecked: Boolean get() = scamListFailed && recipient.isNotEmpty()
 
     /** RN validateHP: above 0.001 and within the max, or exactly 0 to remove an existing delegation. */
     val amountValid: Boolean
@@ -253,7 +262,6 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
 
     private var lookup: Job? = null
     private var started = false
-    private var badActors: Set<String> = emptySet()
 
     /** The amount began as the recipient's current delegation, whether it was changed since or not. */
     private var preset = false
@@ -265,7 +273,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
             setState { it.copy(from = user) }
-            launch { badActors = runCatching { com.ecency.core.api.BadActors.load(env.auth.http) }.getOrDefault(emptySet()); setState { it.copy(badActor = it.recipient in badActors) } }
+            launch { readScamAccounts() }
             launch {
                 // best effort: without them the chain decides, as before (issue #3817)
                 val minimums = try {
@@ -301,6 +309,14 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         }
         scope.launch { env.events.collect { e -> if (e is AppEvent.SessionChanged && e.username != current.from) setState { it.copy(closed = true) } } }
     }
+
+    private suspend fun readScamAccounts() {
+        setState { it.copy(scamListFailed = false) }
+        val read = env.scamAccounts.read() != null
+        setState { it.copy(scamListFailed = !read, badActor = env.scamAccounts.flags(listOf(it.recipient))) }
+    }
+
+    fun retryScamList() = scope.launch { readScamAccounts() }
 
     fun setRecipient(text: String) {
         if (current.busy) return
@@ -368,7 +384,9 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         setState {
             // the current delegation: what it was, or that it could not be read (this amount replaces it either way)
             val overwrite = s.existingHp?.let(StakeCopy::overwrite) ?: StakeCopy.unknownCurrent(s.recipient).takeIf { s.existingRead && !s.existingKnown }
-            it.copy(prompt = StakePrompt.Review(StakeCopy.confirmSummary(StakeMath.hpText(hp), vestsText, s.recipient), overwrite, vestsText, s.recipient))
+            val unchecked = TransferCopy.SCAM_LIST_UNREAD.takeIf { env.scamAccounts.known() == null }
+            val notes = listOfNotNull(overwrite, unchecked).joinToString("\n\n").ifEmpty { null }
+            it.copy(prompt = StakePrompt.Review(StakeCopy.confirmSummary(StakeMath.hpText(hp), vestsText, s.recipient), notes, vestsText, s.recipient))
         }
     }
 
@@ -415,7 +433,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         lookup?.cancel()
         val name = current.recipient
         // every check reads the recipient's delegation again: review waits for this one's answer, not an earlier one's
-        setState { it.copy(badActor = name in badActors, existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false) }
+        setState { it.copy(badActor = env.scamAccounts.flags(listOf(name)), existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false) }
         if (name.isEmpty()) return
         lookup = scope.launch {
             if (!immediate) delay(TransferModel.LOOKUP_DEBOUNCE_MILLIS)
@@ -464,6 +482,10 @@ data class PowerDownState(
     val hp: String = "",
     val routes: List<WithdrawRoute> = emptyList(),
     val routesLoading: Boolean = false,
+    /** [routes] were read; until then an empty list says nothing. */
+    val routesRead: Boolean = false,
+    /** The last read of the routes failed: [routes] are none, or what an earlier read had. */
+    val routesFailed: Boolean = false,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -481,6 +503,12 @@ data class PowerDownState(
     val amountValid: Boolean get() = (StakeMath.hp(hp) ?: -1.0).let { it > 0 && it <= maxHp }
 
     val showRoutes: Boolean get() = routesOnly || !poweringDown
+
+    /** The question names the accounts a power down goes to: it waits for their read. */
+    val nextEnabled: Boolean get() = !busy && actionId == null && amountValid && !routesLoading
+
+    /** An account can be added: one that is there already would be changed instead. */
+    val canAddRoute: Boolean get() = routesRead && !routesFailed && !routesLoading && !routeBusy
 }
 
 /**
@@ -534,9 +562,19 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
         loadRoutes(user)
     }
 
+    fun retryRoutes() = scope.launch { current.from?.let { loadRoutes(it) } }
+
     private suspend fun loadRoutes(user: String) {
-        val routes = runCatching { env.walletApi.withdrawRoutes(user) }.getOrNull()
-        setState { it.copy(routes = routes ?: it.routes, routesLoading = false) }
+        setState { it.copy(routesLoading = true) }
+        val routes = try {
+            env.walletApi.withdrawRoutes(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "powerDown.routes")
+            null
+        }
+        setState { it.copy(routes = routes ?: it.routes, routesLoading = false, routesRead = it.routesRead || routes != null, routesFailed = routes == null) }
     }
 
     fun setHp(text: String) {
@@ -552,10 +590,13 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
 
     fun next() {
         val s = current
-        if (s.busy || !s.amountValid || s.actionId != null) return
+        if (!s.nextEnabled) return
         val hp = StakeMath.hp(s.hp) ?: return
         val vests = if (hp >= s.maxHp) s.availableVests else Vests.fromHp(hp, s.hivePerMVests).coerceAtMost(s.availableVests)
-        setState { it.copy(prompt = StakePrompt.ConfirmPowerDown(StakeMath.vestsText(vests), "${TransferCopy.AMOUNT}: ${Bidi.inUi("${StakeMath.hpText(hp)} HP")}")) }
+        val lines = mutableListOf("${TransferCopy.AMOUNT}: ${Bidi.inUi("${StakeMath.hpText(hp)} HP")}")
+        if (s.routesFailed) lines.add(StakeCopy.ROUTES_UNREAD)
+        else if (s.routes.isNotEmpty()) lines.add("${StakeCopy.WITHDRAW_ACCOUNTS}: ${s.routes.joinToString { Bidi.inUi("@${it.toAccount} ${StakeCopy.routePercent(it)}") }}")
+        setState { it.copy(prompt = StakePrompt.ConfirmPowerDown(StakeMath.vestsText(vests), lines.joinToString("\n"))) }
     }
 
     fun stop() {
@@ -586,7 +627,7 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
             setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.ADD_ROUTE_FAILED, StakeCopy.SAME_USER)) }
             return
         }
-        if (percent !in 1..100 || name.isEmpty()) return
+        if (percent !in 1..100 || name.isEmpty() || !current.canAddRoute) return
         routeChange(name, percent * 100, autoVest, StakeCopy.ADD_ROUTE_FAILED)
     }
 
@@ -618,7 +659,8 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
                 when (val p = final.phase) {
                     is SendPhase.Done -> {
                         env.ui.toast(WalletCopy.SUCCESSFUL)
-                        // the routes again a moment later (the node needs the block)
+                        // the routes again a moment later (the node needs the block); until then the old ones count for nothing
+                        setState { it.copy(routesLoading = true) }
                         scope.launch { delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS); loadRoutes(user) }
                     }
                     is SendPhase.Failed -> setState { it.copy(prompt = StakePrompt.Alert(failTitle, p.error.text)) }

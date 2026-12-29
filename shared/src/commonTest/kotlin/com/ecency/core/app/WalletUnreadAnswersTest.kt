@@ -1,0 +1,221 @@
+package com.ecency.core.app
+
+import com.ecency.core.api.BadActors
+import com.ecency.core.api.rpc.HttpResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** What could not be read is no "none" before a payment: its form says so and offers Retry, and so does the question. */
+class WalletUnreadAnswersTest {
+    private fun TestScope.settle() = testScheduler.advanceUntilIdle()
+
+    // ---- withdraw accounts ----
+
+    private val toCarol = """[{"id":1,"from_account":"spike-voter","to_account":"spike-carol","percent":2500,"auto_vest":false}]"""
+
+    private fun TestScope.powerDown(w: WalletWorld, routesOnly: Boolean = false): PowerDownModel =
+        w.env.powerDownModel(routesOnly).also { it.start(); settle() }
+
+    private fun question(m: PowerDownModel): String {
+        m.dismissPrompt()
+        m.next()
+        return assertIs<StakePrompt.ConfirmPowerDown>(m.current.prompt).summary
+    }
+
+    @Test
+    fun aPowerDownSaysThatItsWithdrawAccountsCouldNotBeRead() = runTest {
+        val w = WalletWorld(this)
+        val m = powerDown(w)
+        assertTrue(m.current.routesFailed, "no accounts is not what the chain said")
+        m.setHp("130")
+        assertEquals("Amount: 130.000 HP\n${StakeCopy.ROUTES_UNREAD}", question(m))
+        w.rpc["condenser_api.get_withdraw_routes"] = { toCarol }
+        m.retryRoutes()
+        settle()
+        assertFalse(m.current.routesFailed)
+        assertEquals(listOf("spike-carol"), m.current.routes.map { it.toAccount })
+    }
+
+    @Test
+    fun aPowerDownNamesTheAccountsItGoesTo() = runTest {
+        val w = WalletWorld(this)
+        w.rpc["condenser_api.get_withdraw_routes"] = { toCarol }
+        val m = powerDown(w)
+        m.setHp("130")
+        assertEquals("Amount: 130.000 HP\n${StakeCopy.WITHDRAW_ACCOUNTS}: @spike-carol ${com.ecency.core.l10n.LocaleFormat.percent(25.0, 1, 1)}", question(m))
+    }
+
+    @Test
+    fun aPowerDownWaitsForItsWithdrawAccounts() = runTest {
+        val w = WalletWorld(this)
+        val gate = CompletableDeferred<Unit>()
+        w.rpc["condenser_api.get_withdraw_routes"] = { toCarol }
+        w.gates["condenser_api.get_withdraw_routes"] = gate
+        val m = w.env.powerDownModel(routesOnly = false)
+        m.start()
+        testScheduler.advanceTimeBy(1_000)
+        m.setHp("130")
+        assertFalse(m.current.nextEnabled)
+        m.next()
+        assertNull(m.current.prompt)
+        gate.complete(Unit)
+        settle()
+        assertTrue(m.current.nextEnabled)
+    }
+
+    /** One that is there already would be changed instead of added. */
+    @Test
+    fun noWithdrawAccountIsAddedBeforeTheOthersWereRead() = runTest {
+        val w = WalletWorld(this)
+        val m = powerDown(w, routesOnly = true)
+        m.addRoute("spike-carol", 10, false)
+        settle()
+        assertEquals(emptyList(), w.broadcastOpsJson())
+        w.rpc["condenser_api.get_withdraw_routes"] = { "[]" }
+        m.retryRoutes()
+        settle()
+        m.addRoute("spike-carol", 10, false)
+        settle()
+        assertEquals(1, w.broadcastOps().size)
+    }
+
+    // ---- scheduled transfers ----
+
+    private val hbdToBob = """[{"id":6,"trigger_date":"2026-10-07T00:00:00","from":"spike-voter","to":"spike-bob","amount":"1.500 HBD","memo":"","recurrence":168,"consecutive_failures":0,"remaining_executions":5,"pair_id":0}]"""
+
+    private fun TestScope.transfer(w: WalletWorld, to: String = "spike-bob"): TransferModel {
+        w.env.wallet.start()
+        val m = w.env.transferModel(AppScreen.Transfer("transfer", "HIVE", "hive"))!!
+        m.start()
+        settle()
+        m.setRecipient(to)
+        m.setAmount("2")
+        settle()
+        return m
+    }
+
+    private fun question(m: TransferModel): String {
+        m.dismissPrompt()
+        m.next()
+        return assertIs<TransferPrompt.Confirm>(m.current.prompt).summary
+    }
+
+    @Test
+    fun aScheduleSaysThatTheExistingOnesCouldNotBeRead() = runTest {
+        val w = WalletWorld(this)
+        val m = transfer(w)
+        assertFalse(m.current.schedulesFailed, "a single transfer replaces none")
+        m.setRecurrence(Recurrence.WEEKLY.hours)
+        m.setExecutions("5")
+        settle()
+        assertTrue(m.current.schedulesFailed)
+        val asked = "Amount: 2.000 HIVE\nTo: @spike-bob\nSchedule: 5 transfers, every week"
+        assertEquals("$asked\n${TransferCopy.SCHEDULES_UNREAD}", question(m))
+        m.dismissPrompt()
+        w.rpc["condenser_api.find_recurrent_transfers"] = { hbdToBob }
+        m.retrySchedules()
+        settle()
+        assertFalse(m.current.schedulesFailed)
+        assertEquals("$asked\nReplaces: 1.500 HBD, 5 transfers, every week", question(m))
+    }
+
+    @Test
+    fun aScheduleWaitsForTheExistingOnes() = runTest {
+        val w = WalletWorld(this)
+        val gate = CompletableDeferred<Unit>()
+        w.rpc["condenser_api.find_recurrent_transfers"] = { hbdToBob }
+        w.gates["condenser_api.find_recurrent_transfers"] = gate
+        val m = transfer(w)
+        assertTrue(m.current.nextEnabled, "a single transfer waits for none")
+        m.setRecurrence(Recurrence.WEEKLY.hours)
+        m.setExecutions("5")
+        testScheduler.advanceTimeBy(1_000)
+        assertFalse(m.current.nextEnabled)
+        gate.complete(Unit)
+        settle()
+        assertTrue(m.current.nextEnabled)
+    }
+
+    // ---- known scam accounts ----
+
+    private val scamList = "raw.githubusercontent.com"
+
+    @Test
+    fun aTransferSaysThatScamAccountsCouldNotBeChecked() = runTest {
+        val w = WalletWorld(this)
+        val answer = w.http.getValue(scamList)
+        w.http[scamList] = { HttpResult(500, "") }
+        val m = transfer(w, "spike-scam")
+        assertTrue(m.current.scamListFailed)
+        assertEquals("Amount: 2.000 HIVE\nTo: @spike-scam\n${TransferCopy.SCAM_LIST_UNREAD}", question(m))
+        m.dismissPrompt()
+        w.http[scamList] = answer
+        m.retryScamList()
+        settle()
+        assertFalse(m.current.scamListFailed)
+        assertTrue(m.current.badActor)
+        assertEquals("Amount: 2.000 HIVE\nTo: @spike-scam", question(m))
+    }
+
+    @Test
+    fun aDelegationSaysThatScamAccountsCouldNotBeChecked() = runTest {
+        val w = WalletWorld(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        val answer = w.http.getValue(scamList)
+        w.http[scamList] = { HttpResult(500, "") }
+        val m = w.env.delegateModel("spike-scam")
+        m.start()
+        settle()
+        assertTrue(m.current.scamListFailed)
+        m.setHp("10")
+        m.review()
+        assertEquals(TransferCopy.SCAM_LIST_UNREAD, assertIs<StakePrompt.Review>(m.current.prompt).overwrite)
+        m.dismissPrompt()
+        w.http[scamList] = answer
+        m.retryScamList()
+        settle()
+        assertFalse(m.current.scamListFailed)
+        assertTrue(m.current.badActor)
+    }
+
+    /** The copy on the phone warns after a restart too. */
+    @Test
+    fun theLastListOfScamAccountsCountsWhileItCannotBeRead() = runTest {
+        val before = WalletWorld(this)
+        transfer(before)
+        val w = WalletWorld(this)
+        w.env.prefs = before.env.prefs
+        w.http[scamList] = { HttpResult(500, "") }
+        val m = transfer(w, "spike-scam")
+        assertTrue(m.current.badActor)
+        assertFalse(m.current.scamListFailed)
+        assertEquals("Amount: 2.000 HIVE\nTo: @spike-scam", question(m))
+    }
+
+    @Test
+    fun theListOfScamAccountsIsReadOnceADay() = runTest {
+        val w = WalletWorld(this)
+        fun reads() = w.app.authBackend.sent.count { it.url == BadActors.URL }
+        transfer(w)
+        transfer(w)
+        assertEquals(1, reads())
+        w.app.monotonic += ScamAccounts.STALE_MILLIS
+        transfer(w)
+        assertEquals(2, reads())
+    }
+
+    /** A sign-in page of a network is an answer too, but no list. */
+    @Test
+    fun aPageIsNoListOfScamAccounts() = runTest {
+        val w = WalletWorld(this)
+        w.http[scamList] = { HttpResult(200, "<html>\n<body>sign in</body>\n</html>\n") }
+        assertTrue(transfer(w).current.scamListFailed)
+    }
+}

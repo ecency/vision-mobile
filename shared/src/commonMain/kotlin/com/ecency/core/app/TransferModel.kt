@@ -1,6 +1,5 @@
 package com.ecency.core.app
 
-import com.ecency.core.api.BadActors
 import com.ecency.core.api.broadcast.Amounts
 import com.ecency.core.api.broadcast.Dec
 import com.ecency.core.api.broadcast.WalletOps
@@ -171,6 +170,9 @@ object TransferCopy {
     fun exchangeRecurrentWarning(exchange: String) =
         L.native.transfer.isAnExchangeAnd(exchange = exchange)
 
+    val SCHEDULES_UNREAD: String get() = L.native.transfer.schedulesUnread
+    val SCAM_LIST_UNREAD: String get() = L.native.transfer.scamListUnread
+
     fun customSchedule(hours: Int) = L.transfer.customSchedule(hours = hours.toString())
 
     /** The question's line about the schedule that the new one takes the place of. */
@@ -220,10 +222,16 @@ data class TransferState(
     val executions: String = "",
     /** The recipient's existing schedule's next date (RN startDate), shown with "Delete Recurrent Transfer". */
     val existingScheduleDate: String? = null,
+    /** The read of the account's schedules has answered or failed: a schedule waits for it. */
+    val schedulesRead: Boolean = false,
+    /** That read failed: whether there is one to replace is not known. */
+    val schedulesFailed: Boolean = false,
     /** Engine token precision; null while unknown (only whole amounts may go). */
     val tokenPrecision: Int? = null,
     val precisionFailed: Boolean = false,
     val badActor: Boolean = false,
+    /** Who is a known scam account could not be read, now or before ([ScamAccounts]). */
+    val scamListFailed: Boolean = false,
     val exchange: String? = null,
     /** The memo this account last sent to [exchange] ([ExchangeMemos]), while the memo field does not hold it. */
     val savedExchangeMemo: String? = null,
@@ -258,6 +266,17 @@ data class TransferState(
 
     /** Several names typed where one account is sent to (a savings deposit, a recurrent transfer, a delegation of tokens). */
     val tooManyRecipients: Boolean get() = !allowsMultiple && recipients.size > 1
+
+    /** Someone else is paid: the list of known scam accounts matters. */
+    internal val paysOthers: Boolean get() = recipients.any { it != from }
+
+    /** Nobody of [recipient] could be looked up among the known scam accounts. */
+    val scamUnchecked: Boolean get() = scamListFailed && paysOthers
+
+    val schedulesLoading: Boolean get() = isRecurrent && recipientValid && !schedulesRead
+
+    /** [schedulesFailed], where it matters: a single transfer replaces no schedule. */
+    val schedulesUnread: Boolean get() = isRecurrent && schedulesFailed
 
     val displayFund: String get() = if (fund == "POINT") L.notification.epoint else fund
 
@@ -313,6 +332,8 @@ data class TransferState(
             if (isRecurrent) {
                 val n = executions.toIntOrNull()
                 if (n == null || n < MIN_EXECUTIONS || executions.trim() != n.toString()) return false
+                // the question names the schedule that this one replaces
+                if (!schedulesRead) return false
             }
             return true
         }
@@ -345,7 +366,6 @@ class TransferModel internal constructor(
 ) : StateModel<TransferState>(TransferState(kind, fund, layer), env.dispatchers) {
     private val owned = SendOwnership(env.walletSends)
     private var lookup: Job? = null
-    private var badActors: Set<String> = emptySet()
     private var schedules: List<RecurrentSchedule>? = null
 
     /** What the recipient's existing schedule wrote into the form, null while nothing of one is in it ([leaveSchedule]). */
@@ -389,7 +409,7 @@ class TransferModel internal constructor(
                 )
                 s.copy(from = user, recipient = if (selfDefault) user else s.recipient)
             }
-            launch { badActors = runCatching { BadActors.load(env.auth.http) }.getOrDefault(emptySet()); checkRecipient(immediate = true) }
+            launch { readScamAccounts() }
             launch {
                 val has = try {
                     withContext(env.dispatchers.io) { memoCipherKey(user) != null }
@@ -512,6 +532,10 @@ class TransferModel internal constructor(
     fun retryBalance() = scope.launch { loadBalance() }
 
     fun retryPrecision() = scope.launch { loadPrecision() }
+
+    fun retrySchedules() = scope.launch { hydrateSchedule() }
+
+    fun retryScamList() = scope.launch { readScamAccounts() }
 
     // ---- send ----
 
@@ -698,10 +722,12 @@ class TransferModel internal constructor(
         val each = if (s.kind.isEngine) "${quantity(s)} ${s.fund}" else Amounts.asset(s.amount, s.displayFund)
         line(TransferCopy.AMOUNT, if (s.recipients.size > 1) "${s.recipients.size} × $each" else each)
         if (!s.recipientLocked) line(TransferCopy.TO, s.recipients.joinToString { "@$it" })
+        if (s.paysOthers && env.scamAccounts.known() == null) lines.add(TransferCopy.SCAM_LIST_UNREAD)
         s.recurrenceHours?.let {
             line(TransferCopy.SCHEDULE, RecurrentCopy.scheduleSummary(s.executions, it.toString()))
             // the form shows the schedule in its own coin; the chain replaces one in the other coin just as well
-            plainSchedule(s.recipients.singleOrNull())?.takeIf { old -> Vests.symbol(old.amount) != s.fund }?.let(TransferCopy::replaces)?.let(lines::add)
+            if (schedules == null) lines.add(TransferCopy.SCHEDULES_UNREAD)
+            else plainSchedule(s.recipients.singleOrNull())?.takeIf { old -> Vests.symbol(old.amount) != s.fund }?.let(TransferCopy::replaces)?.let(lines::add)
         }
         if (s.memo.isNotEmpty() && s.kind in SIGNS_MEMO) line(TransferCopy.MEMO, s.memo)
         return lines.joinToString("\n")
@@ -818,12 +844,18 @@ class TransferModel internal constructor(
         }
     }
 
+    private suspend fun readScamAccounts() {
+        setState { it.copy(scamListFailed = false) }
+        val read = env.scamAccounts.read() != null
+        setState { it.copy(scamListFailed = !read).withWarnings() }
+    }
+
     private fun TransferState.withWarnings(): TransferState {
         val names = recipients
         val ex = names.firstOrNull(ExchangeAccounts::isExchange)
         // offered only where the exchange needs a memo (native funds), and only while the field does not hold it
         val saved = if (ex != null && offersExchangeMemo) from?.let { env.exchangeMemos.get(it, ex) } else null
-        return copy(badActor = names.any { it in badActors }, exchange = ex, savedExchangeMemo = saved?.takeIf { it != memo.trim() })
+        return copy(badActor = env.scamAccounts.flags(names), exchange = ex, savedExchangeMemo = saved?.takeIf { it != memo.trim() })
     }
 
     /**
@@ -834,7 +866,7 @@ class TransferModel internal constructor(
     private suspend fun hydrateSchedule() {
         val user = current.from ?: return
         val to = current.recipients.singleOrNull() ?: return
-        if (schedules == null) schedules = runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull() ?: return
+        if (!readSchedules(user)) return
         val s = current
         // the form changed during the read: the answer is for a recipient or choice no longer shown
         if (s.from != user || s.recipients.singleOrNull() != to || !s.isRecurrent) return
@@ -853,6 +885,22 @@ class TransferModel internal constructor(
                 recurrenceHours = existing.recurrence, existingScheduleDate = existing.triggerDate,
             ).withWarnings()
         }
+    }
+
+    /** The account's schedules, read once; false (and said on the form) when they could not be. */
+    private suspend fun readSchedules(user: String): Boolean {
+        if (schedules == null) {
+            setState { it.copy(schedulesRead = false, schedulesFailed = false) }
+            try {
+                schedules = env.walletApi.recurrentTransfers(user)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "transfer.schedules")
+            }
+            setState { it.copy(schedulesRead = true, schedulesFailed = schedules == null) }
+        }
+        return schedules != null
     }
 
     /**
