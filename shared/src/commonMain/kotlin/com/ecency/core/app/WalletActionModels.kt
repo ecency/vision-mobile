@@ -856,6 +856,9 @@ data class ManageAssetsState(
 class ManageAssetsModel internal constructor(private val env: AppEnvironment) : StateModel<ManageAssetsState>(ManageAssetsState(), env.dispatchers) {
     /** The account's tokens as this screen showed them. */
     private var existing: List<ProfileToken> = emptyList()
+
+    /** The rows switched here since the read: their place is this screen's choice, whatever changed elsewhere. */
+    private val touched = mutableSetOf<SelectableAsset>()
     private var started = false
 
     fun start() {
@@ -871,6 +874,7 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
 
     private fun load() {
         setState { it.copy(isLoading = true, loadError = null) }
+        touched.clear()
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
@@ -910,6 +914,7 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
     fun toggle(symbol: String) = setState { s ->
         val sel = s.selected.firstOrNull { it.symbol == symbol }
         if (sel != null) {
+            touched += sel
             s.copy(selected = s.selected - sel, available = listOf(sel) + s.available)
         } else {
             val a = s.available.firstOrNull { it.symbol == symbol } ?: return@setState s
@@ -929,13 +934,13 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
     /**
      * The tokens to write over [fresh], the account's as just read: the external wallets with their own data (address), shown
      * or not as picked here, then the picked Hive Engine tokens in their order. What this screen did not show, because it was
-     * added elsewhere since it opened, stays as it is; what was removed elsewhere is not written back.
+     * added elsewhere since it opened, stays as it is; what was removed elsewhere is not written back, unless it was switched here.
      */
     private fun toWrite(fresh: List<ProfileToken>, selected: List<SelectableAsset>): JsValue.Arr {
         fun picked(t: ProfileToken, layer: AssetLayer) = selected.any { it.symbol == t.symbol && it.layer == layer }
         fun added(t: ProfileToken) = existing.none { it.symbol == t.symbol && it.type == t.type }
         fun removed(a: SelectableAsset) =
-            existing.any { it.type == "ENGINE" && it.symbol == a.symbol && it.show } && fresh.none { it.type == "ENGINE" && it.symbol == a.symbol }
+            a !in touched && existing.any { it.type == "ENGINE" && it.symbol == a.symbol && it.show } && fresh.none { it.type == "ENGINE" && it.symbol == a.symbol }
         fun raw(t: ProfileToken) = t.raw?.let { JsValue.from(it) as? JsValue.Obj }?.copy() ?: engineEntry(t.symbol)
         val chain = fresh.filter { it.type == "CHAIN" }.map { t ->
             if (added(t)) return@map raw(t)

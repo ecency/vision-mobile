@@ -177,6 +177,18 @@ class ManageAssetsTest {
         assertEquals(listOf(bnb, leo), w2.writtenTokens())
     }
 
+    @Test
+    fun aTokenSwitchedOffAndOnHereIsWrittenThoughItWasRemovedElsewhere() = runTest {
+        val w = world(this)
+        val m = w.opened(this)
+        m.toggle("LEO")
+        m.toggle("LEO")
+        w.chainTokens(bnb)
+        m.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb, leo), w.writtenTokens())
+    }
+
     /** The balances list a Hive Engine token of the same symbol: the external wallet stays the one that is shown. */
     @Test
     fun anExternalWalletStaysOneWhenATokenHasItsSymbol() = runTest {
