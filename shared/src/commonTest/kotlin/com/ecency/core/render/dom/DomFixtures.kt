@@ -59,8 +59,8 @@ internal object DomFixtures {
     )
 
     val pathological = listOf(
-        PathologicalCase("open_tags", "", "<a ", 4000, "", "xmldom", 24060, "dc876d77", 23999, "5d50e7a7"),
-        PathologicalCase("unclosed_quotes", "", "<a b='", 4000, "", "xmldom", 36060, "18a9837", 36000, "846af7c5"),
+        PathologicalCase("open_tags", "", "<a ", 4000, "", "repaired", 24061, "7319de32", 24001, "98284018"),
+        PathologicalCase("unclosed_quotes", "", "<a b='", 4000, "", "repaired", 36060, "18a9837", 36000, "846af7c5"),
         PathologicalCase("unclosed_script", "", "<script>x", 20000, "", "repaired", 20060, "534738b7", 20000, "aa4b9445"),
         PathologicalCase("attr_space_run", "<a title=", " ", 150000, ">x</a>", "xmldom", 68, "c54dded6", 8, "f0b5ab82"),
         PathologicalCase("attr_space_run_names", "<a b", " ", 150000, "c>x</a>", "xmldom", 80, "125d0d04", 8, "f0b5ab82"),
@@ -72,7 +72,7 @@ internal object DomFixtures {
         PathologicalCase("html_tags", "", "<html", 30000, "", "xmldom", 240060, "5de765d7", 240000, "19f5eba5"),
         PathologicalCase("lt_space", "", "< ", 60000, "", "xmldom", 300060, "21a311d7", 299999, "7ddebe87"),
         PathologicalCase("p_wrapped_centers", "", "<p><center></p>\n<p>t</p>\n<p></center></p>\n", 4000, "", "repaired", 168060, "d5bad9b7", 167999, "55d99c4d"),
-        PathologicalCase("distinct_attrs", "<a", " a{i}=\u00221\u0022", 15000, ">x</a>", "xmldom", 153958, "9f0996ce", 8, "f0b5ab82", numbered = true),
+        PathologicalCase("distinct_attrs", "<a", " a{i}=\u00221\u0022", 15000, ">x</a>", "xmldom", 858, "844d0810", 8, "f0b5ab82", numbered = true),
     )
 
     val deepNesting = listOf(

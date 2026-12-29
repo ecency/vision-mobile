@@ -634,6 +634,19 @@ const untransformedCases = Object.entries(untransformedInputs).map(([name, html]
   name: `untransformed_${name}`, input: html, expected: rh.__sanitizeHtml(html, { untransformed: true }),
 }))
 
+// 2.6.6: of a tag the first 200 words outside quotes are read
+const words = (n) => Array.from({ length: n }, (_, i) => `a${i}`).join(' ')
+const wordsInTag = {
+  words_200: `x <a ${words(199)} title="b" onclick="c">d</a> y`,
+  words_201: `x <a ${words(200)} title="b" onclick="c">d</a> y`,
+  words_in_values: `<a ${Array.from({ length: 60 }, (_, i) => `a${i}="b c d e"`).join(' ')} title='f "g" h'>i</a>`,
+  words_with_spaces: `<p\n${words(199)}  \t title = "b c" dir="ltr">d</p>`,
+  words_around_an_equals_sign: `<p ${Array.from({ length: 80 }, (_, i) => `a${i} = b`).join(' ')} title="c">d</p>`,
+  words_self_closed: `<img src="https://example.com/a.png" ${words(210)} />b`,
+  words_of_a_closing_tag: `<b>c</b ${words(210)}>d`,
+  words_of_an_unknown_tag: `<unknown ${words(210)}>c</unknown><script ${words(210)}>d</script>`,
+}
+for (const [name, html] of Object.entries(wordsInTag)) sanitizeInputs.push([name, html, false])
 const sanitizeCases = sanitizeInputs.map(([name, html, dims]) => ({
   name, html, dims, expected: rh.__sanitizeHtml(html, dims ? { preserveImageDimensions: true } : undefined),
 }))
