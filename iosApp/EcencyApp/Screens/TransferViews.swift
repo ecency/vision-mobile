@@ -336,6 +336,7 @@ struct DelegateFormView: View {
                 ForEach(s.suggestions, id: \.self) { n in Button("@\(n)") { model.pickSuggestion(name: n) } }
                 if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true) }
                 if s.scamUnchecked { ReadFailedRow(text: tcopy.SCAM_LIST_UNREAD, id: "scam-list-unread") { model.retryScamList() } }
+                if let error = s.loadError { ReadFailedRow(text: error.text, id: "delegate-failed") { model.retry() } }
                 if let hp = s.existingHp { Text("\(scopy.ALREADY_DELEGATED)\(bidiValue("@" + s.recipient))  \(bidiValue("\(hp) HP"))").font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("already-delegated") }
             }
             Section {
@@ -393,6 +394,8 @@ struct PowerDownFormView: View {
                         }
                         Slider(value: Binding(get: { min(1, (Double(s.hp) ?? 0) / max(s.maxHp, 0.001)) }, set: { model.setFraction(f: $0) })).disabled(s.busy)
                         if !s.busy { Button(tcopy.NEXT) { model.next() }.disabled(!s.nextEnabled).accessibilityIdentifier("power-down-next") }
+                    } else if let error = s.loadError {
+                        ReadFailedRow(text: error.text, id: "power-down-failed") { model.retry() }
                     } else {
                         ProgressView()
                     }

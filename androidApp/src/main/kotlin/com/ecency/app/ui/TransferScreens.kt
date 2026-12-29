@@ -364,6 +364,7 @@ fun DelegateForm(model: DelegateModel, onBack: () -> Unit) {
             Suggestions(s.suggestions, model::pickSuggestion)
             if (s.badActor) Warning(TransferCopy.BAD_ACTOR, "badActor")
             if (s.scamUnchecked) ReadFailedRow(TransferCopy.SCAM_LIST_UNREAD, "scamListUnread") { model.retryScamList() }
+            s.loadError?.let { ReadFailedRow(it.text, "delegateFailed") { model.retry() } }
             s.existingHp?.let { Text(StakeCopy.alreadyDelegatedTo(s.recipient, it), color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.testTag("alreadyDelegated")) }
             Field(StakeCopy.AMOUNT_HP, s.hp, model::setHp, "delegateHp", enabled = !s.busy, number = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -409,7 +410,7 @@ fun PowerDownForm(model: PowerDownModel, onBack: () -> Unit) {
                     Slider(value = ((s.hp.toDoubleOrNull() ?: 0.0) / s.maxHp.coerceAtLeast(0.001)).toFloat().coerceIn(0f, 1f), onValueChange = { model.setFraction(it.toDouble()) }, enabled = !s.busy, modifier = Modifier.edgeSwipeSafe())
                     if (!s.busy) PrimaryButton(TransferCopy.NEXT, s.nextEnabled, "powerDownNext", model::next)
                 } else {
-                    LoadingBlock()
+                    s.loadError?.let { ReadFailedRow(it.text, "powerDownFailed") { model.retry() } } ?: LoadingBlock()
                 }
                 SendPhasePanel(s.phase, onClose = onBack)
             }

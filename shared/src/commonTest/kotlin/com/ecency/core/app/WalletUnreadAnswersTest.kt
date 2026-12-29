@@ -208,6 +208,51 @@ class WalletUnreadAnswersTest {
         }
     }
 
+    // ---- the account ----
+
+    /** A node down, and one that does not know the account: it is signed in, so another one may. */
+    private val noAccount = listOf<String?>(null, "[]")
+
+    @Test
+    fun aDelegationWhoseAccountCouldNotBeReadOffersRetry() = runTest {
+        for (answer in noAccount) {
+            val w = WalletWorld(this)
+            w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+            val accounts = w.rpc.getValue("condenser_api.get_accounts")
+            w.rpc["condenser_api.get_accounts"] = { answer }
+            val m = w.env.delegateModel("spike-bob")
+            m.start()
+            settle()
+            m.setHp("10")
+            assertTrue(m.current.loadError?.retryable == true, answer)
+            assertFalse(m.current.reviewEnabled)
+            w.rpc["condenser_api.get_accounts"] = accounts
+            m.retry()
+            settle()
+            assertNull(m.current.loadError)
+            assertTrue(m.current.reviewEnabled)
+        }
+    }
+
+    @Test
+    fun aPowerDownWhoseAccountCouldNotBeReadOffersRetry() = runTest {
+        for (answer in noAccount) {
+            val w = WalletWorld(this)
+            w.rpc["condenser_api.get_withdraw_routes"] = { toCarol }
+            val accounts = w.rpc.getValue("condenser_api.get_accounts")
+            w.rpc["condenser_api.get_accounts"] = { answer }
+            val m = powerDown(w)
+            assertTrue(m.current.loadError?.retryable == true, answer)
+            assertEquals(1, m.current.routes.size, "the withdraw accounts are another read")
+            w.rpc["condenser_api.get_accounts"] = accounts
+            m.retry()
+            settle()
+            assertNull(m.current.loadError)
+            m.setHp("130")
+            assertTrue(m.current.nextEnabled)
+        }
+    }
+
     // ---- known scam accounts ----
 
     private val scamList = "raw.githubusercontent.com"

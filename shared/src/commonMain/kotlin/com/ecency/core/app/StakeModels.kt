@@ -146,6 +146,8 @@ data class DelegateState(
     val badActor: Boolean = false,
     /** Who is a known scam account could not be read, now or before ([ScamAccounts]). */
     val scamListFailed: Boolean = false,
+    /** The account or the rate could not be read: the form has nothing to work with until [DelegateModel.retry]. */
+    val loadError: AppError? = null,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -286,19 +288,7 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
                 }
                 setState { it.copy(minimums = minimums, minimumsRead = true) }
             }
-            try {
-                val rate = env.walletApi.hivePerMVests()
-                // a rate of 0 is an answer without the vesting figures: no HP can be worked out, the form does not open
-                // on it (the recipient's delegation would read as 0.000 HP and its preset as a removal)
-                if (rate <= 0.0) throw com.ecency.core.api.UnexpectedException(IllegalStateException("no vesting share price"))
-                val a = env.walletApi.account(user) ?: return@launch
-                setState { it.copy(availableVests = StakeMath.availableVests(a), hivePerMVests = rate) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                setState { it.copy(prompt = StakePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "delegate.start").text)) }
-            }
-            if (current.recipient.isNotEmpty()) check(immediate = true)
+            readAccount(user)
         }
         scope.launch {
             env.walletSends.state.collect { s ->
@@ -309,6 +299,27 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         }
         scope.launch { env.events.collect { e -> if (e is AppEvent.SessionChanged && e.username != current.from) setState { it.copy(closed = true) } } }
     }
+
+    private suspend fun readAccount(user: String) {
+        setState { it.copy(loadError = null) }
+        try {
+            val rate = env.walletApi.hivePerMVests()
+            // a rate of 0 is an answer without the vesting figures: no HP can be worked out, the form does not open
+            // on it (the recipient's delegation would read as 0.000 HP and its preset as a removal)
+            if (rate <= 0.0) throw com.ecency.core.api.UnexpectedException(IllegalStateException("no vesting share price"))
+            // signed in, so it exists: a node that does not know it is behind
+            val a = env.walletApi.account(user) ?: throw IllegalStateException("account not found")
+            setState { it.copy(availableVests = StakeMath.availableVests(a), hivePerMVests = rate) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            setState { it.copy(loadError = AppError.from(e, "delegate.start")) }
+        }
+        if (current.recipient.isNotEmpty()) check(immediate = true)
+    }
+
+    /** Reads the account and the rate again ([DelegateState.loadError]). */
+    fun retry() = scope.launch { current.from?.let { readAccount(it) } }
 
     private suspend fun readScamAccounts() {
         setState { it.copy(scamListFailed = false) }
@@ -486,6 +497,8 @@ data class PowerDownState(
     val routesRead: Boolean = false,
     /** The last read of the routes failed: [routes] are none, or what an earlier read had. */
     val routesFailed: Boolean = false,
+    /** The account or the rate could not be read: the form has nothing to work with until [PowerDownModel.retry]. */
+    val loadError: AppError? = null,
     val prompt: StakePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -546,9 +559,18 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
         env.session.awaitLoaded()
         val user = env.session.current.username ?: return
         setState { it.copy(from = user, routesLoading = true) }
+        readAccount(user)
+        loadRoutes(user)
+    }
+
+    private suspend fun readAccount(user: String) {
+        setState { it.copy(loadError = null) }
         try {
             val rate = env.walletApi.hivePerMVests()
-            val a = env.walletApi.account(user) ?: return
+            // as in the delegation form: no HP can be worked out on a rate of 0
+            if (rate <= 0.0) throw com.ecency.core.api.UnexpectedException(IllegalStateException("no vesting share price"))
+            // signed in, so it exists: a node that does not know it is behind
+            val a = env.walletApi.account(user) ?: throw IllegalStateException("account not found")
             val next = if (a.isPoweringDown) {
                 val days = runCatching { ((ChainTime.toEpochSeconds(a.nextVestingWithdrawal) * 1000 - env.nowMillis()) / 86_400_000L).coerceAtLeast(0) }.getOrDefault(0)
                 StakeCopy.nextPowerDown(days, StakeMath.hpDisplay(Vests.toHp(Vests.amount(a.vestingWithdrawRate), rate)))
@@ -557,10 +579,12 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            setState { it.copy(prompt = StakePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "powerDown.load").text)) }
+            setState { it.copy(loadError = AppError.from(e, "powerDown.load")) }
         }
-        loadRoutes(user)
     }
+
+    /** Reads the account and the rate again ([PowerDownState.loadError]). */
+    fun retry() = scope.launch { current.from?.let { readAccount(it) } }
 
     fun retryRoutes() = scope.launch { current.from?.let { loadRoutes(it) } }
 
