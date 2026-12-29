@@ -1038,6 +1038,7 @@ class ChatThreadModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatThread.markRead")
+                env.chat.oweRead(u, visit, channelId, env.nowMillis())
             }
             env.chat.refreshUnread()
         }
@@ -1102,16 +1103,19 @@ class ChatThreadModel internal constructor(
         val latest = posts.maxOfOrNull { it.timestamp } ?: return
         if (latest == 0L || latest <= lastMarked) return
         lastMarked = latest
+        markedAny = true
         scope.launch {
             try {
                 env.chat.call(u) { env.chat.api.markViewed(it.token, channelId) }
-                markedAny = true
                 env.chat.markedViewed(channelId, u)
             } catch (e: CancellationException) {
+                // left before the answer
+                env.chat.oweRead(u, visit, channelId, latest)
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatThread.markRead")
                 lastMarked = 0
+                env.chat.oweRead(u, visit, channelId, latest)
             }
         }
     }

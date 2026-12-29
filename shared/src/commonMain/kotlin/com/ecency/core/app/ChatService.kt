@@ -72,6 +72,7 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     val viewed: SharedFlow<ChatViewed> = viewedEvents.asSharedFlow()
 
     internal fun markedViewed(channelId: String, owner: String) {
+        owedReads.remove(owner to channelId)
         viewedEvents.tryEmit(ChatViewed(channelId, owner, env.nowMillis()))
     }
 
@@ -186,12 +187,14 @@ class ChatService internal constructor(private val env: AppEnvironment) {
             cache.clear()
             inFlight.clear()
             typed.clear()
+            owedReads.clear()
         } else {
             for (u in usernames) {
                 accountEpochs[u] = (accountEpochs[u] ?: 0) + 1
                 cache.remove(u)
                 inFlight.remove(u)
                 typed.keys.removeAll { it.first == u }
+                owedReads.keys.removeAll { it.first == u }
             }
         }
         // channel titles, DM partners, renames and closed notices are kept by channel id: whatever a departed account
@@ -220,6 +223,47 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     internal fun keepTyped(username: String, visit: Any?, channelId: String, what: ChatTyped?) {
         if (visit != key(username)) return
         if (what == null) typed.remove(username to channelId) else typed[username to channelId] = what
+    }
+
+    // ---- read ----
+
+    /** What was read and could not be marked as read, by account and channel, with the time of the newest message read: in memory only. */
+    private val owedReads = mutableMapOf<Pair<String, String>, Long>()
+
+    /** [channelId] was read up to the message of [until] and the chat did not take it: told again with the next list of channels. Not for an account that left since [visit]. */
+    internal fun oweRead(username: String, visit: Any?, channelId: String, until: Long) {
+        if (visit != key(username)) return
+        val owed = username to channelId
+        owedReads[owed] = maxOf(until, owedReads[owed] ?: 0)
+    }
+
+    /**
+     * The chat answers [username] again, with its [channels]: what is owed is marked as read now. A mark counts for the
+     * whole conversation, so one with a message newer than those read stays unread.
+     */
+    private fun sendOwedReads(username: String, channels: List<ChatChannel>) {
+        val owed = owedReads.filterKeys { it.first == username }
+        if (owed.isEmpty()) return
+        owedReads -= owed.keys
+        val visit = key(username)
+        env.background.launch {
+            var taken = false
+            for ((where, until) in owed) {
+                val channel = channels.firstOrNull { it.id == where.second } ?: continue
+                if (channel.lastPostAt > until) continue
+                try {
+                    call(username) { api.markViewed(it.token, channel.id) }
+                    markedViewed(channel.id, username)
+                    taken = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ErrorReports.quiet(e, "chats.markRead")
+                    oweRead(username, visit, channel.id, until)
+                }
+            }
+            if (taken) refreshUnread()
+        }
     }
 
     // ---- badge ----
@@ -290,6 +334,7 @@ class ChatService internal constructor(private val env: AppEnvironment) {
         return withContext(env.dispatchers.main) {
             val list = withNewerRenames(answer, started)
             if (env.session.current.username == username && badgeAccount == username) env.badges.setChats(badgeCount(list))
+            sendOwedReads(username, list)
             ChatChannelsFetched(username, list, started).also { fetchedEvents.tryEmit(it) }
         }
     }

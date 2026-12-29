@@ -1793,6 +1793,65 @@ class ChatThreadTest {
         list.close()
     }
 
+    /** What was read counts as read, also when the chat did not hear of it while the conversation was open. */
+    @Test
+    fun aConversationReadWhileTheChatDidNotAnswerIsMarkedAsReadLater() = runTest {
+        for (how in listOf("refused", "left before the answer", "joined and left")) {
+            val id = if (how == "joined and left") "ch-public" else "ch-ecency"
+            val f = ChatFixture(this)
+            f.start()
+            val unread = f.env.badges.current.chats
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val answer = CompletableDeferred<Unit>()
+            if (how == "left before the answer") f.app.authBackend.gate = { r -> if (r.url.endsWith("/$id/view")) answer.await() }
+            if (how == "joined and left") f.app.authBackend.gate = { r -> if (r.url.endsWith("/$id/join")) answer.await() }
+            val m = openedByLink(f, id)
+            if (how == "joined and left") m.join()
+            f.run(1)
+            m.close()
+            f.run(1)
+            answer.complete(Unit)
+            f.run(1_000)
+            f.app.authBackend.gate = null
+            if (how != "joined and left") assertEquals(unread, f.env.badges.current.chats, how)
+            f.before = null
+            val asked = changes(f, id).size
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(listOf("POST channels/$id/view"), changes(f, id).drop(asked), how)
+            if (how != "joined and left") assertTrue(f.env.badges.current.chats < unread, "$how: ${f.env.badges.current.chats} of $unread")
+            // once
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(asked + 1, changes(f, id).size, how)
+        }
+    }
+
+    /** To mark a conversation as read counts for all of it: with a message nobody has seen yet it stays unread. */
+    @Test
+    fun aConversationWithNewerMessagesIsNotMarkedAsReadLater() = runTest {
+        for (how in listOf("a newer message", "the account left")) {
+            val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val m = openedByLink(f, "ch-ecency")
+            m.close()
+            f.run(1_000)
+            if (how == "a newer message") f.chat.incoming("ch-ecency", "nobody has seen this") else {
+                f.env.session.logout(ChatFixture.USER)
+                f.run(1)
+            }
+            f.before = null
+            val asked = changes(f, "ch-ecency").size
+            repeat(2) {
+                f.env.chat.onForeground()
+                f.run(1_000)
+            }
+            assertEquals(asked, changes(f, "ch-ecency").size, how)
+            if (how == "a newer message") assertTrue(f.env.badges.current.chats > 0)
+        }
+    }
+
     @Test
     fun aJoinThatFailsAfterTheReaderLeftIsSaid() = runTest {
         val f = ChatFixture(this)
