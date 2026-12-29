@@ -13,7 +13,7 @@ enum AppSheet: Identifiable {
     /// RN register screen with its saved referral (RegisterViews.swift).
     case register(String)
     case browser(URL)
-    case video(URL)
+    case video(URL, String?)
     /// Body images in document order and the tapped index.
     case gallery([String], Int)
     // ---- feed, posts and reading (PostMenu.swift, ReadingViews.swift, QuickProfileView.swift) ----
@@ -40,7 +40,7 @@ enum AppSheet: Identifiable {
         case .backupKeys: return "backupKeys"
         case let .register(referral): return "register:\(referral)"
         case let .browser(url): return "browser:\(url.absoluteString)"
-        case let .video(url): return "video:\(url.absoluteString)"
+        case let .video(url, _): return "video:\(url.absoluteString)"
         case let .gallery(urls, index): return "gallery:\(index):\(urls.joined(separator: " "))"
         case let .postMenu(r): return "menu:\(r.post.key)"
         case let .crossPost(r): return "crossPost:\(r.post.key)"
@@ -159,10 +159,29 @@ final class AppContainer: ObservableObject {
     @Published private(set) var nav: NavState = NavState.companion.decodeJoined(saved: "") {
         didSet {
             guard nav != oldValue else { return }
-            UserDefaults.standard.set(savedNavigation, forKey: AppContainer.navigationKey)
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppContainer.navigationKey + ".at")
+            let open = Set((nav.stack + nav.pane).map(\.id))
+            works = works.filter { open.contains($0.key) }
+            saveNavigation()
         }
     }
+    func saveNavigation() {
+        UserDefaults.standard.set(savedNavigation, forKey: AppContainer.navigationKey)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: AppContainer.navigationKey + ".at")
+    }
+
+    /// What an open screen works on, by its place in the navigation (an editor, a conversation, a post): it outlives the
+    /// screen's views, which the app lock takes away and a turn or a fold makes anew (the pane's screens go under the
+    /// pushed ones and back), and goes when that place is left. Android keeps the same in its `StackEntry`.
+    private var works: [Int64: AnyObject] = [:]
+
+    func work<Work: AnyObject>(_ item: Int64, _ make: () -> Work) -> Work {
+        if let work = works[item] as? Work { return work }
+        let work = make()
+        works[item] = work
+        return work
+    }
+
+    func editorWork(_ item: Int64, args: EditorArgs) -> EditorWork { work(item) { EditorWork(args: args, env: env) } }
     static let navigationKey = "ecency.navigation"
     /// Like Android's saved state after process death, not a permanent memory: a navigation older than this is
     /// not restored (the user left the app, or the system ended it long ago). RN restores nothing.
@@ -251,6 +270,7 @@ final class AppContainer: ObservableObject {
     }
     @Published var sheet: AppSheet? {
         didSet {
+            if oldValue?.id != sheet?.id { sheetHeld = false }
             // the login sheet closed and nobody signed in: a share link's text, and a link's screen, that waited for that login go
             if oldValue?.id == "login", sheet?.id != "login", !env.session.current.isLoggedIn {
                 env.waves.dropComposeText()
@@ -259,6 +279,27 @@ final class AppContainer: ObservableObject {
         }
     }
     @Published var alert: AppAlert?
+    /// The open sheet holds a text nobody sent or a payment (`holdsSheet`): what arrives from outside leaves it in front.
+    var sheetHeld = false
+
+    /// Something from outside (a notification, a link, a widget, a share) opens a screen: the sheet that would hide it
+    /// closes, but not one that is held, nor a sign-in under way. A prompt that opens by itself closes none: it waits
+    /// (`RootPromptRule`; README "What may close an open sheet").
+    func giveWay() {
+        linkSheet = nil
+        confirm = nil
+        confirmLogout = false
+        switch sheet {
+        case .login, .register: break
+        default: if !sheetHeld { sheet = nil }
+        }
+    }
+
+    /// `open(entry:)` for what comes from outside the app: it shows in front.
+    func openArrived(_ entry: NavEntry, loggedIn: Bool? = nil) {
+        giveWay()
+        open(entry: entry, loggedIn: loggedIn)
+    }
 
     init(env: AppEnvironment, options: LaunchOptions) {
         self.env = env
@@ -318,6 +359,14 @@ final class AppContainer: ObservableObject {
         env.draftStorage = FileDraftStorage(directory: draftsDirectory)
         // copies of picked or recorded videos never outlive the run that made them
         EditorVideos.purge()
+        // the app keeps no answers itself; earlier versions let the system write them to the disk, with their tokens
+        env.forgetAnswers = { URLCache.shared.removeAllCachedResponses() }
+        if !defaults.bool(forKey: "answersForgotten") {
+            Task.detached(priority: .utility) {
+                URLCache.shared.removeAllCachedResponses()
+                UserDefaults.standard.set(true, forKey: "answersForgotten")
+            }
+        }
         // RN maybeRequestReview: the system rating prompt, asked for by the shared rules after a publish (never in fake-data runs)
         if !options.fakeData {
             env.requestReview = {
@@ -336,7 +385,7 @@ final class AppContainer: ObservableObject {
         _ = WaveUploadAttacher.companion.install(env: env)
         lockOverlay = LockOverlay(model: env.appLock, proxyBase: env.proxyBase)
         authOverlay = AuthOverlay(env: env)
-        toastOverlay = ToastOverlay(ui: env.ui)
+        toastOverlay = ToastOverlay(ui: env.ui, lock: env.appLock)
         // fake-data runs (UI tests) count the terms as accepted unless a test asks for the welcome screen
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { env.appVersion = version }
         env.updateSource = UpdateSource.companion.of(releasesUrl: BuildSecrets.updateReleasesUrl, tagPrefix: BuildSecrets.updateTagPrefix)
@@ -346,6 +395,8 @@ final class AppContainer: ObservableObject {
             if !options.showWelcome { _ = env.welcome.accept(consent: true) }
             // -demoSpotlight YES: a feature spotlight on the home feed
             DemoAuthServices.shared.demoSpotlights = UserDefaults.standard.bool(forKey: "demoSpotlight") ? DemoAuthServices.shared.SAMPLE_SPOTLIGHT : "[]"
+            // -demoTakedowns YES: a post of the feed and an account taken down (README "Content taken down")
+            DemoAuthServices.shared.demoTakedowns = UserDefaults.standard.bool(forKey: "demoTakedowns")
             // -demoRcOffer YES: the app-wide "Not enough Resource Credits" offer, as a refused broadcast raises it
             if UserDefaults.standard.bool(forKey: "demoRcOffer") { env.rcOffer.raise() }
             // -demoAnnouncement YES / -demoUpdate YES: the prompts, from synthetic answers
@@ -475,7 +526,7 @@ final class AppContainer: ObservableObject {
             UserDefaults.standard.set(state.username, forKey: AppContainer.navigationKey + ".owner")
             if let entry = self.pendingEntry {
                 self.pendingEntry = nil
-                self.open(entry: entry, loggedIn: state.isLoggedIn)
+                self.openArrived(entry, loggedIn: state.isLoggedIn)
             }
         }
         // any account change (sign-out, switch, a logout that moved to the next account, a link login as someone
@@ -556,7 +607,7 @@ final class AppContainer: ObservableObject {
         case let video? where video.hasPrefix("video:"):
             // -openScreen video:<embed url> (debug, as Android's `--es video`): the video sheet for that embed, checked
             // as a tapped video block is
-            handle(LinkTargetVideo(embedUrl: String(video.dropFirst("video:".count))))
+            handle(LinkTargetVideo(embedUrl: String(video.dropFirst("video:".count)), thumbnail: nil))
         case let route? where route.hasPrefix("route:"):
             // -openScreen route:COMMUNITY:hive-125125 (screenshots): any RN route by name, with its argument
             let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
@@ -656,7 +707,7 @@ final class AppContainer: ObservableObject {
             // the sink runs before the new state is stored: act after it settled
             DispatchQueue.main.async {
                 self.env.push.consumeOpen()
-                self.open(entry: entry, loggedIn: self.env.session.current.isLoggedIn)
+                self.openArrived(entry, loggedIn: self.env.session.current.isLoggedIn)
             }
         }
         let center = NotificationCenter.default
@@ -733,6 +784,7 @@ final class AppContainer: ObservableObject {
         }
         // the share extension's hand-over (README "Share into the app"): only a folder id travels in the link
         if ShareInbox.isShareLink(url) {
+            giveWay()
             if let shared = ShareInbox.read(url) { env.share.receive(texts: shared.texts, images: shared.images.map { $0.absoluteString }) }
             return
         }
@@ -746,8 +798,10 @@ final class AppContainer: ObservableObject {
         if let entry = ContentLinks.shared.entry(url: url.absoluteString) {
             openAfterAccountsLoaded(entry)
         } else if let page = ContentLinks.shared.browserFallback(url: url.absoluteString), let pageURL = URL(string: page) {
-            // a first-party page no screen claims (universal links hand over every path the site lists)
-            sheetURL(pageURL)
+            // a first-party page no screen claims (universal links hand over every path the site lists); after a
+            // sheet that has to stay
+            giveWay()
+            if sheet == nil { sheetURL(pageURL) } else { nextSheet = .browser(pageURL) }
         }
     }
 
@@ -757,7 +811,7 @@ final class AppContainer: ObservableObject {
     /// Opens [entry] once the accounts were read: before that, gating on the session would send a signed-in
     /// reader to the login sheet.
     func openAfterAccountsLoaded(_ entry: NavEntry) {
-        if session.state.isLoading { pendingEntry = entry } else { open(entry: entry) }
+        if session.state.isLoading { pendingEntry = entry } else { openArrived(entry) }
     }
 
     func acceptTerms() {
@@ -835,11 +889,12 @@ final class AppContainer: ObservableObject {
 
     deinit { events?.close() }
 
-    /// The lock window follows the theme choice too (it is a separate window).
+    /// The lock, the questions and the toasts follow the theme choice too (each has a window of its own).
     func applyThemeToLockWindow() {
         let style = Self.lockWindowStyle(themeMode, forcedDark: ThemeChoice<EmptyView>.forcedDark)
-        lockOverlay.window?.overrideUserInterfaceStyle = style
-        toastOverlay.window?.overrideUserInterfaceStyle = style
+        lockOverlay.overlay.style = style
+        authOverlay.overlay.style = style
+        toastOverlay.overlay.style = style
     }
 
     /// The in-app theme choice over the system's, as `ThemeChoice` sets it on the app window (the debug dark run too).
@@ -1143,7 +1198,11 @@ final class AppContainer: ObservableObject {
     private var restoredNavigation = false
     private var ownerChecked = false
 
-    var savedNavigation: String { NavState.companion.encodeJoined(state: nav) }
+    /// An editor whose new post was saved since comes back as that draft.
+    var savedNavigation: String {
+        let editors = works.compactMapValues { ($0 as? EditorWork)?.model.reopenArgs }
+        return NavState.companion.encodeJoined(state: editors.reduce(nav) { $0.withEditor(id: $1.key, args: $1.value) })
+    }
 
     /// A side menu tap.
     func menu(_ item: SideMenuItem, hasOtherAccounts: Bool) {
@@ -1182,7 +1241,7 @@ final class AppContainer: ObservableObject {
         case let .push(destination): open(destination)
         case let .entry(entry): open(entry: entry)
         case let .browser(url): sheet = .browser(url)
-        case let .video(url): sheet = .video(url)
+        case let .video(url, thumbnail): sheet = .video(url, thumbnail)
         // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)
         case let .appLink(uri):
             if !env.authLinks.handleFromContent(url: uri) { alert = AppAlert(title: LinkCopy.shared.CANNOT_OPEN, message: LinkCopy.shared.UNSUPPORTED_VERSION) }

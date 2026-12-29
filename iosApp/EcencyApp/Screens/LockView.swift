@@ -447,15 +447,17 @@ private struct LockOverlayView: View {
 }
 
 /// A window above everything else in the scene (sheets, Safari, video, alerts) for the lock screen and the
-/// privacy cover. Scene notifications drive it directly, without waiting for SwiftUI: the cover is up before
+/// privacy cover. The scene's events drive it directly, without waiting for SwiftUI: the cover is up before
 /// the app switcher snapshot when the scene deactivates, and on reactivation the model decides (a relock sets
-/// its prompt synchronously) before the cover comes down, so content never shows in between.
+/// its prompt synchronously) before the cover comes down, so content never shows in between. A scene that takes the
+/// place of the first one starts under the cover for the same reason.
 @MainActor
 final class LockOverlay {
     private let model: AppLockModel
     private let proxyBase: String
     private let hosting: UIHostingController<LockOverlayView>
-    private(set) var window: UIWindow?
+    let overlay: OverlayWindow<UIWindow>
+    var window: UIWindow? { overlay.window }
     /// The app switcher cover, plain UIKit so it is in place the moment the scene deactivates.
     let cover = UIView()
     private var inactive = false
@@ -463,7 +465,6 @@ final class LockOverlay {
     private weak var previousKeyWindow: UIWindow?
     private var biometricAvailable = Biometrics.isAvailable
     private var watcher: Closeable?
-    private var observers: [NSObjectProtocol] = []
 
     init(model: AppLockModel, proxyBase: String) {
         self.model = model
@@ -471,6 +472,7 @@ final class LockOverlay {
         hosting = UIHostingController(rootView: LockOverlayView(state: model.current, model: model, proxyBase: proxyBase,
                                                                 biometricAvailable: Biometrics.isAvailable))
         hosting.view.backgroundColor = .clear
+        overlay = OverlayWindow(content: hosting, level: .alert + 1, identifier: "lock-window") { UIWindow(windowScene: $0) }
         // the app theme, not the system's (black in dark mode); the lock window's traits follow the in-app choice
         cover.backgroundColor = AppTheme.uiColor(\.background)
         cover.accessibilityIdentifier = "privacy-cover"
@@ -483,12 +485,18 @@ final class LockOverlay {
         watcher = model.watch { [weak self] _ in
             MainActor.assumeIsolated { self?.render() }
         }
+        overlay.onEvent = { [weak self] event in
+            switch event {
+            case .placed: self?.placed()
+            case .deactivated: self?.sceneDeactivated()
+            // a scene that goes takes the app out of the user's sight, whatever was heard before
+            case .background, .gone: self?.sceneEnteredBackground()
+            case .activated: self?.sceneActivated()
+            }
+        }
     }
 
-    deinit {
-        watcher?.close()
-        observers.forEach(NotificationCenter.default.removeObserver)
-    }
+    deinit { watcher?.close() }
 
     /// The overlay is showing the PIN pad or the loading/error cover (content is hidden).
     var isShowingLock: Bool { window?.isHidden == false && model.current.hidesContent }
@@ -498,31 +506,15 @@ final class LockOverlay {
     /// VoiceOver is held on the overlay (a PIN pad shows).
     var isAccessibilityModal: Bool { hosting.view.accessibilityViewIsModal }
 
-    /// Creates the window in the app's scene (once).
-    func attach(to scene: UIWindowScene? = nil) {
-        guard window == nil else { return }
-        guard let scene = scene ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let window = UIWindow(windowScene: scene)
-        window.windowLevel = .alert + 1
-        window.backgroundColor = .clear
-        window.rootViewController = hosting
-        window.accessibilityIdentifier = "lock-window"
+    /// Puts the window into the app's scene (once; a later scene gets it by itself).
+    func attach(to scene: UIWindowScene? = nil) { overlay.attach(to: scene) }
+
+    private func placed() {
+        guard let window else { return }
         cover.frame = window.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         window.addSubview(cover)
-        self.window = window
-        let center = NotificationCenter.default
-        observers = [
-            center.addObserver(forName: UIScene.willDeactivateNotification, object: scene, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sceneDeactivated() }
-            },
-            center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: scene, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sceneEnteredBackground() }
-            },
-            center.addObserver(forName: UIScene.didActivateNotification, object: scene, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sceneActivated() }
-            },
-        ]
+        previousKeyWindow = nil
         render()
     }
 

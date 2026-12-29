@@ -234,13 +234,15 @@ struct ProfileRecapTab: View {
 
 // MARK: Story
 
-/// The story's tap zones (web recap-story.tsx): the right third turns forward, the left third back.
+/// The story's tap zones (web recap-story.tsx): the third at the end turns forward, the one at the start back, as the
+/// buttons under them.
 enum RecapStoryTap {
-    /// +1, -1 or 0 for a tap at [x] across [width].
-    static func turn(x: CGFloat, width: CGFloat) -> Int {
+    /// +1, -1 or 0 for a tap at [x], from the left, across [width].
+    static func turn(x: CGFloat, width: CGFloat, direction: LayoutDirection) -> Int {
         guard width > 0 else { return 0 }
-        if x > width * 2 / 3 { return 1 }
-        if x < width / 3 { return -1 }
+        let forward = direction == .rightToLeft ? -1 : 1
+        if x > width * 2 / 3 { return forward }
+        if x < width / 3 { return -forward }
         return 0
     }
 }
@@ -253,6 +255,7 @@ struct RecapStoryView: View {
     let open: (AppScreen) -> Void
     let close: () -> Void
     @State private var index = 0
+    @Environment(\.layoutDirection) private var direction
 
     private var model: YearRecapModel { recap.model as! YearRecapModel }
 
@@ -292,7 +295,7 @@ struct RecapStoryView: View {
                     // take their own taps
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture(coordinateSpace: .named("recap-story")).onEnded { tap in
-                        turn(RecapStoryTap.turn(x: tap.location.x, width: geo.size.width), count: count)
+                        turn(RecapStoryTap.turn(x: tap.location.x, width: geo.size.width, direction: direction), count: count)
                     })
                     .id(i)
                     .accessibilityElement(children: .contain)

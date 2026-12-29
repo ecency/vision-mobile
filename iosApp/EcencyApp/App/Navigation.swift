@@ -19,8 +19,8 @@ enum NavDecision: Equatable {
     case entry(NavEntry)
     /// SFSafariViewController; http and https only.
     case browser(URL)
-    /// The video sheet, restricted to this embed URL's host.
-    case video(URL)
+    /// The video sheet, restricted to this embed URL's host, and the thumbnail that tells how tall the video is.
+    case video(URL, String?)
     /// A hive:// or ecency:// link for the auth link model, which asks before it signs or shares anything.
     case appLink(String)
     /// An alert with this message.
@@ -46,7 +46,7 @@ enum NavDecision: Equatable {
             guard let url = URL(string: r.embedUrl), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else {
                 return .unsupported(L.Native.Ios.Navigation.videoCannotPlay)
             }
-            return .video(url)
+            return .video(url, r.thumbnail)
         case let r as RouteAppLink:
             return .appLink(r.uri)
         case is RouteUnsupported:

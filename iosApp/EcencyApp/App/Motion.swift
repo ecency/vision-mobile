@@ -302,6 +302,8 @@ struct PressableStyle: ButtonStyle {
                                 if now { origin = TouchPoint.shared.lastDown.flatMap { frame.contains($0) ? $0 : nil } }
                             }
                     }
+                    // under the finger: `.position` would mirror the touch point in a right to left layout
+                    .environment(\.layoutDirection, .leftToRight)
                     .clipped()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

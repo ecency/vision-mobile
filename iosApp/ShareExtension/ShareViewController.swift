@@ -31,17 +31,17 @@ final class ShareViewController: UIViewController {
         guard !providers.isEmpty, let folder = Self.newFolder() else { return finish(nil) }
         var texts: [String] = []
         var images: [String] = []
+        var pictures = 0
         let lock = NSLock()
         let group = DispatchGroup()
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                guard pictures < Self.maxImages else { continue }
+                pictures += 1
                 group.enter()
-                provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                SharedPicture.save(from: provider, into: folder) { name in
                     defer { group.leave() }
-                    lock.lock(); let full = images.count >= Self.maxImages; lock.unlock()
-                    guard !full, let url else { return }
-                    let name = "image-\(UUID().uuidString).\(url.pathExtension.isEmpty ? "img" : url.pathExtension.lowercased())"
-                    guard (try? FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(name))) != nil else { return }
+                    guard let name else { return }
                     lock.lock(); images.append(name); lock.unlock()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {

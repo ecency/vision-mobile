@@ -169,7 +169,8 @@ struct MessagesOverlay: View {
                     if let entry = banner.entry { onEntry(entry) } else if let screen = banner.screen { onOpen(screen) }
                 }
                 .task(id: banner.id_) {
-                    try? await Task.sleep(nanoseconds: UInt64(banner.durationMillis) * 1_000_000)
+                    // taken off the screen before its time (the lock): it comes again
+                    guard (try? await Task.sleep(nanoseconds: UInt64(banner.durationMillis) * 1_000_000)) != nil else { return }
                     model.dismiss(id: banner.id_)
                 }
                 .accessibilityElement(children: .combine)

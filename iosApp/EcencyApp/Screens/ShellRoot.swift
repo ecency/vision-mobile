@@ -235,6 +235,7 @@ struct SideMenuDrawer: View {
     var asColumn = false
     @EnvironmentObject private var app: AppContainer
     @Environment(\.motion) private var motion
+    @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
     /// RN's 280 pt, wider with larger text (never more than 85% of the screen)
     @ScaledMetric(relativeTo: .body) private var scaledWidth: CGFloat = 280
@@ -279,7 +280,10 @@ struct SideMenuDrawer: View {
                     .transition(.opacity)
                 panel
                     .transition(motion.pops ? .move(edge: .leading) : .opacity)
-                    .gesture(DragGesture().onEnded { if $0.translation.width < -60 { app.closeDrawer() } })
+                    .gesture(DragGesture().onEnded { drag in
+                        // towards the edge it came from; a gesture reports the screen's left and right
+                        if (direction == .rightToLeft ? -drag.translation.width : drag.translation.width) < -60 { app.closeDrawer() }
+                    })
             }
         }
         .animation(motion.isOff ? nil : .easeOut(duration: 0.25), value: open)

@@ -301,6 +301,7 @@ struct CrossPostSheet: View {
             }
         }
         .onAppear { cross.start() }
+        .holdsSheet(s.unsent)
         .onChange(of: s.published) { _, community in
             guard let community else { return }
             dismiss()

@@ -9,7 +9,8 @@ import UIKit
 final class AuthOverlay {
     private let env: AppEnvironment
     private let hosting: UIHostingController<AuthOverlayView>
-    private(set) var window: UIWindow?
+    let overlay: OverlayWindow<UIWindow>
+    var window: UIWindow? { overlay.window }
     private var watchers: [Closeable] = []
     /// Opens a screen of the app window for the RC offer's choice (the container closes its sheet first).
     var onOpenScreen: ((AppScreen) -> Void)?
@@ -18,6 +19,8 @@ final class AuthOverlay {
         self.env = env
         hosting = UIHostingController(rootView: AuthOverlayView(signing: env.signing.current, links: env.authLinks.current, rcOffer: false, env: env, onOpen: { _ in }))
         hosting.view.backgroundColor = .clear
+        overlay = OverlayWindow(content: hosting, level: .alert, identifier: "auth-window") { UIWindow(windowScene: $0) }
+        overlay.onEvent = { [weak self] in if $0 == .placed { self?.render() } }
         watchers = [
             env.signing.watch { [weak self] _ in MainActor.assumeIsolated { self?.render() } },
             env.authLinks.watch { [weak self] _ in MainActor.assumeIsolated { self?.render() } },
@@ -29,17 +32,7 @@ final class AuthOverlay {
 
     var isShowing: Bool { window?.isHidden == false }
 
-    func attach(to scene: UIWindowScene? = nil) {
-        guard window == nil else { return }
-        guard let scene = scene ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let window = UIWindow(windowScene: scene)
-        window.windowLevel = .alert
-        window.backgroundColor = .clear
-        window.rootViewController = hosting
-        window.accessibilityIdentifier = "auth-window"
-        self.window = window
-        render()
-    }
+    func attach(to scene: UIWindowScene? = nil) { overlay.attach(to: scene) }
 
     private func render() {
         let signing = env.signing.current
@@ -387,7 +380,8 @@ struct YesButton<Label: View>: View {
             .overlay {
                 if !ready { Color.clear.contentShape(Rectangle()).onTapGesture(perform: action).accessibilityHidden(true) }
             }
-            .background(StandsStill { stands = true })
+            // said again each time: its window can be made anew around the same question (OverlayWindow)
+            .background(StandsStill { stands = true; if seen { questions.shown(id: id) } })
             .onChange(of: stands && seen) { _, inView in if inView { questions.shown(id: id) } }
             .onAppear { questions.comesUp(id: id) }
             .onDisappear { questions.gone(id: id) }

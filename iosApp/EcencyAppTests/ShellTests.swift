@@ -366,6 +366,31 @@ final class ShellTests: XCTestCase {
         XCTAssertNil(app.sheet)
     }
 
+    /// A link or a notification shows in front: the sheet that would hide it closes, but not one that holds a text
+    /// nobody sent or a payment, nor a sign-in.
+    func testWhatArrivesFromOutsideTakesThePlaceOfAnOpenSheet() {
+        app.termsAccepted = true
+        waitUntil { !app.session.state.isLoading }
+        let post = URL(string: "https://ecency.com/hive-1/@alice/a-post")!
+        app.sheet = .gallery(["https://images.example/one.jpg"], 0)
+        app.linkSheet = URL(string: "https://example.com")
+        app.handle(url: post)
+        XCTAssertNil(app.sheet)
+        XCTAssertNil(app.linkSheet)
+        XCTAssertEqual(app.nav.top as? AppScreenPost, AppScreenPost(author: "alice", permlink: "a-post"))
+
+        for kept in [AppSheet.login, .register(""), .tip(PostKey(author: "alice", permlink: "a-post"))] {
+            app.resetNavigation()
+            app.sheet = kept
+            if case .tip = kept { app.sheetHeld = true }
+            app.handle(url: post)
+            XCTAssertEqual(app.sheet?.id, kept.id)
+            XCTAssertTrue(app.nav.top is AppScreenPost)
+        }
+        app.sheet = .customiseFilters
+        XCTAssertFalse(app.sheetHeld, "it belonged to the sheet before")
+    }
+
     func testSwitchingAccountsDropsScreensOfThePreviousOne() throws {
         try storeAccounts(["spike-shell", "spike-other"])
         app = AppContainer(env: env, options: LaunchOptions())

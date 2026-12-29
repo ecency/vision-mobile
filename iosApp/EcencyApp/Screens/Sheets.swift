@@ -86,7 +86,10 @@ struct ReplyComposer: View {
                             Text(error.text).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText)
                         }
                         Spacer(minLength: 0)
-                        if error.retryable {
+                        if state.canRetryImage {
+                            // the picture, not the reply without it
+                            Button(UiCopy.shared.TRY_AGAIN) { draft.model.retryImage() }.accessibilityIdentifier("reply-image-retry")
+                        } else if error.retryable {
                             Button(UiCopy.shared.RETRY) { draft.model.send() }.accessibilityIdentifier("reply-retry")
                         }
                     }
@@ -140,14 +143,15 @@ struct ReplyComposer: View {
             if let source = pendingSource { pendingSource = nil; draft.model.attachFrom(source: source) }
         }) { which in
             switch which {
-            case .assist: AiAssistSheet(editor: draft.model, env: app.env).environment(\.appTheme, theme)
-            case .dictation: DictationSheet(editor: draft.model, env: app.env).environment(\.appTheme, theme)
+            case .assist: AiAssistSheet(Observed(app.env.aiAssistModel(editor: draft.model), ownsModel: true)).environment(\.appTheme, theme)
+            case .dictation: DictationSheet(Observed(app.env.dictationModel(editor: draft.model), ownsModel: true)).environment(\.appTheme, theme)
             // the image sheet: a tapped upload is the reply's image (RN UploadsGalleryModal allowMultiple={false})
             case .uploads:
                 QuickUploadsSheet(env: app.env, onPick: { draft.model.pickUploaded(url: $0) }, onSource: { pendingSource = $0 })
                     .environment(\.appTheme, theme)
             }
         }
+        .holdsSheet(state.unsent || !text.isEmpty || aiSheet != nil || pendingSource != nil)
         .onAppear {
             focused = true
             checkClipboard()
@@ -177,12 +181,16 @@ struct SafariView: UIViewControllerRepresentable {
 /// windows, every navigation `VideoEmbedPolicy` refuses is cancelled, and a video file runs no page script.
 struct VideoPlayerSheet: View {
     let url: URL
+    /// The picture of the video's card: an upright one makes an upright box ([VideoBox]).
+    let thumbnail: String?
+    @State private var thumbnailSize = CGSize.zero
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             EmbedWebView(url: url)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .aspectRatio(1 / VideoBox.shared.ratio(embedUrl: url.absoluteString, thumbnailWidth: Int32(thumbnailSize.width), thumbnailHeight: Int32(thumbnailSize.height)),
+                             contentMode: .fit)
                 .frame(maxHeight: .infinity)
                 .background(Color.black) // media: the video player letterbox
                 .accessibilityIdentifier("video-player")
@@ -192,6 +200,10 @@ struct VideoPlayerSheet: View {
         }
         // a web view that fills the sheet cannot be measured (#3728)
         .presentationDetents([.large])
+        .task(id: thumbnail) {
+            guard let thumbnail, let loaded = await ImageLoader.shared.load(thumbnail, maxPixel: 256) else { return }
+            thumbnailSize = loaded.naturalSize
+        }
     }
 }
 
@@ -357,6 +369,8 @@ struct ZoomableImageView: View {
             .frame(width: size.width, height: size.height)
             .scaleEffect(scale)
             .offset(offset)
+            // follows the finger: a gesture reports the screen's left and right, `.offset` would mirror them
+            .environment(\.layoutDirection, .leftToRight)
             .clipped()
             .contentShape(Rectangle())
             .gesture(

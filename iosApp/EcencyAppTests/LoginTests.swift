@@ -1,4 +1,5 @@
 import EcencyCore
+import SwiftUI
 import WebKit
 import XCTest
 @testable import EcencyApp
@@ -52,6 +53,37 @@ final class LoginTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(try store.getString(name: "account.spike-alice")).contains(owner))
         env.accountNotices.dismiss()
         XCTAssertNil(env.accountNotices.current.notice)
+    }
+
+    private final class Form: ObservableObject { @Published var open = true }
+
+    private struct FormHost: View {
+        @ObservedObject var form: Form
+        var body: some View { Color.clear.themedSheet(isPresented: $form.open) { SwiftUI.Text("a form") } }
+    }
+
+    /// A prompt that opens by itself would close the form that is open, with what was typed in it: it waits for it.
+    func testANoticeWaitsUntilTheOpenFormIsClosed() async throws {
+        let owner = PrivateKey.companion.fromLogin(username: "spike-alice", password: FakeHiveTransport.password, role: .owner).toWif()
+        try store.putString(name: "account.spike-alice", value: #"{"v":1,"username":"spike-alice","authType":"owner","ownerKey":"\#(owner)","accessToken":"t","hiveAuthExpiry":0}"#)
+        try KeyVault(store: store).setCurrentUsername(username: "spike-alice")
+        env.setWelcomeDone(done: true)
+        let prompts = env.rootPrompts
+        let form = Form()
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+        let host = UIHostingController(rootView: FormHost(form: form).environment(\.sheetOwner, env))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+        env.session.start()
+        env.appLock.start()
+        await waitUntil { self.env.accountNotices.current.notice != nil }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertNil(prompts.current.prompt)
+        form.open = false
+        await waitUntil { prompts.current.prompt == .accountNotice }
+        XCTAssertEqual(prompts.current.prompt, .accountNotice)
     }
 
     /// The wallet comes up by itself for a request while the app is in front. For one that came behind the wallet it waits
@@ -212,6 +244,30 @@ final class LoginTests: XCTestCase {
             env.authLinks.decline(id: id)
             XCTAssertNil(env.authLinks.current.prompt)
         }
+    }
+
+    /// The app's scene went while a question was open: it is there again in the next scene, and its yes works.
+    func testALinkQuestionGoesOnInTheAppsNextScene() async throws {
+        _ = try await env.session.loginWithKey(username: "spike-alice", secret: FakeHiveTransport.password)
+        let overlay = AuthOverlay(env: env)
+        overlay.attach()
+        defer { overlay.window?.isHidden = true }
+        let scene = try XCTUnwrap(overlay.window?.windowScene)
+        let vote = "hive://sign/op/" + b64u(#"["vote",{"voter":"__signer","author":"spike-bob","permlink":"p","weight":10000}]"#)
+        XCTAssertTrue(env.authLinks.handle(url: vote))
+        await waitUntil { env.authLinks.current.prompt is LinkPromptSignConfirm }
+        let id = env.authLinks.current.promptId
+        await waitUntil { env.questions.current.takesYes(id: id) }
+
+        overlay.overlay.disconnected(scene)
+        XCTAssertFalse(overlay.isShowing)
+        overlay.attach(to: scene)
+        XCTAssertTrue(overlay.isShowing)
+        XCTAssertEqual(env.authLinks.current.promptId, id)
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(env.questions.current.takesYes(id: id))
+        env.authLinks.decline(id: id)
+        XCTAssertFalse(overlay.isShowing)
     }
 
     /// The fake chain behind a gateway that says nothing clear about a broadcast, until [takes].
