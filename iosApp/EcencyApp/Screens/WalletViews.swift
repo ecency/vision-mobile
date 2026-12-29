@@ -269,7 +269,7 @@ struct JournalNoticeView: View {
             if entry.outcome == nil { ProgressView().accessibilityIdentifier("journal-spinner") }
             Text(entry.message).font(.footnote).foregroundStyle(theme.text)
             Spacer()
-            if entry.outcome != nil { Button(UiCopy.shared.OK, action: onDismiss).buttonStyle(.borderless).accessibilityIdentifier("journal-dismiss") }
+            if entry.outcome != nil { Button(action: onDismiss) { Text(UiCopy.shared.OK).foregroundStyle(theme.accentText) }.buttonStyle(.borderless).accessibilityIdentifier("journal-dismiss") }
         }
         .padding(12)
         .background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 10))
