@@ -101,6 +101,9 @@ class ListenTest {
             Post(author = "spike-author", permlink = permlink, body = body, updated = "2026-10-19T10:00:00", parentAuthor = parent, depth = if (parent != null) 1 else 0)
     }
 
+    /** The post as the app shows it once it is listed. */
+    private fun World.takenDown() = post().copy(title = "", body = "Content is not available", updated = "", isTakenDown = true)
+
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
 
     // ---- helpers, against RN's own listen.ts
@@ -185,7 +188,7 @@ class ListenTest {
     fun aPostThatWasTakenDownHasNoAudio() = runTest {
         val w = World(this)
         w.status = { HttpResult(200, READY) }
-        val listed = w.post().copy(title = "", body = "Content is not available", updated = "", isTakenDown = true)
+        val listed = w.takenDown()
         val m = w.model(listed)
         assertTrue(m.current.hidden)
         assertFalse(m.current.showsPlayer)
@@ -199,6 +202,44 @@ class ListenTest {
         assertNull(open.current.status, "its tracks go with it")
         assertEquals(asked, w.statusCalls().size)
         listOf(m, open).forEach { it.close() }
+    }
+
+    /** The question about the Points was open: it goes, and a tap that was on its way spends nothing. */
+    @Test
+    fun aPostTakenDownWhileTheUnlockIsAskedSpendsNothing() = runTest {
+        val w = World(this)
+        val m = w.model()
+        m.requestUnlock()
+        assertEquals(50.0, m.current.confirmCost)
+        m.start(w.takenDown())
+        assertNull(m.current.confirmCost)
+        m.confirmUnlock()
+        w.idle()
+        assertTrue(w.unlockCalls().isEmpty())
+        m.close()
+    }
+
+    @Test
+    fun aPostTakenDownWhileTheSessionIsRenewedIsNotAskedForAgain() = runTest {
+        val w = World(this)
+        w.status = { o -> if (o.text("code") == "token-$user") HttpResult(401, "{}") else HttpResult(200, READY) }
+        val held = CompletableDeferred<Unit>()
+        w.refreshGate = held
+        val m = w.app.env.listenModel("spike-author", "listen-post")
+        m.start(w.post())
+        w.runCurrent()
+        val asked = w.statusCalls().size
+        assertEquals(1, asked)
+        m.start(w.takenDown())
+        held.complete(Unit)
+        w.idle()
+        assertEquals(asked, w.statusCalls().size)
+        assertNull(m.current.status)
+        assertTrue(m.current.hidden)
+        // nor for new addresses of the audio
+        assertFailsWith<IllegalStateException> { m.renewUrls() }
+        assertEquals(asked, w.statusCalls().size)
+        m.close()
     }
 
     @Test

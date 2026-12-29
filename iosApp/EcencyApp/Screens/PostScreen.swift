@@ -194,7 +194,7 @@ struct PostScreen: View {
                         if let parent = state.parent { ParentPostBox(parent: parent, summary: state.parentSummary) }
                         if let reading = state.reading {
                             ReadingBar(info: reading, recap: extras.recap)
-                                .task(id: "\(state.post?.updated ?? "")|\(app.session.state.username ?? "")") {
+                                .task(id: "\(postVersion)|\(app.session.state.username ?? "")") {
                                     if let p = state.post { (extras.recap.model as! RecapModel).start(post: p, owner: app.session.state.username) }
                                 }
                         }
@@ -315,7 +315,7 @@ struct PostScreen: View {
                 if extras.stats == nil { extras.update(p, env: app.env) }
             }
         }
-        .onChange(of: state.post?.updated) { _, _ in
+        .onChange(of: postVersion) { _, _ in
             if let p = post.state.post {
                 extras.update(p, env: app.env)
                 listen.model.start(post: p)
@@ -336,6 +336,9 @@ struct PostScreen: View {
             })
         }
     }
+
+    /// Changes with an edit and when the post is taken down (whose `updated` is empty, as it can be on a post before that).
+    private var postVersion: String { "\(state.post?.updated ?? "")|\(state.post?.isTakenDown ?? false)" }
 
     // MARK: Sections
 

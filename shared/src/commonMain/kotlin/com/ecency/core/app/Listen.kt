@@ -479,7 +479,10 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         noAudio = !post.parentAuthor.isNullOrEmpty() || post.depth > 0 || post.isTakenDown
         if (post.isTakenDown) {
             statusJob?.cancel()
-            setState { it.copy(status = null) }
+            reloadAfterRenewal = false
+            renewalJob?.cancel()
+            // the question about the Points goes too
+            setState { it.copy(status = null, confirmCost = null) }
         }
         if (previous?.body != post.body) guessed = false
         setState { it.withHidden() }
@@ -683,7 +686,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
 
     /** The unlock for this reader and post: the one already on its way (another screen of it, or before a switch back), or a new one. */
     private fun send(owner: String) {
-        val p = post ?: return
+        val p = post?.takeIf { !noAudio } ?: return
         val id = ListenUnlocks.id(owner, p.author, p.permlink)
         val running = env.listenUnlocks.running(id) ?: env.listenUnlocks.start(id) { key -> request(owner, p, key) }
         join(owner, running)
@@ -758,7 +761,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
      */
     @Throws(Exception::class)
     suspend fun renewUrls() {
-        val p = post ?: throw IllegalStateException("listen: no post")
+        val p = post?.takeIf { !noAudio } ?: throw IllegalStateException("listen: no post")
         val user = reader
         val code = user?.let { readerCode(it) }
         val first = try {
@@ -773,7 +776,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         if (first != null) show(first)
         if (first != null && first.tracks.isNotEmpty()) return
         val fresh = user?.let { env.sessionRenewals.renew(it) }
-        if (fresh == null || fresh == code || user != reader) throw IllegalStateException("listen: no fresh audio URLs")
+        if (fresh == null || fresh == code || user != reader || noAudio) throw IllegalStateException("listen: no fresh audio URLs")
         val renewed = env.listenApi.status(p.author, p.permlink, fresh, p.updated)
         if (user != reader) throw IllegalStateException("listen: the reader changed")
         show(renewed)
