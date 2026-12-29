@@ -75,9 +75,14 @@ class Takedowns(
      * [post] as it is shown: a listed one keeps its place and author with the notice for its text, without its title,
      * pictures and the post it quotes. It has no [Post.updated]: nothing made of the real text is taken for this one.
      */
-    fun shown(post: Post): Post = if (!hidesPost(post.author, post.permlink)) post else post.copy(
-        title = "", body = L.post.removedHint, metadata = PostMetadata(), updated = "", crossPostOriginal = null, isTakenDown = true,
-    )
+    fun shown(post: Post): Post {
+        if (hidesPost(post.author, post.permlink)) {
+            return post.copy(title = "", body = L.post.removedHint, metadata = PostMetadata(), updated = "", crossPostOriginal = null, isTakenDown = true)
+        }
+        val quoted = post.crossPostOriginal ?: return post
+        val shown = shown(quoted)
+        return if (shown === quoted) post else post.copy(crossPostOriginal = shown)
+    }
 
     /** Reads the lists that are due; false when one could not be read. One caller at a time. Never throws but for its caller's cancellation. */
     @Throws(CancellationException::class)
@@ -103,9 +108,8 @@ class Takedowns(
         if (answer.status !in 200..299) throw EcencyHttpException(answer.status, "${kind.list} list failed (${answer.status})")
         // never parsed past SafeJson's depth: an answer nested that deep is unreadable, not a list
         withContext(parseOn) {
-            ((SafeJson.parseOrNull(answer.body) as? JsonObject)?.get(kind.list) as? JsonArray)?.let { list ->
-                list.mapNotNullTo(HashSet()) { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.takeIf { it.isNotEmpty() || list.isEmpty() }
-            }
+            ((SafeJson.parseOrNull(answer.body) as? JsonObject)?.get(kind.list) as? JsonArray)
+                ?.mapTo(HashSet()) { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: return@withContext null }
         } ?: throw EcencyHttpException(answer.status, "${kind.list} list unreadable")
     } catch (e: CancellationException) {
         throw e

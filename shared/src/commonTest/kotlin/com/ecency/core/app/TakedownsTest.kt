@@ -89,6 +89,16 @@ class TakedownsTest {
         assertEquals(listOf<String?>(notice, "Text of other"), page.posts.map { it.crossPostOriginal?.body })
     }
 
+    @Test
+    fun aCrossPostKeptFromBeforeQuotesTheNoticeToo() = runTest {
+        val app = app(read = false, feed = "[${crossPost("listed")}]")
+        val kept = app.env.api.feeds.page(FeedSource.Ranked(RankedSort.CREATED, "art")).posts.single()
+        assertEquals("Text of listed", kept.crossPostOriginal?.body)
+        app.env.takedowns.check()
+        val shown = app.env.takedowns.shown(kept)
+        assertEquals(listOf("Shared", notice), listOf(shown.title, shown.crossPostOriginal?.body))
+    }
+
     /** The body of a post read before it was listed is kept rendered: the notice shows over it. */
     @Test
     fun anOpenPostShowsTheNoticeOnceItIsListed() = runTest {
@@ -227,7 +237,7 @@ class TakedownsTest {
         next.check()
         assertEquals(5, sent.size)
         // a list of something else than names is no list
-        lists["posts"] = """{"posts":[42]}"""
+        lists["posts"] = """{"posts":["@someone/else",42]}"""
         now += Takedowns.STALE_MILLIS
         assertFalse(next.check())
         assertTrue(next.hidesPost("writer", "listed"))
