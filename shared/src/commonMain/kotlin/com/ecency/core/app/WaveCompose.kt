@@ -1117,6 +1117,7 @@ object ShortCaption {
 class ShortsModel internal constructor(private val env: AppEnvironment) : StateModel<ShortsState>(ShortsState(), env.dispatchers) {
     private var pager: WavesPager? = null
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var pollJob: Job? = null
     private var generation = 0
     private var started = false
@@ -1184,7 +1185,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
 
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || s.error != null || !s.loaded) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.items.isNotEmpty()) || s.endReached || s.error != null || !s.loaded) return
         load(reset = false, refreshing = false)
     }
 

@@ -1034,6 +1034,9 @@ struct BookmarksScreen: View {
                     }
                     rows(state, tab)
                     if count(state, tab) > 0 {
+                        // a pull can bring a next page while the end stays on screen under the same rows (a tall window)
+                        Color.clear.frame(height: 1).id("end-\(state.hasMore(tab: tab))")
+                            .onAppear { model.loadMore(tab: tab) }
                         if state.isLoadingMore(tab: tab) {
                             ProgressView().padding(24)
                         } else if let error = state.error(tab: tab) {

@@ -50,6 +50,9 @@ data class BookmarksState(
     /** More is on its way below [tab]'s rows. */
     fun isLoadingMore(tab: BookmarksTab): Boolean = list(tab).isLoadingMore
 
+    /** A page follows [tab]'s last row; not known while the list is read from its start. */
+    fun hasMore(tab: BookmarksTab): Boolean = list(tab).hasMore
+
     /** Why [tab] did not load; without rows only once its placeholder is gone. */
     fun error(tab: BookmarksTab): AppError? = list(tab).let { if (it.items.isEmpty() && isLoading(tab)) null else it.error }
 
@@ -72,6 +75,7 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
     StateModel<BookmarksState>(BookmarksState(selected = initialTab.coerceIn(0, BookmarksTab.entries.size - 1)), env.dispatchers) {
 
     private val jobs = mutableMapOf<BookmarksTab, Job>()
+    private val nextPages = BookmarksTab.entries.associateWith { NextPage(scope) { loadMore(it) } }
 
     fun select(index: Int) {
         if (index in BookmarksTab.entries.indices) setState { it.copy(selected = index) }
@@ -84,7 +88,8 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
 
     fun loadMore(tab: BookmarksTab) {
         val l = current.list(tab)
-        if (jobs[tab]?.isActive == true || !l.loaded || !l.hasMore || l.error != null) return
+        // a read of the start has no place of the next page yet
+        if (nextPages.getValue(tab).mustWait(jobs[tab], reload = !l.hasMore && l.items.isNotEmpty()) || !l.loaded || !l.hasMore || l.error != null) return
         load(tab, reset = false)
     }
 

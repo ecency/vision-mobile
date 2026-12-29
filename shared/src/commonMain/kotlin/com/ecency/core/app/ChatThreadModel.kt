@@ -352,6 +352,7 @@ class ChatThreadModel internal constructor(
     private var groupUsers: List<ChatUser> = emptyList()
     private var channelName: String = ""
     private var loadJob: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var catchUpJob: Job? = null
     private var detailsJob: Job? = null
 
@@ -947,6 +948,7 @@ class ChatThreadModel internal constructor(
 
     /** The list reached its end (the oldest message): the page before. */
     fun loadMore() {
+        if (current.isRefreshing && nextPage.mustWait(loadJob, reload = current.items.isNotEmpty())) return
         if (current.loaded && current.hasMore) load(refresh = false)
     }
 

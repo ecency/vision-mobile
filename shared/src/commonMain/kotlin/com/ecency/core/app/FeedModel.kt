@@ -200,6 +200,7 @@ class FeedModel internal constructor(
         setState { if (next == it.items) it else it.copy(items = next) }
     }
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var posts: Map<PostKey, Post> = emptyMap()
 
     /** When the shown cards began to be read ([Freshness.stamp]); a long trip away since makes them stale. */
@@ -288,10 +289,10 @@ class FeedModel internal constructor(
         scope.async { state.first { !it.isRefreshing && !it.isLoading } }.await()
     }
 
-    /** Next page; no-op while loading, at the end, or after an error (use [retry]). */
+    /** Next page; no-op while one is on its way, at the end, or after an error (use [retry]). */
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || s.error != null || !s.loaded) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.items.isNotEmpty()) || s.endReached || s.error != null || !s.loaded) return
         load(reset = false, refreshing = false)
     }
 

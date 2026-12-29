@@ -366,6 +366,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
     private var cursor: String? = null
     private var patched: Map<String, String> = emptyMap()
     private var job: Job? = null
+    private val nextPage = NextPage(scope) { if (current.error == null) loadMore() }
 
     fun start() {
         if (job != null) return
@@ -376,7 +377,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
 
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || cursor == null) return
+        if (nextPage.mustWait(job, reload = !s.loadingMore && s.members.isNotEmpty()) || s.endReached || cursor == null) return
         setState { it.copy(loadingMore = true) }
         job = scope.launch {
             try {
@@ -435,7 +436,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
 
     private fun load(refresh: Boolean) {
         job?.cancel()
-        setState { it.copy(loading = !refresh && it.members.isEmpty(), refreshing = refresh, error = null) }
+        setState { it.copy(loading = !refresh && it.members.isEmpty(), refreshing = refresh, loadingMore = false, error = null) }
         job = scope.launch {
             var failure: AppError? = null
             try {
@@ -673,6 +674,7 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
     StateModel<CommunityActivitiesState>(CommunityActivitiesState(name, title), env.dispatchers) {
     private var cursor: String? = null
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
 
     fun start() {
         if (job != null) return
@@ -682,7 +684,8 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
     fun refresh() = load(reset = true, refreshing = true)
 
     fun loadMore() {
-        if (job?.isActive == true || current.endReached || cursor == null || current.error != null) return
+        val s = current
+        if (nextPage.mustWait(job, reload = !s.loadingMore && s.items.isNotEmpty()) || s.endReached || cursor == null || s.error != null) return
         load(reset = false, refreshing = false)
     }
 
