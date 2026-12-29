@@ -435,6 +435,30 @@ class ErrorReportsTest {
         }
     }
 
+    /** Nor the post or the account a node's own text is about; what is wrong stays readable. */
+    @Test
+    fun aNodesTextIsSentWithoutThePostOrTheAccountItNames() {
+        val texts = listOf(
+            "Invalid parameters: Post some-author/my-topic does not exist" to "Invalid parameters: Post <post> does not exist",
+            "Assert Exception:Post @some-author/my-topic does not exist" to "Assert Exception:Post <post> does not exist",
+            "cannot read:some.author/re-topic-1." to "cannot read:<post>.",
+            "Missing Authority:missing required posting authority:Missing Posting Authority some-author" to
+                "Missing Authority:missing required posting authority:Missing Posting Authority <user>",
+            "missing active authority for this operation" to "missing active authority for this operation",
+            "unknown account some-author" to "unknown account <user>",
+            "Assert Exception:invalid account: some.author" to "Assert Exception:invalid account: <user>",
+            "invalid account name: some-author" to "invalid account name: <user>",
+            "Assert Exception:invalid account (not specified)" to "Assert Exception:invalid account (not specified)",
+            "account: not found" to "account: not found",
+            // two words with a slash that are no post
+            "answered text/html instead of application/json" to "answered text/html instead of application/json",
+            "no class com/ecency/core/Post, okhttp/4.12.0" to "no class com/ecency/core/Post, okhttp/4.12.0",
+        )
+        for ((n, t) in texts.withIndex()) AppError.from(IllegalStateException(t.first), "node.text$n")
+        assertEquals(texts.map { it.second }, reporter.reports.map { it.message })
+        for (r in reporter.reports) assertFalse(Regex("some.author|topic").containsMatchIn(r.fingerprint.joinToString(" ")), "${r.fingerprint}")
+    }
+
     @Test
     fun theMessageSentLosesAddressesUrisAndPaths() {
         AppError.from(IllegalStateException("copy of content://media/external/images/12 to /data/user/0/app/cache/x.jpg failed: https://images.example/upload?sig=1"), "media.copyPicked")
