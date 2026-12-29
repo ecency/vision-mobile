@@ -28,7 +28,13 @@ sealed interface UiMessage {
     val id: Long
     val durationMillis: Long
 
-    data class Toast(override val id: Long, val text: String, override val durationMillis: Long = TOAST_MILLIS) : UiMessage
+    data class Toast(
+        override val id: Long,
+        val text: String,
+        override val durationMillis: Long = TOAST_MILLIS,
+        /** Over the screen's title instead of near the bottom. */
+        val atTop: Boolean = false,
+    ) : UiMessage
 
     /** The in-app banner for a notification while the app is open; tapping it opens [screen]. */
     data class Banner(
@@ -76,11 +82,16 @@ class UiMessages internal constructor(dispatchers: AppDispatchers) : StateModel<
     fun toast(text: String, error: AppError): Long = toast(text, if (error.code != null) UiMessage.ERROR_TOAST_MILLIS else UiMessage.TOAST_MILLIS)
 
     /** Main thread. [toast] shown for [durationMillis]. */
-    fun toast(text: String, durationMillis: Long): Long {
+    fun toast(text: String, durationMillis: Long): Long = add(text, durationMillis)
+
+    /** Main thread. [toast] over the screen's title, for a screen whose buttons would lie under it near the bottom (the store screens). */
+    fun toastAtTop(text: String): Long = add(text, UiMessage.TOAST_MILLIS, atTop = true)
+
+    private fun add(text: String, durationMillis: Long, atTop: Boolean = false): Long {
         if (text.isBlank()) return -1
         // the same text twice in a row shows once (RN only shows a toast when its text changed)
         toasts.lastOrNull()?.takeIf { it.text == text }?.let { return it.id }
-        val toast = UiMessage.Toast(nextId++, text, durationMillis)
+        val toast = UiMessage.Toast(nextId++, text, durationMillis, atTop)
         toasts += toast
         publish()
         return toast.id

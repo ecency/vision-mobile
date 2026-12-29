@@ -1259,7 +1259,7 @@ private fun LockPrompt(env: AppEnvironment, host: AppHost, lock: AppLockState, p
 private fun BoxScope.MessagesLayer(env: AppEnvironment, onOpen: (AppScreen) -> Unit, onEntry: (NavEntry) -> Unit) {
     val messages by env.ui.state.collectAsState()
     // above every sheet and dialog opened before it (a window of its own)
-    ToastWindow(messages.toast, env.ui::dismiss) { ToastView(it, env.ui::dismiss, Modifier.align(Alignment.BottomCenter), announces = false) }
+    ToastWindow(messages.toast, env.ui::dismiss) { ToastView(it, env.ui::dismiss, Modifier.align(it.alignment), announces = false) }
     messages.banner?.let { BannerView(it, { b -> b.entry?.let(onEntry) ?: b.screen?.let(onOpen) }, env.ui::dismiss, Modifier.align(Alignment.TopCenter)) }
 }
 

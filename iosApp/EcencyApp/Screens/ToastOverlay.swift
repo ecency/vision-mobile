@@ -67,7 +67,7 @@ private struct ToastFrame: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = value.union(nextValue()) }
 }
 
-/// The toast: centred at the bottom, 100 pt up (above the keyboard when it is up), RN's 22 pt corners.
+/// The toast: centred at the bottom, 100 pt up (above the keyboard when it is up), or over the screen's title (`atTop`), RN's 22 pt corners.
 struct ToastOverlayView: View {
     let toast: UiMessageToast?
     let model: UiMessages
@@ -106,9 +106,9 @@ private struct ToastPill: View {
                         // VoiceOver: announced when posted (below); the escape gesture dismisses it
                         .accessibilityAction(.escape) { model.dismiss(id: toast.id_) }
                         .padding(.horizontal, 5)
-                        .padding(.bottom, 100)
+                        .padding(toast.atTop ? .top : .bottom, toast.atTop ? 8 : 100)
                         // full width as well as full height: GeometryReader places its content top leading
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toast.atTop ? .top : .bottom)
                         .task(id: toast.id_) {
                             UIAccessibility.post(notification: .announcement, argument: toast.text)
                             // taken off the screen before its time (the lock, the background): it comes again

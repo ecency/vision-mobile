@@ -65,7 +65,7 @@ final class ChatTests: XCTestCase {
 
     func testExportedNamesTheAppReadsStayStable() {
         // ChatItem's id is exported as rowId so UiMessage keeps `id_` (ShellViews reads it)
-        let toast = UiMessageToast(id: 7, text: "t", durationMillis: 1000)
+        let toast = UiMessageToast(id: 7, text: "t", durationMillis: 1000, atTop: false)
         XCTAssertEqual(toast.id_, 7)
         let notice = ChatNoticeItem(id: "n1", text: "x", timestamp: 5)
         XCTAssertEqual(notice.rowId, "n1")
