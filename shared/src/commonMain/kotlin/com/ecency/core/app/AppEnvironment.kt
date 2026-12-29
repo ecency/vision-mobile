@@ -431,8 +431,8 @@ class AppEnvironment(
 
     /**
      * A sheet opened over the app's screens, or closed. A prompt that opens by itself waits until none is open
-     * ([RootPromptsModel]): on iPhone it would close the sheet, with what was typed in it. Android's prompts are windows
-     * over the sheet, which stays: it reports none. Main thread.
+     * ([RootPromptsModel]): on iPhone it would close the sheet, with what was typed in it, on Android cover it while
+     * somebody works in it. Main thread.
      */
     fun sheetOpened() {
         sheets.value += 1

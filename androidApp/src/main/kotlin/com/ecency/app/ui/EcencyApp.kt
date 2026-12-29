@@ -564,7 +564,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
     // the first frame of whatever comes first: lock cover, PIN pad or the feed
     val openTip = remember(routes) { { key: PostKey -> routes.requireLogin { tip = key } } }
     // the one "Show Images" read (ContentImages behind env.notifications), for feed cards and post bodies alike
-    androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides feedx, LocalVideoCaptures provides host.videoCaptures, LocalTip provides openTip, LocalShowImages provides showImages, com.ecency.app.render.LocalPostLinkCards provides env.postLinkCards) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides feedx, LocalSheetOwner provides env, LocalVideoCaptures provides host.videoCaptures, LocalTip provides openTip, LocalShowImages provides showImages, com.ecency.app.render.LocalPostLinkCards provides env.postLinkCards) {
     // test tags as resource ids: the Baseline Profile generator and benchmarks find the screens by them (#3702)
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     Box(Modifier.fillMaxSize().background(colors.background).semantics { testTagsAsResourceId = true }.onFirstDraw { firstFrame.run { PerfMarks.markOnce(PerfEvent.FIRST_FRAME) } }) {
@@ -588,6 +588,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             return@Box
         }
 
+        SettleSheets()
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // one screen of the stack or the pane (the tabs are drawn by the host below)
