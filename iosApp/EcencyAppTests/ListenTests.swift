@@ -139,6 +139,21 @@ final class ListenTests: XCTestCase {
         XCTAssertEqual(stream.seeks, [0])
     }
 
+    func testAPlacePickedBeforeTheFirstPlayIsWhereItStarts() {
+        let engine = FakeEngine()
+        let listen = screen("fake-post-1", engine: engine)
+        waitUntil { listen.player.state != nil }
+        let player = listen.player
+        player.drag(60)
+        player.dragEnded(60)
+        XCTAssertEqual(player.state?.timeLabel, "1:00")
+        XCTAssertTrue(engine.streams.isEmpty, "a slider alone loads nothing")
+        player.toggle()
+        player.loaded(durationSeconds: 168)
+        XCTAssertEqual(engine.streams[0].seeks, [60])
+        XCTAssertEqual(player.state?.timeLabel, "1:00")
+    }
+
     func testAnExpiredUrlIsRenewedAndPickedUpWhereItFailed() {
         let engine = FakeEngine()
         let listen = screen("fake-post-1", engine: engine)

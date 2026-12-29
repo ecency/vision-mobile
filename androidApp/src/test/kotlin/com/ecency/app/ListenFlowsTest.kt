@@ -276,6 +276,23 @@ class ListenFlowsTest {
     }
 
     @Test
+    fun aPlacePickedBeforeTheFirstPlayIsWhereItStarts() {
+        signInWithToken()
+        status = { HttpResult(200, READY) }
+        openPost()
+        waitFor("listenSeek")
+        compose.onNodeWithTag("listenSeek").performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("listenTime").assertTextEquals("1:00")
+        assertTrue("a slider alone loads nothing", streams.isEmpty())
+        click("listenPlay")
+        val stream = streams.single()
+        compose.runOnIdle { stream.events.loaded(168.0) }
+        assertEquals(listOf(60.0), stream.seeks)
+        compose.onNodeWithTag("listenTime").assertTextEquals("1:00")
+    }
+
+    @Test
     fun aSecondLanguageAndAnExpiredUrlReopenTheSourceWhereItWas() {
         signInWithToken()
         status = { HttpResult(200, READY) }

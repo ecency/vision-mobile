@@ -894,6 +894,45 @@ class ListenTest {
         assertEquals(1.0, ListenPlayerState.initial(emptyList(), "en").sliderMax)
     }
 
+    /** The slider is there before anything is loaded: what it was set to is where the first play starts. */
+    @Test
+    fun aPlacePickedBeforeTheFirstPlayIsWhereItStarts() {
+        val picked = ListenPlayerState.initial(tracks, "en").drag(60.0).dragEnded(60.0).state
+        assertEquals("1:00", picked.timeLabel)
+        assertFalse(picked.started, "a slider alone plays nothing")
+        val playing = picked.toggle().loadStarted()
+        assertEquals("1:00", playing.timeLabel)
+        val loaded = playing.loaded(120.0)
+        assertEquals(60.0, loaded.seekTo)
+        assertNull(loaded.state.loaded(120.0).seekTo, "once")
+        // another language still starts from its start, and nothing picked starts where it always did
+        assertEquals(0.0, picked.switchTrack("de", picked.track(tracks))!!.toggle().loadStarted().loaded(90.0).seekTo)
+        assertNull(ListenPlayerState.initial(tracks, "en").toggle().loadStarted().loaded(120.0).seekTo)
+    }
+
+    @Test
+    fun aPlacePickedWhileASourceLoadsIsKept() {
+        val first = ListenPlayerState.initial(tracks, "en").toggle().loadStarted().dragEnded(70.0).state
+        assertEquals(70.0, first.loaded(120.0).seekTo, "the first load")
+        // the address ran out at 40: picked while the new one is asked for, and while it loads
+        val failed = first.loaded(120.0).state.progressed(40.0).error().first
+        assertEquals(90.0, failed.dragEnded(90.0).state.renewed(ok = true).loadStarted().loaded(120.0).seekTo)
+        assertEquals(95.0, failed.renewed(ok = true).loadStarted().dragEnded(95.0).state.loaded(120.0).seekTo)
+        assertEquals(40.0, failed.renewed(ok = true).loadStarted().loaded(120.0).seekTo, "untouched, where it failed")
+        // a pause to buffer is no load: the player seeks by itself and nothing waits for a later source
+        val buffering = first.loaded(120.0).state.buffering(true).dragEnded(30.0)
+        assertEquals(30.0, buffering.seekTo)
+        assertNull(buffering.state.resume)
+    }
+
+    /** New addresses that came with a status, or a player opened again: the source goes on from where it was. */
+    @Test
+    fun aSourceLoadedAgainGoesOnWhereItWas() {
+        val at50 = ListenPlayerState.initial(tracks, "en").toggle().loadStarted().loaded(120.0).state.progressed(50.0)
+        assertEquals(50.0, at50.loadStarted().loaded(120.0).seekTo)
+        assertNull(at50.ended().state.loadStarted().loaded(120.0).seekTo, "from the start after its end")
+    }
+
     companion object {
         const val LOCKED = """{"cost":50,"unlocked":false,"status":"none","languages":[{"lang":"en","share":1,"seconds":168}]}"""
         const val PREPARING_QUEUED = """{"cost":50,"unlocked":true,"status":"preparing","languages":[{"lang":"en","share":1,"seconds":168}],"queued_ahead":2}"""
