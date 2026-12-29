@@ -131,7 +131,10 @@ class EditorFlowsTest {
                 path.startsWith("drafts?") && draftPages > 0 -> pagedDrafts(path)
                 path.startsWith("drafts?") -> wrapped(drafts)
                 path == "drafts" -> HttpResult(200, drafts)
-                path == "drafts-add" -> HttpResult(200, """{"drafts":[{"_id":"d9","title":"t","body":"b","tags":"","modified":"2026-10-06T10:00:00.000Z","meta":{}}]}""")
+                path == "drafts-add" -> {
+                    draftGate?.await()
+                    HttpResult(200, """{"drafts":[{"_id":"d9","title":"t","body":"b","tags":"","modified":"2026-10-06T10:00:00.000Z","meta":{}}]}""")
+                }
                 path.startsWith("schedules?") -> wrapped("""[{"_id":"s1","title":"Later post","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}]""")
                 path.startsWith("images?") -> wrapped("""[{"_id":"i1","url":"https://images.example/one.jpg","created":"2026-10-01"}]""")
                 path.startsWith("fragments?") -> wrapped("""[{"id":"f1","title":"Footer","body":"Thanks for reading!"}]""")
@@ -192,6 +195,9 @@ class EditorFlowsTest {
     private val paidAnswers = ArrayDeque<() -> HttpResult>()
 
     private fun paidKeys() = paid.map { Json.parseToJsonElement(it.second).jsonObject["idempotency_key"]!!.jsonPrimitive.content }
+
+    /** When set, a new draft is saved only once it completes. */
+    @Volatile private var draftGate: CompletableDeferred<Unit>? = null
 
     /** When set, the scripted transcription answers only once it completes. */
     @Volatile private var transcribeGate: CompletableDeferred<Unit>? = null
@@ -1035,6 +1041,28 @@ class EditorFlowsTest {
         assertTrue("the open editor goes on", model() === before)
         assertEquals("Start", model().current.body)
         assertEquals(draft, com.ecency.core.app.NavState.decode(navigator.state.encode()).screens.last())
+    }
+
+    /** The answer to a save arrives while the lock covers the app: no screen is drawn, the navigation still knows. */
+    @Test
+    fun aPostSavedAsADraftUnderTheLockIsKeptInTheNavigationAsThatDraft() {
+        launchWithLock()
+        openEditor()
+        write(title = "A title", body = "Start")
+        val open = model()
+        val gate = CompletableDeferred<Unit>().also { draftGate = it }
+        compose.onNodeWithTag("saveDraft").performClick()
+        waitUntil { api.any { it.first == "drafts-add" } }
+        compose.runOnUiThread { env.appLock.lockIfEnabled() }
+        settle()
+        assertFalse(exists("editorBody"))
+        gate.complete(Unit)
+        waitUntil { open.current.draftId == "d9" }
+        settle()
+        assertEquals(
+            AppScreen.Editor(com.ecency.core.app.EditorArgs(com.ecency.core.app.EditorKind.NEW_POST, draftId = "d9")),
+            com.ecency.core.app.NavState.decode(navigator.state.encode()).screens.last(),
+        )
     }
 
     /** The camera app wrote the photo for this app only: it stays on the device until its address is in the post. */

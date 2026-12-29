@@ -146,7 +146,7 @@ fun EditorAndDraftsScreen(screen: AppScreen, env: AppEnvironment, entry: StackEn
     val colors = LocalEcencyColors.current
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         when (screen) {
-            is AppScreen.Editor -> Guarded({ entry.get("editor") { env.editorModel(screen.args) } }) { model ->
+            is AppScreen.Editor -> Guarded({ entry.get("editor") { env.editorModel(screen.args).also { it.reports(nav.reopens) } } }) { model ->
                 EditorScreen(env, model, entry, nav, bodyActions)
             }
             is AppScreen.Drafts -> Guarded({ entry.get("drafts") { env.draftsModel(screen.tab) } }) { model -> DraftsScreen(env, model, nav) }
@@ -286,6 +286,18 @@ private fun ToolButton(
     }
 }
 
+/** Tells the navigation what opens this editor again, for as long as it lives: under the app lock no screen is drawn. */
+private fun EditorModel.reports(reopens: (com.ecency.core.app.EditorArgs) -> Unit) {
+    var told = reopenArgs
+    watch {
+        val now = reopenArgs
+        if (now != told) {
+            told = now
+            reopens(now)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav: ScreenNav, bodyActions: PostActions) {
@@ -296,7 +308,6 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     val uploads = remember(model) { entry.get("uploads") { env.uploadsModel(model) } }
     val uploadState by uploads.state.collectAsState()
     LaunchedEffect(model) { model.start() }
-    LaunchedEffect(state.draftId) { nav.reopens(model.reopenArgs) }
 
     var confirmSubmit by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
