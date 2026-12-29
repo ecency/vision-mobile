@@ -162,6 +162,9 @@ data class DictationState(
      */
     enum class Retry { CHECK, TRY, CONFIRM }
 
+    /** As [TipState.unsent]: a recording, or a clip without its text. */
+    val unsent: Boolean get() = phase != DictationPhase.IDLE || retry != null
+
     val isPriceReady: Boolean get() = price != null && !priceLoading && !priceFailed
 
     /**

@@ -274,7 +274,12 @@ data class AiAssistState(
     val asksReplace: Boolean = false,
     /** The actions offered, in RN's order: every one for a post, improve, grammar and summary for a wave (RN supportedActions). */
     val actions: List<String> = AiAssistModel.ACTIONS,
+    /** Somebody changed [text], which is the editor's to begin with. */
+    val typed: Boolean = false,
 ) {
+    /** As [TipState.unsent]: words typed here, a request under way or a paid answer. */
+    val unsent: Boolean get() = typed && text.isNotBlank() || running || unresolved || result != null
+
     val selectedPrice: AiAssistPrice? get() = action?.let { a -> prices.firstOrNull { it.action == a } }
 
     val isFree: Boolean get() = (selectedPrice?.freeRemaining ?: 0) > 0
@@ -444,7 +449,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
 
     fun setText(text: String) {
         if (current.running || current.unresolved) return
-        setState { it.copy(text = text.take(MAX_ASSIST_INPUT)) }
+        setState { it.copy(text = text.take(MAX_ASSIST_INPUT), typed = it.typed || text != it.text) }
     }
 
     fun selectTitle(index: Int) = setState { it.copy(selectedTitle = index) }

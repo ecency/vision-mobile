@@ -6,11 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
+import com.ecency.core.app.AiAssistState
 import com.ecency.core.app.ComposeReplyModel
 import com.ecency.core.app.CrossPostModel
+import com.ecency.core.app.DictationState
 import com.ecency.core.app.PostCard
 import com.ecency.core.app.PostMenuEffect
 import com.ecency.core.app.Route
+import com.ecency.core.app.StateModel
 import com.ecency.core.app.TipModel
 
 /**
@@ -39,7 +42,7 @@ class RootSheets : AutoCloseable {
     fun giveWay() {
         vote.close()
         if (tip.peekModel<TipModel>()?.current?.unsent != true) tip.close()
-        if (!reply.sheet.isOpen && replying?.current?.unsent != true) reply.close()
+        if (replying?.current?.unsent != true && !toolHolds) reply.close()
         reading.giveWay()
         video = null
         gallery = null
@@ -49,6 +52,14 @@ class RootSheets : AutoCloseable {
     }
 
     private val replying by reply
+
+    /** The assistant or the dictation over the reply holds words, a request, an answer or a recording. */
+    private val toolHolds: Boolean
+        get() = when (val tool = reply.sheet.peekModel<StateModel<*>>()?.current) {
+            is AiAssistState -> tool.unsent
+            is DictationState -> tool.unsent
+            else -> false
+        }
 
     override fun close() {
         vote.close()

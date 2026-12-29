@@ -440,6 +440,39 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** A reply without a word is no text nobody sent, whatever is open over it; what is typed or waits in the tool is. */
+    @Test
+    fun aLinkTakesThePlaceOfAnEmptyReplyAndTheToolOverIt() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        var reply by nav.sheets.reply
+        var tool by nav.sheets.reply.sheet
+        val parent = com.ecency.core.api.model.Post("alice", "trending-one")
+        fun assistant() = nav.sheets.reply.sheet.peekModel<com.ecency.core.app.AiAssistModel>()
+        fun openTheAssistant() {
+            scenario.onActivity { reply = env.replyModel(parent.key, parent); tool = "aiAssist" }
+            compose.await("the assistant") { idle(); assistant()?.current?.owner == "tester" }
+        }
+
+        openTheAssistant()
+        scenario.onActivity { it.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one")) }
+        compose.await("the post") { idle(); nav.screens.lastOrNull() == post }
+        assertEquals(null to null, reply to tool)
+
+        openTheAssistant()
+        scenario.onActivity {
+            assistant()!!.setText("Words for the assistant")
+            it.handleLink(link("https://ecency.com/hive-100001/@bob/a-post"))
+        }
+        compose.await("the other post") { idle(); nav.screens.lastOrNull() == AppScreen.Post("bob", "a-post") }
+        assertEquals("aiAssist", tool)
+        assertEquals("Words for the assistant", assistant()?.current?.text)
+        scenario.close()
+    }
+
     /** Signed out, a share asks for the sign-in: also that shows in front. */
     @Test
     fun aShareThatNeedsASignInTakesThePlaceOfAnOpenSheet() {
