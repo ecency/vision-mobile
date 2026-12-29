@@ -88,8 +88,8 @@ one pair of surrounding quotes and trailing whitespace; native uses the secret a
 same when the secret contains none of `$ " ' \` or a backtick and has no outer quotes. Checked by the owner on
 10-21 for both `PIN_KEY` and `DEFAULT_PIN` (no values recorded). If either secret ever changes to contain those
 characters, store RN's effective value in the native secrets instead, or 3.x users cannot be imported: they then
-get the one-time "could not bring over your accounts" notice and, after 3 launches, the RN secrets are deleted
-(README "Importing accounts from the RN app"). They are
+get the one-time "could not bring over your accounts" notice. Their RN data stays, and a later build with the right
+values imports it (README "Importing accounts from the RN app"). They are
 secrets too, because a 4 digit PIN is trivial to recover from its hash. Compute them on your own machine, not in
 a shared shell history. The workflows write the values into `local.properties` with `printf`, never into
 a command line or Xcode build settings, and delete it at the end of the job.
