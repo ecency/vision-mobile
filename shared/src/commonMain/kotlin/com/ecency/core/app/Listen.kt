@@ -478,6 +478,8 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         setState { it.withHidden() }
     }
 
+    private fun listed(p: Post) = env.takedowns.hidesPost(p.author, p.permlink) || env.takedowns.hidesAccount(p.author)
+
     /** Nothing more is asked for the audio, a player loses its tracks, and the question about the Points goes. */
     private fun silence() {
         statusJob?.cancel()
@@ -696,6 +698,8 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
     /** The unlock for this reader and post: the one already on its way (another screen of it, or before a switch back), or a new one. */
     private fun send(owner: String) {
         val p = post?.takeIf { !noAudio } ?: return
+        // on the list since the post was opened: the bar goes
+        if (listed(p)) return takenDown()
         val id = ListenUnlocks.id(owner, p.author, p.permlink)
         val running = env.listenUnlocks.running(id) ?: env.listenUnlocks.start(id) { key -> request(owner, p, key) }
         join(owner, running)
@@ -753,8 +757,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         if (first !is UnlockOutcome.Refused || first.status != 401) return first
         val fresh = env.sessionRenewals.renew(owner)
         // taken down meanwhile: nothing is spent on it any more
-        val listed = env.takedowns.hidesPost(p.author, p.permlink) || env.takedowns.hidesAccount(p.author)
-        return if (fresh != null && fresh != code && !listed) once(fresh) else first
+        return if (fresh != null && fresh != code && !listed(p)) once(fresh) else first
     }
 
     private fun fail(alert: ListenAlert) {

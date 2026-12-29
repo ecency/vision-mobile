@@ -243,6 +243,22 @@ class ListenTest {
         m.close()
     }
 
+    /** The list was read while the post was open: its Unlock button is still there, and a Confirm spends nothing. */
+    @Test
+    fun aPostListedWhileItIsOpenIsNotUnlocked() = runTest {
+        val w = World(this)
+        val m = w.model()
+        w.listed = """{"posts":["@spike-author/listen-post"]}"""
+        w.app.env.takedowns.check()
+        m.requestUnlock()
+        m.confirmUnlock()
+        w.idle()
+        assertTrue(w.unlockCalls().isEmpty())
+        assertTrue(m.current.hidden)
+        assertFalse(m.current.busy)
+        m.close()
+    }
+
     /** The whole account was listed: its post leaves the screen, and what was open of its audio with it. */
     @Test
     fun aPostWhoseAccountWasTakenDownStopsItsAudio() = runTest {
