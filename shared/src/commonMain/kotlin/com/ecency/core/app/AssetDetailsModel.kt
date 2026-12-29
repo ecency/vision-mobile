@@ -460,7 +460,14 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
             launch {
                 read("conversions") {
                     api.conversions(user).filter { it.amount.contains(symbol) }.map {
-                        CoinActivity(if (it.collateralized) "collateralized_convert_request" else "convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
+                        CoinActivity("convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
+                    }
+                }
+            }
+            launch {
+                read("collateralizedConversions") {
+                    api.collateralizedConversions(user).filter { it.amount.contains(symbol) }.map {
+                        CoinActivity("collateralized_convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
                     }
                 }
             }

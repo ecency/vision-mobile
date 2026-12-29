@@ -190,15 +190,18 @@ class WalletApi(
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun conversions(account: String): List<ConversionRequest> = guarded {
-        val plain = list("condenser_api.get_conversion_requests", one(account)).mapNotNull { e ->
+        list("condenser_api.get_conversion_requests", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("amount").orEmpty(), o.str("conversion_date").orEmpty(), false)
-        }
-        val collateral = list("condenser_api.get_collateralized_conversion_requests", one(account)).mapNotNull { e ->
+        }.sortedBy { it.requestId }
+    }
+
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun collateralizedConversions(account: String): List<ConversionRequest> = guarded {
+        list("condenser_api.get_collateralized_conversion_requests", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("collateral_amount").orEmpty(), o.str("conversion_date").orEmpty(), true)
-        }
-        (plain + collateral).sortedBy { it.requestId }
+        }.sortedBy { it.requestId }
     }
 
     @Throws(EcencyException::class, CancellationException::class)

@@ -929,6 +929,17 @@ class WalletModelsTest {
         d.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("5.000 HIVE"), d.current.pending.map { it.value })
+
+        // the other kind follows its own answers meanwhile
+        w.rpc["condenser_api.get_conversion_requests"] = { """[{"id":2,"owner":"spike-voter","requestid":9,"amount":"2.000 HBD","conversion_date":"2026-10-08T00:00:00"}]""" }
+        val hbd = w.env.assetDetailsModel("HBD")
+        hbd.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("2.000 HBD"), hbd.current.pending.map { it.value })
+        w.rpc["condenser_api.get_conversion_requests"] = { "[]" }
+        hbd.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), hbd.current.pending.map { it.value })
     }
 
     /** Review: the wallet details' delete sends an empty memo for a `#` one, as the transfer screen's does. */
