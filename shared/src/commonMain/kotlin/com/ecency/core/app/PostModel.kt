@@ -145,7 +145,14 @@ class PostModel internal constructor(
                     event is AppEvent.AuthorUnmuted -> coverAgain { it == event.author }
                     event is AppEvent.MutesLoaded -> coverAgain { true }
                     // the menu changed this post (pin, mute, reblog) or one of its comments
-                    event is AppEvent.PostChanged && event.key == key && current.post != null -> refresh()
+                    event is AppEvent.PostChanged && event.key == key && current.post != null -> {
+                        // an edit made here shows at once, also when the reads below fail
+                        current.post?.let { shown ->
+                            val edited = env.api.posts.withEdit(shown)
+                            if (edited !== shown) showPost(edited)
+                        }
+                        refresh()
+                    }
                     (event is AppEvent.PostChanged && current.comments.any { it.key == event.key }) ||
                         (event is AppEvent.PostDeleted && (current.comments.any { it.key == event.key } || current.botComments.any { it.key == event.key })) ->
                         loadComments(refresh = true)
