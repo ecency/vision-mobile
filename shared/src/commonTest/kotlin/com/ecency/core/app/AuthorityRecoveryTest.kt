@@ -304,6 +304,19 @@ class AuthorityRecoveryTest {
         assertTrue(w2.grants().isEmpty())
     }
 
+    /** A HiveSigner or HiveAuth account does not sign with the keys stored for it: one that left the account since is no reason to refuse. */
+    @Test
+    fun aStoredKeyTheAccountDoesNotSignWithRefusesNoGrant() = runTest {
+        val w = World(this)
+        KeyVault(w.app.store).save(VaultAccount(user, AuthType.HIVE_SIGNER, postingKey = AppTestKeys.wif(other, KeyRole.POSTING), accessToken = "token-$user"))
+        val job = launch { runCatching { AuthorityRecovery(w.app.env).grant(user) } }
+        w.idle()
+        assertIs<SigningPrompt.HiveSignerHot>(w.app.env.signing.current.prompt, "HiveSigner's own page")
+        w.app.env.signing.cancel()
+        w.idle()
+        assertTrue(job.isCompleted)
+    }
+
     @Test
     fun anExpiredTokenIsAnErrorNotAGrantPromptAndThePromptIsTheOwners() = runTest {
         val w = World(this)

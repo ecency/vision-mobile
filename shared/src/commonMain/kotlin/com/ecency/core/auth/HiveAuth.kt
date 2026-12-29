@@ -1,5 +1,6 @@
 package com.ecency.core.auth
 
+import com.ecency.core.api.json.SafeJson
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,13 +13,14 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +29,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -59,10 +60,11 @@ object HiveAuthProtocol {
     @OptIn(ExperimentalUuidApi::class)
     fun newAuthKey(): String = Uuid.random().toString()
 
-    /** The plaintext of `auth_req.data`: `{"app":{...},"challenge":{...}}` (challenge omitted when null). */
-    fun authRequestPayload(challenge: HiveAuthChallenge?): String = buildJsonObject {
+    /** The plaintext of `auth_req.data`: `{"app":{...},"challenge":{...},"token":"..."}` (challenge and token omitted when null). */
+    fun authRequestPayload(challenge: HiveAuthChallenge?, token: String? = null): String = buildJsonObject {
         put("app", buildJsonObject { put("name", APP_NAME); put("description", APP_DESCRIPTION) })
         if (challenge != null) put("challenge", buildJsonObject { put("key_type", challenge.keyType); put("challenge", challenge.challenge) })
+        if (token != null) put("token", token)
     }.toString()
 
     /** The plaintext of `sign_req.data`. */
@@ -237,9 +239,9 @@ class KtorHasSocketFactory(private val client: HttpClient) : HasSocketFactory {
  * reconnect plus `attach_req` for the pending request, as hive-auth-wrapper does.
  *
  * Stricter than the wrapper: messages left over from an earlier request are discarded when a request
- * starts, a wait that times out closes the socket, only the first wait of a request is taken and every
- * later answer must carry its uuid, and both auth_nack and sign_nack count only when their data decrypts
- * to that uuid.
+ * starts, a wait that times out and a request that is cancelled close the socket, only the first wait of
+ * a request is taken and every later answer must carry its uuid, and both auth_nack and sign_nack count
+ * only when their data decrypts to that uuid.
  */
 class HiveAuthClient(
     private val sockets: HasSocketFactory,
@@ -263,9 +265,17 @@ class HiveAuthClient(
         throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.NOT_CONNECTED, "Failed to connect to HiveAuth server (${e::class.simpleName ?: "unknown"})", e)
     }
 
-    suspend fun close() {
-        socket?.close()
-        socket = null
+    /**
+     * One request at a time. One that is cancelled has answers on their way, and neither a wait nor a relay error says whose
+     * it is: its socket goes with it, before the next request starts, so that one only hears about itself.
+     */
+    private suspend fun <T> request(block: suspend () -> T): T = lock.withLock {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { dropSocket() }
+            throw e
+        }
     }
 
     /**
@@ -277,33 +287,38 @@ class HiveAuthClient(
         // a socket whose reader already saw it end (the relay closed it while idle): a send may still be accepted into
         // its buffer and never reach the relay, so it is not used
         if (socket?.incoming?.isClosedForReceive == true) dropSocket()
-        try {
-            connected().send(text)
-            return
-        } catch (e: ClosedSendChannelException) {
-            // not reported: the socket's outgoing side was closed, so nothing was queued; opened again below
-            dropSocket()
-        } catch (e: CancellationException) {
-            // a socket closed with a cancellation queued nothing either; only the caller's own cancellation ends here
-            currentCoroutineContext().ensureActive()
-            dropSocket()
-        }
-        // any other failure is not known to have stopped the request before the relay: it is not sent again
-        try {
-            connected().send(text)
-        } catch (e: AuthException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is CancellationException) currentCoroutineContext().ensureActive()
-            dropSocket()
-            throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.NOT_CONNECTED, "Failed to send to HiveAuth server (${e::class.simpleName ?: "unknown"})", e)
-        }
+        if (queue(text) == null) return
+        queue(text)?.let { throw sendFailed(AuthException.HiveAuth.Reason.NOT_CONNECTED, it) }
     }
 
     /**
+     * Null once the socket took [text]. A closed one queued nothing: it is dropped and why it was closed is returned. Any
+     * other failure is not known to have stopped [text] before the relay, so it ends the request as a lost connection.
+     */
+    private suspend fun queue(text: String): Exception? {
+        try {
+            connected().send(text)
+            return null
+        } catch (e: AuthException) {
+            throw e
+        } catch (e: Exception) {
+            // not reported: the caller sends again, or fails with it
+            // a socket closed with a cancellation queued nothing either; only the caller's own cancellation ends here
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            dropSocket()
+            if (e !is ClosedSendChannelException && e !is CancellationException) throw sendFailed(AuthException.HiveAuth.Reason.CONNECTION_LOST, e)
+            return e
+        }
+    }
+
+    private fun sendFailed(reason: AuthException.HiveAuth.Reason, e: Exception) =
+        AuthException.HiveAuth(reason, "Failed to send to HiveAuth server (${e::class.simpleName ?: "unknown"})", e)
+
+    /**
      * Authenticates [username]. [onWait] receives the `has://auth_req/...` link to open in the wallet.
-     * [challenge] defaults to none; the RN login sends [HiveSignerMessages.hiveAuthChallenge] as a posting
-     * challenge, whose signature becomes the Ecency code ([HiveSignerMessages.hiveAuthCode]).
+     * The RN login sends [HiveSignerMessages.hiveAuthChallenge] as a posting [challenge], whose signature becomes the
+     * Ecency code ([HiveSignerMessages.hiveAuthCode]). Without one the wallet only gives [authKey] a session; [token] is
+     * the one it gave for that key before, by which it knows the session again.
      */
     @Throws(Exception::class)
     suspend fun authenticate(
@@ -312,7 +327,15 @@ class HiveAuthClient(
         authKey: String = HiveAuthProtocol.newAuthKey(),
         token: String? = null,
         onWait: suspend (HiveAuthWait) -> Unit,
-    ): HiveAuthResult = lock.withLock { authenticateLocked(username, challenge, authKey, token, onWait) }
+    ): HiveAuthResult = request {
+        try {
+            authenticateLocked(username, challenge, authKey, token, onWait)
+        } catch (e: AuthException.HiveAuth) {
+            // a sign in signs nothing: a lost connection there is safe to try again
+            val reason = if (e.reason == AuthException.HiveAuth.Reason.CONNECTION_LOST) AuthException.HiveAuth.Reason.NOT_CONNECTED else e.reason
+            throw AuthException.HiveAuth(reason, e.detail, e, signIn = true)
+        }
+    }
 
     private suspend fun authenticateLocked(
         username: String,
@@ -322,22 +345,16 @@ class HiveAuthClient(
         onWait: suspend (HiveAuthWait) -> Unit,
     ): HiveAuthResult {
         pending.clear()
-        val data = CryptoJsCipher.encrypt(HiveAuthProtocol.authRequestPayload(challenge), authKey)
+        val data = CryptoJsCipher.encrypt(HiveAuthProtocol.authRequestPayload(challenge, token), authKey)
         send(buildJsonObject { put("cmd", "auth_req"); put("account", username); put("data", data) }.toString())
         val wait = awaitWait("auth_wait")
         onWait(HiveAuthWait(wait.uuid, wait.expire, HiveAuthProtocol.authLink(username, wait.uuid, authKey, host, HiveAuthProtocol.preferredScheme(wait.raw) ?: "has"), wait.raw))
         while (true) {
-            // a sign in signs nothing: a lost connection there is safe to try again
-            val m = try {
-                awaitFor(wait.uuid, wait.expire, setOf("auth_ack", "auth_nack", "auth_err"))
-            } catch (e: AuthException.HiveAuth) {
-                if (e.reason != AuthException.HiveAuth.Reason.CONNECTION_LOST) throw e
-                throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.NOT_CONNECTED, e.detail, e)
-            }
+            val m = awaitFor(wait.uuid, wait.expire, setOf("auth_ack", "auth_nack", "auth_err"))
             when (m.cmd) {
                 "auth_ack" -> {
                     val plain = runCatching { CryptoJsCipher.decrypt(m.text("data") ?: "", authKey) }.getOrNull() ?: continue
-                    val obj = runCatching { Json.parseToJsonElement(plain).jsonObject }.getOrNull() ?: continue
+                    val obj = SafeJson.parseOrNull(plain) as? JsonObject ?: continue
                     val ch = obj["challenge"] as? JsonObject
                     return HiveAuthResult(
                         HiveAuthSession(
@@ -371,7 +388,7 @@ class HiveAuthClient(
         ops: JsonArray,
         onSent: () -> Unit = {},
         onWait: suspend (HiveAuthWait) -> Unit,
-    ): HiveAuthSignResult = lock.withLock { broadcastLocked(session, keyType, ops, onSent, onWait) }
+    ): HiveAuthSignResult = request { broadcastLocked(session, keyType, ops, onSent, onWait) }
 
     private suspend fun broadcastLocked(
         session: HiveAuthSession,
@@ -427,13 +444,18 @@ class HiveAuthClient(
     /** Waits for [waitCmd] (or a relay `error`) within the relay timeout. */
     private suspend fun awaitWait(waitCmd: String): Wait {
         val deadline = nowMillis() + timeoutMillis
-        val m = next(deadline) { it.cmd == waitCmd || it.cmd == "error" } ?: run {
+        val m = try {
+            next(deadline) { it.cmd == waitCmd || it.cmd == "error" }
+        } catch (e: SocketClosed) {
+            // the request was sent: as in awaitFor, the wallet may get it
+            throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.CONNECTION_LOST, "connection lost", e)
+        } ?: run {
             dropSocket()
             throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.EXPIRED)
         }
         if (m.cmd == "error") {
             val text = m.text("error")
-            val reason = if (HiveAuthProtocol.isNotConnectedError(text)) AuthException.HiveAuth.Reason.NOT_CONNECTED else AuthException.HiveAuth.Reason.ERROR
+            val reason = if (HiveAuthProtocol.isNotConnectedError(text)) AuthException.HiveAuth.Reason.NO_SESSION else AuthException.HiveAuth.Reason.ERROR
             throw AuthException.HiveAuth(reason, text)
         }
         val uuid = m.text("uuid") ?: throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.INVALID_RESPONSE, "missing uuid")
@@ -457,8 +479,9 @@ class HiveAuthClient(
                 } catch (e: AuthException.HiveAuth) {
                     if (e.reason != AuthException.HiveAuth.Reason.NOT_CONNECTED) throw e
                     throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.CONNECTION_LOST, "connection lost: ${e.message}", e)
-                } catch (e: SocketClosed) {
-                    // the new socket closed during the reattach: the same lost connection
+                } catch (e: Exception) {
+                    // the new socket closed or failed during the reattach: the same lost connection
+                    if (e is CancellationException) currentCoroutineContext().ensureActive()
                     throw AuthException.HiveAuth(AuthException.HiveAuth.Reason.CONNECTION_LOST, "connection lost", e)
                 }
                 continue
@@ -481,12 +504,12 @@ class HiveAuthClient(
 
     private class SocketClosed : Exception("socket closed")
 
-    /** A request that timed out leaves the relay in an unknown state: close the socket so the next request starts fresh. */
+    /** A request that ended without its answer leaves the relay in an unknown state: the next one starts on a fresh socket. */
     private suspend fun dropSocket() {
         val s = socket
         socket = null
         pending.clear()
-        runCatching { s?.close() }
+        runCatching { withTimeoutOrNull(CLOSE_MILLIS) { s?.close() } }
     }
 
     /**
@@ -506,7 +529,7 @@ class HiveAuthClient(
                 socket = null
                 throw SocketClosed()
             }
-            val json = runCatching { Json.parseToJsonElement(text.getOrThrow()).jsonObject }.getOrNull() ?: continue
+            val json = SafeJson.parseOrNull(text.getOrThrow()) as? JsonObject ?: continue
             val m = Msg(json)
             if (m.cmd == "connected") {
                 runCatching { json["timeout"]?.jsonPrimitive?.doubleOrNull }.getOrNull()?.let { timeoutMillis = (it * 1000).toLong() }
@@ -515,6 +538,11 @@ class HiveAuthClient(
             if (accept(m)) return m
             if (m.cmd.isNotEmpty()) pending.addLast(json)
         }
+    }
+
+    private companion object {
+        /** A socket on a dead network may not close at all: neither the next request nor a prompt that closes waits longer. */
+        const val CLOSE_MILLIS = 500L
     }
 }
 

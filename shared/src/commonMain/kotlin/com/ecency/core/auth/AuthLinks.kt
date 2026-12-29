@@ -1,14 +1,14 @@
 package com.ecency.core.auth
 
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.render.url.WebUrl
 import com.ecency.core.secure.KeyVault
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
@@ -70,7 +70,7 @@ sealed interface AuthLink {
         val isRecipientOnly: Boolean get() = !invalid && hiveUri == null
     }
 
-    /** `https://ecency.com/auth?username&code`: passwordless login with a HiveSigner code (web app). */
+    /** `https://ecency.com/auth/app?username&code` (the account e-mail's "1-Click login") or the same on `/auth`: login with a HiveSigner code. */
     data class CodeLogin(val username: String?, val code: String?) : AuthLink
 
     /** `https://ecency.com/signup?referral&username&email`. */
@@ -131,8 +131,8 @@ object FirstPartyApps {
 
 object AuthLinks {
     /**
-     * Classifies [url] in RN's order: auth-transfer, auth-request, login, transfer, hive://, then the /auth and
-     * /signup web paths. Null when it is not an auth link (the regular link router handles it).
+     * Classifies [url] in RN's order: auth-transfer, auth-request, login, transfer, hive://, then the web paths
+     * /auth/app, /auth, /signup and /purchase. Null when it is not an auth link (the regular link router handles it).
      */
     fun parse(url: String): AuthLink? {
         val parsed = WebUrl.parse(url.trim())
@@ -147,7 +147,9 @@ object AuthLinks {
         if (HiveUri.isHiveUri(url)) return hiveSign(HiveUri.normalize(url))
         if (parsed != null && isEcencyWebUrl(url)) {
             when (parsed.pathname) {
-                "/auth" -> return AuthLink.CodeLogin(parsed.param("username"), parsed.param("code"))
+                // with a state it is HiveSigner's answer to a login the website started (the website reads it by the same rule)
+                "/auth", in APP_LOGIN -> return AuthLink.CodeLogin(parsed.param("username"), parsed.param("code"))
+                    .takeIf { parsed.param("state").isNullOrEmpty() }
                 "/signup" -> return AuthLink.Signup(parsed.param("referral"), parsed.param("username"), parsed.param("email"))
                 "/purchase" -> return AuthLink.Purchase(
                     parsed.param("type"), parsed.param("username"), parsed.param("product_id"), parsed.param("email"), parsed.param("referral"),
@@ -156,6 +158,12 @@ object AuthLinks {
         }
         return null
     }
+
+    /** The one login page of the website that is this app's link too; `/auth` and the others under it are the browser's alone (#3655). */
+    private val APP_LOGIN = setOf("/auth/app", "/auth/app/")
+
+    /** Whether [url] is a login link on [APP_LOGIN]. In a post, a chat or a web page it asks to sign in and is refused; it is never a page to load. */
+    fun isAppLogin(url: String): Boolean = parse(url) is AuthLink.CodeLogin && WebUrl.parse(url.trim())?.pathname in APP_LOGIN
 
     /** A Hive account name: lowercase, 3 to 16 characters (RN isHiveAccountName). */
     fun isHiveAccountName(name: String): Boolean = KeyVault.isValidUsername(name)
@@ -375,15 +383,16 @@ object AuthLinks {
     /**
      * RN _confirmCodeLogin: the code is base64 JSON (read up to its last `}`) whose `timestamp` (seconds)
      * is less than 7 days old. Stricter than RN: its first author must be [username] and the timestamp may
-     * not be more than 1 hour ahead of [nowMillis] (phones with a slow clock still sign in). Null when it is usable.
+     * not be more than 1 hour ahead of [nowMillis] (phones with a slow clock still sign in). The padding may be missing:
+     * a mail program that finds a link in plain text leaves the dots at its end out. Null when it is usable.
      */
     fun checkLoginCode(code: String, username: String, nowMillis: Long): CodeProblem? {
-        val text = runCatching { Base64.Default.decode(code.trim()).decodeToString() }
-            .recoverCatching { B64u.decode(code.trim()) }.getOrNull() ?: return CodeProblem.MALFORMED
+        val padded = code.trim().trimEnd('=', '.').let { it + "=".repeat((4 - it.length % 4) % 4) }
+        val text = runCatching { Base64.Default.decode(padded).decodeToString() }
+            .recoverCatching { B64u.decode(padded) }.getOrNull() ?: return CodeProblem.MALFORMED
         val end = text.lastIndexOf('}')
         if (end < 0) return CodeProblem.MALFORMED
-        val obj = runCatching { Json.parseToJsonElement(text.substring(0, end + 1)).jsonObject }.getOrNull()
-            ?: return CodeProblem.MALFORMED
+        val obj = SafeJson.parseOrNull(text.substring(0, end + 1)) as? JsonObject ?: return CodeProblem.MALFORMED
         val timestamp = runCatching { obj["timestamp"]?.jsonPrimitive?.doubleOrNull }.getOrNull()
         if (timestamp == null || timestamp == 0.0) return CodeProblem.EXPIRED
         if (timestamp * 1000 + CODE_LIFETIME_MILLIS < nowMillis) return CodeProblem.EXPIRED
@@ -398,7 +407,7 @@ object AuthLinks {
     private val ECENCY_WEB = Regex("^https?://(www\\.)?(ecency\\.com|esteem\\.app|estm\\.to)(/|$)", RegexOption.IGNORE_CASE)
 
     /**
-     * /auth and /signup only on Ecency's own hosts. RN's parseAuthUrl accepts any host; the OS only hands the
+     * The web paths only on Ecency's own hosts. RN's parseAuthUrl accepts any host; the OS only hands the
      * app verified Ecency links, and the port keeps other hosts out explicitly.
      */
     private fun isEcencyWebUrl(url: String) = ECENCY_WEB.containsMatchIn(url.trim())

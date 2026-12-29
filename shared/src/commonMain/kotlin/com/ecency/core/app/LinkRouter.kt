@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.repository.FeedSource
+import com.ecency.core.auth.AuthLinks
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.LinkTarget
 import com.ecency.core.render.blocks.SafeTarget
@@ -38,8 +39,9 @@ sealed interface Route {
     data class VideoPlayer(val embedUrl: String) : Route
 
     /**
-     * A `hive://` or `ecency://` link in a body (RN isHiveUri: linkProcessor.handleLink): the UI hands it to the
-     * auth link model ([AuthLinkModel.handle]), which asks before anything is signed or shared.
+     * A `hive://` or `ecency://` link in a body (RN isHiveUri: linkProcessor.handleLink), or this app's own login link
+     * ([AuthLinks.isAppLogin]): the UI hands it to the auth link model ([AuthLinkModel.handleFromContent]), which asks
+     * before anything is signed or shared and refuses a sign-in.
      */
     data class AppLink(val uri: String) : Route
 
@@ -88,6 +90,8 @@ object LinkRouter {
         val scheme = u.substringBefore("://").lowercase()
         // an Ecency recap page in a body (the renderer leaves it an outside link): the profile's Recap tab, #3811
         ContentLinks.recapScreen(u)?.let { return Route.Screen(it) }
+        // the login link of the account e-mail: the link model refuses it from content
+        if (AuthLinks.isAppLogin(u)) return Route.AppLink(u)
         return if (scheme == "http" || scheme == "https") Route.ExternalBrowser(u) else unsafe("link")
     }
 

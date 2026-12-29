@@ -1,4 +1,5 @@
 import EcencyCore
+import WebKit
 import XCTest
 @testable import EcencyApp
 
@@ -11,8 +12,12 @@ final class LoginTests: XCTestCase {
     override func setUp() async throws {
         store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.login")
         try store.wipe()
-        env = AppEnvironment(
-            api: try EcencyApi(nodes: ["https://fake-hive.invalid"], transport: FakeHiveTransport()),
+        env = try makeEnv(FakeHiveTransport())
+    }
+
+    private func makeEnv(_ transport: RpcTransport) throws -> AppEnvironment {
+        AppEnvironment(
+            api: try EcencyApi(nodes: ["https://fake-hive.invalid"], transport: transport),
             vault: KeyVaultAsync(vault: KeyVault(store: store)),
             renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
             dispatchers: AppDispatchers.companion.platform(),
@@ -47,6 +52,38 @@ final class LoginTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(try store.getString(name: "account.spike-alice")).contains(owner))
         env.accountNotices.dismiss()
         XCTAssertNil(env.accountNotices.current.notice)
+    }
+
+    /// The wallet comes up by itself for a request while the app is in front. For one that came behind the wallet it waits
+    /// until the user is back, and stays down when they approved it there or went to the wallet themselves meanwhile.
+    func testTheWalletComesUpOnceTheUserIsBackInTheApp() async {
+        /// [away]: what the app answers each time it is asked; [answered]: an answer comes in once the user is back.
+        func opens(away: [Bool], answered: Bool = false) async -> Bool {
+            var left = away, now = false, opened = false
+            let request = Task {
+                await bringWalletUp(away: {
+                    if !left.isEmpty { now = left.removeFirst() }
+                    // an answer ends the prompt, and its view takes this task with it
+                    if answered, !now { withUnsafeCurrentTask { $0?.cancel() } }
+                    return now
+                }, pause: .milliseconds(300)) {
+                    XCTAssertFalse(now, "never from behind another app")
+                    opened = true
+                }
+            }
+            await request.value
+            return opened
+        }
+        let start = ContinuousClock.now
+        let inFront = await opens(away: [false, false])
+        XCTAssertTrue(inFront)
+        let back = await opens(away: [true, true, false, false])
+        XCTAssertTrue(back)
+        XCTAssertGreaterThan(start.duration(to: .now), .milliseconds(300), "time for an answer given in the wallet to come in")
+        let approvedThere = await opens(away: [true, false, false], answered: true)
+        XCTAssertFalse(approvedThere)
+        let wentThemselves = await opens(away: [true, false, true])
+        XCTAssertFalse(wentThemselves)
     }
 
     func testMasterPasswordLoginSwitchAndLogout() async throws {
@@ -97,6 +134,45 @@ final class LoginTests: XCTestCase {
         XCTAssertEqual(HiveSignerPage.shared.decide(url: "javascript:alert(1)", config: rn), .block)
     }
 
+    /// RN hiveSigner.tsx: the page ends at the app's own loopback address, which signs in. It is never loaded and is no
+    /// link of the app; the page opens none either.
+    func testHiveSignerSignsInWithTheRedirectOfItsPage() async throws {
+        final class Action: WKNavigationAction {
+            private let asked: URLRequest
+            override var request: URLRequest { asked }
+            init(_ url: String) {
+                asked = URLRequest(url: URL(string: url)!)
+                super.init()
+            }
+        }
+        var redirects: [String] = []
+        let page = HiveSignerWebPage.Coordinator(onRedirect: { redirects.append($0) }, onEnded: nil, onFailed: {})
+        let view = WKWebView()
+        func loads(_ url: String) -> Bool {
+            var allowed = false
+            // never released: WebKit's own dealloc expects an action it made
+            let action = Unmanaged.passRetained(Action(url)).takeUnretainedValue()
+            page.webView(view, decidePolicyFor: action) { allowed = $0 == .allow }
+            return allowed
+        }
+        let rn = HiveSignerConfig.companion.RN
+        XCTAssertTrue(loads(HiveSigner.shared.authorizeUrl(config: rn)))
+        let link = try emailLink("spike-alice").absoluteString
+        XCTAssertFalse(loads(link))
+        XCTAssertEqual(redirects, [])
+        let redirect = "http://127.0.0.1:3000/auth?code=" + link.components(separatedBy: "code=")[1]
+        XCTAssertFalse(loads(redirect))
+        XCTAssertFalse(loads(redirect))
+        XCTAssertEqual(redirects, [redirect], "read once")
+        XCTAssertFalse(env.authLinks.handle(url: redirect))
+
+        let callback = try XCTUnwrap(HiveSigner.shared.parseCallback(url: redirect, config: rn) as? HiveSignerCallbackCode)
+        _ = try await env.session.loginWithHiveSignerCode(code: callback.code)
+        XCTAssertEqual(env.session.current.username, "spike-alice")
+        let stored = try await env.accounts.vaultAccount(username: "spike-alice")
+        XCTAssertEqual(stored?.authType, .hiveSigner)
+    }
+
     func testOwnerOperationLinksAreRefusedAndSignLinksAskFirst() async throws {
         _ = try await env.session.loginWithKey(username: "spike-alice", secret: FakeHiveTransport.password)
         let owner = "hive://sign/op/" + b64u(#"["change_recovery_account",{"account_to_recover":"spike-alice","new_recovery_account":"spike-bob","extensions":[]}]"#)
@@ -111,9 +187,96 @@ final class LoginTests: XCTestCase {
         let prompt = try XCTUnwrap(env.authLinks.current.prompt as? LinkPromptSignConfirm)
         XCTAssertEqual(prompt.authority, "posting")
         XCTAssertEqual(prompt.fields.first { $0.name == "voter" }?.value, "spike-alice")
-        env.authLinks.decline()
+        env.authLinks.decline(id: env.authLinks.current.promptId)
         XCTAssertNil(env.authLinks.current.prompt)
         XCTAssertFalse(env.authLinks.handle(url: "https://ecency.com/@spike-alice"))
+    }
+
+    /// The card itself says when its question is in view: an approval counts a moment later, never at once, and the
+    /// next question has a moment of its own.
+    func testTheYesOfALinkQuestionWorksOnceItsCardWasInViewForAMoment() async throws {
+        _ = try await env.session.loginWithKey(username: "spike-alice", secret: FakeHiveTransport.password)
+        let overlay = AuthOverlay(env: env)
+        overlay.attach()
+        defer { overlay.window?.isHidden = true }
+        for permlink in ["p", "q"] {
+            let vote = "hive://sign/op/" + b64u(#"["vote",{"voter":"__signer","author":"spike-bob","permlink":"\#(permlink)","weight":10000}]"#)
+            XCTAssertTrue(env.authLinks.handle(url: vote))
+            await waitUntil { env.authLinks.current.prompt is LinkPromptSignConfirm }
+            let id = env.authLinks.current.promptId
+            env.authLinks.confirm(id: id)
+            XCTAssertNotNil(env.authLinks.current.prompt, "nothing is approved at once")
+            XCTAssertFalse(env.questions.current.takesYes(id: id))
+            await waitUntil { env.questions.current.takesYes(id: id) }
+            XCTAssertTrue(env.questions.current.takesYes(id: id))
+            env.authLinks.decline(id: id)
+            XCTAssertNil(env.authLinks.current.prompt)
+        }
+    }
+
+    /// The fake chain behind a gateway that says nothing clear about a broadcast, until [takes].
+    private final class UnclearTransport: NSObject, RpcTransport {
+        private let inner = FakeHiveTransport()
+        private let lock = NSLock()
+        private var signatures: Set<String> = []
+        private var accepting = false
+
+        /// How many different transactions came in.
+        var transactions: Int { lock.withLock { signatures.count } }
+        func takes() { lock.withLock { accepting = true } }
+
+        func post(url: String, body: String, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
+            guard body.contains(".broadcast_transaction"),
+                  let request = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+                  let transaction = (request["params"] as? [[String: Any]])?.first, let signature = (transaction["signatures"] as? [String])?.first
+            else { return completionHandler(inner.answerSync(body), nil) }
+            let taken = lock.withLock { signatures.insert(signature); return accepting }
+            let answer = #"{"jsonrpc":"2.0","result":{},"id":\#(request["id"] ?? 0)}"#
+            completionHandler(taken ? HttpResult(status: 200, body: answer) : HttpResult(status: 502, body: ""), nil)
+        }
+    }
+
+    /// A payment equal to one that is not confirmed yet asks on a card of its own, whose yes works once it was in view
+    /// for a moment; Cancel signs nothing.
+    func testAnEqualPaymentAsksOnACardBeforeItGoesOut() async throws {
+        let node = UnclearTransport()
+        env = try makeEnv(node)
+        _ = try await env.session.loginWithKey(username: "spike-alice", secret: FakeHiveTransport.password)
+        let overlay = AuthOverlay(env: env)
+        overlay.attach()
+        defer { overlay.window?.isHidden = true; node.takes() }
+        /// The transfer form, filled in and confirmed.
+        func sendOneHive() async throws {
+            let form = try XCTUnwrap(env.transferModel(screen: AppScreenTransfer(transferType: "transfer", fund: "HIVE", layer: "hive", recipient: "spike-bob")))
+            form.start()
+            form.setAmount(text: "1")
+            await waitUntil { form.current.nextEnabled }
+            XCTAssertTrue(form.current.nextEnabled)
+            form.next()
+            form.confirm()
+        }
+        try await sendOneHive()
+        await waitUntil { node.transactions == 1 }
+        XCTAssertNil(env.signing.current.prompt, "the first one asks nothing")
+
+        try await sendOneHive()
+        await waitUntil { self.env.signing.current.prompt is SigningPromptSendAgain }
+        XCTAssertTrue(env.signing.current.prompt is SigningPromptSendAgain)
+        env.signing.cancel()
+        await waitUntil { self.env.signing.current.prompt == nil }
+        XCTAssertEqual(node.transactions, 1)
+
+        try await sendOneHive()
+        await waitUntil { self.env.signing.current.prompt is SigningPromptSendAgain }
+        let asked = try XCTUnwrap(env.signing.current.prompt as? SigningPromptSendAgain)
+        XCTAssertEqual(asked.message, "The same transfer from @spike-alice is not confirmed yet. If you continue, both may go through.")
+        env.signing.sendAgain(id: asked.id)
+        XCTAssertNotNil(env.signing.current.prompt, "nothing is approved at once")
+        await waitUntil { self.env.questions.current.takesYes(id: asked.id) }
+        env.signing.sendAgain(id: asked.id)
+        await waitUntil { node.transactions == 2 }
+        XCTAssertEqual(node.transactions, 2)
+        XCTAssertNil(env.signing.current.prompt)
     }
 
     func testAnActiveOperationAsksForTheActiveKey() async throws {
@@ -201,6 +364,127 @@ final class LoginTests: XCTestCase {
 
     private func b64u(_ s: String) -> String {
         Data(s.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: ".")
+    }
+
+    // MARK: #3819: the "1-Click login" link of the account e-mail, and the website's "Open in the Ecency app"
+
+    private func container(_ options: LaunchOptions = LaunchOptions(fakeData: true)) -> AppContainer {
+        AppContainer(env: env, options: options)
+    }
+
+    private func emailLink(_ user: String) throws -> URL {
+        let key = PrivateKey.companion.fromLogin(username: user, password: FakeHiveTransport.password, role: .posting)
+        let code = HiveSignerMessages.shared.code(account: user, key: key, nowMillis: env.nowMillis().int64Value)
+        return try XCTUnwrap(URL(string: "https://ecency.com/auth/app?username=\(user)&code=\(code)"))
+    }
+
+    /// The link of an activity iOS hands over, as the app's root takes it.
+    private func deliver(_ url: URL, to app: AppContainer) throws {
+        let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+        activity.webpageURL = url
+        app.handle(url: try XCTUnwrap(UniversalLinks.url(of: activity)))
+    }
+
+    /// Approves the open question once it was in view for its moment (the views are not on screen here).
+    private func approve() async {
+        let id = env.authLinks.current.promptId
+        env.questions.shown(id: id)
+        await waitUntil { self.env.questions.current.takesYes(id: id) }
+        env.authLinks.confirm(id: id)
+    }
+
+    func testTheEmailLinkAsksAndClosesTheLoginSheetOnceItSignedIn() async throws {
+        let app = container()
+        app.sheet = .login
+        try deliver(emailLink("spike-alice"), to: app)
+        await waitUntil { self.env.authLinks.current.prompt != nil }
+        XCTAssertEqual((env.authLinks.current.prompt as? LinkPromptCodeLogin)?.username, "spike-alice")
+        XCTAssertNil(env.session.current.username, "it asks first")
+        env.authLinks.decline(id: env.authLinks.current.promptId)
+        XCTAssertEqual(app.sheet?.id, "login", "Cancel leaves the sheet")
+
+        for (sheet, link) in [(AppSheet.login, try emailLink("spike-alice")),
+                              (.register(""), try XCTUnwrap(URL(string: "ecency://auth-transfer?username=spike-bob&accessToken=a%2Bb%2Fc%3D%3D&refreshToken=refresh-spike-bob&expiresIn=604800")))] {
+            app.sheet = sheet
+            app.handle(url: link)
+            await waitUntil { self.env.authLinks.current.prompt != nil }
+            await approve()
+            await waitUntil { app.sheet == nil }
+            XCTAssertNil(app.sheet)
+        }
+        XCTAssertEqual(env.session.current.accounts.map(\.username).sorted(), ["spike-alice", "spike-bob"])
+        XCTAssertEqual(env.session.current.username, "spike-bob")
+    }
+
+    /// A chat link opened signed out waits for the login sheet: a sign-in by link closes the sheet and opens the conversation too.
+    func testASignInByLinkOpensWhatWaitedForTheLoginSheet() async throws {
+        let app = container()
+        await waitUntil { !app.session.state.isLoading }
+        app.open(entry: try XCTUnwrap(ContentLinks.shared.entry(url: "https://ecency.com/chats/offtopicdemochannel0000001")))
+        XCTAssertEqual(app.sheet?.id, "login")
+        XCTAssertNotNil(app.nav.afterLogin)
+        try deliver(emailLink("spike-alice"), to: app)
+        await waitUntil { self.env.authLinks.current.prompt != nil }
+        await approve()
+        await waitUntil { app.sheet == nil && app.nav.top is AppScreenChatThread }
+        XCTAssertNil(app.sheet)
+        XCTAssertEqual((app.nav.top as? AppScreenChatThread)?.channelId, "offtopicdemochannel0000001")
+        XCTAssertNil(app.nav.afterLogin)
+    }
+
+    /// A sheet the reader opened meanwhile is not the login's: it stays.
+    func testASignInByLinkLeavesOtherSheets() async throws {
+        let app = container()
+        app.sheet = .customiseFilters
+        try deliver(emailLink("spike-alice"), to: app)
+        await waitUntil { self.env.authLinks.current.prompt != nil }
+        await approve()
+        await waitUntil { self.env.session.current.username == "spike-alice" && self.env.authLinks.current.navigation == nil }
+        XCTAssertEqual(app.sheet?.id, "customise")
+    }
+
+    /// The first launch: the link waits for the terms, then asks.
+    func testTheEmailLinkWaitsForTheTerms() async throws {
+        let app = container(LaunchOptions(fakeData: true, showWelcome: true))
+        XCTAssertFalse(app.termsAccepted)
+        let link = try emailLink("spike-alice")
+        try deliver(link, to: app)
+        XCTAssertEqual(app.linkAfterTerms?.0, link)
+        XCTAssertNil(env.authLinks.current.prompt)
+        app.acceptTerms()
+        await waitUntil { self.env.authLinks.current.prompt != nil }
+        XCTAssertTrue(env.authLinks.current.prompt is LinkPromptCodeLogin)
+        await approve()
+        await waitUntil { self.env.session.current.username != nil }
+        XCTAssertEqual(env.session.current.username, "spike-alice")
+    }
+
+    /// In a post or a chat the same link signs nobody in, and is no page of the browser sheet either.
+    func testTheEmailLinkInAPostOrAChatIsRefused() async throws {
+        let app = container()
+        let link = try emailLink("spike-alice").absoluteString
+        let target = try XCTUnwrap(SafeTarget.shared.external(url: link))
+        for tap in [{ app.handleBodyLink(target) }, { app.handle(target) }, { app.openChatLink(link) }] {
+            tap()
+            await waitUntil { self.env.authLinks.current.prompt != nil }
+            XCTAssertEqual((env.authLinks.current.prompt as? LinkPromptRefused)?.title, AuthLinkModel.companion.GRANT_REFUSED_TITLE)
+            XCTAssertNil(app.linkSheet)
+            XCTAssertNil(app.sheet)
+            env.authLinks.dismiss()
+        }
+    }
+
+    /// The website's own logins are no links of the app: whatever hands one over, its page opens in the browser.
+    func testTheWebsitesOwnLoginsAskNothing() async throws {
+        let app = container()
+        for path in ["auth?code=abc&state=xyz", "auth/app?username=spike-alice&code=abc&state=xyz", "auth/hs-callback?code=abc", "auth/keychain-mobile", "auth/keychain-sign"] {
+            let url = try XCTUnwrap(URL(string: "https://ecency.com/\(path)"))
+            app.sheet = nil
+            try deliver(url, to: app)
+            XCTAssertEqual(app.sheet?.id, "browser:\(url.absoluteString)")
+        }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertNil(env.authLinks.current.prompt)
     }
 
     func testAuthTransferCopyFollowsTheStoredMethod() {

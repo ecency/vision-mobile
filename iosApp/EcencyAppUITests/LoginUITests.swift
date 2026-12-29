@@ -120,11 +120,11 @@ final class LoginUITests: XCTestCase {
         XCTAssertTrue(bob.isSelected)
         sleep(1)
         XCTAssertEqual(app.state, .runningForeground, "nothing answers before Approve")
-        app.buttons["link-approve"].tap()
+        app.buttons["link-approve"].tapOnceEnabled()
         let authority = app.staticTexts["grant-authority"]
         XCTAssertTrue(authority.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(authority.label.contains("Waves") && authority.label.contains("@spike-bob"), authority.label)
-        app.buttons["link-approve"].tap()
+        app.buttons["link-approve"].tapOnceEnabled()
         let toast = app.staticTexts["toast"]
         XCTAssertTrue(toast.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(toast.label, "No app can open this link.")
@@ -140,6 +140,104 @@ final class LoginUITests: XCTestCase {
             XCTAssertFalse(app.buttons["link-approve"].exists)
             app.terminate()
         }
+    }
+
+    // MARK: #3819: the "1-Click login" link of the account e-mail, and the website's "Open in the Ecency app"
+
+    /// Starts the app with the e-mail's link, as the system does for a tap in a mail app. Its code was signed just now;
+    /// the demo endpoint exchanges any readable code for its author.
+    private func startWithTheEmailLink(_ extra: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-fakeData", "YES"] + extra
+        let code = #"{"signed_message":{"type":"code","app":"ecency.app"},"authors":["spike-alice"],"timestamp":\#(Int(Date().timeIntervalSince1970)),"signatures":["00"]}"#
+        app.open(URL(string: "https://ecency.com/auth/app?username=spike-alice&code=" + b64u(code))!)
+        return app
+    }
+
+    /// "Open in the Ecency app" in the phone's browser, with the tokens as the website's URLSearchParams writes them.
+    private func openTheWebsitesLink() {
+        XCUIDevice.shared.system.open(URL(string: "ecency://auth-transfer?username=spike-alice&accessToken=a%2Bb%2Fc%3D%3D&refreshToken=refresh-spike-alice&expiresIn=604800")!)
+        // iOS may ask "Open in ...?" first
+        let open = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if open.waitForExistence(timeout: 3) { open.tap() }
+    }
+
+    /// Nobody is signed in until Approve.
+    private func approveSignsIn(_ app: XCUIApplication, question: String) {
+        XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 20), app.debugDescription)
+        let menu = app.buttons["account-menu"]
+        if menu.exists { XCTAssertFalse(menu.label.contains("@"), menu.label) }
+        app.buttons["link-approve"].tapOnceEnabled()
+        expectation(for: NSPredicate(format: "label == 'Account @spike-alice'"), evaluatedWith: menu)
+        waitForExpectations(timeout: 15)
+        XCTAssertFalse(app.staticTexts[question].exists)
+    }
+
+    func testTheEmailLinkStartsTheAppWithItsQuestionAndSignsIn() {
+        let app = startWithTheEmailLink()
+        XCTAssertTrue(app.staticTexts["Easy Login @spike-alice"].waitForExistence(timeout: 20), app.debugDescription)
+        approveSignsIn(app, question: "code-login")
+    }
+
+    /// Over an account that is here, the question says what becomes of its sign-in.
+    func testTheEmailLinkSaysWhatBecomesOfTheSignInThatIsHere() {
+        let app = startWithTheEmailLink(["-seedAccounts", "YES"])
+        let question = app.staticTexts["code-login"]
+        XCTAssertTrue(question.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(question.label.hasSuffix("Its stored keys stay; only its session is renewed."), question.label)
+        app.buttons["link-cancel"].tap()
+    }
+
+    /// The first launch: nothing asks before the terms, then the link does.
+    func testTheEmailLinkAsksOnceTheTermsAreAccepted() {
+        let app = startWithTheEmailLink(["-showWelcome", "YES"])
+        let start = app.buttons["welcome-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.images["welcome-launch"].waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["code-login"].exists)
+        app.buttons["welcome-terms"].tap()
+        start.tap()
+        approveSignsIn(app, question: "code-login")
+    }
+
+    /// No answer from the server: the same question again, with the reason.
+    func testASignInLinkWithoutAnAnswerIsAskedAgainWithTheReason() {
+        let app = launch(["-openLink", "ecency://auth-transfer?username=spike-alice&accessToken=a&refreshToken=offline-spike-alice&expiresIn=604800"])
+        let question = app.staticTexts["auth-transfer"]
+        let reason = app.staticTexts["link-error"]
+        XCTAssertTrue(question.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(reason.exists)
+        app.buttons["link-approve"].tapOnceEnabled()
+        XCTAssertTrue(reason.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(reason.label.isEmpty)
+        XCTAssertTrue(question.exists)
+        app.buttons["link-cancel"].tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+    }
+
+    /// The website's button while the login sheet is open and its keyboard up: the keyboard makes room for the question, and the sheet closes after the sign-in.
+    func testTheWebsitesButtonAsksOverTheLoginSheetWhichClosesAfterTheSignIn() {
+        let app = launch(["-openScreen", "login"])
+        let user = app.textFields["login-username"]
+        XCTAssertTrue(user.waitForExistence(timeout: 15))
+        user.focusAndType("spike")
+        openTheWebsitesLink()
+        let approve = app.buttons["link-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the login sheet's keyboard covers no button of the question")
+        approveSignsIn(app, question: "auth-transfer")
+        XCTAssertFalse(user.exists)
+    }
+
+    /// The same while a wallet is asked on a sheet over the login sheet: both close.
+    func testTheWebsitesButtonClosesTheHiveAuthSheetToo() {
+        let app = launch(["-openScreen", "hiveauth"])
+        XCTAssertTrue(app.buttons["hiveauth-open-wallet"].waitForExistence(timeout: 15), app.debugDescription)
+        openTheWebsitesLink()
+        approveSignsIn(app, question: "auth-transfer")
+        XCTAssertTrue(app.buttons["hiveauth-cancel"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["login-username"].exists)
     }
 
     func testALongMemoCannotPushTheRecipientAndAmountOutOfView() {

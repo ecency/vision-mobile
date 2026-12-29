@@ -1,51 +1,37 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.OperationJson
+import com.ecency.core.api.broadcast.PostingGrant
+import com.ecency.core.api.broadcast.PostingGrantRefused
+import com.ecency.core.auth.UnconfirmedChainRead
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlin.coroutines.cancellation.CancellationException
 
 /** The posting authority grant, for every surface that asks for it (scheduling, the editor's prompt, the quick post paths). */
 internal object PostingAuthorityFlow {
     /**
      * RN _handleSchedulePress: the account_update that adds ecency.app to the posting authority, built from an
-     * account row read right now ([com.ecency.core.api.broadcast.PostingGrant], which refuses anything that does
-     * not look complete). Signed with the active authority through [SigningModel] (auth upgrade when needed).
+     * account row read right now ([PostingGrant], which refuses anything that does not look complete). Taken only when
+     * two servers on different hosts give the same row ([com.ecency.core.auth.ChainAccounts.confirmedRow]).
+     * Signed with the active authority through [SigningModel] (auth upgrade when needed).
      */
-    suspend fun grant(env: AppEnvironment, owner: String, known: com.ecency.core.auth.ChainAuthorities, granted: String = com.ecency.core.api.broadcast.PostingGrant.GRANTED_ACCOUNT) {
-        suspend fun row(): kotlinx.serialization.json.JsonElement? = try {
-            (env.api.client.call("condenser_api.get_accounts", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(owner)) }) }) as? JsonArray)?.firstOrNull()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            ErrorReports.quiet(e, "postingAuthority.accountRow")
-            null
-        }
+    suspend fun grant(env: AppEnvironment, owner: String, known: com.ecency.core.auth.ChainAuthorities, granted: String = PostingGrant.GRANTED_ACCOUNT) {
         // a key account's own posting key must be in the authority that is about to be rewritten
         val ownKey = withContext(env.dispatchers.io) {
-            env.accounts.vaultAccount(owner)?.postingKey?.takeIf { it.isNotEmpty() }?.let { wif -> runCatching { com.ecency.core.hive.PrivateKey.fromWif(wif).publicKey().toString() }.getOrNull() }
+            env.accounts.vaultAccount(owner)?.takeIf { it.signsWithPostingKey }?.postingKey?.let { wif -> runCatching { com.ecency.core.hive.PrivateKey.fromWif(wif).publicKey().toString() }.getOrNull() }
         }
-        fun build(r: kotlinx.serialization.json.JsonElement?) =
-            com.ecency.core.api.broadcast.PostingGrant.build(owner, r, granted = granted, ownPostingKey = ownKey, expectedKeys = known.posting, expectedAccounts = known.postingAccountAuths)
-        // Two reads made now must agree on everything the operation writes back (every key and account with its
-        // weight, the threshold, the memo key), not only on the names; the operation is built from the newer one.
-        suspend fun twice(): com.ecency.core.hive.AccountUpdatePosting? {
-            val older = row()
-            val newer = row()
-            val grant = com.ecency.core.api.broadcast.PostingGrant
-            if (grant.fingerprint(older) != grant.fingerprint(newer)) throw com.ecency.core.api.broadcast.PostingGrantRefused(grant.READS_DISAGREE)
-            return build(newer)
+        fun refused(message: String) = AppException(AppError(ErrorKind.AUTH, message, true))
+        val row = try {
+            env.chain.confirmedRow(owner, PostingGrant::fingerprint)
+        } catch (e: UnconfirmedChainRead) {
+            ErrorReports.quiet(e, "postingAuthority.accountRow")
+            throw refused(if (e.disagree) PostingGrant.READS_DISAGREE else AuthorityRecovery.CHECK_FAILED)
         }
         val op = try {
-            try {
-                twice()
-            } catch (e: com.ecency.core.api.broadcast.PostingGrantRefused) {
-                // once more (another node may answer); a second refusal stands
-                twice()
-            }
-        } catch (e: com.ecency.core.api.broadcast.PostingGrantRefused) {
-            throw AppException(AppError(ErrorKind.AUTH, e.message.orEmpty(), true))
+            PostingGrant.build(owner, row, granted = granted, ownPostingKey = ownKey, expectedKeys = known.posting, expectedAccounts = known.postingAccountAuths)
+        } catch (e: PostingGrantRefused) {
+            throw refused(e.message.orEmpty())
         } ?: return
         env.signing.broadcast(owner, JsonArray(listOf(OperationJson.encode(op))))
     }

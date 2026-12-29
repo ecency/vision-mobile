@@ -4,6 +4,10 @@ import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.repository.FeedSource
+import com.ecency.core.render.RenderHelper
+import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.blocks.BlockBuilder
+import com.ecency.core.render.blocks.Inline
 import com.ecency.core.render.blocks.LinkTarget
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +76,27 @@ class LinkRouterTest {
         assertEquals(Route.AppLink("hive://sign/op/x"), LinkRouter.route(LinkTarget.AppUri("hive://sign/op/x")))
         assertEquals(Route.AppLink("ecency://transfer?to=x"), LinkRouter.route(LinkTarget.AppUri("ecency://transfer?to=x")))
         assertEquals(null, NavEntry.from(Route.AppLink("hive://sign/op/x")), "never a screen by itself")
+    }
+
+    /** The login link of the account e-mail in a post or a message goes to the link model, which refuses it there; it is no page to read. */
+    @Test
+    fun theLoginLinkOfTheAppIsNoPageOfTheBrowser() {
+        for (url in listOf("https://ecency.com/auth/app?username=alice&code=abc", "http://www.ecency.com/auth/app/?username=alice&code=abc", "https://ecency.com/auth/app")) {
+            assertEquals(Route.AppLink(url), LinkRouter.route(LinkTarget.External(url)))
+        }
+        // as a body holds it: a named link and a bare address
+        val link = "https://ecency.com/auth/app?username=alice&code=abc"
+        val targets = BlockBuilder.build(RenderHelper().renderPostBody("[log in]($link)\n\n$link", forApp = true))
+            .filterIsInstance<Block.Paragraph>().flatMap { it.inlines }.filterIsInstance<Inline.Link>().map { it.target }
+        assertEquals<List<Route>>(List(2) { Route.AppLink(link) }, targets.map(LinkRouter::route))
+        // the website's own logins, and anyone else's page, open in the browser
+        for (url in listOf(
+            "https://ecency.com/auth?username=alice&code=abc",
+            "https://ecency.com/auth/app?username=alice&code=abc&state=xyz",
+            "https://ecency.com/auth/hs-callback?code=abc",
+            "https://ecency.com/signup?referral=alice",
+            "https://evil.example/auth/app?username=alice&code=abc",
+        )) assertEquals(Route.ExternalBrowser(url), LinkRouter.route(LinkTarget.External(url)))
     }
 
     @Test

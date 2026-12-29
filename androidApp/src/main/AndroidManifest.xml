@@ -72,9 +72,10 @@
                 <data android:scheme="ecency" />
                 <data android:scheme="hive" />
             </intent-filter>
-            <!-- ecency.com/signup. The RN app's id, so ecency.com's assetlinks.json already verifies it (README
-                 "In-place upgrade from RN 3.x"). Not /auth: it is the website's HiveSigner login callback, which must
-                 stay in the browser (#3655); the app signs in through its own redirect and ecency://auth-transfer. -->
+            <!-- ecency.com/signup and /auth/app, the "1-Click login" link of the account e-mail (#3819). The RN app's id,
+                 so ecency.com's assetlinks.json already verifies it (README "In-place upgrade from RN 3.x"). Exact paths:
+                 /auth is the website's HiveSigner login callback and the other paths under it are its own logins too,
+                 which must stay in the browser (#3655). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -82,6 +83,7 @@
                 <data android:scheme="https" />
                 <data android:host="ecency.com" />
                 <data android:path="/signup" />
+                <data android:path="/auth/app" />
                 <!-- RN parsePurchaseUrl: the web app's "buy in the app" links (README "In-app purchases") -->
                 <data android:path="/purchase" />
             </intent-filter>
@@ -422,6 +424,18 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_notification" />
+
+        <!-- EcencyApplication starts WorkManager (the widgets' library) with its own configuration. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
 
         <!-- The editor's camera capture: one private cache folder the camera app may write a single photo to. -->
         <provider

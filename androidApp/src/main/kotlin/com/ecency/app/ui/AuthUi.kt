@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.Role
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,19 +40,24 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +72,12 @@ import com.ecency.core.app.AppEnvironment
 import com.ecency.core.app.AppIcon
 import com.ecency.core.app.AuthLinkModel
 import com.ecency.core.app.HiveAuthCopy
-import com.ecency.core.app.HiveAuthStep
 import com.ecency.core.app.LinkNavigation
 import com.ecency.core.app.LinkPrompt
+import com.ecency.core.app.LinkSheet
 import com.ecency.core.app.LoginCopy
 import com.ecency.core.app.PostCard
+import com.ecency.core.app.Questions
 import com.ecency.core.app.SigningPrompt
 import com.ecency.core.app.WelcomeCopy
 import com.ecency.core.auth.AccountSummary
@@ -77,6 +85,7 @@ import com.ecency.core.auth.AuthUpgradeChoice
 import com.ecency.core.auth.LoginMethod
 import com.ecency.core.hive.KeyRole
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.ecency.core.app.AuthUiCopy
 import com.ecency.core.app.UiCopy
@@ -149,22 +158,22 @@ fun AccountSwitcherSheet(
     }
     confirmLogout?.let { name ->
         LogoutConfirmDialog(
-            title = AccountCopy.LOGOUT_TITLE, message = "@$name",
+            title = AccountCopy.LOGOUT_TITLE, message = env.ownerKeys.logoutMessage("@$name", listOf(name)),
             onConfirm = {
                 confirmLogout = null
                 scope.launch { runCatching { env.session.logout(name) }.onFailure { e -> loginMessage(e)?.let(env.ui::toast) } }
             },
-            onDismiss = { confirmLogout = null },
+            onDismiss = { confirmLogout = null; env.ownerKeys.askAgain(listOf(name)) },
         )
     }
     if (confirmAll) {
         LogoutConfirmDialog(
-            title = AccountCopy.LOGOUT_ALL_TITLE, message = null,
+            title = AccountCopy.LOGOUT_ALL_TITLE, message = env.ownerKeys.logoutMessage(null, state.accounts.map { it.username }),
             onConfirm = {
                 confirmAll = false
-                scope.launch { runCatching { env.session.logoutAll() }.onSuccess { onDismiss() } }
+                scope.launch { runCatching { env.session.logoutAll() }.onSuccess { onDismiss() }.onFailure { e -> loginMessage(e)?.let(env.ui::toast) } }
             },
-            onDismiss = { confirmAll = false },
+            onDismiss = { confirmAll = false; env.ownerKeys.askAgain(state.accounts.map { it.username }) },
         )
     }
 }
@@ -202,7 +211,7 @@ fun LogoutConfirmDialog(title: String, message: String?, onConfirm: () -> Unit, 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = message?.let { { Text(it) } },
+        text = message?.let { { Text(it, modifier = Modifier.verticalScroll(rememberScrollState())) } },
         confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.testTag("logoutConfirm")) { Text(AccountCopy.LOGOUT) } },
         dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("logoutCancel")) { Text(AccountCopy.CANCEL) } },
     )
@@ -214,9 +223,9 @@ fun LogoutConfirmDialog(title: String, message: String?, onConfirm: () -> Unit, 
  * at the root, above the back stack.
  */
 @Composable
-fun AuthOverlays(env: AppEnvironment, host: AppHost, onOpenLogin: () -> Unit, onOpenSignup: (String) -> Unit = {}, onOpenScreen: (com.ecency.core.app.AppScreen) -> Unit = {}) {
+fun AuthOverlays(env: AppEnvironment, host: AppHost, onOpenLogin: () -> Unit, onOpenSignup: (String) -> Unit, onOpenScreen: (com.ecency.core.app.AppScreen) -> Unit, onSignedIn: () -> Unit) {
     SigningPrompts(env, host)
-    LinkPrompts(env, host, onOpenLogin, onOpenSignup, onOpenScreen)
+    LinkPrompts(env, host, onOpenLogin, onOpenSignup, onOpenScreen, onSignedIn)
     val session by env.session.state.collectAsState()
     session.expiredSession?.let { name ->
         AlertDialog(
@@ -236,8 +245,22 @@ private fun SigningPrompts(env: AppEnvironment, host: AppHost) {
         is SigningPrompt.AuthUpgrade -> AuthUpgradeSheet(env, prompt)
         is SigningPrompt.HiveSignerHot -> HiveSignerSignDialog(env, prompt)
         is SigningPrompt.HiveAuthBroadcast -> HiveAuthBroadcastSheet(env, host, prompt)
+        is SigningPrompt.SendAgain -> key(prompt.id) { SendAgainAlert(env, prompt) }
         null -> Unit
     }
+}
+
+/** A payment equal to one that is not confirmed yet: whether it goes out all the same. A tap outside says nothing, back is a no. */
+@Composable
+private fun SendAgainAlert(env: AppEnvironment, prompt: SigningPrompt.SendAgain) {
+    AlertDialog(
+        onDismissRequest = env.signing::cancel,
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        title = { Text(AccountCopy.CONFIRM) },
+        text = { Text(prompt.message, modifier = Modifier.verticalScroll(rememberScrollState()).testTag("sendAgain")) },
+        confirmButton = { AlertYes(env, prompt.id, LinkSheet.CONTINUE, "sendAgainYes") { env.signing.sendAgain(prompt.id) } },
+        dismissButton = { TextButton(onClick = env.signing::cancel, modifier = Modifier.testTag("sendAgainNo")) { Text(AccountCopy.CANCEL) } },
+    )
 }
 
 /** RN authUpgradeSheet: the active key (or master password) for one signature, or HiveSigner / HiveAuth. */
@@ -328,7 +351,7 @@ private fun HiveAuthBroadcastSheet(env: AppEnvironment, host: AppHost, prompt: S
         ) {
             Text(HiveAuthCopy.TITLE, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
             Spinner(Modifier.padding(16.dp))
-            Text(if (prompt.step == HiveAuthStep.WAITING) AuthUiCopy.APPROVE_THE_REQUEST_IN else HiveAuthCopy.INITIATING, color = colors.darkGray)
+            Text(prompt.message, color = colors.darkGray, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Countdown(prompt.expiresAtMillis, env.nowMillis)
             if (walletMissing) Text(HiveAuthCopy.NOT_INSTALLED, color = colors.redText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             prompt.link?.let { link ->
@@ -344,7 +367,7 @@ private fun HiveAuthBroadcastSheet(env: AppEnvironment, host: AppHost, prompt: S
 }
 
 @Composable
-private fun LinkPrompts(env: AppEnvironment, host: AppHost, onOpenLogin: () -> Unit, onOpenSignup: (String) -> Unit, onOpenScreen: (com.ecency.core.app.AppScreen) -> Unit) {
+private fun LinkPrompts(env: AppEnvironment, host: AppHost, onOpenLogin: () -> Unit, onOpenSignup: (String) -> Unit, onOpenScreen: (com.ecency.core.app.AppScreen) -> Unit, onSignedIn: () -> Unit) {
     val state by env.authLinks.state.collectAsState()
     val links = env.authLinks
     LaunchedEffect(state.callback) { state.callback?.let { host.openCallback(it); links.consumeCallback() } }
@@ -354,43 +377,106 @@ private fun LinkPrompts(env: AppEnvironment, host: AppHost, onOpenLogin: () -> U
             is LinkNavigation.Login -> { env.session.requestLogin(nav.username); onOpenLogin() }
             is LinkNavigation.Signup -> onOpenSignup(nav.referral)
             is LinkNavigation.Screen -> onOpenScreen(nav.screen)
+            LinkNavigation.SignedIn -> onSignedIn()
             null -> return@LaunchedEffect
         }
         links.consumeNavigation()
     }
-    when (val prompt = state.prompt) {
-        is LinkPrompt.SignConfirm -> SignConfirmSheet(prompt, onApprove = links::confirm, onCancel = links::decline)
-        is LinkPrompt.Refused -> AlertDialog(
-            onDismissRequest = links::dismiss,
-            title = { Text(prompt.title) },
-            text = { Text(prompt.message, modifier = Modifier.testTag("linkRefused")) },
-            confirmButton = { TextButton(onClick = links::dismiss) { Text(UiCopy.CLOSE) } },
-        )
-        is LinkPrompt.AuthRequest -> ConfirmAlert(AccountCopy.authRequest(prompt.requester, prompt.username), "authRequest", links)
-        is LinkPrompt.AuthTransfer -> ConfirmAlert(
-            AccountCopy.authTransfer(prompt.username) + AccountCopy.authTransferStored(prompt.username, prompt.storedMethod.takeIf { prompt.accountStored }),
-            "authTransfer", links,
-        )
-        is LinkPrompt.CodeLogin -> ConfirmAlert(AuthUiCopy.VERIFY_DIRECT_LOGIN, "codeLogin", links, title = AuthUiCopy.easyLogin(prompt.username))
-        is LinkPrompt.Grant -> GrantAlert(prompt, links)
-        is LinkPrompt.GrantAuthority -> ConfirmAlert(
-            AuthLinkModel.grantAuthorityMessage(prompt.appName, prompt.username), "grantAuthority", links,
-            title = AuthLinkModel.grantAuthorityTitle(prompt.appName), confirmText = com.ecency.core.app.PostingAuthorityPrompt.GRANT,
-        )
-        null -> Unit
+    // a window of its own per question, and every answer names the question it was given to
+    val id = state.promptId
+    key(id) {
+        when (val prompt = state.prompt) {
+            is LinkPrompt.SignConfirm -> SignConfirmSheet(env, id, prompt)
+            is LinkPrompt.Refused -> AlertDialog(
+                onDismissRequest = links::dismiss,
+                title = { Text(prompt.title) },
+                text = { Text(prompt.message, modifier = Modifier.verticalScroll(rememberScrollState()).testTag("linkRefused")) },
+                confirmButton = { TextButton(onClick = links::dismiss) { Text(UiCopy.CLOSE) } },
+            )
+            is LinkPrompt.AuthRequest -> ConfirmAlert(env, id, AccountCopy.authRequest(prompt.requester, prompt.username), "authRequest")
+            is LinkPrompt.AuthTransfer -> ConfirmAlert(
+                env, id, AccountCopy.authTransfer(prompt.username) + AccountCopy.authTransferStored(prompt.username, prompt.storedMethod.takeIf { prompt.accountStored }),
+                "authTransfer", error = state.error,
+            )
+            is LinkPrompt.CodeLogin -> ConfirmAlert(
+                env, id, AuthUiCopy.VERIFY_DIRECT_LOGIN + AccountCopy.authTransferStored(prompt.username, prompt.storedMethod),
+                "codeLogin", title = AuthUiCopy.easyLogin(prompt.username), error = state.error,
+            )
+            is LinkPrompt.Grant -> GrantAlert(env, id, prompt)
+            is LinkPrompt.GrantAuthority -> ConfirmAlert(
+                env, id, AuthLinkModel.grantAuthorityMessage(prompt.appName, prompt.username), "grantAuthority",
+                title = AuthLinkModel.grantAuthorityTitle(prompt.appName), confirmText = com.ecency.core.app.PostingAuthorityPrompt.GRANT,
+            )
+            null -> Unit
+        }
     }
 }
 
-/** RN's confirm alerts: not cancelable by tapping outside, Cancel / Approve. */
+/**
+ * Whether the yes of question [id] works yet ([Questions]). Called where its button is drawn, so it also says when the
+ * question comes up, when it stands still (a [sheet] slides in first) and when it left.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConfirmAlert(message: String, tag: String, links: AuthLinkModel, title: String = AccountCopy.CONFIRM, confirmText: String = AccountCopy.APPROVE) {
+private fun takesYes(questions: Questions, id: Long, sheet: SheetState? = null): Boolean {
+    DisposableEffect(id) {
+        questions.comesUp(id)
+        onDispose { questions.gone(id) }
+    }
+    LaunchedEffect(id) {
+        if (sheet != null) snapshotFlow { sheet.isVisible && !sheet.isAnimationRunning }.first { it }
+        questions.shown(id)
+    }
+    return questions.state.collectAsState().value.takesYes(id)
+}
+
+/** A tap on a yes that does not work yet goes to [onYes] all the same (a disabled button takes none), which starts the question's moment again. */
+private fun Modifier.earlyTaps(ready: Boolean, onYes: () -> Unit): Modifier =
+    if (ready) this else pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); onYes() } }
+
+/** The yes of question [id] on its [sheet], drawn disabled until it works. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun YesButton(questions: Questions, id: Long, sheet: SheetState, text: String, modifier: Modifier, onYes: () -> Unit) {
+    val ready = takesYes(questions, id, sheet)
+    Button(
+        onClick = onYes, enabled = ready, modifier = modifier.earlyTaps(ready, onYes),
+        colors = ButtonDefaults.buttonColors(contentColor = Color.White, containerColor = LocalEcencyColors.current.blue),
+    ) { Text(text, fontWeight = FontWeight.Bold) }
+}
+
+/** The yes of question [id] in an alert, drawn disabled until it works. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlertYes(env: AppEnvironment, id: Long, text: String, tag: String, onYes: () -> Unit) {
+    val ready = takesYes(env.questions, id)
+    TextButton(onClick = onYes, enabled = ready, modifier = Modifier.earlyTaps(ready, onYes).testTag(tag)) { Text(text) }
+}
+
+@Composable
+private fun LinkApprove(env: AppEnvironment, id: Long, text: String) = AlertYes(env, id, text, "linkApprove") { env.authLinks.confirm(id) }
+
+@Composable
+private fun LinkCancel(env: AppEnvironment, id: Long) =
+    TextButton(onClick = { env.authLinks.decline(id) }, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) }
+
+/** RN's confirm alerts: not cancelable by tapping outside, Cancel / Approve. [error]: why the last Approve did not go through. */
+@Composable
+private fun ConfirmAlert(
+    env: AppEnvironment, id: Long, message: String, tag: String, title: String = AccountCopy.CONFIRM, confirmText: String = AccountCopy.APPROVE, error: String? = null,
+) {
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
         title = { Text(title) },
-        text = { Text(message, modifier = Modifier.testTag(tag)) },
-        confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(confirmText) } },
-        dismissButton = { TextButton(onClick = links::decline, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(message, modifier = Modifier.testTag(tag))
+                error?.let { Text(it, color = LocalEcencyColors.current.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 6.dp).testTag("linkError")) }
+            }
+        },
+        confirmButton = { LinkApprove(env, id, confirmText) },
+        dismissButton = { LinkCancel(env, id) },
     )
 }
 
@@ -399,7 +485,7 @@ private fun ConfirmAlert(message: String, tag: String, links: AuthLinkModel, tit
  * account here the reader picks which signs in. Cancel / Approve as the other link questions.
  */
 @Composable
-private fun GrantAlert(prompt: LinkPrompt.Grant, links: AuthLinkModel) {
+private fun GrantAlert(env: AppEnvironment, id: Long, prompt: LinkPrompt.Grant) {
     val colors = LocalEcencyColors.current
     AlertDialog(
         onDismissRequest = {},
@@ -413,7 +499,7 @@ private fun GrantAlert(prompt: LinkPrompt.Grant, links: AuthLinkModel) {
                     prompt.accounts.forEach { name ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .selectable(selected = name == prompt.username, role = Role.RadioButton) { links.chooseGrantAccount(name) }
+                                .selectable(selected = name == prompt.username, role = Role.RadioButton) { env.authLinks.chooseGrantAccount(name) }
                                 .testTag("grantAccount-$name"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -424,17 +510,19 @@ private fun GrantAlert(prompt: LinkPrompt.Grant, links: AuthLinkModel) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = links::confirm, modifier = Modifier.testTag("linkApprove")) { Text(AccountCopy.APPROVE) } },
-        dismissButton = { TextButton(onClick = links::decline, modifier = Modifier.testTag("linkCancel")) { Text(AccountCopy.CANCEL) } },
+        confirmButton = { LinkApprove(env, id, AccountCopy.APPROVE) },
+        dismissButton = { LinkCancel(env, id) },
     )
 }
 
 /** RN qr.confirmTransaction: the operation, its fields and the key it uses. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SignConfirmSheet(prompt: LinkPrompt.SignConfirm, onApprove: () -> Unit, onCancel: () -> Unit) {
+private fun SignConfirmSheet(env: AppEnvironment, id: Long, prompt: LinkPrompt.SignConfirm) {
     val colors = LocalEcencyColors.current
-    ModalBottomSheet(onDismissRequest = onCancel, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
+    val cancel = { env.authLinks.decline(id) }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = cancel, sheetState = sheet, containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp).testTag("signConfirm")) {
             Text(AccountCopy.CONFIRM_TX, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() })
             Text(AuthLinkModel.signWarning(prompt.authority), color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
@@ -444,7 +532,8 @@ fun SignConfirmSheet(prompt: LinkPrompt.SignConfirm, onApprove: () -> Unit, onCa
                 Text(prompt.authority.uppercase(), color = colors.blueText, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.testTag("signAuthority"))
             }
             prompt.requester?.let { Text(AuthUiCopy.requestedBy(it), color = colors.darkGray, fontSize = 12.sp) }
-            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            // no box of its own that scrolls: Approve comes after everything it approves
+            Column(Modifier.padding(vertical = 8.dp)) {
                 prompt.fields.forEach { f ->
                     Row(Modifier.padding(vertical = 2.dp).testTag("signField-${f.name}")) {
                         Text(f.name, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.weight(0.4f))
@@ -453,10 +542,8 @@ fun SignConfirmSheet(prompt: LinkPrompt.SignConfirm, onApprove: () -> Unit, onCa
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).testTag("signCancel")) { Text(AccountCopy.CANCEL, color = colors.text) }
-                Button(onClick = onApprove, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.weight(1f).testTag("signApprove")) {
-                    Text(AccountCopy.APPROVE, color = Color.White, fontWeight = FontWeight.Bold)
-                }
+                OutlinedButton(onClick = cancel, modifier = Modifier.weight(1f).testTag("signCancel")) { Text(AccountCopy.CANCEL, color = colors.text) }
+                YesButton(env.questions, id, sheet, AccountCopy.APPROVE, Modifier.weight(1f).testTag("signApprove")) { env.authLinks.confirm(id) }
             }
         }
     }

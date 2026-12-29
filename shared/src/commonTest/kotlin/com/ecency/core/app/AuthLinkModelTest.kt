@@ -1,8 +1,10 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.OperationJson
+import com.ecency.core.auth.FakeAuthHttp
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.auth.HiveUri
+import com.ecency.core.auth.LoginMethod
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.hive.Signature
 import com.ecency.core.hive.Transaction
@@ -25,6 +27,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertIsNot
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -69,7 +73,7 @@ class AuthLinkModelTest {
         assertEquals("otherapp://done", prompt.requester)
         assertTrue(app.broadcasts().isEmpty(), "nothing before confirm")
 
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
         assertEquals("success", params(links.current.callback!!)["status"])
@@ -95,9 +99,23 @@ class AuthLinkModelTest {
         assertEquals(listOf("to", "amount"), prompt.fields.take(2).map { it.name }, "the recipient and amount lead: ${prompt.fields.map { it.name }}")
         val shown = prompt.fields.single { it.name == "memo" }.value
         assertEquals(DappBrowserModel.blankRun(500) + "x".repeat(1_500), shown, "the line breaks show as a marker")
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertTrue(JsonPrimitive(memo).toString() in app.broadcasts().single().params.toString(), "the signed memo is the link's, unchanged")
+    }
+
+    /** A link that ends the witness proxy names nobody: the question says so. */
+    @Test
+    fun anEmptyValueShowsAsNoneAndStaysEmptyInWhatIsSigned() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        val op = buildJsonObject { put("account", JsonPrimitive("__signer")); put("proxy", JsonPrimitive("")) }
+        assertTrue(links.handle(HiveUri.encodeOps(HiveUri.ops("account_witness_proxy" to op))))
+        testScheduler.advanceUntilIdle()
+        assertEquals("[none]", assertIs<LinkPrompt.SignConfirm>(links.current.prompt).fields.single { it.name == "proxy" }.value)
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertTrue("\"proxy\":\"\"" in app.broadcasts().single().params.toString())
     }
 
     @Test
@@ -287,6 +305,65 @@ class AuthLinkModelTest {
     }
 
     @Test
+    fun anAnswerCountsOnlyForTheQuestionItWasGivenTo() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.handle(voteLink())
+        testScheduler.advanceUntilIdle()
+        val first = links.current.promptId
+        app.lookAt(first)
+        // another app asks meanwhile, and its question takes the place of the first
+        links.handle("ecency://auth-request?callback=otherapp://second&request_id=b")
+        testScheduler.advanceUntilIdle()
+        val second = links.current.promptId
+        // the screen may be a frame behind
+        app.lookAt(first)
+        links.confirm(first)
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty())
+        assertIs<LinkPrompt.AuthRequest>(links.current.prompt, "the question that is open waits for its own answer")
+        links.decline(first)
+        assertIs<LinkPrompt.AuthRequest>(links.current.prompt)
+        assertTrue(links.answers().isEmpty())
+        // it needs its own moment in view too
+        links.confirm(second)
+        assertIs<LinkPrompt.AuthRequest>(links.current.prompt)
+        app.lookAt(second)
+        // also once its own yes would count
+        links.confirm(first)
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.AuthRequest>(links.current.prompt)
+        assertTrue(links.answers().isEmpty())
+        links.confirm(second)
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        assertEquals("success", params(links.answers().single())["status"])
+    }
+
+    /** A post, a chat message, a page or a push asks nothing while the user has something to answer. */
+    @Test
+    fun contentAsksNothingWhileAQuestionIsOpen() = runTest {
+        val asked = "ecency://auth-request?callback=otherapp://second&request_id=b"
+        for (ask in listOf<(AuthLinkModel) -> Unit>({ it.handleFromContent(asked) }, { it.handle(asked, pageHost = "dapp.example") }, { it.handleFromPush(asked) })) {
+            val app = signedIn(this)
+            val links = app.env.authLinks
+            links.handle(voteLink())
+            testScheduler.advanceUntilIdle()
+            val open = links.current
+            app.lookAt(open.promptId)
+            ask(links)
+            testScheduler.advanceUntilIdle()
+            assertEquals(open.promptId, links.current.promptId, "the open question stays")
+            assertEquals(open.prompt, links.current.prompt)
+            assertEquals(AuthLinkModel.BUSY, links.current.notice, "the user sees why nothing happened")
+            assertTrue(links.answers().isEmpty(), "the one who asked hears nothing")
+            links.confirm(open.promptId)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, app.broadcasts().size, "its yes works on, undisturbed")
+        }
+    }
+
+    @Test
     fun aSignLinkTappedInAPostBodyStillAsksFirst() = runTest {
         val app = signedIn(this)
         // the body's link, as the block builder makes it, through the router the screens use
@@ -316,6 +393,86 @@ class AuthLinkModelTest {
     }
 
     @Test
+    fun aLinkToAPaymentThatIsNotConfirmedYetAsksAgainAndANoAnswersUserCancelled() = runTest {
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = appWithAccounts(this, before = { if (it.method == "condenser_api.broadcast_transaction") answer.await(); null })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE)))
+            setCurrentUsername(alice)
+        }
+        app.clocksOnTestTime()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val transfer = com.ecency.core.api.broadcast.WalletOps.ops(listOf(com.ecency.core.api.broadcast.WalletOps.transfer(alice, "spike-bob", "1.000 HIVE", "order 7")))
+        app.env.walletSends.send(alice, transfer, KeyRole.ACTIVE, "form")
+        testScheduler.runCurrent()
+
+        assertTrue(app.env.authLinks.handle(HiveUri.encodeOps(transfer, HiveUri.Params(callback = cb))))
+        testScheduler.runCurrent()
+        assertIs<LinkPrompt.SignConfirm>(app.env.authLinks.current.prompt)
+        app.approveLink()
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(app.env.signing.current.prompt)
+        app.env.signing.cancel()
+        testScheduler.runCurrent()
+        assertEquals("user_cancelled", params(app.env.authLinks.current.callback!!)["error"])
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+    }
+
+    /** The account leaves the phone while its payment may still go in: the requester hears that nobody can say, and the next link is asked about. */
+    @Test
+    fun aLogoutEndsTheWaitForALinksPayment() = runTest {
+        for (checking in listOf(false, true)) {
+            var answers = false
+            val app = appWithAccounts(this, before = {
+                if (it.method != "condenser_api.broadcast_transaction" || answers) null
+                else if (checking) throw IllegalStateException("connection reset by peer") else kotlinx.coroutines.awaitCancellation()
+            })
+            KeyVault(app.store).run {
+                for (name in listOf(alice, "spike-bob")) {
+                    save(VaultAccount(name, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(name, KeyRole.POSTING), activeKey = AppTestKeys.wif(name, KeyRole.ACTIVE)))
+                }
+                setCurrentUsername(alice)
+            }
+            app.clocksOnTestTime()
+            app.txStatus = { "unknown" }
+            app.env.session.start()
+            testScheduler.advanceUntilIdle()
+            val links = app.env.authLinks
+            val transfer = com.ecency.core.api.broadcast.WalletOps.ops(listOf(com.ecency.core.api.broadcast.WalletOps.transfer(alice, "spike-bob", "1.000 HIVE", "order 7")))
+            links.handle(HiveUri.encodeOps(transfer, HiveUri.Params(callback = cb)))
+            testScheduler.runCurrent()
+            app.approveLink()
+            testScheduler.advanceTimeBy(1_000)
+            testScheduler.runCurrent()
+            val phase = app.env.walletSends.current.sends.values.single().phase
+            assertTrue(if (checking) phase is SendPhase.Checking else phase is SendPhase.Sending, "$phase")
+
+            app.env.session.logout(alice)
+            testScheduler.advanceTimeBy(1_000)
+            testScheduler.runCurrent()
+            assertFalse(links.current.isWorking, "checking $checking")
+            assertEquals(mapOf("status" to "error", "error" to "unconfirmed"), params(links.current.callback!!), "checking $checking")
+            links.consumeCallback()
+
+            // the account that is left approves a link of its own
+            answers = true
+            val before = app.broadcasts().size
+            links.handle(voteLink())
+            testScheduler.runCurrent()
+            app.approveLink()
+            testScheduler.advanceTimeBy(20 * 60_000)
+            testScheduler.runCurrent()
+            assertEquals(before + 1, app.broadcasts().size, "checking $checking")
+            assertEquals("success", params(links.current.callback!!)["status"], "checking $checking")
+            links.consumeCallback()
+            assertNull(links.current.callback, "each requester hears one answer")
+        }
+    }
+
+    @Test
     fun ownerOperationsFromLinksAreRefused() = runTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING)))
         val op = HiveUri.ops("change_recovery_account" to buildJsonObject {
@@ -324,7 +481,7 @@ class AuthLinkModelTest {
         app.env.authLinks.handle(HiveUri.encodeOps(op))
         testScheduler.advanceUntilIdle()
         assertEquals(AuthLinkModel.OWNER_REFUSED, assertIs<LinkPrompt.Refused>(app.env.authLinks.current.prompt).message)
-        app.env.authLinks.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertTrue(app.broadcasts().isEmpty())
     }
@@ -336,13 +493,13 @@ class AuthLinkModelTest {
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.Refused>(app.env.authLinks.current.prompt)
         // even approving whatever is showing signs nothing and answers no one
-        app.env.authLinks.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertNull(app.env.authLinks.current.callback)
         assertTrue(app.broadcasts().isEmpty())
         app.env.authLinks.handle("ecency://login?username=$alice&callback=javascript:alert(1)")
         testScheduler.advanceUntilIdle()
-        app.env.authLinks.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertNull(app.env.authLinks.current.callback)
     }
@@ -360,7 +517,7 @@ class AuthLinkModelTest {
             assertEquals(AuthLinkModel.keyRequestRetired("otherapp"), prompt.message)
             assertTrue(prompt.message.startsWith("An app outside Ecency (otherapp)"), prompt.message)
             assertNull(links.current.callback, "nothing before the user saw why")
-            links.confirm()
+            app.approveLink()
             testScheduler.advanceUntilIdle()
             val p = params(links.answers().single())
             assertEquals(mapOf("status" to "error", "error" to "not_supported", "message" to CallbackText.KEYS_NOT_SHARED, "request_id" to id), p)
@@ -377,7 +534,7 @@ class AuthLinkModelTest {
             open()
             testScheduler.advanceUntilIdle()
             (links.current.prompt as? LinkPrompt.Refused)?.let { assertEquals(AuthLinkModel.KEY_REQUEST_CONTENT, it.message) }
-            links.confirm()
+            app.approveLink()
             links.dismiss()
             testScheduler.advanceUntilIdle()
             assertTrue(links.answers().isEmpty(), "a link from content hears nothing")
@@ -391,7 +548,7 @@ class AuthLinkModelTest {
         links.handle("ecency://auth-request?callback=$cb&request_id=r3")
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.AuthRequest>(links.current.prompt)
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val p = params(links.current.callback!!)
         assertEquals(alice, p["username"])
@@ -420,7 +577,7 @@ class AuthLinkModelTest {
         assertEquals("Waves", prompt.appName)
         assertEquals(alice, prompt.username)
         assertNull(links.current.callback, "nothing answers before Approve")
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val answer = links.current.callback!!
         assertTrue(answer.startsWith("https://ecency.com/waves-signin?"), answer)
@@ -456,7 +613,7 @@ class AuthLinkModelTest {
         assertEquals(bob, assertIs<LinkPrompt.Grant>(links.current.prompt).username)
         links.chooseGrantAccount("not-here")
         assertEquals(bob, assertIs<LinkPrompt.Grant>(links.current.prompt).username, "only an account here can be picked")
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val p = params(links.current.callback!!)
         assertEquals(bob, p["username"])
@@ -539,14 +696,14 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val ask = assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
         assertEquals("Waves", ask.appName)
         assertEquals(alice, ask.username)
         assertNull(links.current.callback, "no code before the authority is there")
         assertTrue(app.broadcasts().isEmpty())
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val update = app.broadcasts().single().body
         assertTrue("account_update" in update && "ecency.app" in update, update)
@@ -562,7 +719,7 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
         links.decline()
@@ -583,7 +740,7 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertNull(links.current.callback, "the pad is open: nothing sent yet")
         app.env.appLock.cancel()
@@ -605,7 +762,7 @@ class AuthLinkModelTest {
         links.chooseGrantAccount(bob)
         app.env.session.logout(bob)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val answers = links.answers().map { params(it) }
         assertTrue(answers.none { "code" in it }, answers.toString())
@@ -650,13 +807,13 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
         app.env.session.logout(alice)
         testScheduler.advanceUntilIdle()
         assertNull(links.current.prompt)
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertTrue(app.broadcasts().isEmpty())
         assertEquals("not_logged_in", links.answers().map { params(it) }.single()["error"])
@@ -673,7 +830,7 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle("ecency://auth-request?callback=$cb&request_id=a")
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
         assertTrue(links.answers().none { it.startsWith("https://ecency.com/waves-signin") })
@@ -715,6 +872,95 @@ class AuthLinkModelTest {
         assertEquals(listOf(alice), assertIs<LinkPrompt.Grant>(app.env.authLinks.current.prompt).accounts)
     }
 
+    private val proofRequest = "ecency://auth-request?callback=$cb&request_id=p1"
+
+    /** What the app behind [link] hears once the user approved it for [alice], who signs in with [type] and has [key] here. */
+    private suspend fun TestScope.approved(link: String, type: AuthType, key: String, apps: List<String> = granted, chain: suspend (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult? = { null }): Map<String, String> {
+        val app = appWithAccounts(this, postingApps = apps, before = chain)
+        KeyVault(app.store).run { save(VaultAccount(alice, type, postingKey = key, accessToken = "access-$alice")); setCurrentUsername(alice) }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(link)
+        testScheduler.advanceUntilIdle()
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertIsNot<LinkPrompt.GrantAuthority>(links.current.prompt, "no authority is asked for")
+        return params(links.answers().single())
+    }
+
+    /**
+     * An account that signs in through HiveSigner or HiveAuth keeps a posting key its user added, and no sign-in checks it
+     * again. Changed on Hive since, it signs nobody in: the other app goes on in HiveSigner, as without a key.
+     */
+    @Test
+    fun anAddedPostingKeyThatWasChangedSinceSendsTheAppToHiveSigner() = runTest {
+        val changed = com.ecency.core.hive.PrivateKey.fromSeed("a posting key of before").toWif()
+        for (type in listOf(AuthType.HIVE_SIGNER, AuthType.HIVE_AUTH)) {
+            for (link in listOf(proofRequest, wavesGrant)) for (apps in listOf(granted, emptyList())) {
+                val answer = approved(link, type, changed, apps)
+                assertEquals(listOf("error", "use_hivesigner", null), listOf(answer["status"], answer["error"], answer["code"]), "$type $link")
+            }
+        }
+    }
+
+    /** The one that still is the account's signs as before; a key account's, which its sign-in checked, is not looked up. */
+    @Test
+    fun anAddedPostingKeyOfTheAccountStillSigns() = runTest {
+        val key = AppTestKeys.wif(alice, KeyRole.POSTING)
+        for (type in listOf(AuthType.HIVE_SIGNER, AuthType.HIVE_AUTH, AuthType.POSTING_KEY)) for (link in listOf(proofRequest, wavesGrant)) {
+            val answer = approved(link, type, key)
+            assertEquals("success", answer["status"], "$type $link")
+            val code = HiveSignerMessages.decode(answer.getValue("code"))
+            assertEquals(AppTestKeys.pub(alice, KeyRole.POSTING), HiveSignerMessages.recoverSigner(code.unsignedJson, code.signatures.single()).toString())
+        }
+        var reads = 0
+        approved(proofRequest, AuthType.POSTING_KEY, key) { if (it.method == "condenser_api.get_accounts") reads++; null }
+        val asBefore = reads
+        approved(proofRequest, AuthType.HIVE_SIGNER, key) { if (it.method == "condenser_api.get_accounts") reads++; null }
+        assertEquals(asBefore + 1, reads - asBefore, "one read more than for a key account")
+    }
+
+    /** The account left the phone while its keys were read: no proof of it goes out. */
+    @Test
+    fun aProofForAnAccountLoggedOutMeanwhileAnswersNotLoggedIn() = runTest {
+        val read = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var asked = false
+        val app = appWithAccounts(this, before = { if (asked && it.method == "condenser_api.get_accounts") read.await(); null })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.HIVE_SIGNER, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+        }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(proofRequest)
+        testScheduler.advanceUntilIdle()
+        asked = true
+        app.approveLink()
+        testScheduler.runCurrent()
+        app.env.session.logout(alice)
+        read.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("not_logged_in", links.answers().map { params(it) }.single()["error"])
+    }
+
+    /** Nobody can tell whether the added key still is one: each request is answered as it is for any account. */
+    @Test
+    fun anAddedPostingKeyThatCannotBeCheckedChangesNoAnswer() = runTest {
+        val key = AppTestKeys.wif(alice, KeyRole.POSTING)
+        val answers = listOf<(com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult>(
+            { com.ecency.core.api.rpc.HttpResult(500, "") },
+            { com.ecency.core.api.FakeTransport.result(it, "[]") },
+            { com.ecency.core.api.FakeTransport.result(it, """[{"name":"$alice"}]""") },
+        )
+        for (read in answers) {
+            val chain: suspend (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult? = { if (it.method == "condenser_api.get_accounts") read(it) else null }
+            assertEquals("success", approved(proofRequest, AuthType.HIVE_SIGNER, key, chain = chain)["status"])
+            assertEquals("network_error", approved(wavesGrant, AuthType.HIVE_SIGNER, key, chain = chain)["error"])
+        }
+    }
+
     /** #3641: the account read after the PIN fails or comes back empty: the app hears network_error, never silence. */
     @Test
     fun aFailedAuthorityReadAnswersNetworkError() = runTest {
@@ -751,13 +997,37 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.Refused>(links.current.prompt)
         val answers = links.answers().map { params(it) }
         assertTrue(answers.none { "code" in it }, answers.toString())
         assertEquals("authority_too_low", answers.single()["error"])
         assertTrue(app.broadcasts().isEmpty())
+    }
+
+    /** #3641: two servers that do not agree: nothing is signed, and the app hears a definite no. */
+    @Test
+    fun aGrantForAnAppNeedsTwoServersThatAgree() = runTest {
+        val app = appWithAccounts(this, before = { req ->
+            if (req.method == "condenser_api.get_accounts" && req.node == com.ecency.core.api.NODES[0]) com.ecency.core.api.FakeTransport.result(req, "[${AppTestKeys.accountJson(alice, listOf("someone.else"))}]") else null
+        })
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+        }
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(wavesGrant)
+        testScheduler.advanceUntilIdle()
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty(), app.broadcasts().toString())
+        assertEquals("authority_not_granted", links.answers().map { params(it) }.single()["error"])
     }
 
     /** #3641: the authority grant's broadcast is lost on the way: the app hears network_error, not a definite no. */
@@ -775,12 +1045,13 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertEquals("network_error", links.answers().map { params(it) }.single()["error"])
+        assertIs<LinkPrompt.Refused>(links.current.prompt, "the app heard its answer, so nothing is asked again")
     }
 
     private suspend fun kotlinx.coroutines.test.TestScope.failedRead(answer: (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult) {
@@ -798,7 +1069,7 @@ class AuthLinkModelTest {
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
         failReads = true
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val answer = links.answers().map { params(it) }.single { it["status"] != null }
         assertEquals("network_error", answer["error"])
@@ -846,10 +1117,10 @@ class AuthLinkModelTest {
         val links = app.env.authLinks
         links.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<LinkPrompt.GrantAuthority>(links.current.prompt)
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertIs<SigningPrompt.AuthUpgrade>(app.env.signing.current.prompt, "the active key is asked for")
         app.env.signing.cancel()
@@ -863,7 +1134,7 @@ class AuthLinkModelTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.ACTIVE_KEY, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"), postingApps = granted)
         app.env.authLinks.handle(wavesGrant)
         testScheduler.advanceUntilIdle()
-        app.env.authLinks.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertEquals("use_hivesigner", params(app.env.authLinks.current.callback!!)["error"])
     }
@@ -880,11 +1151,39 @@ class AuthLinkModelTest {
 
         links.handle("ecency://auth-transfer?username=$alice&accessToken=a&refreshToken=refresh-$alice&expiresIn=100")
         testScheduler.advanceUntilIdle()
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         val stored = KeyVault(app.store).account(alice)!!
         assertEquals(AuthType.MASTER_PASSWORD, stored.authType, "a stored key account keeps its keys")
         assertEquals(AppTestKeys.wif(alice, KeyRole.POSTING), stored.postingKey)
+    }
+
+    /** A link that signs an account in on this device counts only from outside the app, never from what someone wrote. */
+    @Test
+    fun contentCannotSignTheReaderIn() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        val code = HiveSignerMessages.code("spike-bob", AppTestKeys.key("spike-bob", KeyRole.POSTING), TestApp.NOW)
+        for (link in listOf(
+            "ecency://auth-transfer?username=spike-bob&accessToken=a&refreshToken=refresh-spike-bob&expiresIn=100",
+            "https://ecency.com/auth?username=spike-bob&code=$code",
+            "https://ecency.com/auth/app?username=spike-bob&code=$code",
+        )) {
+            for (open in listOf<() -> Boolean>({ links.handleFromContent(link) }, { links.handle(link, pageHost = "dapp.example") })) {
+                assertTrue(open())
+                testScheduler.advanceUntilIdle()
+                assertEquals(LinkPrompt.Refused(AuthLinkModel.GRANT_REFUSED_TITLE, AuthLinkModel.SIGN_IN_FROM_CONTENT), links.current.prompt)
+                links.dismiss()
+            }
+            links.handleFromPush(link)
+            testScheduler.advanceUntilIdle()
+            assertNull(links.current.prompt, "a push shows nothing")
+            links.handle(link)
+            testScheduler.advanceUntilIdle()
+            assertFalse(links.current.prompt is LinkPrompt.Refused?, "from outside the app it asks as ever")
+            links.decline()
+        }
+        assertEquals(alice, app.env.session.current.username)
     }
 
     @Test
@@ -902,9 +1201,255 @@ class AuthLinkModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(alice, assertIs<LinkPrompt.CodeLogin>(links.current.prompt).username)
         assertNull(app.env.session.current.username)
-        links.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertEquals(alice, app.env.session.current.username)
+    }
+
+    // ---- #3819: the "1-Click login" of the account e-mail ----
+
+    private fun emailLink(user: String, code: String = HiveSignerMessages.code(user, AppTestKeys.key(user, KeyRole.POSTING), TestApp.NOW)) =
+        "https://ecency.com/auth/app?username=$user&code=$code"
+
+    /** What the website's QR code holds, and its "Open in the Ecency app" button opens. */
+    private fun transferLink(user: String) = "ecency://auth-transfer?username=$user&accessToken=a%2Bb%2Fc%3D%3D&refreshToken=refresh-$user&expiresIn=604800"
+
+    /** The codes and refresh tokens that went out to be exchanged. */
+    private fun TestApp.exchanged(): List<String> = authBackend.sent.filter { "hs-token-refresh" in it.url }.map { Json.parseToJsonElement(it.body!!).jsonObject["code"]!!.jsonPrimitive.content }
+
+    @Test
+    fun theEmailLinkSendsNothingBeforeTheTapAndOneExchangeForIt() = runTest {
+        val app = appWithAccounts(this)
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        val code = HiveSignerMessages.code(alice, AppTestKeys.key(alice, KeyRole.POSTING), TestApp.NOW)
+        assertTrue(links.handle(emailLink(alice, code)))
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.CodeLogin(alice), links.current.prompt)
+        links.confirm(links.current.promptId)
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.CodeLogin(alice), links.current.prompt, "a tap before the question was in view for a moment is none")
+        links.decline()
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        assertNull(app.env.session.current.username)
+        assertEquals(emptyList(), app.exchanged())
+
+        links.handle(emailLink(alice, code))
+        testScheduler.advanceUntilIdle()
+        val id = links.current.promptId
+        app.approveLink()
+        links.confirm(id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(code), app.exchanged())
+        assertEquals(alice, app.env.session.current.username)
+        assertEquals(AuthType.HIVE_SIGNER, KeyVault(app.store).account(alice)!!.authType)
+    }
+
+    @Test
+    fun theEmailLinkIsRefusedWithoutItsAccountOrACodeThatCounts() = runTest {
+        val app = appWithAccounts(this)
+        app.env.session.start()
+        val links = app.env.authLinks
+        fun code(user: String, millis: Long) = HiveSignerMessages.code(user, AppTestKeys.key(user, KeyRole.POSTING), millis)
+        val malformed = AuthLinkModel.DEEP_LOGIN_MALFORMED
+        for ((link, reason) in listOf(
+            "https://ecency.com/auth/app" to malformed,
+            "https://ecency.com/auth/app?username=$alice" to malformed,
+            "https://ecency.com/auth/app?code=${code(alice, TestApp.NOW)}" to malformed,
+            emailLink(alice, "abc") to malformed,
+            emailLink(alice, code("spike-bob", TestApp.NOW)) to malformed,
+            emailLink(alice, code(alice, TestApp.NOW - 8L * 24 * 3600 * 1000)) to AuthLinkModel.DEEP_LOGIN_EXPIRED,
+        )) {
+            assertTrue(links.handle(link), link)
+            testScheduler.advanceUntilIdle()
+            assertEquals(LinkPrompt.Refused(AuthLinkModel.FAIL_TITLE, reason), links.current.prompt, link)
+            links.dismiss()
+        }
+        assertEquals(emptyList(), app.exchanged())
+    }
+
+    @Test
+    fun anAnswerForAnotherAccountSignsNobodyIn() = runTest {
+        for (link in listOf(emailLink("spike-bob"), transferLink("spike-bob"))) {
+            val app = signedIn(this)
+            app.authBackend.rest = { if ("hs-token-refresh" in it.url) FakeAuthHttp.tokens("spike-carol", access = "access-spike-carol", refresh = "refresh-spike-carol") else null }
+            app.env.authLinks.handle(link)
+            testScheduler.advanceUntilIdle()
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            assertEquals(AuthLinkModel.FAIL_TITLE, assertIs<LinkPrompt.Refused>(app.env.authLinks.current.prompt).title)
+            assertEquals(alice, app.env.session.current.username)
+            assertEquals(listOf(alice), KeyVault(app.store).usernames())
+        }
+    }
+
+    /** The website's page keeps its buttons when the exchange fails; here the question comes again, a new one for a new tap. */
+    @Test
+    fun aSignInTheNetworkFailedIsAskedAgainAndOneTheServerRefusedIsNot() = runTest {
+        for ((link, question) in listOf(emailLink("spike-bob") to LinkPrompt.CodeLogin("spike-bob"), transferLink("spike-bob") to LinkPrompt.AuthTransfer("spike-bob", false))) {
+            val app = signedIn(this)
+            val links = app.env.authLinks
+            links.handle(link)
+            testScheduler.advanceUntilIdle()
+            val first = links.current.promptId
+            app.authBackend.down = true
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            assertEquals(question, links.current.prompt)
+            assertEquals(AppError.NETWORK_MESSAGE, links.current.error)
+            assertNotEquals(first, links.current.promptId)
+            assertFalse(links.current.isWorking)
+            assertEquals(alice, app.env.session.current.username)
+            val sent = app.exchanged().size
+            links.confirm(first)
+            links.confirm(links.current.promptId)
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, app.exchanged().size, "a tap that comes too early, or was for the first question, sends nothing")
+
+            assertNull(links.current.navigation, "nobody signed in yet")
+
+            app.authBackend.down = false
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            assertNull(links.current.prompt)
+            assertNull(links.current.error)
+            assertEquals("spike-bob", app.env.session.current.username)
+            assertEquals(LinkNavigation.SignedIn, links.current.navigation, "a login screen still open closes")
+
+            app.authBackend.refuse = true
+            links.handle(link)
+            testScheduler.advanceUntilIdle()
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            assertEquals(AuthLinkModel.FAIL_TITLE, assertIs<LinkPrompt.Refused>(links.current.prompt).title)
+        }
+    }
+
+    /** The login screen closes then, so a HiveAuth request still waiting on it ends as when the user closes it. */
+    @Test
+    fun aSignInByLinkEndsTheHiveAuthRequestOfTheLoginScreen() = runTest {
+        for (link in listOf(emailLink("spike-bob"), transferLink("spike-bob"))) {
+            val app = signedIn(this)
+            val session = app.env.session
+            session.startHiveAuth(alice)
+            testScheduler.runCurrent()
+            val request = assertNotNull(session.current.hiveAuth?.link)
+            app.env.authLinks.handle(link)
+            testScheduler.runCurrent()
+            app.approveLink()
+            testScheduler.runCurrent()
+            assertEquals("spike-bob", session.current.username)
+            app.relay.approveAuth(request, alice, AppTestKeys.key(alice, KeyRole.POSTING))
+            testScheduler.advanceUntilIdle()
+            assertEquals("spike-bob", session.current.username)
+            assertNull(session.current.hiveAuth)
+        }
+    }
+
+    @Test
+    fun theEmailLinkThatStartsTheAppWaitsForTheAccountsAndTheLock() = runTest {
+        val app = appWithAccounts(this)
+        KeyVault(app.store).run {
+            save(VaultAccount(alice, AuthType.MASTER_PASSWORD, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "access-$alice"))
+            setCurrentUsername(alice)
+            PinLock(this, 16).setPin("1234")
+        }
+        val links = app.env.authLinks
+        assertTrue(links.handle(emailLink("spike-bob")))
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt, "the accounts were not read yet")
+        app.env.appLock.start()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.appLock.current.isLocked)
+        assertNull(links.current.prompt, "nothing shows behind the lock")
+        "1234".forEach { app.env.appLock.enterDigit(it - '0') }
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.CodeLogin("spike-bob"), links.current.prompt)
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals("spike-bob", app.env.session.current.username)
+    }
+
+    @Test
+    fun theEmailLinkAddsItsAccountOrKeepsTheKeysOfOneThatIsHere() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        links.handle(emailLink("spike-bob"))
+        testScheduler.advanceUntilIdle()
+        links.decline()
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, app.env.session.current.username, "Cancel keeps the present account")
+
+        links.handle(emailLink("spike-bob"))
+        testScheduler.advanceUntilIdle()
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals("spike-bob", app.env.session.current.username)
+
+        links.handle(emailLink(alice))
+        testScheduler.advanceUntilIdle()
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, app.env.session.current.username)
+        val stored = KeyVault(app.store).account(alice)!!
+        assertEquals(AuthType.MASTER_PASSWORD, stored.authType)
+        assertEquals(AppTestKeys.wif(alice, KeyRole.ACTIVE), stored.activeKey)
+        assertEquals(setOf(alice, "spike-bob"), KeyVault(app.store).usernames().toSet())
+    }
+
+    /** Over a sign-in that is here the question names it, and what [AccountCopy.authTransferStored] says of it is what Approve does. */
+    @Test
+    fun theEmailLinkNamesTheSignInThatIsHereAndDoesWhatItSays() = runTest {
+        val key = VaultAccount(alice, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), accessToken = "old")
+        // the questions speak of the session and of how the account signs, so the keys that were added to it stay
+        val signer = key.copy(authType = AuthType.HIVE_SIGNER, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE))
+        for ((stored, method, after) in listOf(
+            Triple(key, LoginMethod.KEY, key),
+            Triple(signer, LoginMethod.HIVESIGNER, signer),
+            Triple(signer.copy(authType = AuthType.HIVE_AUTH, hiveAuthKey = "k", hiveAuthToken = "t"), LoginMethod.HIVEAUTH, signer),
+        )) {
+            val app = signedIn(this, stored)
+            app.env.authLinks.handle(emailLink(alice))
+            testScheduler.advanceUntilIdle()
+            assertEquals(LinkPrompt.CodeLogin(alice, method), app.env.authLinks.current.prompt)
+            assertEquals(stored, KeyVault(app.store).account(alice), "nothing changes before Approve")
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            val now = KeyVault(app.store).account(alice)!!
+            assertNotEquals("old", now.accessToken)
+            assertEquals(after.copy(accessToken = now.accessToken), now, "$method")
+        }
+    }
+
+    @Test
+    fun theEmailLinkOpenedTwiceIsOneQuestionAndAsksAgainLater() = runTest {
+        val app = appWithAccounts(this)
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        val links = app.env.authLinks
+        links.handle(emailLink(alice))
+        testScheduler.advanceUntilIdle()
+        val first = links.current.promptId
+        app.lookAt(first)
+        links.handle(emailLink(alice))
+        testScheduler.advanceUntilIdle()
+        assertNotEquals(first, links.current.promptId)
+        links.confirm(first)
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), app.exchanged(), "the first question is gone")
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, app.env.session.current.username)
+
+        links.handle(emailLink(alice))
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.CodeLogin(alice, LoginMethod.HIVESIGNER), links.current.prompt)
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(alice), KeyVault(app.store).usernames())
     }
 
     @Test
@@ -923,11 +1468,11 @@ class AuthLinkModelTest {
     @Test
     fun keyAccountsAreRefusedOperationsTheAppCannotSignBeforeAnyPrompt() = runTest {
         val app = signedIn(this)
-        // (every operation links accept has a serializer since #3635; a recurrent transfer's pair id extension has none)
+        // (every operation links accept has a serializer since #3635; an extension the chain does not know has none)
         val op = HiveUri.ops("recurrent_transfer" to buildJsonObject {
             put("from", JsonPrimitive("__signer")); put("to", JsonPrimitive("spike-bob")); put("amount", JsonPrimitive("1.000 HIVE")); put("memo", JsonPrimitive(""))
             put("recurrence", JsonPrimitive(24)); put("executions", JsonPrimitive(2))
-            put("extensions", Json.parseToJsonElement("""[[1,{"pair_id":1}]]"""))
+            put("extensions", Json.parseToJsonElement("""[[2,{"pair_id":1}]]"""))
         })
         app.env.authLinks.handle(HiveUri.encodeOps(op, HiveUri.Params(callback = cb)))
         testScheduler.advanceUntilIdle()
@@ -957,7 +1502,7 @@ class AuthLinkModelTest {
                 testScheduler.advanceUntilIdle()
                 val what = "${account.authType} $op"
                 assertEquals(AuthLinkModel.INVALID_OP_TITLE, assertIs<LinkPrompt.Refused>(app.env.authLinks.current.prompt, what).title, what)
-                app.env.authLinks.confirm()
+                app.approveLink()
                 testScheduler.advanceUntilIdle()
                 assertTrue(app.broadcasts().isEmpty(), what)
                 assertNull(app.env.authLinks.current.prompt as? LinkPrompt.SignConfirm, what)
@@ -972,6 +1517,8 @@ class AuthLinkModelTest {
         val links = listOf(
             "create_proposal" to """{"creator":"__signer","receiver":"spike-bob","start_date":"2026-11-01T00:00:00","end_date":"2027-05-01T00:00:00","daily_pay":"125.5 HBD","subject":"A proposal","permlink":"a-proposal","extensions":[]}""",
             "limit_order_create2" to """{"owner":"","orderid":7,"amount_to_sell":"10.000 HIVE","exchange_rate":{"base":"1.000 HIVE","quote":"0.250 HBD"},"fill_or_kill":false,"expiration":"2026-11-02T12:00:00"}""",
+            // one of several schedules to a person: the pair id is on the confirmation and in the signature
+            "recurrent_transfer" to """{"from":"__signer","to":"spike-bob","amount":"1.000 HIVE","memo":"rent","recurrence":24,"executions":2,"extensions":[{"type":1,"value":{"pair_id":7}}]}""",
         )
         for ((name, body) in links) {
             val app = signedIn(this)
@@ -981,7 +1528,7 @@ class AuthLinkModelTest {
             assertEquals(name, prompt.operation)
             assertEquals("active", prompt.authority, name)
             assertTrue(app.broadcasts().isEmpty(), "nothing before confirm")
-            app.env.authLinks.confirm()
+            app.approveLink()
             testScheduler.advanceUntilIdle()
             val tx = app.broadcasts().single().params.jsonArray.single().jsonObject
             val sent = tx["operations"]!!.jsonArray.single().jsonArray
@@ -989,7 +1536,7 @@ class AuthLinkModelTest {
             val shown = prompt.fields.associate { it.name to it.value }
             val signed = sent[1].jsonObject.mapValues { (_, v) -> (v as? JsonPrimitive)?.content ?: v.toString() }
             assertEquals(signed, shown, "$name: the confirmation shows exactly the signed fields")
-            assertEquals(alice, signed[if (name == "create_proposal") "creator" else "owner"])
+            assertEquals(alice, signed[when (name) { "create_proposal" -> "creator"; "recurrent_transfer" -> "from"; else -> "owner" }])
             // and the signature is the account's active key over those operations
             val t = Transaction(
                 tx["ref_block_num"]!!.jsonPrimitive.content.toInt(), tx["ref_block_prefix"]!!.jsonPrimitive.content.toLong(),
@@ -1041,7 +1588,7 @@ class AuthLinkModelTest {
         assertNull(links.current.callback, "the replaced question answers no one: the user did not decline it")
         assertIs<LinkPrompt.AuthRequest>(links.current.prompt)
         // while the approved request runs, a third link is told the app is busy
-        links.confirm()
+        app.approveLink()
         links.handle("ecency://auth-request?callback=otherapp://third&request_id=c")
         assertEquals(AuthLinkModel.BUSY, links.current.notice)
         testScheduler.advanceUntilIdle()
@@ -1070,7 +1617,7 @@ class AuthLinkModelTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.HIVE_AUTH, hiveAuthKey = "k", accessToken = "access-$alice"))
         app.env.authLinks.handle("ecency://auth-transfer?username=$alice&accessToken=a&refreshToken=refresh-$alice")
         testScheduler.advanceUntilIdle()
-        assertEquals(com.ecency.core.auth.LoginMethod.HIVEAUTH, assertIs<LinkPrompt.AuthTransfer>(app.env.authLinks.current.prompt).storedMethod)
+        assertEquals(LoginMethod.HIVEAUTH, assertIs<LinkPrompt.AuthTransfer>(app.env.authLinks.current.prompt).storedMethod)
     }
 
     @Test
@@ -1078,7 +1625,7 @@ class AuthLinkModelTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.ACTIVE_KEY, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice"))
         app.env.authLinks.handle("ecency://auth-request?callback=$cb")
         testScheduler.advanceUntilIdle()
-        app.env.authLinks.confirm()
+        app.approveLink()
         testScheduler.advanceUntilIdle()
         assertEquals("use_hivesigner", params(app.env.authLinks.current.callback!!)["error"])
     }

@@ -170,13 +170,10 @@ class EcencyAccountApi(
     private val proLock = Mutex()
     private var pro: Pair<Long, Set<String>>? = null
 
-    /**
-     * Lowercased usernames of Ecency Pro members (public `GET /private-api/pro-members`), cached 5 minutes; [fresh]
-     * skips this cache (after a Pro purchase; the server's own edge cache may still answer the earlier list).
-     */
+    /** Lowercased usernames of Ecency Pro members (public `GET /private-api/pro-members`), cached 5 minutes. */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun proMembers(fresh: Boolean = false): Set<String> = proLock.withLock {
-        if (!fresh) pro?.takeIf { nowMillis() - it.first < PRO_TTL_MILLIS }?.let { return@withLock it.second }
+    suspend fun proMembers(): Set<String> = proLock.withLock {
+        pro?.takeIf { nowMillis() - it.first < PRO_TTL_MILLIS }?.let { return@withLock it.second }
         val response = send(AuthHttpRequest("GET", "$host/private-api/pro-members", mapOf("Content-Type" to "application/json")))
         val members = parse(response).obj()?.get("members")
             .rowsOrThrow { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.lowercase() }.toSet()

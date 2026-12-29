@@ -58,6 +58,10 @@ class SharedPrefs(private val prefs: android.content.SharedPreferences) : com.ec
     }
 
     override fun keys(): Set<String> = prefs.all.keys.toSet()
+
+    /** A commit waits for every apply before it. */
+    @SuppressLint("ApplySharedPref")
+    override fun flush() { prefs.edit().commit() }
 }
 
 /** The process-wide app layer: one [AppEnvironment] shared by every activity. */
@@ -85,6 +89,12 @@ object EcencyGraph {
     /** Debug only (`--ez demoAuth true`): offline token endpoint and HiveAuth relay, for screenshots. */
     @Volatile internal var demoAuth = false
 
+    /**
+     * Debug only, with [demoAuth] (`--es demoStorage broken|lost`): the key storage of a phone where it failed, and that alone
+     * ([com.ecency.core.app.DemoSecureStore]).
+     */
+    @Volatile internal var demoStorage: com.ecency.core.app.DemoSecureStore? = null
+
     /** The activity in front, for the Play purchase sheet ([com.ecency.app.iap.PlayStore]). */
     @Volatile internal var frontActivity: java.lang.ref.WeakReference<Activity>? = null
 
@@ -96,7 +106,7 @@ object EcencyGraph {
 
     fun env(context: Context): AppEnvironment = env ?: synchronized(this) {
         env ?: AppEnvironment.create(
-            AndroidKeystoreSecureStore(context.applicationContext),
+            demoStorage.takeIf { BuildConfig.DEBUG && demoAuth } ?: AndroidKeystoreSecureStore(context.applicationContext),
             debugKeyImport = BuildConfig.DEBUG,
             platform = RenderHelper.Platform.ANDROID,
             // the RN app's accounts and PIN, imported once by the app lock's start, before it decides anything
@@ -201,7 +211,16 @@ internal fun analyticsHost(setting: String, debug: Boolean): String =
     if (debug && setting.isBlank()) "" else com.ecency.core.app.AnalyticsConfig.hostOf(setting)
 
 /** Marks [PerfEvent.APP_START]: the app's first own code in the process, before any activity or UI. Starts Sentry. */
-class EcencyApplication : Application() {
+class EcencyApplication : Application(), androidx.work.Configuration.Provider {
+    /**
+     * WorkManager comes with the widgets' library. The manifest takes its own start out and [onCreate] starts it with this
+     * configuration, under which a failed start is only reported.
+     */
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder()
+            .setInitializationExceptionHandler { com.ecency.core.app.ErrorReports.quiet(it, "widgets.scheduler") }
+            .build()
+
     override fun onCreate() {
         PerfMarks.markOnce(PerfEvent.APP_START)
         super.onCreate()
@@ -210,6 +229,8 @@ class EcencyApplication : Application() {
             this, com.ecency.core.app.CrashDsn.of(BuildConfig.SENTRY_DSN, BuildConfig.DEBUG), BuildConfig.APPLICATION_ID, BuildConfig.VERSION_NAME, BuildConfig.BUILD_NUMBER, BuildConfig.DEBUG,
             BuildConfig.PROGUARD_UUID,
         )
+        // at launch, as its own start was: the release launch check has to meet one that a release build broke
+        androidx.work.WorkManager.getInstance(this)
     }
 }
 
@@ -479,6 +500,8 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (BuildConfig.DEBUG && intent.getBooleanExtra("demoAuth", false)) EcencyGraph.demoAuth = true
+        // `--es demoStorage broken|lost` (with demoAuth): the lock cover and the questions of a phone whose key storage failed
+        if (BuildConfig.DEBUG) com.ecency.core.app.DemoSecureStore.of(intent.getStringExtra("demoStorage"))?.let { EcencyGraph.demoStorage = it }
         // `--ez acceptTerms true` (debug only): skip the first-run welcome, for screenshots
         if (BuildConfig.DEBUG && intent.getBooleanExtra("acceptTerms", false)) {
             getSharedPreferences("ecency.ui", MODE_PRIVATE).edit().putBoolean("termsAccepted", true).apply()
@@ -523,6 +546,8 @@ class MainActivity : FragmentActivity() {
             if (intent.getBooleanExtra("demoStreak", false)) com.ecency.core.app.DemoAuthServices.demoQuests = com.ecency.core.app.DemoAuthServices.SAMPLE_QUESTS
             // `--ez demoNoPro true`: nobody is on the Pro roster until a demo Pro purchase (Pro screenshots)
             if (intent.getBooleanExtra("demoNoPro", false)) com.ecency.core.app.DemoAuthServices.clearDemoPro()
+            // `--ez demoOrdersWait true`: accepted demo orders deliver nothing yet (a paid Pro that is still activating)
+            com.ecency.core.app.DemoAuthServices.demoOrdersWait = intent.getBooleanExtra("demoOrdersWait", false)
             // `--es demoHeldPurchase <order>`: an unfinished purchase Ecency holds for review at launch (issue #3612)
             if (savedInstanceState == null) intent.getStringExtra("demoHeldPurchase")?.let { order -> (env.store as? com.ecency.core.app.DemoStore)?.holdForReview(order) }
             // `--ez demoGovernance true`: the demo account's governance votes expired, so the wallet shows its card (#3728)
@@ -542,10 +567,16 @@ class MainActivity : FragmentActivity() {
         val appPackages = applicationContext.packageManager
         env.authLinks.canAnswer = { app -> FirstPartyCallback.intent(appPackages, app.callback, listOf(app)) != null }
         // `--ez seedAccounts true` (debug only, with demoAuth): two throwaway accounts signed in, for screenshots.
-        // Never into a vault that talks to the real token endpoint.
-        if (BuildConfig.DEBUG && EcencyGraph.demoAuth && intent.getBooleanExtra("seedAccounts", false)) seedAccounts(env)
+        // Never into a vault that talks to the real token endpoint, nor into one that takes nothing.
+        if (BuildConfig.DEBUG && EcencyGraph.demoAuth && EcencyGraph.demoStorage == null && intent.getBooleanExtra("seedAccounts", false)) seedAccounts(env)
         // `--ez lockDemo true` (debug only): a throwaway account with PIN 1234 and the lock on, for screenshots
         if (BuildConfig.DEBUG && intent.getBooleanExtra("lockDemo", false)) seedLockDemo(env)
+        // `--es demoOwnerKey asked|shown|copy|remove|both` (debug only, with seedAccounts): the stored key is also the owner
+        // key, so the app asks about it; the later steps go on from there by themselves, for screenshots. The same about an
+        // owner key the RN app kept: `oldapp`, `oldapp-shown`, `oldapp-copy`, `oldapp-remove`, `oldapp-both`
+        if (BuildConfig.DEBUG && EcencyGraph.demoAuth && EcencyGraph.demoStorage == null && savedInstanceState == null) {
+            intent.getStringExtra("demoOwnerKey")?.let { com.ecency.core.app.DemoAuthServices.demoOwnerKey(env, it) }
+        }
         // `--ez demoBiometrics true` (debug demo runs only): biometrics count as enrolled and the PIN enable offer's
         // prompt succeeds, for screenshots on an emulator without an enrolled fingerprint
         val demoBiometrics = BuildConfig.DEBUG && EcencyGraph.demoAuth && intent.getBooleanExtra("demoBiometrics", false)
@@ -823,7 +854,7 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * ecency:// and hive:// links, and ecency.com /auth and /signup, go to the shared link model, which asks the
+     * ecency:// and hive:// links, and ecency.com /auth/app and /signup, go to the shared link model, which asks the
      * user before anything happens. ecency.com posts, profiles and feeds open in the navigation (gated like
      * every other entry); other ecency.com pages open in the in-app browser. While locked the screen opens behind the lock.
      */
@@ -831,6 +862,9 @@ class MainActivity : FragmentActivity() {
         if (intent?.action != android.content.Intent.ACTION_VIEW) return
         val url = intent.dataString ?: return
         val env = EcencyGraph.env(this)
+        // reopened from the recent apps, Android hands over the intent that once started this activity: nobody opened
+        // the link again, so its login or its request does not come up again
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && com.ecency.core.auth.AuthLinks.parse(url) != null) return
         if (env.authLinks.handle(url)) return
         // the widgets' shortcuts (README "Widgets"): a place in the app, gated like every entry
         env.shortcutEntry(url)?.let {

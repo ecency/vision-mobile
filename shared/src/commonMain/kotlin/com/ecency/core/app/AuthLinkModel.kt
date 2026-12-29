@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.AuthLink
 import com.ecency.core.auth.AuthLinks
+import com.ecency.core.auth.ChainAuthorities
 import com.ecency.core.auth.FormattedHiveUriTx
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.auth.HiveUri
@@ -12,6 +13,7 @@ import com.ecency.core.auth.loginMethod
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.l10n.L
+import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -25,7 +27,7 @@ import kotlin.coroutines.cancellation.CancellationException
 /** One labelled value of an operation, as the sign confirmation lists it. */
 data class LinkField(val name: String, val value: String)
 
-/** A question an auth link asks the user. Nothing happens until [AuthLinkModel.confirm]. */
+/** A question an auth link asks the user ([AuthLinkState.promptId] names it). Nothing happens until [AuthLinkModel.confirm]. */
 sealed interface LinkPrompt {
     /**
      * RN qr.confirmTransaction: a hive:// or ecency://sign link, or an ecency://transfer with an amount, ready to
@@ -67,8 +69,8 @@ sealed interface LinkPrompt {
         val storedMethod: com.ecency.core.auth.LoginMethod? = null,
     ) : LinkPrompt
 
-    /** RN deep_login_alert: "Easy Login @username". */
-    data class CodeLogin(val username: String) : LinkPrompt
+    /** RN deep_login_alert: "Easy Login @username". [storedMethod]: how the account signs here already, as in [AuthTransfer]; null when it is not here. */
+    data class CodeLogin(val username: String, val storedMethod: com.ecency.core.auth.LoginMethod? = null) : LinkPrompt
 }
 
 /** Where a link wants the app to go. */
@@ -81,10 +83,17 @@ sealed interface LinkNavigation {
 
     /** An app screen (an `ecency://transfer` with a recipient only: the transfer screen prefilled with it). */
     data class Screen(val screen: AppScreen) : LinkNavigation
+
+    /** A link signed an account in: a login or register screen still open closes (RN loginContainer `_loginWithCode` goes to the main screen). */
+    data object SignedIn : LinkNavigation
 }
 
 data class AuthLinkState(
     val prompt: LinkPrompt? = null,
+    /** Names the question [prompt] asks: its answer carries it, and [Questions] says when its yes works. */
+    val promptId: Long = 0,
+    /** Why the last yes did not go through, when [prompt] is asked again for that ([AuthLinkModel.confirm]). */
+    val error: String? = null,
     /** A sign or login is running after confirm. */
     val isWorking: Boolean = false,
     /** A callback URL to open in the other app. Only built from a callback the parser accepted. */
@@ -125,8 +134,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 if (action.username !in here) return grantAccountGone(action.link)
                 if (action.accounts.all { it in here }) return
                 val left = action.accounts.filter { it in here }
-                pending = Pending.Grant(action.link, action.username, left)
-                setState { st -> st.copy(prompt = LinkPrompt.Grant(action.link.app.name, action.username, left)) }
+                ask(Pending.Grant(action.link, action.username, left), LinkPrompt.Grant(action.link.app.name, action.username, left))
             }
             is Pending.GrantAuthority -> if (action.username !in here) grantAccountGone(action.link)
             else -> Unit
@@ -134,8 +142,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
     }
 
     private fun grantAccountGone(link: AuthLink.Grant) {
-        pending = null
-        setState { it.copy(prompt = null) }
+        take()
         answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "not_logged_in"), quiet = false)
     }
 
@@ -153,6 +160,20 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
 
         /** A refusal the user is looking at; its requester hears [payload] once the user closed it. */
         class Answer(val callback: String, val requestId: String?, val payload: List<Pair<String, String>>) : Pending
+    }
+
+    /** Asks the user [prompt] about [action], in place of whatever was on the screen; [error]: why it is asked again. */
+    private fun ask(action: Pending, prompt: LinkPrompt, error: String? = null) {
+        take()
+        pending = action
+        setState { it.copy(prompt = prompt, promptId = env.questions.nextId(), error = error) }
+    }
+
+    /** Takes the prompt off the screen and hands back what it was about. */
+    private fun take(): Pending? {
+        env.questions.gone(current.promptId)
+        setState { it.copy(prompt = null, error = null) }
+        return pending.also { pending = null }
     }
 
     /**
@@ -207,7 +228,10 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
     private fun open(url: String, pageHost: String?, quiet: Boolean, silentRefusal: Boolean = false, sourceApplication: String? = null): Boolean {
         val fromContent = quiet
         val link = AuthLinks.parse(url) ?: return false
-        if (current.isWorking) {
+        // content asks nothing while the user has something to answer ([Questions.isOpen]). A link from outside (another
+        // app, a scanned code, the user's own sign-in) still takes the place of an open question: the user just went and
+        // opened it, so it is the one they expect to see
+        if (current.isWorking || (fromContent && env.questions.isOpen)) {
             // one request at a time: the new requester hears it, the user sees why nothing happened
             callbackOf(link)?.let { (cb, id) -> answer(cb, id, listOf("status" to "error", "error" to "busy"), quiet = fromContent) }
             setState { it.copy(notice = BUSY) }
@@ -217,14 +241,14 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         // user's own decline answers, and an answer here would tell the requester whether the account is on this
         // device and which one is current. A link still waiting for the unlock or the accounts was never asked
         // about: it is cancelled below
-        pending = null
+        take()
         waiting?.let { (job, earlier, earlierFromContent) ->
             job.cancel()
             // a content link still waiting was never asked about: its requester hears nothing
             callbackOf(earlier)?.let { (cb, id) -> answer(cb, id, listOf("status" to "error", "error" to "user_cancelled"), quiet = earlierFromContent) }
         }
         waiting = null
-        setState { it.copy(prompt = null, navigation = null) }
+        setState { it.copy(navigation = null) }
         lateinit var job: Job
         job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
@@ -289,26 +313,22 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 sign(user, HiveUri.decode(link.hiveUri), link.callback, link.requestId, pageHost, quiet, silent)
             }
             is AuthLink.LoginRequest -> loginRequest(link, fromContent = quiet, silent = silent)
-            is AuthLink.AuthRequest -> {
-                pending = Pending.Proof(link, quiet)
-                setState { it.copy(prompt = LinkPrompt.AuthRequest(link.username, AuthLinks.requesterLabel(link.callback))) }
-            }
+            is AuthLink.AuthRequest -> ask(Pending.Proof(link, quiet), LinkPrompt.AuthRequest(link.username, AuthLinks.requesterLabel(link.callback)))
             is AuthLink.AuthTransfer -> {
+                // it signs an account in on this device, as a code below does: never because of what someone wrote
+                if (quiet) return refuse(GRANT_REFUSED_TITLE, SIGN_IN_FROM_CONTENT, silent)
                 val stored = env.accounts.storedAccount(link.username)
-                pending = Pending.Transfer(link)
-                setState { it.copy(prompt = LinkPrompt.AuthTransfer(link.username, stored != null, stored?.method)) }
+                ask(Pending.Transfer(link), LinkPrompt.AuthTransfer(link.username, stored != null, stored?.method))
             }
             is AuthLink.CodeLogin -> {
+                if (quiet) return refuse(GRANT_REFUSED_TITLE, SIGN_IN_FROM_CONTENT, silent)
                 val username = link.username?.let { com.ecency.core.auth.KeyLogin.normalizeUsername(it) }
                 val code = link.code
                 if (username == null || code.isNullOrEmpty() || !AuthLinks.isHiveAccountName(username)) {
                     return refuse(FAIL_TITLE, DEEP_LOGIN_MALFORMED, silent)
                 }
                 when (AuthLinks.checkLoginCode(code, username, env.nowMillis())) {
-                    null -> {
-                        pending = Pending.Code(link)
-                        setState { it.copy(prompt = LinkPrompt.CodeLogin(username)) }
-                    }
+                    null -> ask(Pending.Code(link), LinkPrompt.CodeLogin(username, env.accounts.storedAccount(username)?.method))
                     AuthLinks.CodeProblem.EXPIRED -> refuse(FAIL_TITLE, DEEP_LOGIN_EXPIRED, silent)
                     else -> refuse(FAIL_TITLE, DEEP_LOGIN_MALFORMED, silent)
                 }
@@ -370,8 +390,10 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
     private fun loginRequest(link: AuthLink.LoginRequest, fromContent: Boolean, silent: Boolean) {
         if (fromContent) return refuse(KEY_REQUEST_TITLE, KEY_REQUEST_CONTENT, silent)
         val scheme = AuthLinks.callbackScheme(link.callback) ?: AuthLinks.requesterLabel(link.callback)
-        pending = Pending.Answer(link.callback, link.requestId, listOf("status" to "error", "error" to "not_supported", "message" to CallbackText.KEYS_NOT_SHARED))
-        setState { it.copy(prompt = LinkPrompt.Refused(KEY_REQUEST_TITLE, keyRequestRetired(scheme))) }
+        ask(
+            Pending.Answer(link.callback, link.requestId, listOf("status" to "error", "error" to "not_supported", "message" to CallbackText.KEYS_NOT_SHARED)),
+            LinkPrompt.Refused(KEY_REQUEST_TITLE, keyRequestRetired(scheme)),
+        )
     }
 
     /**
@@ -393,8 +415,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val accounts = session.accounts.filter { KeyRole.POSTING in it.storedKeys }.map { it.username }
         val username = link.username?.takeIf { it in accounts } ?: session.username?.takeIf { it in accounts } ?: accounts.firstOrNull()
             ?: return answer(link.app.callback, link.requestId, listOf("status" to "error", "error" to "use_hivesigner"), quiet = false)
-        pending = Pending.Grant(link, username, accounts)
-        setState { it.copy(prompt = LinkPrompt.Grant(link.app.name, username, accounts)) }
+        ask(Pending.Grant(link, username, accounts), LinkPrompt.Grant(link.app.name, username, accounts))
     }
 
     private suspend fun sign(user: String, decoded: HiveUri.Decoded, callback: String?, requestId: String?, pageHost: String?, quiet: Boolean, silent: Boolean) {
@@ -450,29 +471,31 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 val op = binary?.let(com.ecency.core.api.broadcast.OperationJson::encode) ?: linkOp
                 val ops = JsonArray(listOf(op))
                 val authority = if (formatted.authority == "active") KeyRole.ACTIVE else KeyRole.POSTING
-                pending = Pending.Sign(user, ops, authority, callback, requestId, quiet)
-                setState {
-                    it.copy(
-                        prompt = LinkPrompt.SignConfirm(
-                            username = user,
-                            title = formatted.title,
-                            operation = (op[0] as JsonPrimitive).content,
-                            authority = formatted.authority,
-                            fields = fields(op.getOrNull(1) as? JsonObject),
-                            requester = callback?.let(AuthLinks::requesterLabel) ?: pageHost?.let { L.native.authLink.requesterPage(host = it) },
-                        ),
-                    )
-                }
+                ask(
+                    Pending.Sign(user, ops, authority, callback, requestId, quiet),
+                    LinkPrompt.SignConfirm(
+                        username = user,
+                        title = formatted.title,
+                        operation = (op[0] as JsonPrimitive).content,
+                        authority = formatted.authority,
+                        fields = fields(op.getOrNull(1) as? JsonObject),
+                        requester = callback?.let(AuthLinks::requesterLabel) ?: pageHost?.let { L.native.authLink.requesterPage(host = it) },
+                    ),
+                )
             }
         }
     }
 
-    /** The user approved the prompt. */
-    fun confirm() {
-        val action = pending ?: return
-        if (current.isWorking) return
-        pending = null
-        setState { it.copy(prompt = null, isWorking = true) }
+    /**
+     * The user approved question [id]; nothing happens when another one is open by now or its yes does not work yet
+     * ([Questions]). A sign-in that failed for the moment (no connection) is asked again, with the reason: the user
+     * needs no second trip to the mail or the QR code.
+     */
+    fun confirm(id: Long) {
+        if (id != current.promptId || current.isWorking || !env.questions.takesYes(id)) return
+        val question = current.prompt ?: return
+        val action = take() ?: return
+        setState { it.copy(isWorking = true) }
         scope.launch {
             try {
                 when (action) {
@@ -482,11 +505,11 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                     is Pending.GrantAuthority -> grantAuthorityThenCode(action)
                     is Pending.Transfer -> {
                         env.session.loginWithAuthTransfer(action.link)
-                        setState { it.copy(notice = SUCCESSFUL) }
+                        signedIn()
                     }
                     is Pending.Code -> {
                         env.session.loginWithWebCode(action.link)
-                        setState { it.copy(notice = SUCCESSFUL) }
+                        signedIn()
                     }
                     is Pending.Answer -> answer(action.callback, action.requestId, action.payload, quiet = false)
                 }
@@ -494,25 +517,31 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
                 throw e
             } catch (e: Exception) {
                 val error = AppError.from(e, "authLink.confirm")
-                if (error.kind != ErrorKind.CANCELLED) setState { it.copy(prompt = LinkPrompt.Refused(FAIL_TITLE, error.text)) }
+                when {
+                    error.kind == ErrorKind.CANCELLED -> Unit
+                    error.retryable && (action is Pending.Code || action is Pending.Transfer) -> ask(action, question, error.text)
+                    else -> setState { it.copy(prompt = LinkPrompt.Refused(FAIL_TITLE, error.text)) }
+                }
             } finally {
                 setState { it.copy(isWorking = false) }
             }
         }
     }
 
-    /** The user declined: the requesting app hears `user_cancelled`, unless the request came from content or a page. */
-    fun decline() {
-        val action = pending
-        pending = null
-        setState { it.copy(prompt = null) }
-        when (action) {
+    /** The login screen closes, and a HiveAuth request still waiting on it ends as when the user closes it. */
+    private fun signedIn() {
+        env.session.cancelHiveAuth()
+        setState { it.copy(notice = SUCCESSFUL, navigation = LinkNavigation.SignedIn) }
+    }
+
+    /** The user declined question [id]: the requesting app hears `user_cancelled`, unless the request came from content or a page. */
+    fun decline(id: Long) {
+        if (id != current.promptId) return
+        when (val action = take()) {
             is Pending.Sign -> action.callback?.let { answer(it, action.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = action.quiet) }
             is Pending.Proof -> answer(action.link.callback, action.link.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = action.quiet)
             is Pending.Grant -> answer(action.link.app.callback, action.link.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = false)
             is Pending.GrantAuthority -> answer(action.link.app.callback, action.link.requestId, listOf("status" to "error", "error" to "user_cancelled"), quiet = false)
-            // the user saw why: the requester hears it
-            is Pending.Answer -> answer(action.callback, action.requestId, action.payload, quiet = false)
             else -> Unit
         }
     }
@@ -524,35 +553,32 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
 
     fun consumeNotice() = setState { it.copy(notice = null) }
 
-    /** Closes a [LinkPrompt.Refused]. */
+    /** Closes a [LinkPrompt.Refused]; its requester, if it is owed an answer, hears it now that the user saw why. */
     fun dismiss() {
         if (current.prompt !is LinkPrompt.Refused) return
-        if (pending is Pending.Answer) return decline()
-        setState { it.copy(prompt = null) }
+        (take() as? Pending.Answer)?.let { answer(it.callback, it.requestId, it.payload, quiet = false) }
     }
 
     /**
      * The link's operations as one action through [WalletSends], as the wallet's own sends: a send that may have landed
      * is followed up ("check your wallet", same transaction, no second signature) and the requesting app hears the
-     * final word only: success with the id, `user_cancelled`, `unconfirmed` when the chain cannot tell, else failed.
+     * final word only: success with the id, `user_cancelled`, `unconfirmed` when the chain cannot tell or the account
+     * left the phone meanwhile, else failed.
      */
     private suspend fun confirmSign(action: Pending.Sign) {
-        val final = kotlinx.coroutines.CompletableDeferred<WalletSend>()
         val id = action.actionId
-        kotlinx.coroutines.withContext(env.dispatchers.main) {
-            env.walletSends.send(action.username, action.ops, action.authority, id) { final.complete(it) }
-        }
         val checking = scope.launch {
             env.walletSends.state.first { it.sends[id]?.phase is SendPhase.Checking }
             setState { it.copy(notice = com.ecency.core.api.broadcast.BroadcastException.UNDECIDED_MESSAGE) }
         }
         val result = try {
-            final.await()
+            env.walletSends.outcomeOf(action.username, action.ops, action.authority, id)
         } finally {
             checking.cancel()
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + env.dispatchers.main) { env.walletSends.disown(id) }
         }
-        when (val phase = result.phase) {
+        when (val phase = result?.phase) {
+            null -> action.callback?.let { cb -> answer(cb, action.requestId, listOf("status" to "error", "error" to UNCONFIRMED), quiet = false) }
             is SendPhase.Done -> {
                 setState { it.copy(notice = SUCCESSFUL) }
                 action.callback?.let { cb -> answer(cb, action.requestId, listOfNotNull("status" to "success", phase.txId?.let { "id" to it }), quiet = false) }
@@ -582,9 +608,31 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         // the posting key signs the proof (RN); never the active key
         val wif = stored.postingKey?.takeIf { it.isNotEmpty() } ?: return refuseWith("use_hivesigner")
         val key = runCatching { PrivateKey.fromWif(wif) }.getOrNull() ?: return refuseWith("internal_error")
+        if (!stored.isKeyAccount) {
+            // a failed read cannot tell, and the proof goes out as it does without the question
+            val known = try {
+                env.chain.authorities(username)?.takeIf { it.hasPostingAuthority }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                ErrorReports.quiet(e, "authLink.postingKey")
+                null
+            }
+            // the account may have left while the read was out
+            if (env.session.current.accounts.none { it.username == username }) return refuseWith("not_logged_in")
+            if (known != null && !stored.signsPostsOf(known)) return refuseWith("use_hivesigner")
+        }
         val proof = HiveSignerMessages.loginProof(username, key, AuthLinks.callbackAudience(link.callback), env.nowMillis())
         answer(link.callback, link.requestId, listOf("status" to "success", "username" to username, "code" to proof), quiet = false)
     }
+
+    private val VaultAccount.isKeyAccount: Boolean get() = authType?.loginMethod() == LoginMethod.KEY
+
+    /**
+     * Whether the posting key here still is one of the account's. An account that signs in through HiveSigner or HiveAuth keeps
+     * a key its user added, and no sign-in checks that one again: changed since, what it signs would sign nobody in.
+     */
+    private fun VaultAccount.signsPostsOf(known: ChainAuthorities): Boolean =
+        isKeyAccount || postingKey?.let(PrivateKey::publicKeyOf) in known.posting
 
     /**
      * #3641: the picked account's posting key signs a HiveSigner PKCE code for the app's account with the request's
@@ -612,6 +660,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         }?.takeIf { it.hasPostingAuthority } ?: return refuseWith("network_error")
         // the account may have left while the read was out
         if (env.session.current.accounts.none { it.username == action.username }) return refuseWith("not_logged_in")
+        if (!stored.signsPostsOf(known)) return refuseWith("use_hivesigner")
         if (known.grantsPostingTo(link.app.clientId) && !known.postingAppCanSignAlone(link.app.clientId)) {
             // listed with less weight than the threshold: HiveSigner could never post, and the grant does not change
             // an existing entry's weight, so the user is told instead of the app getting a code it cannot use
@@ -620,9 +669,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
             return
         }
         if (!known.grantsPostingTo(link.app.clientId)) {
-            pending = Pending.GrantAuthority(link, action.username, known)
-            setState { it.copy(prompt = LinkPrompt.GrantAuthority(link.app.name, action.username)) }
-            return
+            return ask(Pending.GrantAuthority(link, action.username, known), LinkPrompt.GrantAuthority(link.app.name, action.username))
         }
         sendGrantCode(link, action.username)
     }
@@ -684,6 +731,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         // requester hears nothing either
         if (pending is Pending.Answer) pending = null
         if (silent) return
+        take()
         setState { it.copy(prompt = LinkPrompt.Refused(title, message)) }
     }
 
@@ -744,6 +792,7 @@ class AuthLinkModel internal constructor(private val env: AppEnvironment) :
         val KEY_REQUEST_CONTENT: String get() = L.native.authLink.keyRequestContent
         fun keyRequestRetired(scheme: String) = L.native.authLink.keyRequestRetired(scheme = scheme)
         val GRANT_REFUSED_TITLE: String get() = L.native.authLink.grantRefusedTitle
+        val SIGN_IN_FROM_CONTENT: String get() = L.native.authLink.signInFromContent
         val GRANT_FROM_CONTENT: String get() = L.native.authLink.grantFromContent
         fun grantUnverified(app: String) = L.native.authLink.grantUnverified(app = app)
         fun grantAuthorityTooLow(app: String, username: String) = L.native.authLink.grantAuthorityTooLow(app = app, username = username)

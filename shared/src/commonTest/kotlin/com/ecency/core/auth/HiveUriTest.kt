@@ -1,6 +1,7 @@
 package com.ecency.core.auth
 
 import com.ecency.core.api.broadcast.TxReference
+import com.ecency.core.api.json.SafeJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -85,6 +86,15 @@ class HiveUriTest {
         assertFailsWith<AuthException.InvalidLink> { HiveUri.decode("hive://sign/op/!!!") }
         assertFailsWith<AuthException.InvalidLink> { HiveUri.decode("hive://sign/nope/" + B64u.encode("{}")) }
         assertFailsWith<AuthException.InvalidLink> { HiveUri.decode("hive://sign/op") }
+    }
+
+    /** Nested deeper than any real operation: the same answer as for text that is no JSON at all. */
+    @Test
+    fun aPayloadPastTheReadersLimitIsInvalid() {
+        fun link(levels: Int) = "hive://sign/op/" + B64u.encode("[".repeat(levels) + "]".repeat(levels))
+        assertEquals("op", HiveUri.decode(link(SafeJson.MAX_DEPTH)).type)
+        val refused = assertFailsWith<AuthException.InvalidLink> { HiveUri.decode(link(SafeJson.MAX_DEPTH + 1)) }
+        assertEquals(assertFailsWith<AuthException.InvalidLink> { HiveUri.decode("hive://sign/op/" + B64u.encode("no JSON")) }.message, refused.message)
     }
 
     @Test

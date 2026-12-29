@@ -176,6 +176,18 @@ class SigningRouterTest {
         assertEquals(SigningMethod.HIVESIGNER_HOT, r.broadcast(user, vote).method)
     }
 
+    /** Keys that are stored for it too change nothing about that. */
+    @Test
+    fun aHiveSignerOrHiveAuthAccountDoesNotSignWithItsStoredKeys() = runTest {
+        for ((type, posting, active) in listOf(
+            Triple(AuthType.HIVE_SIGNER, SigningMethod.HIVESIGNER_TOKEN, SigningMethod.HIVESIGNER_HOT),
+            Triple(AuthType.HIVE_AUTH, SigningMethod.HIVEAUTH, SigningMethod.HIVEAUTH),
+        )) {
+            val r = router(Fake(keyAccount(type, active = true)))
+            assertEquals(posting to active, r.broadcast(user, vote).method to r.broadcast(user, transfer).method)
+        }
+    }
+
     @Test
     fun hiveAuthUsersUseTheTokenWhenEcencyMayPost() = runTest {
         val fake = Fake(VaultAccount(user, AuthType.HIVE_AUTH, accessToken = "tok"))

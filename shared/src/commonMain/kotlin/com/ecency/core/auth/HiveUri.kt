@@ -1,7 +1,7 @@
 package com.ecency.core.auth
 
 import com.ecency.core.api.broadcast.TxReference
-import kotlinx.serialization.json.Json
+import com.ecency.core.api.json.SafeJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -75,11 +75,7 @@ object HiveUri {
         val segments = authorityAndPath.substringAfter('/', "").split('/')
         val type = segments.getOrElse(0) { "" }
         val raw = segments.getOrNull(1) ?: throw AuthException.InvalidLink("Invalid payload")
-        val payload = try {
-            Json.parseToJsonElement(B64u.decode(raw))
-        } catch (e: Exception) {
-            throw AuthException.InvalidLink("Invalid payload")
-        }
+        val payload = runCatching { B64u.decode(raw) }.getOrNull()?.let { SafeJson.parseOrNull(it) } ?: throw AuthException.InvalidLink("Invalid payload")
         val tx: JsonElement = when (type) {
             "tx", "msg" -> payload
             "op", "ops" -> buildJsonObject {

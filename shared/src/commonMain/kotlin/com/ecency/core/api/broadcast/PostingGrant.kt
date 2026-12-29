@@ -38,8 +38,8 @@ object PostingGrant {
 
     /**
      * Everything of [account] the grant writes back, in one comparable text: the posting authority's threshold,
-     * every key and account auth with its weight (in a fixed order, whatever order a node returned) and the memo
-     * key. Two reads of the account must give the same text before a grant is built; null when the row has no
+     * every key and account auth with its weight (in a fixed order, whatever order a node returned), the memo key and
+     * the legacy metadata. Two servers must give the same text before a grant is built; null when the row has no
      * readable posting authority.
      */
     fun fingerprint(account: JsonElement?): String? {
@@ -52,7 +52,7 @@ object PostingGrant {
         val keys = entries("key_auths") ?: return null
         val accounts = entries("account_auths") ?: return null
         val memo = (o["memo_key"] as? JsonPrimitive)?.content ?: return null
-        return "t=${(posting["weight_threshold"] as? JsonPrimitive)?.content};k=$keys;a=$accounts;m=$memo"
+        return "t=${(posting["weight_threshold"] as? JsonPrimitive)?.content};k=$keys;a=$accounts;m=$memo;j=${(o["json_metadata"] as? JsonPrimitive)?.content}"
     }
 
     val READS_DISAGREE: String get() = L.native.postingGrant.readsDisagree
