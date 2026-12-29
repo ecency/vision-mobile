@@ -44,7 +44,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -142,7 +141,6 @@ class PostScreenActions(
  * Header, body and comments in ONE LazyColumn: the body is one lazy item per block, so only what
  * is on screen is composed, and comments follow it. The action bar sits below the list as in RN.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PostScreen(
     model: PostModel,

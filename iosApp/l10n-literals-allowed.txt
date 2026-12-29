@@ -19,6 +19,7 @@ AppContainer.swift	#photography	debug deep link to a demo tag feed
 FakeHiveTransport.swift	Spike Photos	fake data community title
 FakeHiveTransport.swift	Fixture post number {}	fake data post title
 FakeHiveTransport.swift	Fixture post	fake data post title
+FakeHiveTransport.swift	Fixture cross post	fake data post title
 FakeHiveTransport.swift	A 3Speak video	fake data post title
 FakeHiveTransport.swift	A moderated thread	fake data post title
 IconGalleryView.swift	Icons ({})	debug icon gallery
