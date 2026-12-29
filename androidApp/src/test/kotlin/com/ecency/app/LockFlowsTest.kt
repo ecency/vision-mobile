@@ -240,7 +240,7 @@ class LockFlowsTest {
 
         compose.onNodeWithTag("storageResetConfirm").performClick()
         waitFor("login")
-        assertFalse(exists("storageResetConfirm"))
+        compose.await("the prompt is gone") { !exists("storageResetConfirm") }
         assertTrue(store.map.keys.none { it.startsWith("account.") || it.startsWith("pin.") })
         assertFalse(env.session.current.isLoggedIn)
         assertFalse(exists("pinScreen"))

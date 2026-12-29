@@ -138,12 +138,13 @@ data class VaultAccount(
 class KeyVault(store: SecureStore) {
     /**
      * Called when the store reports that its device key is gone ([SecureStoreException.KeyInvalidated]), on the
-     * thread of the failing call. Set by the app's environment, which then asks the user to sign in again.
+     * thread of the failing call. Set by the app's environment, which then asks the user to sign in again, unless the
+     * store was wiped since that call began (`isOver`, asked when the prompt would open).
      */
     @kotlin.concurrent.Volatile
-    internal var onKeyInvalidated: (() -> Unit)? = null
+    internal var onKeyInvalidated: ((isOver: () -> Boolean) -> Unit)? = null
 
-    internal val store: SecureStore = WatchedSecureStore(store) { onKeyInvalidated?.invoke() }
+    internal val store: SecureStore = WatchedSecureStore(store) { onKeyInvalidated?.invoke(it) }
 
     @Throws(SecureStoreException::class)
     fun usernames(): List<String> =

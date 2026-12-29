@@ -40,7 +40,7 @@ data class StorageResetState(
 class StorageResetModel internal constructor(private val env: AppEnvironment) : StateModel<StorageResetState>(StorageResetState(), env.dispatchers) {
     init {
         // called on the thread of the failing storage call: the state is changed on main
-        env.vault.vault.onKeyInvalidated = { scope.launch { setState { if (it.working) it else it.copy(needed = true, asked = false) } } }
+        env.vault.vault.onKeyInvalidated = { isOver -> scope.launch { setState { if (it.working || isOver()) it else it.copy(needed = true, asked = false) } } }
     }
 
     /** The app's one model: screens do not own it. */

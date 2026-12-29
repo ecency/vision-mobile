@@ -82,6 +82,32 @@ class StorageResetModelTest {
         collector.cancel()
     }
 
+    /** A read that began before the reset may report the lost key when the reset is over: the question was answered. */
+    @Test
+    fun aReadFromBeforeTheResetDoesNotAskAgain() = runTest {
+        val app = app()
+        app.store.keyLost = true
+        start(app)
+        assertTrue(app.env.storageReset.current.needed)
+        app.store.beforeGet = {
+            app.store.beforeGet = null
+            app.env.storageReset.confirm()
+            testScheduler.advanceUntilIdle()
+            assertFalse(app.store.keyLost)
+            throw SecureStoreException.KeyInvalidated()
+        }
+        assertTrue(runCatching { app.env.vault.vault.account(TestApp.USER) }.exceptionOrNull() is SecureStoreException.KeyInvalidated)
+        testScheduler.advanceUntilIdle()
+        assertEquals(StorageResetState(), app.env.storageReset.current)
+
+        // a key lost after the reset is asked about like the first one
+        app.signIn()
+        app.store.keyLost = true
+        runCatching { app.env.vault.vault.account(TestApp.USER) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.storageReset.current.needed)
+    }
+
     /** Some phones report the key as gone for a moment and have it back later: the button removes nothing then. */
     @Test
     fun aKeyThatIsBackClosesThePromptAndTheAppOpensAsBefore() = runTest {

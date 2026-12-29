@@ -183,6 +183,31 @@ class KeyVaultTest {
         assertEquals(signer, vault.account("vault.signer"))
     }
 
+    /** A wipe that fails on its last step has removed the entries all the same; one that was refused has not. */
+    @Test
+    fun aLostKeyIsOverOnceTheEntriesAreGone() {
+        vault.save(full)
+        var isOver: (() -> Boolean)? = null
+        vault.onKeyInvalidated = { isOver = it }
+        store.keyLost = true
+        assertFailsWith<SecureStoreException.KeyInvalidated> { vault.account("vault-full") }
+        assertEquals(false, isOver?.invoke())
+        store.wipeUnavailable = true
+        assertFailsWith<SecureStoreException.Unavailable> { vault.wipe() }
+        assertEquals(false, isOver?.invoke())
+        store.wipeUnavailable = false
+        store.wipeLeaves = emptySet()
+        assertFailsWith<SecureStoreException.Unavailable> { vault.wipe() }
+        assertEquals(true, isOver?.invoke())
+        // one that went through counts whatever the store answers next
+        assertFailsWith<SecureStoreException.KeyInvalidated> { vault.account("vault-full") }
+        assertEquals(false, isOver?.invoke())
+        store.wipeLeaves = null
+        store.namesUnavailable = true
+        vault.wipe()
+        assertEquals(true, isOver?.invoke())
+    }
+
     /** Swift only sees SecureStoreException: nothing else may escape for caller mistakes. */
     @Test
     fun invalidNamesNeverThrowUntypedErrors() {
