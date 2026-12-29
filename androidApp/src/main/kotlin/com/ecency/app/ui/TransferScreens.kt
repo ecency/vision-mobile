@@ -431,8 +431,8 @@ fun PowerDownForm(model: PowerDownModel, onBack: () -> Unit) {
                     Text(StakeCopy.AUTO_VESTS, color = colors.text)
                 }
                 if (s.routeBusy || s.routesLoading) Spinner(size = 20.dp)
-                else PrimaryButton(UiCopy.SAVE_CAPS, s.canAddRoute && routeName.isNotBlank() && (routePercent.toIntOrNull() ?: 0) in 1..100, "routeSave") {
-                    model.addRoute(routeName, routePercent.toInt(), autoVest); routeName = ""
+                else PrimaryButton(UiCopy.SAVE_CAPS, s.canAddRoute && routeName.isNotBlank() && StakeCopy.typedPercent(routePercent) > 0, "routeSave") {
+                    model.addRoute(routeName, StakeCopy.typedPercent(routePercent), autoVest); routeName = ""
                 }
             }
         }

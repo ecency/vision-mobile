@@ -40,6 +40,15 @@ class TypedAmountsLocaleTest {
         assertEquals(".", Amounts.typedText("٫"))
     }
 
+    @Test
+    fun theWithdrawPercentTakesEveryKeyboard() {
+        val typed = mapOf(
+            "25" to 25, "٢٥" to 25, "۱۰۰" to 100, "१" to 1, "২৫" to 25, "007" to 7,
+            "" to 0, "0" to 0, "٠" to 0, "101" to 0, "1000" to 0, "2.5" to 0, "-5" to 0, "a" to 0,
+        )
+        assertEquals(typed, typed.mapValues { StakeCopy.typedPercent(it.key) })
+    }
+
     private suspend fun TestScope.transfer(w: WalletWorld): TransferModel {
         w.env.wallet.start()
         val m = w.env.transferModel(AppScreen.Transfer("transfer", "HIVE", "hive"))!!

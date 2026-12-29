@@ -73,6 +73,13 @@ object StakeCopy {
 
     fun overwrite(prev: String) = L.transfer.confirmSummaryPara(prev = prev)
 
+    /** The percent typed for a withdraw account, in the digits of any keyboard; 0 when it is none from 1 to 100. */
+    fun typedPercent(text: String): Int {
+        if (text.length > 3) return 0
+        val percent = text.fold(0) { sum, c -> sum * 10 + (c.digitToIntOrNull() ?: return 0) }
+        return if (percent <= 100) percent else 0
+    }
+
     /** A withdraw route's part as shown: "25.0%". */
     fun routePercent(route: WithdrawRoute): String = LocaleFormat.percent(route.percent / 100.0, 1, 1)
 

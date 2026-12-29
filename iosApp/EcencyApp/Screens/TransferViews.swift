@@ -418,8 +418,8 @@ struct PowerDownFormView: View {
                     WalletField(label: scopy.PERCENT, text: $routePercent, number: true, disabled: s.routeBusy, id: "route-percent")
                     Toggle(scopy.AUTO_VESTS, isOn: $autoVest)
                     if s.routeBusy || s.routesLoading { ProgressView() } else {
-                        Button(UiCopy.shared.SAVE_CAPS) { model.addRoute(account: routeName, percent: Int32(routePercent) ?? 0, autoVest: autoVest); routeName = "" }
-                            .disabled(!s.canAddRoute || routeName.isEmpty || !(1...100).contains(Int(routePercent) ?? 0)).accessibilityIdentifier("route-save")
+                        Button(UiCopy.shared.SAVE_CAPS) { model.addRoute(account: routeName, percent: scopy.typedPercent(text: routePercent), autoVest: autoVest); routeName = "" }
+                            .disabled(!s.canAddRoute || routeName.isEmpty || scopy.typedPercent(text: routePercent) == 0).accessibilityIdentifier("route-save")
                     }
                 }
             }
