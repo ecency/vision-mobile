@@ -4,6 +4,7 @@ import com.ecency.core.l10n.L
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -130,38 +131,59 @@ interface WidgetStore {
 
 /**
  * Keeps the widgets' snapshot current: the signed-in account, the PIN lock setting, the unread count (as the
- * notifications model refreshes it) and the streak (as Perks reads the quests). Each change writes once; a logout or
- * wipe writes the empty snapshot at once ([accountsLeft]). Main thread.
+ * notifications model refreshes it) and the streak (as Perks reads the quests, kept on the device for each account
+ * until it leaves). Each change writes once; a logout or wipe writes the empty snapshot at once ([accountsLeft]).
+ * Main thread.
  */
 class WidgetFeed internal constructor(private val env: AppEnvironment) :
     StateModel<WidgetSnapshot>(WidgetSnapshot.EMPTY, env.dispatchers) {
     /** Set by the platform before [start]. */
     var store: WidgetStore? = null
-    private val streak = MutableStateFlow<Pair<String, Int>?>(null)
+
+    /** The streaks read, by account. */
+    private val streaks = MutableStateFlow<Map<String, Int>>(emptyMap())
     private var started = false
     private var written: String? = null
 
     fun start() {
         if (started) return
         started = true
+        streaks.value = savedStreaks()
         scope.launch {
-            combine(env.session.state, env.appLock.state, env.notifications.state, streak) { session, lock, notes, streak ->
+            combine(env.session.state, env.appLock.state, env.notifications.state, streaks) { session, lock, notes, streaks ->
                 val user = session.username.takeIf { !session.isLoading }
-                snapshot(user, locked = !lock.loaded || lock.enabled, unread = notes.unread.takeIf { notes.account == user }, streak = streak?.takeIf { it.first == user }?.second)
+                snapshot(user, locked = !lock.loaded || lock.enabled, unread = notes.unread.takeIf { notes.account == user }, streak = streaks[user])
             }.distinctUntilChanged().collect(::publish)
+        }
+        // an account that left the device takes its streak with it: also one that was not in front, and a late read
+        scope.launch {
+            env.session.state.collect { session ->
+                val here = session.onDevice ?: return@collect
+                streaks.value.keys.filter { it !in here }.forEach { keep(it, null) }
+            }
         }
     }
 
     /** Perks read the quests of [user]. */
-    fun streakRead(user: String, days: Int) {
-        streak.value = user to days.coerceIn(0, WidgetSnapshot.MAX_COUNT)
-    }
+    fun streakRead(user: String, days: Int) = keep(user, days.coerceIn(0, WidgetSnapshot.MAX_COUNT))
 
     /** The current account left (logout, wipe): the widgets show nothing of it from now on. */
     internal fun accountsLeft() {
-        streak.value = null
+        env.session.current.username?.let { keep(it, null) }
         publish(WidgetSnapshot.EMPTY)
     }
+
+    /** A preferences failure only means that the streak is not there after a restart. */
+    private fun keep(user: String, days: Int?) {
+        streaks.update { if (days == null) it - user else it + (user to days) }
+        runCatching { env.prefs.putString(KEY_STREAK_PREFIX + user, days?.toString()) }
+    }
+
+    private fun savedStreaks(): Map<String, Int> = runCatching {
+        env.prefs.keys().filter { it.startsWith(KEY_STREAK_PREFIX) }.mapNotNull { key ->
+            env.prefs.getString(key)?.toIntOrNull()?.takeIf { it in 0..WidgetSnapshot.MAX_COUNT }?.let { key.removePrefix(KEY_STREAK_PREFIX) to it }
+        }.toMap()
+    }.getOrDefault(emptyMap())
 
     private fun publish(next: WidgetSnapshot) {
         setState { next }
@@ -172,6 +194,9 @@ class WidgetFeed internal constructor(private val env: AppEnvironment) :
     }
 
     companion object {
+        /** The last streak read of an account (`widget.streak.<user>`). */
+        internal const val KEY_STREAK_PREFIX = "widget.streak."
+
         internal fun snapshot(user: String?, locked: Boolean, unread: Int?, streak: Int?): WidgetSnapshot = when {
             user == null -> WidgetSnapshot.EMPTY
             locked -> WidgetSnapshot(signedIn = true, locked = true)

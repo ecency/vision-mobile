@@ -72,8 +72,10 @@ class WidgetsTest {
         val last: WidgetSnapshot get() = WidgetSnapshot.decode(writes.lastOrNull())
     }
 
-    private fun TestScope.app(pin: Boolean): Pair<TestApp, Store> {
-        val app = TestApp(this) { TestApp.chain(it) ?: HttpResult(500, "") }
+    /** [device]: an earlier app's device, started again. */
+    private fun TestScope.app(pin: Boolean, device: TestApp? = null): Pair<TestApp, Store> {
+        val app = TestApp(this, store = device?.store ?: com.ecency.core.secure.InMemorySecureStore()) { TestApp.chain(it) ?: HttpResult(500, "") }
+        device?.let { app.env.prefs = it.env.prefs }
         listOf("spike-alice", "spike-bob").forEach { name ->
             KeyVault(app.store).save(VaultAccount(name, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$name"))
         }
@@ -125,12 +127,35 @@ class WidgetsTest {
         // another account's streak never shows for this reader
         app.env.widgets.streakRead("spike-bob", 40)
         testScheduler.advanceUntilIdle()
-        assertNull(store.last.streak)
+        assertEquals(6, store.last.streak)
         app.env.widgets.streakRead("spike-alice", 6)
         app.env.session.logout("spike-alice")
         testScheduler.advanceUntilIdle()
+        assertEquals(40, store.last.streak, "the account in front now shows its own")
+        app.env.session.logout("spike-bob")
+        testScheduler.advanceUntilIdle()
         assertNull(store.last.streak, "the logout clears it")
         assertTrue(store.writes.none { "token" in it || "spike-" in it }, "no names, tokens or keys reach the widget")
+    }
+
+    @Test
+    fun theStreakIsStillThereAfterTheAppWasStartedAgainAndLeavesWithItsAccount() = runTest {
+        val (app, _) = app(pin = false)
+        app.env.widgets.streakRead("spike-alice", 6)
+        app.env.widgets.streakRead("spike-bob", 40)
+        testScheduler.advanceUntilIdle()
+        val (again, store) = app(pin = false, device = app)
+        assertEquals(6, store.last.streak)
+        // the account that is not in front leaves: nothing on the device names it any more
+        val saved = { name: String -> again.env.prefs.keys().filter { name in it } }
+        again.env.session.logout("spike-bob")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), saved("spike-bob"))
+        assertEquals(6, store.last.streak)
+        again.env.session.logout("spike-alice")
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), saved("spike-alice"))
+        assertEquals(WidgetSnapshot.EMPTY, store.last)
     }
 
     @Test
