@@ -1055,6 +1055,23 @@ class NotificationsTest {
         mark.complete(Unit)
         f.idle()
         assertEquals(listOf(false, false), f.model.current.items.map { it.read })
+
+        // one that went through is done, whether the rows came before or after its answer: a later refusal does not touch them
+        f.backend.unread[alice] = 0
+        for (last in listOf("/mark", "/notifications")) {
+            val held = CompletableDeferred<Unit>()
+            f.backend.markStatus = 200
+            f.app.authBackend.gate = { request -> if (request.url.endsWith(last)) held.await() }
+            f.model.toggleQuickFilter(NotificationFilter.REPLIES)
+            f.model.markAllRead()
+            f.step()
+            held.complete(Unit)
+            f.idle()
+            assertEquals(listOf(true, true), f.model.current.items.map { it.read }, last)
+            f.backend.markStatus = 500
+            f.model.markAllRead(); f.idle()
+            assertEquals(listOf(true, true), f.model.current.items.map { it.read }, "$last last")
+        }
     }
 
     @Test

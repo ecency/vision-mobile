@@ -148,6 +148,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         pageSizes.clear()
         seenIds.clear()
         readLate.clear()
+        marking.clear()
         setState { NotificationsState(account = user, filter = it.filter, showImages = it.showImages, unreadOnly = it.unreadOnly) }
         env.badges.setNotifications(0)
     }
@@ -418,12 +419,16 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /** What was marked read (null: everything) since the rows that are on their way were asked for: they still say unread. */
     private val markedMeanwhile = mutableSetOf<String?>()
 
-    /** The rows [asMarked] showed as read, and for which mark: a refused one gives them back. */
+    /** The marks the server has not answered yet. */
+    private val marking = mutableListOf<String?>()
+
+    /** The rows [asMarked] showed as read, and for which of [marking]: a refused one gives them back. */
     private val readLate = mutableMapOf<String, String?>()
 
     private fun asMarked(row: NotificationRow): NotificationRow {
         if (row.read || (null !in markedMeanwhile && row.id !in markedMeanwhile)) return row
-        readLate[row.id] = if (null in markedMeanwhile) null else row.id
+        val by = if (null in markedMeanwhile) null else row.id
+        if (by in marking) readLate[row.id] = by
         return row.copy(read = true)
     }
 
@@ -498,10 +503,13 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         // the Unread chip: the last unread row on screen was read, more may wait further down
         if (current.unreadOnly && current.shown.isEmpty()) fillUnread()
         markedMeanwhile += id
+        marking += id
         scope.launch {
             try {
                 val result = env.notificationsApi.markRead(user, id)
                 if (gen != generation) return@launch
+                marking -= id
+                readLate -= readLate.filterValues { it == id }.keys
                 result.unread?.let { setUnread(it) }
             } catch (e: CancellationException) {
                 throw e
@@ -509,6 +517,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 ErrorReports.handled(e, "notifications.markRead")
                 if (gen != generation) return@launch
                 markedMeanwhile -= id
+                marking -= id
                 val back = wasUnread + readLate.filterValues { it == id }.keys
                 readLate -= back
                 setState { s -> s.copy(items = s.items.map { if (it.id in back) it.copy(read = false) else it }) }
