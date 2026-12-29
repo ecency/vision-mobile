@@ -135,7 +135,7 @@ class SpinGameModel internal constructor(private val env: AppEnvironment) : Stat
         // RN `fetchData={statusCheck}`: a delivered 5 spins pack shows its spins, one paid just before the screen opened too
         scope.launch {
             env.purchases.outcomes.filter { it is PurchaseOutcome.Delivered && it.productId == PurchaseSkus.SPINS }.map { }
-                .onStart { if (env.purchases.spinsPaidAt?.let { env.security.monotonicMillis() - it < PACK_LOOKS.sum() } == true) emit(Unit) }
+                .onStart { if (env.purchases.spinsPaidWithin(PACK_LOOKS.sum())) emit(Unit) }
                 .collectLatest { showPack() }
         }
     }

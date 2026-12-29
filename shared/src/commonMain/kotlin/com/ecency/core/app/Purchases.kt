@@ -37,6 +37,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlin.math.abs
 
 /** RN's store products (boostScreen, accountBoostScreen, spinGameScreen, registerAccountModal ITEM_SKUS). */
 object PurchaseSkus {
@@ -227,9 +228,13 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             POINTS_CREDIT_LOOKS.forEach { wait -> delay(wait); read() }
         }
 
-    /** When Ecency took the last order of a 5 spins pack in this run (steady clock): a spin game opened after it looks for the spins too. */
-    internal var spinsPaidAt: Long? = null
-        private set
+    /** When Ecency took the last order of a 5 spins pack in this run (steady clock). */
+    private var spinsPaidAt: Long? = null
+
+    /** Whether it took one less than [millis] ago, by the phone's clock when an earlier run saw it: a spin game opened now looks for the spins too. */
+    internal fun spinsPaidWithin(millis: Long): Boolean =
+        (spinsPaidAt?.let { env.security.monotonicMillis() - it }
+            ?: env.prefs.getString(Marks.SPINS_PAID)?.toLongOrNull()?.let { abs(env.nowMillis() - it) } ?: return false) < millis
 
     /** Swift: every outcome from now on, on the main thread. */
     fun watchOutcomes(onEach: (PurchaseOutcome) -> Unit): Closeable = Closeable(env.background.launch { outcomes.collect { onEach(it) } })
@@ -601,7 +606,10 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
     }
 
     private suspend fun delivered(p: StorePurchase, fromBuy: Boolean) {
-        if (p.productId == PurchaseSkus.SPINS) spinsPaidAt = env.security.monotonicMillis()
+        if (p.productId == PurchaseSkus.SPINS) {
+            spinsPaidAt = env.security.monotonicMillis()
+            env.prefs.putString(Marks.SPINS_PAID, env.nowMillis().toString())
+        }
         Intents.removeKey(env.prefs, orderKey(p))
         clearHeld(orderKey(p))
         finish(p)
@@ -843,6 +851,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         const val HELD_NOTICES = "purchases.heldNotices"
         const val UNVERIFIED_REPORTED = "purchases.unverifiedReported"
         const val PRO_PAID = "purchases.proPaid"
+        const val SPINS_PAID = "purchases.spinsPaid"
         private const val MAX = 64
         private const val ONCE_MAX = 16
 

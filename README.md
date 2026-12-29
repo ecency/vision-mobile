@@ -1779,7 +1779,7 @@ RN `screens/perks` (questsCard, spendOptions), `screens/spinGame` with `containe
 
 Differences from RN
 - The streak freeze asks for a confirmation and keeps its key after a lost answer (RN: a new key per tap, no confirmation).
-- A paid 5 spins pack says "Purchase successful. It will show up shortly." and its spins show on the open screen (beyond RN).
+- A paid 5 spins pack says "Purchase successful. It will show up shortly." and its spins show on the open screen, and on one opened up to 82 s later (`SpinGameModel.PACK_LOOKS`), also after a restart (`purchases.spinsPaid`) (beyond RN).
 - The status answer is untrusted: a non-2xx is an error ("An error occurred" or the server's JSON `message`), not a status; a key with white space is no key; a `next_date` without a zone is read as UTC (moment reads it in the device's zone).
 - Spin rings: Material-style arcs drawn natively, not RN's SpinIndicator geometry; the ESTM tags and the logo are RN's images.
 - The empty tier text has no dash ("No quests here yet, check back soon."); it cannot show with the 2.4.26 catalog.

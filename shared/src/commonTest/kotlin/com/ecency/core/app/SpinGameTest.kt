@@ -374,6 +374,34 @@ class SpinGameTest {
         later.close()
     }
 
+    /** The app ended right after the payment, before the spins were added. */
+    @Test
+    fun aPackPaidRightBeforeARestartShowsItsSpinsToo() = runTest {
+        statuses += noneLeft
+        val before = app()
+        packPaid(before)
+        val app = app()
+        app.env.prefs = before.env.prefs
+        app.now = before.now + 20_000
+        val model = started(app)
+        assertTrue(model.current.showProducts)
+        statuses += fiveLeft
+        testScheduler.advanceTimeBy(20_000)
+        assertEquals(5, model.current.gameRight)
+        model.close()
+        // a day later an opened screen asks once, as always, and so it does with the clock set back a day
+        for (later in listOf(1, -1)) {
+            statuses += noneLeft
+            val next = app()
+            next.env.prefs = before.env.prefs
+            next.now = before.now + later * 24 * 60 * 60 * 1000L
+            val opened = started(next)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, next.calls("/get-game").size)
+            opened.close()
+        }
+    }
+
     @Test
     fun aPackThatNeverShowsIsAskedForABoundedNumberOfTimes() = runTest {
         statuses += noneLeft
