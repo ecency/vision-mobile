@@ -316,6 +316,8 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             sold?.let { (amount, symbol) -> amount.toDoubleOrNull()?.let { wallet.spent(owner, symbol, it, keySigned, actionId, expiresAt, order, undecided) } }
             wallet.refreshLater()
         }
+        sends.send(owner, ops, OperationAuthority.required(ops), actionId)
+        owned.owns(actionId)
     }
 
     /**
@@ -557,16 +559,16 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         val s = current
         if (s.prompt !is TradePrompt.Confirm) return
         val user = s.user ?: return
-        setState { it.copy(prompt = null) }
+        // sending from here on: the post is read first, and nothing is confirmed a second time meanwhile
+        setState { it.copy(prompt = null, phase = SendPhase.Sending) }
         scope.launch {
             val op: Operation = try {
                 when (s.kind) {
                     RedeemKind.PROMOTE -> {
                         val (author, permlink) = s.permlink.removePrefix("@").split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                         // RN: the post must exist
-                        val post = runCatching { env.api.hive.post(author, permlink) }.getOrNull()
-                        if (post == null) {
-                            setState { it.copy(prompt = TradePrompt.Alert(WalletCopy.FAIL, RedeemCopy.NOT_EXISTING_POST)) }
+                        if (env.api.hive.post(author, permlink) == null) {
+                            setState { it.copy(phase = null, prompt = TradePrompt.Alert(WalletCopy.FAIL, RedeemCopy.NOT_EXISTING_POST)) }
                             return@launch
                         }
                         WalletOps.promote(user, author, permlink, s.days)
@@ -577,7 +579,7 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(prompt = TradePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "redeem.confirm").text)) }
+                setState { it.copy(phase = null, prompt = TradePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "redeem.confirm").text)) }
                 return@launch
             }
             val ops = WalletOps.ops(listOf(op))

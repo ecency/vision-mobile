@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -2286,6 +2287,42 @@ class WalletActionsTest {
         val op = w.broadcastOps().single()[1].jsonObject
         assertEquals("ecency_promote", op["id"]!!.jsonPrimitive.content)
         assertEquals("""{"user":"spike-voter","author":"spike-author","permlink":"p","duration":3}""", op["json"]!!.jsonPrimitive.content)
+    }
+
+    /** The post is read before the send: asked for again meanwhile, one promotion is paid for. */
+    @Test
+    fun aPromotionIsUnderWayWhileItsPostIsRead() = runTest {
+        val w = world(this)
+        w.http["/private-api/points"] = { HttpResult(200, """{"points":"400.000","unclaimed_points":"0"}""") }
+        w.rpc["bridge.get_post"] = { """{"author":"spike-author","permlink":"p","title":"t","body":"b","category":"c","json_metadata":{},"created":"2026-10-01T00:00:00"}""" }
+        val m = w.env.redeemModel(RedeemKind.PROMOTE, "spike-author/p")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        val read = kotlinx.coroutines.CompletableDeferred<Unit>()
+        listOf("bridge.get_post", "bridge.get_post_v2").forEach { w.gates[it] = read }
+        m.next(); m.confirm()
+        testScheduler.runCurrent()
+        assertTrue(m.current.busy)
+        m.next()
+        assertNull(m.current.prompt, "nothing to confirm a second time")
+        read.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, w.broadcastOps().size)
+    }
+
+    @Test
+    fun aPromotionWhosePostCouldNotBeReadSaysSoAndCanBeTriedAgain() = runTest {
+        val w = world(this)
+        w.http["/private-api/points"] = { HttpResult(200, """{"points":"400.000","unclaimed_points":"0"}""") }
+        val m = w.env.redeemModel(RedeemKind.PROMOTE, "spike-author/p")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        m.next(); m.confirm() // no node answers
+        testScheduler.advanceUntilIdle()
+        val alert = assertIs<TradePrompt.Alert>(m.current.prompt)
+        assertNotEquals(RedeemCopy.NOT_EXISTING_POST, alert.message)
+        m.dismissPrompt()
+        assertTrue(m.current.enabled)
     }
 
     /**
