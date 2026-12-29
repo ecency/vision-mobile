@@ -14,15 +14,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.WindowCompat
 import com.ecency.core.app.AppEnvironment
 
 /*
@@ -128,6 +132,20 @@ fun blackSheetProperties() = ModalBottomSheetProperties(
     isAppearanceLightStatusBars = !LocalEcencyColors.current.isDark,
     isAppearanceLightNavigationBars = false,
 )
+
+/** For a [Dialog] that is a whole page: the clock and the battery in the theme's colours, as over the app's own window. */
+@Composable
+fun PageBars() {
+    val view = LocalView.current
+    val light = !LocalEcencyColors.current.isDark
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+}
 
 /** How often a sheet whose opening snapped back is opened again ([ModalBottomSheet]). */
 internal const val MAX_SHEET_REOPENS = 3

@@ -396,6 +396,24 @@ class LockFlowsTest {
         assertFalse(exists("account"))
     }
 
+    /** The pad over the open app is a window of its own: the clock and the battery stay readable on its page. */
+    @Test
+    fun theStatusBarCanBeReadOverThePinPad() {
+        signIn(pin = null)
+        launch()
+        waitFor("account")
+        for (biometric in listOf(false, true)) {
+            compose.runOnUiThread { env.appLock.startEnable(biometric) }
+            compose.await("the window") { compose.waitForIdle(); org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
+            val window = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            assertTrue("dark status bar icons, biometric $biometric", bars.isAppearanceLightStatusBars)
+            assertTrue("dark navigation bar icons, biometric $biometric", bars.isAppearanceLightNavigationBars)
+            compose.runOnUiThread { env.appLock.cancel() }
+            compose.waitForIdle()
+        }
+    }
+
     @Test
     fun enableChangeAndDisableFromSettings() {
         signIn(pin = null)

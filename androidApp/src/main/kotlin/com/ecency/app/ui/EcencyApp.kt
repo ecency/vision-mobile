@@ -947,7 +947,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                 properties = androidx.compose.ui.window.DialogProperties(
                     dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
                 ),
-            ) { LockPrompt(env, host, lock, it, biometricAvailable) }
+            ) { PageBars(); LockPrompt(env, host, lock, it, biometricAvailable) }
         }
         // turning the lock on with a biometric enrolled: biometrics first, "Use PIN instead" to the plain setup
         if (lock.biometricOffer && lock.prompt == null) {
@@ -957,6 +957,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                     dismissOnBackPress = true, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
                 ),
             ) {
+                PageBars()
                 BiometricOfferScreen(
                     onUseBiometric = { host.confirmBiometric(onSuccess = env.appLock::acceptBiometricOffer) },
                     onUsePin = env.appLock::usePinInstead,
