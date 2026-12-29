@@ -153,6 +153,9 @@ class TestApp(
         relay.keyOf = { KeyVault(store).account(it)?.hiveAuthKey }
         // the welcome screen is behind the tests' user unless a test says otherwise
         env.setWelcomeDone(true)
+        // the signer's clock moves on in real time from [NOW], where [chain] has its head: a clock far from it counts as wrong
+        val made = kotlin.time.TimeSource.Monotonic.markNow()
+        env.api.broadcaster.nowMillis = { NOW + made.elapsedNow().inWholeMilliseconds }
     }
 
     /** Stores a posting-key account and makes it current (bypassing import validation). */

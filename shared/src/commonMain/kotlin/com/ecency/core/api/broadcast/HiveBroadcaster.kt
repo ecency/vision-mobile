@@ -1,6 +1,7 @@
 package com.ecency.core.api.broadcast
 
 import com.ecency.core.api.EcencyException
+import com.ecency.core.api.ChainHead
 import com.ecency.core.api.HiveApi
 import com.ecency.core.api.rpc.HiveApiException
 import com.ecency.core.api.rpc.NodeFailureException
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -102,7 +104,7 @@ class PendingBroadcast internal constructor(
 /**
  * Builds, signs and broadcasts transactions the way @ecency/sdk's hive-tx does:
  * a TaPoS reference [TAPOS_DEPTH] blocks behind head (falling back to head), expiration
- * [expirationMillis] from now, `condenser_api.broadcast_transaction` (async: returns once a
+ * [expirationMillis] from now by the chain's clock ([head]), `condenser_api.broadcast_transaction` (async: returns once a
  * node accepts it), and a "Duplicate transaction" answer read as an acceptance. A payment whose answer
  * was lost before is sent only once a block has it.
  *
@@ -117,11 +119,15 @@ class HiveBroadcaster(
     private val api: HiveApi,
     private val expirationMillis: Long = EXPIRATION_MILLIS,
     private val chainId: ByteArray = HIVE_CHAIN_ID,
-    /** The clock expirations are written from (the system's; a test may set its own). */
+    /** The device's clock (the system's; a test may set its own). */
     internal var nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val inFlightMutex = Mutex()
     private val inFlight = LinkedHashMap<String, PendingBroadcast>()
+
+    /** By how much the chain's clock is ahead of the device's when that one is wrong ([head]), else 0. */
+    @Volatile
+    private var clockOffset = 0L
 
     /** Action ids closed as [BroadcastException.Unconfirmed]: their tx id and when. */
     private val tombstones = LinkedHashMap<String, Pair<String, Long>>()
@@ -237,7 +243,7 @@ class HiveBroadcaster(
     }
 
     /** Past [AGE_OUT_MILLIS] after its transaction's expiration: the chain has long decided (or never will). */
-    private fun PendingBroadcast.agedOut(now: Long): Boolean = signed?.let { now >= expiresAt(it) + AGE_OUT_MILLIS } ?: false
+    private fun PendingBroadcast.agedOut(now: Long): Boolean = signed?.let { now >= expiresAt(it) - clockOffset + AGE_OUT_MILLIS } ?: false
 
     private fun expiresAt(tx: SignedTransaction): Long = ChainTime.toEpochSeconds(tx.transaction.expiration) * 1000
 
@@ -396,12 +402,26 @@ class HiveBroadcaster(
             posts.all { api.content(it.author, it.permlink)?.isAsSetBy(it) == true }
     }
 
-    /** Until when a send of [tx] may still fail over or be re-sent (hive-tx: expiry - timeout - 5 s). */
-    internal fun failoverDeadline(tx: SignedTransaction): Long =
-        ChainTime.toEpochSeconds(tx.transaction.expiration) * 1000 - api.client.broadcastTimeoutMillis - 5_000
+    /** Until when, by the device's clock, a send of [tx] may still fail over or be re-sent (hive-tx: expiry - timeout - 5 s). */
+    internal fun failoverDeadline(tx: SignedTransaction): Long = expiresAt(tx) - clockOffset - api.client.broadcastTimeoutMillis - 5_000
+
+    /**
+     * The chain's head for a new transaction, and from its time whether the device's clock is wrong ([clockOffset]): the
+     * chain's decides whether a transaction has expired (SDK chain-clock). A head ahead of the device's time says that this is
+     * slow. One from long ago comes from a node that stopped or says that the device's clock is fast: other nodes tell which.
+     */
+    private suspend fun head(): ChainHead {
+        fun ahead(of: ChainHead) = if (of.time.isEmpty()) 0 else ChainTime.toEpochSeconds(of.time) * 1000 - nowMillis()
+        val first = api.chainHead()
+        val heads = if (ahead(first) < -FAST_CLOCK_MILLIS) api.chainHeads() else emptyList()
+        val head = (heads + first).maxBy { it.time }
+        val ahead = ahead(head)
+        clockOffset = if (ahead > SLOW_CLOCK_MILLIS || ahead < -FAST_CLOCK_MILLIS && heads.size > 1) ahead else 0
+        return head
+    }
 
     private suspend fun referenceInternal(): TxReference {
-        val head = api.chainHead()
+        val head = head()
         var refNum = head.headBlockNumber
         var refId = head.headBlockId
         try {
@@ -422,7 +442,7 @@ class HiveBroadcaster(
     private suspend fun signInternal(operations: List<Operation>, key: PrivateKey): SignedTransaction {
         if (operations.isEmpty()) throw BroadcastException.InvalidOperation("a transaction needs at least one operation")
         val ref = referenceInternal()
-        val expiration = ChainTime.fromEpochSeconds((nowMillis() + expirationMillis) / 1000)
+        val expiration = ChainTime.fromEpochSeconds((nowMillis() + clockOffset + expirationMillis) / 1000)
         val tx = Transaction(ref.refBlockNum, ref.refBlockPrefix, expiration, operations)
         val signed = SignedTransaction(tx, listOf(tx.sign(key, chainId).toHex()))
         if (signed.size > MAX_TRANSACTION_SIZE) throw BroadcastException.TooLarge(signed.size)
@@ -445,8 +465,14 @@ class HiveBroadcaster(
     }
 
     companion object {
-        /** How long a transaction this app signs stays valid: its expiration is this phone's clock plus this. */
+        /** How long a transaction this app signs stays valid: its expiration is the chain's clock plus this. */
         const val EXPIRATION_MILLIS = 60_000L
+
+        /** Heads of nodes that are all right are no further apart, so one this far ahead of the device's clock says that it is slow. */
+        private const val SLOW_CLOCK_MILLIS = 10_000L
+
+        /** No node that works is this far behind: then the device's clock is fast. */
+        private const val FAST_CLOCK_MILLIS = 30 * 60_000L
 
         /** Blocks behind head to reference: a block every live node has (see hive-tx). */
         const val TAPOS_DEPTH = 3

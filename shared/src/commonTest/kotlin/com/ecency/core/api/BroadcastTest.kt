@@ -1044,6 +1044,41 @@ class BroadcastTest {
         assertEquals(0, transport.broadcasts().size)
     }
 
+    /** The chain's head as each node of [NODES] tells it (null: no answer). */
+    private fun chainWithHeads(vararg times: String?, onBroadcast: suspend FakeTransport.(Sent) -> HttpResult = { FakeTransport.result(it, "null") }) =
+        chain(onBroadcast).let { all ->
+            FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else times[NODES.indexOf(req.node)]?.let { FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$it"}""") } ?: HttpResult(503, "")
+            }
+        }
+
+    private fun FakeTransport.expirations() = broadcasts().map { it.params.jsonArray.single().jsonObject.getValue("expiration").jsonPrimitive.content }
+
+    /** The chain's clock decides whether a transaction has expired, so a device whose clock is wrong writes its time. */
+    @Test
+    fun aDeviceWithAWrongClockSignsByTheChainsClock() = runTest {
+        for (wrong in listOf(-3 * 60_000L, -5 * 3_600_000L, 2 * 3_600_000L)) {
+            clock = now + wrong
+            var lost = true
+            val transport = chainWithHeads("2026-10-06T11:59:00", "2026-10-06T11:58:57", "2026-10-06T11:59:00") {
+                if (lost) HttpResult(502, "").also { lost = false } else FakeTransport.result(it, "null")
+            }
+            broadcaster(transport).vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations(), "$wrong: the next node gets it as well")
+        }
+    }
+
+    /** One node says nothing about the clock: it may have stopped. */
+    @Test
+    fun aNodeThatStoppedDoesNotChangeTheClock() = runTest {
+        for (others in listOf("2026-10-06T11:59:00", null)) {
+            val transport = chainWithHeads("2026-10-06T09:00:00", others, others)
+            broadcaster(transport).vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            assertEquals("2026-10-06T12:00:00", transport.expirations().single(), "$others")
+        }
+    }
+
     @Test
     fun chainHeadFailuresAreBroadcastErrors() = runTest {
         val down = FakeTransport { HttpResult(503, "") }

@@ -407,8 +407,8 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
     private var settleLoadsLeft = 0
 
     /**
-     * [account]'s sale of [amount] [symbol] may be on chain. [keySigned]: this app signed it, with an expiration of this
-     * phone's clock plus [KEY_TRANSACTION_LIFETIME_MILLIS] (HiveBroadcaster), written before now. Signed elsewhere (or
+     * [account]'s sale of [amount] [symbol] may be on chain. [keySigned]: this app signed it, with an expiration of the
+     * chain's clock plus [KEY_TRANSACTION_LIFETIME_MILLIS] (HiveBroadcaster), written before now. Signed elsewhere (or
      * its outcome undecided) the chain still caps it at acceptance plus [MAX_TRANSACTION_LIFETIME_MILLIS] ([undecided]: a late approval adds an hour), and the
      * first load sent after now bounds the acceptance by its head time.
      */

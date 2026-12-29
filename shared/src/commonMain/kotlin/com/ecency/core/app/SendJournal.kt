@@ -279,15 +279,12 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
             "within_reversible_block", "within_irreversible_block" -> JournalOutcome.WENT_THROUGH
             "expired_irreversible" -> JournalOutcome.NOT_SENT
             "too_old" -> JournalOutcome.UNCONFIRMED
-            // not in a block (a node's mempool is no block) and not expired yet by the chain's clock (the expiration is given):
-            // no need to read its head. A node that answers so long after the expiration ignores it; past
-            // [DEVICE_AGE_OUT_MILLIS] by the device clock the entry closes as unconfirmed (it only leaves the journal;
-            // nothing is ever signed from here)
-            "unknown", "within_mempool" -> {
-                val expires = runCatching { ChainTime.toEpochSeconds(e.expiration) * 1000 }.getOrElse { return JournalOutcome.UNCONFIRMED }
-                if (env.nowMillis() > expires + DEVICE_AGE_OUT_MILLIS) JournalOutcome.UNCONFIRMED else null
-            }
             else -> {
+                val expires = runCatching { ChainTime.toEpochSeconds(e.expiration) * 1000 }.getOrElse { return JournalOutcome.UNCONFIRMED }
+                // not in a block (a node's mempool is no block) and not expired yet by the chain's clock (the expiration is
+                // given): no need to read its head. A node that answers so long after the expiration ignores it: past
+                // [DEVICE_AGE_OUT_MILLIS] by the device's clock, which may be wrong, the head tells
+                if ((status == "unknown" || status == "within_mempool") && env.nowMillis() <= expires + DEVICE_AGE_OUT_MILLIS) return null
                 val head = try {
                     ChainTime.toEpochSeconds(env.api.hive.chainHead().time) * 1000
                 } catch (c: CancellationException) {
@@ -296,7 +293,6 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
                     ErrorReports.quiet(t, "sendJournal.chainHead")
                     return null
                 }
-                val expires = runCatching { ChainTime.toEpochSeconds(e.expiration) * 1000 }.getOrElse { return JournalOutcome.UNCONFIRMED }
                 if (head >= expires + HiveBroadcaster.AGE_OUT_MILLIS) JournalOutcome.UNCONFIRMED else null
             }
         }
@@ -411,7 +407,7 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
          */
         private const val MAX_ROUNDS = 130
 
-        /** Device-clock fallback for an "unknown" answer long after the expiration (a node ignoring it). */
+        /** So long after its expiration, by the device's clock, an "unknown" is not taken at its word (a node ignoring the expiration). */
         const val DEVICE_AGE_OUT_MILLIS = 24 * 3600_000L
         private val TX_ID = Regex("^[0-9a-f]{40}$")
     }

@@ -333,9 +333,8 @@ class WalletDeltaFixesTest {
     @Test
     fun anUndecidedSendResendsEveryFiveSecondsThenBacksOffItsLookups() = runTest {
         val w = WalletWorld(this)
-        // the device clock follows the virtual time from the real time (the broadcaster signs on the real clock)
-        val base = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        w.app.clock = { base + testScheduler.currentTime }
+        // the device clock follows the virtual time from where the signer's starts
+        w.app.clock = { TestApp.NOW + testScheduler.currentTime }
         // every node drops the connection after the request went out: it may have landed
         val rounds = mutableListOf<Long>()
         w.broadcastAnswer = {
