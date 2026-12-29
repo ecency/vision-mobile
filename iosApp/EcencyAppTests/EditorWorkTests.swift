@@ -36,6 +36,10 @@ final class EditorWorkTests: XCTestCase {
             auth: AuthServices.companion.offline()
         )
         app = AppContainer(env: env, options: LaunchOptions())
+    }
+
+    /// Unlocked and signed in. Called by the tests: the main thread cannot be waited for inside an async set-up.
+    private func start() {
         env.appLock.start()
         wait { $0.isLocked }
         unlock()
@@ -71,6 +75,7 @@ final class EditorWorkTests: XCTestCase {
     }
 
     func testAnEditorsWorkIsKeptUntilTheEditorIsLeft() throws {
+        start()
         let (item, work) = try openEditor()
         let args = work.model.args
         app.push(AppScreenDrafts(tab: 0))
@@ -83,6 +88,7 @@ final class EditorWorkTests: XCTestCase {
 
     /// Beside its list or, after a turn or a fold, in front of it: the same conversation, with what is typed in it.
     func testAConversationAndAPostGoOnAfterATurn() throws {
+        start()
         app.fit(width: 1000)
         app.selectTab(.chats)
         app.push(AppScreenChatThread(channelId: "ch-ecency", type: "O"), fromList: true)
@@ -105,6 +111,7 @@ final class EditorWorkTests: XCTestCase {
     }
 
     func testTheOpenSheetAndWhatItHoldsStayUnderTheLock() throws {
+        start()
         let (_, work) = try openEditor()
         work.sheet = .link
         let form = work.hold { SheetForm("typed") }

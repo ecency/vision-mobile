@@ -267,6 +267,7 @@ final class LoginTests: XCTestCase {
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(env.questions.current.takesYes(id: id))
         env.authLinks.decline(id: id)
+        await waitUntil { !overlay.isShowing }
         XCTAssertFalse(overlay.isShowing)
     }
 
