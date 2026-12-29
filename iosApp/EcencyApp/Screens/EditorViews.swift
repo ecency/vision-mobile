@@ -1208,7 +1208,7 @@ private struct SnippetsSheet: View {
 }
 
 /// What the poll sheet holds, from the poll [current] when the post has one.
-struct PollForm {
+struct PollForm: Equatable {
     var title = ""
     var choices = ["", ""]
     var end = Date().addingTimeInterval(Double(PollDraft.companion.DEFAULT_DAYS) * 86400)
@@ -1238,12 +1238,15 @@ struct PollSheet: View {
     private let current: PollDraft?
     private let onAttach: (PollDraft) -> Void
     private let onReset: () -> Void
+    /// Every change of a poll that is not attached yet.
+    private let onTyped: (PollDraft) -> Void
     @StateObject private var form: SheetForm<PollForm>
     @Environment(\.dismiss) private var dismiss
     @State private var more = false
 
-    init(current: PollDraft?, form: @autoclosure @escaping () -> SheetForm<PollForm>, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
+    init(current: PollDraft?, form: @autoclosure @escaping () -> SheetForm<PollForm>, onTyped: @escaping (PollDraft) -> Void = { _ in }, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
         self.current = current
+        self.onTyped = onTyped
         self.onAttach = onAttach
         self.onReset = onReset
         _form = StateObject(wrappedValue: form())
@@ -1296,6 +1299,7 @@ struct PollSheet: View {
                     .accessibilityIdentifier("poll-reset")
                 }
             }
+            .onChange(of: form.value) { _, _ in onTyped(draft) }
             .navigationTitle(EditorUiCopy.shared.CREATE_A_POLL).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
         }

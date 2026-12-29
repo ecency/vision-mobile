@@ -838,6 +838,77 @@ class EditorFlowsTest {
         assertEquals("the recording itself", listOf(recorded.single().lastPathSegment!!.substringAfterLast('/')), captureFiles())
     }
 
+    /** Choosing a video took longer than the lock's minute: it is copied and shown all the same. */
+    @Test
+    fun aVideoChosenForLongerThanTheLockWaitsIsThereAfterTheUnlock() {
+        launchWithLock()
+        openEditor()
+        write(body = "Start")
+        compose.onNodeWithTag("toolVideo").performScrollTo().performClick()
+        waitFor("videoFiles")
+        tap("videoFiles")
+        settle()
+        val picker = shadowOf(compose.activity).nextStartedActivityForResult.intent
+        val file = java.io.File(appContext.filesDir, "holiday.mp4").apply { writeBytes(ByteArray(3_000_000)) }
+        val video = editorEntry().peek<com.ecency.core.app.VideoUploadModel>("video")!!
+        compose.runOnUiThread {
+            shadowOf(compose.activity).receiveResult(picker, android.app.Activity.RESULT_OK, android.content.Intent().setData(android.net.Uri.fromFile(file)))
+            env.appLock.lockIfEnabled()
+        }
+        settle()
+        waitUntil { video.current.hasVideo }
+        assertEquals("its own name, not the copy's", "holiday.mp4", video.current.fileName)
+        unlock()
+        waitFor("videoStart")
+    }
+
+    /** Typed into the post options and not saved yet: still there after the app lock. */
+    @Test
+    fun aTemplateNameAndABeneficiaryStayInTheirFieldsUnderTheLock() {
+        launchWithLock()
+        openEditor()
+        write(title = "Week 40", body = "a week of news")
+        tap("postOptions")
+        waitFor("optionsSheet")
+        compose.onNodeWithTag("benefAccount").performScrollTo().performTextInput("alice")
+        compose.onNodeWithTag("benefPercent").performScrollTo().performTextInput("12")
+        compose.onNodeWithTag("saveTemplate").performScrollTo().performClick()
+        waitFor("templateName")
+        compose.onNodeWithTag("templateName").performTextInput("Weekly")
+        compose.runOnUiThread { env.appLock.lockIfEnabled() }
+        settle()
+        assertFalse(exists("editorBody"))
+        unlock()
+        waitFor("templateName")
+        compose.onNodeWithTag("templateName").assertTextContains("Weekly")
+        compose.onNodeWithTag("benefAccount").assertTextContains("alice")
+        compose.onNodeWithTag("benefPercent").assertTextContains("12")
+    }
+
+    /** A picture shared to a wave is read while the lock comes up: it is in the wave after the unlock. */
+    @Test
+    fun aPictureSharedToAWaveIsAttachedUnderTheLockToo() {
+        launchWithLock()
+        uploadGate.complete(Unit)
+        val picture = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(1600, 1200, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+        }.toByteArray()
+        val uri = android.net.Uri.parse("content://gallery.example/pictures/1.jpg")
+        val locked = java.util.concurrent.CountDownLatch(1)
+        shadowOf(appContext.contentResolver).registerInputStreamSupplier(uri) {
+            locked.await()
+            picture.inputStream()
+        }
+        compose.runOnUiThread { env.share.receive(listOf("Look"), listOf(uri.toString())) }
+        waitUntil { env.share.current.choosing }
+        compose.runOnUiThread { env.share.choose(com.ecency.core.app.ShareTarget.WAVE) }
+        waitFor("waveComposer")
+        compose.runOnUiThread { env.appLock.lockIfEnabled() }
+        waitUntil { env.appLock.current.hidesContent && !exists("waveComposer") }
+        locked.countDown()
+        waitUntil { env.waves.composer().current.imageUrl != null }
+    }
+
     /** The same for a profile picture: the photo exists nowhere else, the camera app wrote it for this app. */
     @Test
     fun aProfilePhotoTakenForLongerThanTheLockWaitsIsUploaded() {

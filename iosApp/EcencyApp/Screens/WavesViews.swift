@@ -836,9 +836,13 @@ struct WaveComposerSheet: View {
         }
         .themedSheet(isPresented: $pollSheet) {
             let current = state.poll?.renewed(millis: Int64(Date().timeIntervalSince1970 * 1000))
-            PollSheet(current: current, form: SheetForm(PollForm(current)), onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
+            // one the app lock closed halfway goes on where it was
+            let written = model.pollInWork?.renewed(millis: Int64(Date().timeIntervalSince1970 * 1000)) ?? current
+            PollSheet(current: current, form: SheetForm(PollForm(written)), onTyped: { model.pollTyped(poll: $0) },
+                      onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
                 .environment(\.appTheme, theme)
         }
+        .onChange(of: pollSheet) { _, shown in if !shown { model.pollClosed() } }
         .onChange(of: state.sent) { _, sent in if sent != nil { onClose() } }
         // a share link while the sheet is open: the model took the text, the editor follows
         .onChange(of: state.prefillSeq) { _, _ in text = composer.state.text }

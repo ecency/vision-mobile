@@ -181,7 +181,8 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
                 ?.takeIf { com.ecency.app.ShareIntents.acceptable(context, it) }
                 ?.let { uri ->
                     val appContext = context.applicationContext
-                    scope.launch {
+                    // not this screen's: the app lock or another tab may take it away meanwhile
+                    c.launch {
                         val image = com.ecency.app.EditorImages.prepare(appContext, uri, 0)
                         if (image == null) env.ui.toast(com.ecency.core.app.ShareCopy.INVALID_IMAGE) else c.attachPrepared(image)
                     }

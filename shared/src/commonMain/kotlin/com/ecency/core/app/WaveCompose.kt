@@ -677,6 +677,27 @@ class WaveComposeModel internal constructor(
         setState { it.copy(imageUrl = null) }
     }
 
+    /** The platform's reading of a shared picture ([attachPrepared]): it ends with the composer, not with the screen that opened it. */
+    fun launch(block: suspend () -> Unit) {
+        scope.launch { block() }
+    }
+
+    /**
+     * The poll being written, before it is attached. On iOS the app lock closes the composer and its sheets: the poll
+     * sheet opened next goes on with it (Android keeps the sheet itself).
+     */
+    var pollInWork: com.ecency.core.editor.PollDraft? = null
+        private set
+
+    fun pollTyped(poll: com.ecency.core.editor.PollDraft) {
+        pollInWork = poll
+    }
+
+    /** The poll sheet closed: by its user, unless the app is locked. */
+    fun pollClosed() {
+        if (!env.appLock.current.hidesContent) pollInWork = null
+    }
+
     /**
      * RN's poll button: attach, update (the wizard's result) or remove (null) the wave's poll. Only a valid poll
      * is attached (a question and no empty choice, the wizard's own rule).

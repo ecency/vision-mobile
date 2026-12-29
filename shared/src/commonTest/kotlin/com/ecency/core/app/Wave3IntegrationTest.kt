@@ -737,6 +737,27 @@ class Wave3IntegrationTest {
 
     private fun photo(size: Int = 10) = PickedImage(ByteArray(size), "photo.jpg", "image/jpeg", 1200, 800)
 
+    /** The app lock closes the poll sheet with its composer: the poll goes on where it was. Its user closing it drops it. */
+    @Test
+    fun aPollBeingWrittenIsKeptUnderTheAppLock() = runTest {
+        val w = WaveWorld(this)
+        com.ecency.core.secure.PinLock(KeyVault(w.app.store), 16).setPin("1234")
+        w.app.env.appLock.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.app.env.appLock.current.hidesContent)
+        val composer = w.app.env.waves.composer()
+        val poll = com.ecency.core.editor.PollDraft(title = "Tea or", choices = listOf("tea", ""), endTime = "2026-12-01T00:00:00.000Z")
+        composer.pollTyped(poll)
+        composer.pollClosed()
+        assertEquals(poll, composer.pollInWork)
+        "1234".forEach { w.app.env.appLock.enterDigit(it.digitToInt()) }
+        testScheduler.advanceUntilIdle()
+        assertFalse(w.app.env.appLock.current.hidesContent)
+        assertEquals(poll, w.app.env.waves.composer().pollInWork)
+        composer.pollClosed()
+        assertNull(composer.pollInWork)
+    }
+
     @Test
     fun aWaveImageIsPickedPreparedByThePlatformAndUploadedForTheComposersOwner() = runTest {
         val w = WaveWorld(this)

@@ -4631,6 +4631,33 @@ class EditorModelTest {
 
     /** A picture taken in the app is nowhere else: a failed upload keeps it until it is sent again or given up. */
     @Test
+    fun aPostWaitsForAPictureThatIsStillBeingRead() = runTest {
+        val w = World(this)
+        w.app.env.imageTransport = FakeImageHost()
+        w.app.env.imageHost = "https://images.example"
+        val m = w.newPost(this)
+        w.fill(m, this)
+        assertTrue(m.current.canSubmit)
+        val uploads = w.app.env.uploadsModel(m)
+        val read = CompletableDeferred<Unit>()
+        uploads.launch {
+            read.await()
+            uploads.upload(listOf(image("photo.jpg")), insert = true)
+        }
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.canSubmit, "it would go out without the picture")
+        assertNotNull(m.leavingQuestion(uploads, w.app.env.videoUploadModel(m)))
+        read.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(m.current.canSubmit)
+        // one that cannot be read keeps nothing waiting
+        uploads.launch { }
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.canSubmit)
+    }
+
+    @Test
     fun aPictureWhoseUploadFailedCanBeSentAgain() = runTest {
         val w = World(this)
         val host = FakeImageHost()

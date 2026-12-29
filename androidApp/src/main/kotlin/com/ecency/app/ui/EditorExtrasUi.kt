@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.aspectRatio
@@ -563,25 +562,21 @@ internal val RECORDING_BUSY: String get() = EditorUiCopy.RECORDING_BUSY
 internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecency.app.VideoCaptures.Start)? = null, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val context = LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val state by model.state.collectAsState()
     var notice by remember { mutableStateOf<String?>(null) }
+    // what is picked is read in the model's scope: the app lock may take this sheet away meanwhile
     // the one media picking layer (MediaPicker.kt): MP4 or MOV from the library or files, copied into the app's
     // cache first so the upload reads a file of its own (a withdrawn grant cannot break it)
-    // a large picked video is copied before it can be used: said while it runs (closing the sheet stops it)
-    var copying by remember { mutableStateOf(false) }
     val picker = com.ecency.app.rememberMediaPicker(MediaSurface.VIDEO, onRejected = { notice = it }) { uris ->
         val uri = uris.firstOrNull()
         if (uri != null) {
             val asked = model.asked
-            scope.launch {
-                copying = true
-                val copy = try {
-                    com.ecency.app.MediaPickers.copyVideoToCache(context.applicationContext, uri)
-                } finally {
-                    copying = false
-                }
-                if (copy == null) model.pickFailed() else com.ecency.app.EditorVideos.adopt(context, model, copy, asked = asked)
+            val appContext = context.applicationContext
+            val name = com.ecency.app.MediaPickers.nameOf(appContext, uri)
+            // a large one takes a while: said while it runs (closing the sheet stops it)
+            model.launchCopy {
+                val copy = com.ecency.app.MediaPickers.copyVideoToCache(appContext, uri)
+                if (copy == null) model.pickFailed() else com.ecency.app.EditorVideos.adopt(appContext, model, copy, asked = asked, name = name)
             }
         }
     }
@@ -591,9 +586,9 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
         val uri = uris.firstOrNull()
         if (uri != null) {
             val appContext = context.applicationContext
-            scope.launch {
+            model.launch {
                 val image = com.ecency.app.EditorImages.prepare(appContext, uri, 0)
-                if (image == null) notice = UiCopy.INVALID_IMAGE else model.setCustomThumb(image)
+                if (image == null) model.pickFailed(UiCopy.INVALID_IMAGE) else model.setCustomThumb(image)
             }
         }
     }
@@ -620,7 +615,7 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
         ) { Text(VideoUploadModel.RECORD, color = colors.blueText) }
         TextButton(onClick = ::choose, modifier = Modifier.testTag("videoChoose")) { Text(VideoUploadModel.CHOOSE, color = colors.blueText) }
         TextButton(onClick = picker::pickFromFiles, modifier = Modifier.testTag("videoFiles")) { Text(MediaPickCopy.FILES, color = colors.blueText) }
-        if (copying) {
+        if (state.copying) {
             Row(Modifier.padding(vertical = 8.dp).testTag("videoCopying"), verticalAlignment = Alignment.CenterVertically) {
                 Spinner(size = 18.dp)
                 Text(MediaPickCopy.PREPARING_VIDEO, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))

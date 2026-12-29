@@ -541,9 +541,19 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
         again.groupBy({ it.second }, { it.first }).forEach { (insert, files) -> upload(files, insert) }
     }
 
-    /** Work that belongs to these uploads and must not stop when the screen leaves composition (preparing picked files). */
+    /**
+     * Preparing picked files: it belongs to these uploads and must not stop when the screen leaves composition. The post
+     * waits for it as for the upload that follows, or it could go out without the picture.
+     */
     fun launch(block: suspend () -> Unit) {
-        scope.launch { block() }
+        scope.launch {
+            editor?.uploadsChanged(1)
+            try {
+                block()
+            } finally {
+                editor?.uploadsChanged(-1)
+            }
+        }
     }
 
     private fun dispatch(items: List<MediaInsert>) {

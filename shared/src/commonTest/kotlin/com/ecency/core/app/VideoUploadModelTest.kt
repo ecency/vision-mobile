@@ -12,6 +12,7 @@ import com.ecency.core.hive.GoldenVectors
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -388,6 +389,42 @@ class VideoUploadModelTest {
         assertTrue(m.current.canStart)
         m.dismissed()
         assertEquals(listOf("holiday.mp4"), released, "closed by the user, it goes: it is still in the library")
+    }
+
+    /** A large video is still being copied: the app lock does not stop it, closing the sheet does. */
+    @Test
+    fun aVideoBeingCopiedGoesOnUnderTheAppLockAndStopsWithItsSheet() = runTest {
+        val w = World(this, pin = "1234")
+        w.idle()
+        "1234".forEach { w.app.env.appLock.enterDigit(it.digitToInt()) }
+        w.idle()
+        val m = w.app.env.videoUploadModel(w.editor())
+        val released = mutableListOf<String>()
+        val copied = CompletableDeferred<Unit>()
+        m.launchCopy {
+            copied.await()
+            m.pick(picked(released, "holiday.mp4"))
+        }
+        w.idle()
+        assertTrue(m.current.copying)
+        w.app.env.appLock.lockIfEnabled()
+        m.dismissed()
+        copied.complete(Unit)
+        w.idle()
+        assertTrue(m.current.hasVideo)
+        assertFalse(m.current.copying)
+        "1234".forEach { w.app.env.appLock.enterDigit(it.digitToInt()) }
+        w.idle()
+        val never = CompletableDeferred<Unit>()
+        m.launchCopy {
+            never.await()
+            m.pick(picked(released, "other.mp4"))
+        }
+        w.idle()
+        m.dismissed()
+        never.complete(Unit)
+        w.idle()
+        assertFalse(m.current.hasVideo || m.current.copying, "closed by the user")
     }
 
     /** A video that had to be downloaded first arrives when another one was recorded: the recording stays. */

@@ -790,7 +790,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         "link" -> LinkDialog(state, openSheet, onInsert = { label, url, type -> model.insertLink(label, url, type) }) { sheet = null }
         "snippets" -> SnippetsSheet(remember { entry.get("snippets") { env.snippetsModel() } }, openSheet, onPick = { model.insertSnippet(it); sheet = null }) { sheet = null }
         "poll" -> PollSheet(state.pollToEdit(System.currentTimeMillis()), openSheet, onAttach = { model.setPoll(it); sheet = null }, onReset = { model.setPoll(null) }) { sheet = null }
-        "options" -> OptionsSheet(env, model, state) { sheet = null }
+        "options" -> OptionsSheet(env, model, state, openSheet) { sheet = null }
         "aiAssist" -> {
             val assist = openSheet.model { env.aiAssistModel(model) }
             // the AI hub: the image generator and dictation open in its place, each as it opened from the toolbar before
@@ -1039,14 +1039,14 @@ internal fun PollSheet(current: PollDraft?, form: OpenSheet, onAttach: (PollDraf
 /** RN postOptionsModal with its beneficiary section. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorState, onDismiss: () -> Unit) {
+private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorState, form: OpenSheet, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var later by remember { mutableStateOf(state.scheduledFor != null) }
-    var templateName by remember { mutableStateOf<String?>(null) }
-    var benefAccount by remember { mutableStateOf("") }
-    var benefPercent by remember { mutableStateOf("") }
+    var templateName by form.field<String?>("template") { null }
+    var benefAccount by form.field("benefAccount") { "" }
+    var benefPercent by form.field("benefPercent") { "" }
     var benefError by remember { mutableStateOf<String?>(null) }
     @Composable fun Label(text: String) = Text(text, color = colors.darkGray, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
