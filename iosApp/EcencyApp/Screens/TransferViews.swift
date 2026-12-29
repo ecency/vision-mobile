@@ -710,8 +710,8 @@ struct ManageAssetsView: View {
     @ViewBuilder private func sections(_ s: ManageAssetsState) -> some View {
         Section(copy.SELECTED_ASSETS) {
             if s.selected.isEmpty { Text(copy.NO_SELECTED_ASSETS).font(.footnote).foregroundStyle(theme.secondary) }
-            ForEach(s.selected, id: \.symbol) { a in
-                Button { model.toggle(symbol: a.symbol) } label: {
+            ForEach(s.selected, id: \.key) { a in
+                Button { model.toggle(asset: a) } label: {
                     HStack { Image(appIcon: .checkbox, filled: true).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
                 }
                 .accessibilityAddTraits(.isSelected)
@@ -721,8 +721,8 @@ struct ManageAssetsView: View {
         }
         .themedCardRow()
         Section(copy.AVAILABLE_ASSETS) {
-            ForEach(s.visibleAvailable, id: \.symbol) { a in
-                Button { model.toggle(symbol: a.symbol) } label: {
+            ForEach(s.visibleAvailable, id: \.key) { a in
+                Button { model.toggle(asset: a) } label: {
                     HStack { Image(appIcon: .checkbox).accessibilityHidden(true); AssetIconView(url: a.iconUrl, size: 24); Text(a.symbol) }
                 }
                 .accessibilityIdentifier("available-\(a.symbol)")

@@ -827,7 +827,10 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
 
 // ---- manage assets (RN screens/assetsSelect) ----
 
-data class SelectableAsset(val symbol: String, val name: String, val iconUrl: String?, val layer: AssetLayer)
+data class SelectableAsset(val symbol: String, val name: String, val iconUrl: String?, val layer: AssetLayer) {
+    /** A coin of another chain and a Hive Engine token can have one symbol: each is a row of its own. */
+    val key: String get() = "${layer.value}:$symbol"
+}
 
 data class ManageAssetsState(
     val user: String? = null,
@@ -900,7 +903,9 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
                 val known = selectable.firstOrNull { it.symbol == t.symbol && it.layer == layer }
                 SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, layer)
             }
-            setState { it.copy(selected = selected, available = selectable.filter { a -> selected.none { s -> s.symbol == a.symbol } }, isLoading = false) }
+            // the wallet shows the coin when both have one symbol, so no token is offered beside a coin that is shown
+            fun offered(a: SelectableAsset) = selected.none { s -> s.key == a.key || s.symbol == a.symbol && s.layer == AssetLayer.CHAIN }
+            setState { it.copy(selected = selected, available = selectable.filter(::offered), isLoading = false) }
         }
     }
 
@@ -911,13 +916,13 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
 
     fun setQuery(q: String) = setState { it.copy(query = q) }
 
-    fun toggle(symbol: String) = setState { s ->
-        val sel = s.selected.firstOrNull { it.symbol == symbol }
+    fun toggle(asset: SelectableAsset) = setState { s ->
+        val sel = s.selected.firstOrNull { it.key == asset.key }
         if (sel != null) {
             touched += sel
             s.copy(selected = s.selected - sel, available = listOf(sel) + s.available)
         } else {
-            val a = s.available.firstOrNull { it.symbol == symbol } ?: return@setState s
+            val a = s.available.firstOrNull { it.key == asset.key } ?: return@setState s
             s.copy(selected = s.selected + a, available = s.available - a)
         }
     }

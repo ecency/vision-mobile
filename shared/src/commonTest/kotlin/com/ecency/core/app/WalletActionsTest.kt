@@ -2513,7 +2513,7 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("LEO", "BNB"), m.current.selected.map { it.symbol })
         assertTrue(m.current.available.none { it.layer == com.ecency.core.api.wallet.AssetLayer.HIVE || it.layer == com.ecency.core.api.wallet.AssetLayer.POINTS })
-        m.toggle("BNB")
+        m.toggle(m.current.selected.single { it.symbol == "BNB" })
         m.confirm()
         testScheduler.advanceUntilIdle()
         val op = w.broadcastOps().single()

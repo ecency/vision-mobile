@@ -648,7 +648,7 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
             if (s.selected.isEmpty()) Text(WalletCopy.NO_SELECTED_ASSETS, color = colors.darkGray, fontSize = 13.sp)
             s.selected.forEachIndexed { i, a ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("selected:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = true, onCheckedChange = { model.toggle(a.symbol) })
+                    Checkbox(checked = true, onCheckedChange = { model.toggle(a) })
                     AssetIcon(a.iconUrl, 24.dp, "pick:${a.symbol}")
                     Text(a.symbol, color = colors.text, modifier = Modifier.weight(1f).padding(start = 8.dp))
                     IconButton(onClick = { model.move(i, i - 1) }, enabled = i > 0) {
@@ -661,8 +661,8 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
             }
             Text(WalletCopy.AVAILABLE_ASSETS, color = colors.darkGray, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
             s.visibleAvailable.forEach { a ->
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.toggle(a.symbol) }.padding(vertical = 4.dp).testTag("available:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = false, onCheckedChange = { model.toggle(a.symbol) })
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.toggle(a) }.padding(vertical = 4.dp).testTag("available:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = false, onCheckedChange = { model.toggle(a) })
                     AssetIcon(a.iconUrl, 24.dp, "pick:${a.symbol}")
                     Text(a.symbol, color = colors.text, modifier = Modifier.padding(start = 8.dp))
                 }
