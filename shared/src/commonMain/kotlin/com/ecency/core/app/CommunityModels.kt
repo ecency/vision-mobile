@@ -385,16 +385,20 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
         setState { it.copy(loadingMore = true) }
         job = scope.launch {
             try {
-                val page = env.communityApi.subscribers(name, cursor)
-                subscribers = subscribers + page.items
-                cursor = page.next
-                setState { it.copy(loadingMore = false, endReached = page.next == null) }
+                // past the pages whose accounts are all on the team, which has its rows already
+                for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
+                    val page = env.communityApi.subscribers(name, cursor)
+                    subscribers = subscribers + page.items
+                    cursor = page.next
+                    rebuild()
+                    if (page.next == null || current.members.size > s.members.size) break
+                }
+                setState { it.copy(loadingMore = false, endReached = cursor == null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 setState { it.copy(loadingMore = false, moreError = AppError.from(e, "communityMembers.loadMore")) }
             }
-            rebuild()
         }
     }
 

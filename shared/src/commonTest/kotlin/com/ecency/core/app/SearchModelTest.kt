@@ -107,6 +107,28 @@ class SearchModelTest {
         model.close()
     }
 
+    /** A page can hold only posts that are in the list already: it adds no row, so nothing on screen asks for the one after it. */
+    @Test
+    fun aPageWithoutANewPostIsReadPast() = runTest {
+        val known = listOf("a" to "1", "b" to "2")
+        val node = SearchNode().apply { pages = ArrayDeque(listOf(known, known, known.take(1), listOf("c" to "3"), listOf("d" to "4"))) }
+        val app = app(node)
+        val model = SearchModel(app.env)
+        model.submit("hive")
+        testScheduler.advanceUntilIdle()
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a/1", "b/2", "c/3"), model.current.posts.items.map { it.key })
+        assertFalse(model.current.posts.endReached)
+        // one that never has a new one ends
+        node.pages = ArrayDeque(List(50) { known })
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.posts.endReached)
+        assertTrue(node.pages.size > 40, "it does not read them all")
+        model.close()
+    }
+
     @Test
     fun aPastedPostLinkOpensThatPost() = runTest {
         val node = SearchNode()

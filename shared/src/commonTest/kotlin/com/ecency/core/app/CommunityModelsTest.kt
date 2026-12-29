@@ -467,6 +467,28 @@ class CommunityModelsTest {
         model.close()
     }
 
+    /** Every subscriber of a page can be one of the team, who has a row already: the next page is read at once. */
+    @Test
+    fun aPageOfOnlyTeamMembersIsReadPast() = runTest {
+        val node = CommunityNode()
+        val answers = node.handler()
+        fun page(names: List<String>) = names.joinToString(",", "[", "]") { """["$it","guest",null,""]""" }
+        val first = (1..100).map { "user${it.toString().padStart(3, '0')}" }
+        val pages = mapOf(null to first, "user100" to List(99) { "spike-mod" } + "spike-owner", "spike-owner" to listOf("user201"))
+        val app = TestApp(this) { req ->
+            if (req.method == "bridge.list_subscribers") FakeTransport.result(req, page(pages.getValue(req.params.jsonObject["last"]?.jsonPrimitive?.content))) else answers(req)
+        }
+        signedIn(app)
+        val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.members.any { it.account == "user201" })
+        assertTrue(model.current.endReached)
+        model.close()
+    }
+
     @Test
     fun membersThatDidNotLoadCanBeAskedForAgain() = runTest {
         val node = CommunityNode()

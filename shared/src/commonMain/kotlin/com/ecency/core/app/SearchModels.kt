@@ -306,10 +306,18 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
                     }
                     SearchPostsMode.SEARCH -> {
                         val since = SearchQueries.since(filters.date, env.nowMillis())
-                        val page = env.searchApi.search(q, filters.sort, HIDE_LOW, since, if (more) scrollId else null)
-                        rows = page.hits.map { SearchPostRow.of(it, env.proxyBase) }
-                        scrollId = page.scrollId
-                        end = page.hits.isEmpty() || page.scrollId == null
+                        val shown = if (more) current.posts.items.mapTo(HashSet()) { it.key } else emptySet()
+                        var found = emptyList<SearchPostRow>()
+                        // past the pages of posts that are in the list already; one search has only so many of them
+                        for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
+                            val page = env.searchApi.search(q, filters.sort, HIDE_LOW, since, if (more) scrollId else null)
+                            found = page.hits.map { SearchPostRow.of(it, env.proxyBase) }
+                            scrollId = page.scrollId
+                            val news = !more || found.any { it.key !in shown }
+                            end = page.hits.isEmpty() || page.scrollId == null || !news
+                            if (news || page.hits.isEmpty() || page.scrollId == null) break
+                        }
+                        rows = found
                     }
                 }
                 setState { s ->

@@ -27,4 +27,12 @@ internal class NextPage(private val scope: CoroutineScope, private val loadMore:
         }
         return true
     }
+
+    companion object {
+        /**
+         * How many more pages one read goes on for while none of them adds a row, as the wallet's history does
+         * ([AssetDetailsModel.MAX_AUTO_ADVANCE]): the screens ask when a new row comes into view, so nothing would ask on.
+         */
+        const val MORE_WITHOUT_ROWS = 5
+    }
 }

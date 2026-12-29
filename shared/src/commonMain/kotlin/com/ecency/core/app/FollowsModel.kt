@@ -80,17 +80,23 @@ class FollowsModel internal constructor(
     private fun load(reset: Boolean) {
         job?.cancel()
         if (reset) cursor = null
-        val start = cursor
         setState { it.copy(isLoading = reset, isLoadingMore = !reset, error = null, rows = if (reset) emptyList() else it.rows) }
         job = scope.launch {
             try {
                 val s = current
-                val names = env.api.hive.follows(s.username, s.following, start, PAGE_SIZE)
-                val fresh = if (start != null && names.firstOrNull() == start) names.drop(1) else names
-                val profiles = env.api.hive.profiles(fresh).associateBy { it.name }
-                // the node's order; accounts without a profile (deleted or not yet indexed) are left out, as the SDK
-                val rows = fresh.mapNotNull { n -> profiles[n]?.let { FriendRow(it.name, it.reputation, it.active) } }
-                cursor = names.lastOrNull() ?: start
+                var names = emptyList<String>()
+                var rows = emptyList<FriendRow>()
+                for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
+                    val start = cursor
+                    names = env.api.hive.follows(s.username, s.following, start, PAGE_SIZE)
+                    val fresh = if (start != null && names.firstOrNull() == start) names.drop(1) else names
+                    val profiles = env.api.hive.profiles(fresh).associateBy { it.name }
+                    // the node's order; accounts without a profile (deleted or not yet indexed) are left out, as the SDK
+                    rows = fresh.mapNotNull { n -> profiles[n]?.let { FriendRow(it.name, it.reputation, it.active) } }
+                    cursor = names.lastOrNull() ?: start
+                    // past a page of only those
+                    if (rows.isNotEmpty() || names.size < PAGE_SIZE) break
+                }
                 setState {
                     it.copy(
                         rows = ((if (reset) emptyList() else it.rows) + rows).distinctBy { r -> r.name },

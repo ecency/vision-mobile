@@ -80,6 +80,31 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** Accounts without a profile have no row: a page of only those is followed by the next one at once. */
+    @Test
+    fun aPageOfFollowersWithoutAProfileIsReadPast() = runTest {
+        val pages = mapOf(null to names("u", 0, 100), "u099" to listOf("u099") + names("v", 0, 99), "v098" to listOf("v098", "zoe"))
+        val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
+            when {
+                req.method == "condenser_api.get_followers" -> {
+                    val start = req.params.jsonArray[1].takeIf { it != JsonNull }?.jsonPrimitive?.content
+                    FakeTransport.result(req, pages.getValue(start).joinToString(",", "[", "]") { """{"follower":"$it","following":"alice","what":["blog"]}""" })
+                }
+                req.method == "bridge.get_profiles" && "\"v000\"" in req.params.toString() -> FakeTransport.result(req, "[]")
+                else -> null
+            }
+        }))
+        val model = app.env.followsModel("alice", following = false, count = 200)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(100, model.current.rows.size)
+        model.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals("zoe", model.current.rows.last().name)
+        assertTrue(model.current.endReached)
+        model.close()
+    }
+
     @Test
     fun followsErrorShowsRnFailTextAndRetries() = runTest {
         var fail = true
