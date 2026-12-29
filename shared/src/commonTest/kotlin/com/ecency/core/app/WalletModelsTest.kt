@@ -912,6 +912,25 @@ class WalletModelsTest {
         }
     }
 
+    /** Of the two kinds of conversions one that could not be read is not taken for none: the open ones stay. */
+    @Test
+    fun openConversionsStayWhileOneKindOfThemCannotBeRead() = runTest {
+        val w = world(this)
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_open_orders", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        w.rpc["condenser_api.get_collateralized_conversion_requests"] = {
+            """[{"id":1,"owner":"spike-voter","requestid":5,"collateral_amount":"5.000 HIVE","converted_amount":"1.000 HBD","conversion_date":"2026-10-08T00:00:00"}]"""
+        }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("5.000 HIVE"), d.current.pending.map { it.value })
+        w.rpc["condenser_api.get_collateralized_conversion_requests"] = { throw IllegalStateException("node down") }
+        d.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("5.000 HIVE"), d.current.pending.map { it.value })
+    }
+
     /** Review: the wallet details' delete sends an empty memo for a `#` one, as the transfer screen's does. */
     @Test
     fun aScheduleDeletedFromTheWalletDetailsSendsAnEmptyHashMemo() = runTest {

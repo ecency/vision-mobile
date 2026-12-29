@@ -194,12 +194,10 @@ class WalletApi(
             val o = e.obj() ?: return@mapNotNull null
             ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("amount").orEmpty(), o.str("conversion_date").orEmpty(), false)
         }
-        val collateral = runCatching {
-            list("condenser_api.get_collateralized_conversion_requests", one(account)).mapNotNull { e ->
-                val o = e.obj() ?: return@mapNotNull null
-                ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("collateral_amount").orEmpty(), o.str("conversion_date").orEmpty(), true)
-            }
-        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
+        val collateral = list("condenser_api.get_collateralized_conversion_requests", one(account)).mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("collateral_amount").orEmpty(), o.str("conversion_date").orEmpty(), true)
+        }
         (plain + collateral).sortedBy { it.requestId }
     }
 
