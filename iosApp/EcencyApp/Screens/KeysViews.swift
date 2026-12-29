@@ -170,6 +170,9 @@ private struct KeyBoxView: View {
             // the row is as tall as the value box; the copy button fills that height and no more
             .fixedSize(horizontal: false, vertical: true)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            if let warning = row.warning {
+                Text(warning).font(.caption).foregroundStyle(theme.dangerText).accessibilityIdentifier("key-warning-\(row.role.name)")
+            }
         }
     }
 }

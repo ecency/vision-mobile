@@ -186,6 +186,7 @@ private fun KeyBox(row: KeyRow, onButton: () -> Unit, onCopy: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Text("⧉", color = Color.White, fontSize = 18.sp) }
         }
+        row.warning?.let { Text(it, color = colors.redText, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("keyWarning:${row.role.name}")) }
         // a private key is shown for reading only where the clipboard cannot be cleared again (below Android 9)
         if (!canCopy) Text(AndroidCopy.KEY_COPY_UNAVAILABLE, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).testTag("keyCopyUnavailable:${row.role.name}"))
     }
