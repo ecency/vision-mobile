@@ -198,9 +198,22 @@ class ManageAssetsTest {
         assertEquals("BNB", picked.name)
         assertEquals(null, picked.iconUrl)
         assertEquals(listOf("BEE", "LEO"), m.current.available.map { it.symbol }.sorted())
-        // nor when the portfolio cannot be read
+    }
+
+    /** The tokens to add come from the balances: without them the list would be short without a word. */
+    @Test
+    fun balancesThatCannotBeReadAreAnErrorWithARetry() = runTest {
+        val w = world(this, "[$bnb]")
+        val portfolio = w.http.getValue("/wallet-api/portfolio-v2")
         w.http["/wallet-api/portfolio-v2"] = { HttpResult(500, "") }
-        assertEquals(listOf("BEE"), w.opened(this).current.available.map { it.symbol })
+        val m = w.opened(this)
+        assertNothingToSave(w, m, this)
+        w.chainTokens(bnb)
+        w.http["/wallet-api/portfolio-v2"] = portfolio
+        m.retry()
+        advanceUntilIdle()
+        assertNull(m.current.loadError)
+        assertEquals(listOf("LEO"), m.current.available.map { it.symbol })
     }
 
     /** A profile only in the old json_metadata moves along: hivemind reads nothing of it once a posting one exists. */

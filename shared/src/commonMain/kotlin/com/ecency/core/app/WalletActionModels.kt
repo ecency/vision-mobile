@@ -835,7 +835,7 @@ data class ManageAssetsState(
     val available: List<SelectableAsset> = emptyList(),
     val query: String = "",
     val isLoading: Boolean = true,
-    /** The account's tokens could not be read: no lists and nothing to save until a [ManageAssetsModel.retry] reads them. */
+    /** The account's tokens or its balances could not be read: no lists and nothing to save until a [ManageAssetsModel.retry] reads them. */
     val loadError: AppError? = null,
     val saving: Boolean = false,
     val error: String? = null,
@@ -875,8 +875,9 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
             setState { it.copy(user = user) }
-            existing = try {
-                tokensOf(ProfileWrites.checkedBase(env, user).base.profile)
+            val all = try {
+                existing = tokensOf(ProfileWrites.checkedBase(env, user).base.profile)
+                env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -884,7 +885,6 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
                 setState { it.copy(isLoading = false, loadError = AppError.from(e, "manageAssets.load").copy(retryable = true)) }
                 return@launch
             }
-            val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
             val selectable = all.filter { it.layer != AssetLayer.HIVE && it.layer != AssetLayer.POINTS }.map(::selectable).toMutableList()
             // RN: engine balances the portfolio did not list can still be picked, but none named like a coin
             runCatching { env.walletApi.engineBalances(user) }.getOrNull()?.keys?.forEach { sym ->
