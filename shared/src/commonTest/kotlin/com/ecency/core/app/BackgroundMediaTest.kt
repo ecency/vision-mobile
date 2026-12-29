@@ -104,6 +104,28 @@ class BackgroundMediaTest {
     }
 
     @Test
+    fun theAnswersThePhoneKeptGoWithEveryAccountThatLeaves() = runTest {
+        val app = TestApp(this) { TestApp.chain(it) ?: HttpResult(500, "") }
+        listOf("spike-alice", "spike-bob").forEach { name ->
+            KeyVault(app.store).save(VaultAccount(name, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$name"))
+        }
+        KeyVault(app.store).setCurrentUsername("spike-alice")
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        var emptied = 0
+        app.env.forgetAnswers = { emptied++; error("the system refused") }
+        app.env.session.logout("spike-bob")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, emptied)
+        app.env.session.logout("spike-alice")
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, emptied)
+        app.env.resetAfterWipe()
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, emptied)
+    }
+
+    @Test
     fun theEnvironmentCardFollowsTheLockSetting() = runTest {
         val app = TestApp(this) { TestApp.chain(it) ?: HttpResult(500, "") }
         val model = app.env.listenModel("alice", "walk")

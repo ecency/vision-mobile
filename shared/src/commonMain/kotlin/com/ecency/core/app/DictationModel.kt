@@ -63,10 +63,17 @@ object DictationClips {
     /** The tag a clip's name carries; null for a clip of a build that did not tag them. */
     fun tagOf(name: String): String? = name.take(TAG_LENGTH).takeIf { isTag(it) && name.getOrNull(TAG_LENGTH) == '_' }
 
-    /** A sheet of [owner] tidies up: that account's clips go, except [keep] (the one its unanswered request waits for). */
-    fun purgeOwn(recorder: DictationRecorder, owner: String, keep: String?, alsoKeep: String? = null) {
+    /**
+     * A sheet of [owner] tidies up: that account's stray clips go (what a killed app left half recorded). The ones a
+     * request of the account names stay, whichever editor it was made in: unsent, or needed to fetch a paid answer. Main thread.
+     */
+    internal suspend fun tidy(env: AppEnvironment, recorder: DictationRecorder, owner: String) {
         val tag = tag(owner)
-        recorder.clipNames().filter { it != keep && it != alsoKeep && tagOf(it) == tag }.forEach(recorder::delete)
+        // listed before the requests are read: a clip that is recorded meanwhile is not among them
+        val own = recorder.clipNames().filter { tagOf(it) == tag }.ifEmpty { return }
+        // the device cannot say which are needed: none goes
+        val needed = env.paidIntents.named(owner, DictationModel.KIND, "clip") ?: return
+        own.filter { it !in needed }.forEach(recorder::delete)
     }
 
     /**
@@ -80,6 +87,49 @@ object DictationClips {
 }
 
 enum class DictationPhase { IDLE, RECORDING, TRANSCRIBING }
+
+/**
+ * Why a stopped recording waits unsent. Its [code] is stored with the recording ([PaidIntent.held]); the text is read
+ * when it is shown, in the language of that moment.
+ */
+internal enum class HeldReason(val code: String) {
+    LOCKED("locked"),
+    NO_BACKGROUND("no_background"),
+    STOPPED("stopped"),
+    FOCUS_LOST("focus_lost"),
+    INTERRUPTED("interrupted"),
+    ACCOUNT("account"),
+
+    /** The sheet closed, or the app ended before the recording was sent. */
+    CLOSED("closed"),
+
+    /** Stopped under "Stop (Free)", and no longer free. */
+    COST("cost"),
+
+    /** The server could not transcribe it and charged nothing. */
+    FAILED("failed"),
+    ;
+
+    val text: String
+        get() = when (this) {
+            LOCKED -> DictationModel.HELD_LOCKED
+            NO_BACKGROUND -> DictationModel.HELD_NO_BACKGROUND
+            STOPPED -> DictationModel.HELD_STOPPED
+            FOCUS_LOST -> DictationModel.HELD_FOCUS_LOST
+            INTERRUPTED -> DictationModel.HELD_INTERRUPTED
+            ACCOUNT -> DictationModel.HELD_ACCOUNT
+            CLOSED -> DictationModel.HELD_CLOSED
+            COST -> L.native.dictation.noLongerFree
+            FAILED -> DictationModel.FAILED
+        }
+
+    /** The recording was stopped, which is no failure: the alert says so in its title. */
+    val isStop: Boolean get() = this != COST && this != FAILED
+
+    companion object {
+        fun of(code: String?): HeldReason = entries.firstOrNull { it.code == code } ?: CLOSED
+    }
+}
 
 data class DictationState(
     val owner: String? = null,
@@ -107,8 +157,8 @@ data class DictationState(
 ) {
     /**
      * [CHECK]: the request may have been charged, only its key may be sent again. [TRY]: it was refused uncharged
-     * (RN "Try again"). [CONFIRM]: the clip was stopped under "Stop (Free)" but is no longer free; nothing was
-     * sent, and it only goes out when the user taps the button that now names the cost.
+     * (RN "Try again"). [CONFIRM]: the clip waits unsent ([HeldReason]), and it only goes out when the user taps the
+     * button that names the cost.
      */
     enum class Retry { CHECK, TRY, CONFIRM }
 
@@ -195,13 +245,13 @@ data class DictationState(
  *   is "Check again", never a second upload by itself and never a new key.
  * - A recording starts only in the foreground, unlocked, for the editor's account. It goes on in the
  *   background (Android's `microphone` foreground service with its notification, iOS's audio background mode,
- *   [DictationSessions]); the notification's Stop holds the clip unsent (it is reachable on the lock screen). It stops and is thrown away on an account
- *   change, a logout or wipe and when the sheet (or its composer) closes: a clip that was thrown away is never
- *   uploaded, so it costs nothing. The app lock engaging (on the return after the lock timeout) or the system
- *   taking the microphone (a call) stops it and keeps the clip unsent until the user taps "Transcribe" after the
- *   unlock, or gives it up.
- * - The clip's file is deleted as soon as its request is settled, given up or interrupted, and stray files go
- *   when the sheet opens.
+ *   [DictationSessions]); the notification's Stop holds the clip unsent (it is reachable on the lock screen).
+ * - What was recorded is never thrown away without the user's "Give up": the app lock, a call, another account, the
+ *   sheet closing or the app ending stop a recording and keep its clip unsent ([PaidIntent.held], stored with the
+ *   editor it was made in) until the user taps "Transcribe" in that editor's sheet. RN dropped it when the sheet
+ *   closed. Only a logout or a wipe deletes it with the account.
+ * - The clip's file is deleted as soon as its transcript is in the text, or it is given up. Files no request names
+ *   go when a sheet of their account opens or closes ([DictationClips.tidy]).
  */
 class DictationModel internal constructor(private val env: AppEnvironment, private val editor: AiTextTarget) :
     StateModel<DictationState>(DictationState(), env.dispatchers) {
@@ -209,6 +259,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     private var started = false
     private var startedAtMillis = 0L
     private var tick: Job? = null
+    private var ticks = 0
 
     /** The current clip may have reached the server: it was read and handed to the transport, now or before a restart. */
     private var mayHaveBeenSent = false
@@ -217,26 +268,24 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     /** The platform shows this recording in the background (notification and Stop); else it may not go on there. */
     private var backgroundShown = true
 
-    /** A stopped clip that waits for the user's yes to its cost ([DictationState.Retry.CONFIRM]). */
-    private var held: Pair<String, Long>? = null
     private val recorder: DictationRecorder? get() = env.dictationRecorder
 
     fun start() {
         if (started) return
         started = true
         val owner = editor.aiOwner ?: return
-        val f = PaidFlow(env, owner, KIND, editor.paidScope, PaidRunner(env, ::send, ::parse), ::ends)
+        val f = PaidFlow(env, owner, KIND, editor::paidScope, PaidRunner(env, ::send, ::parse), ::ends)
         flow = f
         setState { it.copy(owner = owner, unavailable = recorder == null) }
-        // a recording never outlives the lock screen or its account
+        // a recording never goes on behind the lock screen or for another account
         scope.launch { env.appLock.state.collect { if (it.hidesContent) locked() } }
         // nothing visible would be left to stop it: a recording without its background notification stops on leaving
-        scope.launch { env.events.collect { if (it is AppEvent.Backgrounded && !backgroundShown) holdRecording(HELD_NO_BACKGROUND) } }
+        scope.launch { env.events.collect { if (it is AppEvent.Backgrounded && !backgroundShown) holdRecording(HeldReason.NO_BACKGROUND) } }
         scope.launch {
             env.session.state.collect {
-                if (it.username != owner) interrupt()
+                if (it.username != owner) stopKeeping(HeldReason.ACCOUNT)
                 // signed out or wiped: the account's clip does not stay behind for a "Check again" that can never run
-                if (env.localDrafts.hasLeft(owner)) keptClip()
+                dropIfLeft()
             }
         }
         scope.launch {
@@ -246,26 +295,14 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                 // the clip is gone: its request cannot be asked for again, and that is said, not hidden
                 f.settle()
                 setState { it.copy(alert = CLIP_LOST) }
+            } else if (earlier?.held != null) {
+                // recorded in this editor and not sent (README "Background media")
+                waits(HeldReason.of(earlier.held), earlier.payload.long("duration_ms") ?: 0)
             } else if (earlier != null) {
                 mayHaveBeenSent = true
                 setState { it.copy(retry = DictationState.Retry.CHECK, notice = PaidCopy.RESTORED) }
-            } else {
-                // a clip the lock stopped while this editor's sheet was away (README "Background media")
-                env.dictationSessions.take(owner, editor.paidScope)?.let { h ->
-                    if (withContext(dispatchers.io) { recorder?.read(h.clip) } != null) {
-                        held = h.clip to h.millis
-                        setState {
-                            it.copy(
-                                retry = DictationState.Retry.CONFIRM,
-                                seconds = ((h.millis + 999) / 1000).toInt(),
-                                alert = h.message,
-                                heldAlert = h.message,
-                            )
-                        }
-                    }
-                }
             }
-            recorder?.let { DictationClips.purgeOwn(it, owner, keptClip(), held?.first ?: env.dictationSessions.heldClip(owner)) }
+            recorder?.let { DictationClips.tidy(env, it, owner) }
             refresh(owner)
         }
     }
@@ -310,9 +347,15 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     private fun parse(json: kotlinx.serialization.json.JsonElement): String? =
         (json.obj()?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= MAX_TEXT }
 
-    /** RN keeps the clip and its key after 402 and 429 ("Try again"); other answers end as in [PaidFlow.endsIntent]. */
-    private fun ends(outcome: PaidOutcome<*>): Boolean =
-        if (outcome is PaidOutcome.Refused && (outcome.status == 402 || outcome.status == 429)) false else PaidFlow.endsIntent(outcome)
+    /**
+     * RN keeps the clip and its key after 402 and 429 ("Try again"); other refusals end as in [PaidFlow.endsIntent]. A
+     * transcript ends it once it is in the text ([submit]).
+     */
+    private fun ends(outcome: PaidOutcome<*>): Boolean = when {
+        outcome is PaidOutcome.Delivered -> false
+        outcome is PaidOutcome.Refused && (outcome.status == 402 || outcome.status == 429) -> false
+        else -> PaidFlow.endsIntent(outcome)
+    }
 
     /** A recording starts only in the foreground, unlocked, for the editor's account. */
     private fun mayRecord(): Boolean = env.isForeground && maySend()
@@ -328,13 +371,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val s = current
         when {
             s.phase == DictationPhase.RECORDING -> stop()
-            s.retry == DictationState.Retry.CONFIRM -> if (!s.busy && maySend()) held?.let { (clip, millis) ->
-                held = null
-                env.dictationSessions.release(clip)
-                setState { it.copy(retry = null) }
-                submit(clip, millis)
-            }
-            s.retry != null -> if (!s.busy) submit()
+            // points are spent for the account that recorded, unlocked; a request that went out before is asked for as it is
+            s.retry != null -> if (!s.busy && (flow?.intent?.held == null || maySend())) submit()
             else -> record()
         }
     }
@@ -372,9 +410,11 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         backgroundShown = env.dictationSessions.started(this)
         val max = current.price?.maxSeconds ?: DEFAULT_MAX_SECONDS
         tick?.cancel()
+        ticks = 0
         tick = scope.launch {
             while (true) {
                 delay(TICK_MILLIS)
+                ticks++
                 val elapsed = (env.nowMillis() - startedAtMillis).coerceAtLeast(0)
                 setState { it.copy(seconds = ((elapsed + 999) / 1000).toInt()) }
                 // RN: a second before the server's cap, so the clip is not refused after its upload
@@ -399,10 +439,12 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             setState { it.copy(phase = DictationPhase.IDLE, recorderFailed = true) }
             return
         }
+        if (droppedAsEmpty(path, elapsed)) return
+        // a stored request from here on, unsent until it goes out: whatever ends the sheet or the app now, it is offered again
+        keep(path, elapsed, HeldReason.CLOSED)
         // stopping is the moment points are spent: only for the account that owns the editor, signed in right now
         if (!maySend()) {
-            r.delete(path)
-            setState { it.copy(phase = DictationPhase.IDLE, seconds = 0) }
+            waits(if (env.appLock.current.hidesContent) HeldReason.LOCKED else HeldReason.ACCOUNT, elapsed)
             return
         }
         val seconds = ((elapsed + 999) / 1000).toInt()
@@ -418,53 +460,73 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                 val cost = current.price?.cost(seconds)
                 if (cost == 0.0) {
                     setState { it.copy(phase = DictationPhase.IDLE) }
-                    submit(path, elapsed)
+                    submit()
                 } else {
-                    held = path to elapsed
-                    setState {
-                        it.copy(phase = DictationPhase.IDLE, retry = DictationState.Retry.CONFIRM, alert = cost?.let { c -> L.native.dictation.noLongerFreeCost(cost = PaidCalls.format(c)) } ?: L.native.dictation.noLongerFree)
-                    }
+                    keep(path, elapsed, HeldReason.COST)
+                    waits(HeldReason.COST, elapsed)
+                    if (cost != null) setState { it.copy(alert = L.native.dictation.noLongerFreeCost(cost = PaidCalls.format(cost))) }
                 }
             }
             return
         }
-        submit(path, elapsed)
+        submit()
     }
 
-    /** Sends the clip: a new one ([path]), or the one that is waiting for its result. */
-    private fun submit(path: String? = null, durationMillis: Long = 0) {
+    /** The clip [path] is this editor's request now, not sent yet. */
+    private fun keep(path: String, millis: Long, reason: HeldReason) {
+        flow?.hold(buildJsonObject { put("clip", path); put("duration_ms", millis) }, reason.code)
+    }
+
+    /** The clip that was kept waits for the user's tap on the button that names its cost. */
+    private fun waits(reason: HeldReason, millis: Long) = setState {
+        it.copy(
+            phase = DictationPhase.IDLE,
+            seconds = ((millis + 999) / 1000).toInt(),
+            retry = DictationState.Retry.CONFIRM,
+            alert = reason.text,
+            heldAlert = if (reason.isStop) reason.text else null,
+        )
+    }
+
+    /** Sends the clip that was kept: for the first time, or again for its result. */
+    private fun submit() {
         val f = flow ?: return
+        val request = f.intent ?: return
         val r = recorder ?: return
+        val clip = request.payload.str("clip") ?: return
         if (current.phase == DictationPhase.TRANSCRIBING) return
-        setState { it.copy(phase = DictationPhase.TRANSCRIBING, alert = null) }
+        setState { it.copy(phase = DictationPhase.TRANSCRIBING, retry = it.retry.takeIf { request.held == null }, alert = null) }
         scope.launch {
-            if (path != null) {
-                // a new clip is checked before it becomes a paid request: unreadable or over the size the server takes
+            if (request.held != null) {
+                // a new clip is checked before it is a paid request: unreadable or over the size the server takes
                 mayHaveBeenSent = false
-                if (withContext(dispatchers.io) { r.read(path) } == null) {
-                    r.delete(path)
+                if (withContext(dispatchers.io) { r.read(clip) } == null) {
+                    f.settle()
+                    r.delete(clip)
                     setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, alert = NOT_READ) }
                     return@launch
                 }
             }
-            val outcome = f.ask(
-                payload = { buildJsonObject { put("clip", path.orEmpty()); put("duration_ms", durationMillis) } },
-                onPending = { setState { it.copy(notice = PaidCopy.PENDING) } },
-            )
-            val clip = f.intent?.payload?.str("clip")
+            val outcome = f.ask(payload = { request.payload }, onPending = { setState { it.copy(notice = PaidCopy.PENDING) } })
             when (outcome) {
                 is PaidOutcome.Delivered -> if (!f.ownerSignedIn()) {
                     // the payer switched away while it ran: the clip and its key stay for their "Check again"
                     setState { it.copy(phase = DictationPhase.IDLE, retry = DictationState.Retry.CHECK, alert = PaidCopy.otherAccount(f.owner)) }
                 } else {
-                    path?.let(r::delete)
-                    DictationClips.purgeOwn(r, f.owner, null)
                     val text = outcome.value
-                    when {
+                    val silent = Js.trim(text).isEmpty()
+                    if (silent || editor.insertDictation(text)) {
+                        f.settle()
                         // RN: a silent clip still costs points, so it is said
-                        Js.trim(text).isEmpty() -> setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, retry = null, notice = null, alert = EMPTY) }
-                        editor.insertDictation(text) -> setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, retry = null, notice = null, segments = it.segments + 1) }
-                        else -> setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, retry = null, notice = null, alert = PaidCopy.otherAccount(f.owner)) }
+                        setState {
+                            it.copy(
+                                phase = DictationPhase.IDLE, seconds = 0, retry = null, notice = null,
+                                alert = if (silent) EMPTY else null, segments = if (silent) it.segments else it.segments + 1,
+                            )
+                        }
+                    } else {
+                        // the text takes nothing right now (it is being published): paid for, so it can be fetched again
+                        setState { it.copy(phase = DictationPhase.IDLE, retry = DictationState.Retry.CHECK, notice = PaidCopy.RESTORED) }
                     }
                     refresh(f.owner)
                 }
@@ -473,8 +535,9 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     it.copy(phase = DictationPhase.IDLE, retry = DictationState.Retry.CHECK, notice = if (f.stored) PaidCopy.UNKNOWN else PaidCopy.UNKNOWN + " " + PaidCopy.NOT_STORED)
                 }
                 is PaidOutcome.Refused -> {
+                    // not transcribed and not charged: the recording stays for "Try again" (RN too), as a new request
+                    if (f.intent == null && outcome.status >= 500) f.hold(request.payload, HeldReason.FAILED.code)
                     val kept = f.intent != null
-                    if (!kept) DictationClips.purgeOwn(r, f.owner, null)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
                         PaidCalls.NOT_SENT -> if (mayHaveBeenSent) CLIP_LOST else NOT_READ
@@ -486,14 +549,14 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     }
                     val retry = when {
                         !kept -> null
-                        outcome.status == 402 || outcome.status == 429 -> DictationState.Retry.TRY
+                        outcome.status == 402 || outcome.status == 429 || outcome.status >= 500 -> DictationState.Retry.TRY
                         else -> DictationState.Retry.CHECK
                     }
                     setState { it.copy(phase = DictationPhase.IDLE, seconds = if (kept) it.seconds else 0, retry = retry, notice = if (kept) it.notice else null, alert = alert) }
                     if (!kept) refresh(f.owner)
                 }
             }
-            if (clip != null && (f.intent == null || env.localDrafts.hasLeft(f.owner))) r.delete(clip)
+            if (f.intent == null || env.localDrafts.hasLeft(f.owner)) r.delete(clip)
         }
     }
 
@@ -501,14 +564,6 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     fun giveUp() {
         val f = flow ?: return
         if (current.busy || current.retry == null) return
-        held?.let { (clip, _) ->
-            // never sent: thrown away without any charge
-            held = null
-            env.dictationSessions.release(clip)
-            recorder?.delete(clip)
-            setState { it.copy(retry = null, notice = null, seconds = 0) }
-            return
-        }
         scope.launch {
             val clip = f.intent?.payload?.str("clip")
             f.settle()
@@ -517,10 +572,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         }
     }
 
-    /**
-     * The app locked, left the foreground, another account signed in, or the sheet is closing: a recording in
-     * progress stops and is thrown away. Nothing is uploaded, so nothing is charged.
-     */
+    /** The account left the device: a recording in progress stops and is thrown away. Nothing is uploaded, so nothing is charged. */
     fun interrupt() {
         tick?.cancel()
         env.dictationSessions.ended(this)
@@ -537,21 +589,30 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         if (current.phase == DictationPhase.RECORDING) stop()
     }
 
+    /** The sheet left the screen and nobody closed it (another screen, the lock): a recording never goes on out of sight in the app. */
+    fun sheetHidden() = stopKeeping(leftReason)
+
+    private val leftReason get() = if (env.appLock.current.hidesContent) HeldReason.LOCKED else HeldReason.CLOSED
+
     internal fun backgroundUnavailable() {
         backgroundShown = false
-        if (!env.isForeground) holdRecording(HELD_NO_BACKGROUND)
+        if (!env.isForeground) holdRecording(HeldReason.NO_BACKGROUND)
     }
 
     /** The lock engaged: a recording stops and waits, unsent, behind it; a permission prompt is dropped. */
-    private fun locked() {
-        if (current.phase == DictationPhase.RECORDING) holdRecording(HELD_LOCKED) else interrupt()
+    private fun locked() = stopKeeping(HeldReason.LOCKED)
+
+    /** A recording stops and waits unsent, for [reason]; a permission prompt is dropped. */
+    private fun stopKeeping(reason: HeldReason) {
+        val leaves = current.owner?.let(env.localDrafts::hasLeft) == true
+        if (current.phase == DictationPhase.RECORDING && !leaves) holdRecording(reason) else interrupt()
     }
 
     /**
      * Stops a recording and keeps its clip unsent ([DictationState.Retry.CONFIRM]): it goes out only when the user taps
      * "Transcribe" (unlocked, the owner signed in), or is deleted by "Give up". Nothing is charged until then.
      */
-    internal fun holdRecording(message: String) {
+    internal fun holdRecording(reason: HeldReason) {
         if (current.phase != DictationPhase.RECORDING) return
         val r = recorder ?: return
         tick?.cancel()
@@ -563,40 +624,38 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, recorderFailed = true) }
             return
         }
-        held?.let { (old, _) -> r.delete(old); env.dictationSessions.release(old) }
-        held = path to elapsed
-        current.owner?.let { env.dictationSessions.hold(DictationSessions.Held(it, editor.paidScope, path, elapsed, message)) }
-        setState {
-            it.copy(
-                phase = DictationPhase.IDLE,
-                seconds = ((elapsed + 999) / 1000).toInt(),
-                retry = DictationState.Retry.CONFIRM,
-                alert = message,
-                heldAlert = message,
-            )
-        }
-    }
-
-    override fun close() {
-        // the lock cover may close the sheet before the lock's own collector ran (Android leaves the composer out
-        // behind it): a recording is held for the next sheet, never thrown away by the lock
-        if (current.phase == DictationPhase.RECORDING && env.appLock.current.hidesContent) holdRecording(HELD_LOCKED) else interrupt()
-        // a clip whose request has no answer stays for "Check again"; everything else goes
-        // and a clip the lock held stays for the next sheet of this editor
-        if (started) runCatching { val f = flow; val r = recorder; if (f != null && r != null) DictationClips.purgeOwn(r, f.owner, keptClip(), env.dictationSessions.heldClip(f.owner)) }
-        super.close()
+        if (droppedAsEmpty(path, elapsed)) return
+        keep(path, elapsed, reason)
+        waits(reason, elapsed)
     }
 
     /**
-     * The clip of this sheet's unanswered request, the one file a purge keeps. For an account that left the device
-     * (logout, wipe) there is none: its clip is deleted here, as the teardown deleted its stored request.
+     * A clip too short for a word (a double tap on Record, which ends in Stop) goes, and costs nothing: it is said.
+     * [millis] is the phone's clock, which can be set back meanwhile: the ticks have to agree before a clip goes.
      */
-    private fun keptClip(): String? {
-        val f = flow ?: return null
-        val clip = f.intent?.payload?.str("clip") ?: return null
-        if (!env.localDrafts.hasLeft(f.owner)) return clip
-        runCatching { recorder?.delete(clip) }
-        return null
+    private fun droppedAsEmpty(path: String, millis: Long): Boolean {
+        if (maxOf(millis, ticks * TICK_MILLIS) >= MIN_CLIP_MILLIS) return false
+        runCatching { recorder?.delete(path) }
+        setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, alert = EMPTY) }
+        return true
+    }
+
+    override fun close() {
+        // the lock may close the sheet before the lock's own collector ran
+        stopKeeping(leftReason)
+        val owner = flow?.owner
+        val r = recorder
+        if (owner != null && r != null) {
+            dropIfLeft()
+            env.background.launch { DictationClips.tidy(env, r, owner) }
+        }
+        super.close()
+    }
+
+    /** The account left the device (logout, wipe): this sheet's clip is deleted, as the teardown deleted its stored request. */
+    private fun dropIfLeft() {
+        val f = flow ?: return
+        if (env.localDrafts.hasLeft(f.owner)) f.intent?.payload?.str("clip")?.let { runCatching { recorder?.delete(it) } }
     }
 
     companion object {
@@ -609,6 +668,9 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         const val DEFAULT_MAX_SECONDS = 300
         const val TICK_MILLIS = 250L
 
+        /** A shorter clip holds no word. */
+        const val MIN_CLIP_MILLIS = 500L
+
         /** The server stores 20000 characters of a transcript. */
         const val MAX_TEXT = 100_000
 
@@ -619,6 +681,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val HELD_STOPPED: String get() = L.native.dictation.heldStopped
         val HELD_FOCUS_LOST: String get() = L.native.dictation.heldFocusLost
         val HELD_INTERRUPTED: String get() = L.native.dictation.heldInterrupted
+        val HELD_ACCOUNT: String get() = L.native.dictation.heldAccount
+        val HELD_CLOSED: String get() = L.native.dictation.heldClosed
 
         val DENIED: String get() = L.dictation.denied
         val RECORDER_ERROR: String get() = L.dictation.errorRecorder
@@ -682,46 +746,26 @@ class DictationSessions {
      * "Transcribe (N Points)" in the app.
      */
     fun stopFromNotification() {
-        active?.holdRecording(DictationModel.HELD_STOPPED)
+        active?.holdRecording(HeldReason.STOPPED)
     }
 
     /** A call or another app took the microphone: the clip so far waits for the user's yes. */
     fun systemInterrupted() {
-        active?.holdRecording(DictationModel.HELD_INTERRUPTED)
+        active?.holdRecording(HeldReason.INTERRUPTED)
     }
 
     /** The system took the audio focus from the recording (a call, an alarm): the clip so far waits for the user's yes. */
     fun audioFocusLost() {
-        active?.holdRecording(DictationModel.HELD_FOCUS_LOST)
+        active?.holdRecording(HeldReason.FOCUS_LOST)
     }
 
-    /** Teardown (accounts left the device): the recording stops and is thrown away, a held clip is forgotten. */
-    fun stopAll() {
+    /** Teardown (accounts left the device): the recording stops and is thrown away. */
+    internal fun stopAll() {
         active?.interrupt()
-        held = null
     }
 
-    /**
-     * A clip the lock (or a call) stopped, unsent. It outlives its sheet (Android leaves the composer out of the
-     * screen behind the lock cover, which closes the sheet): the next dictation sheet of the same account and editor
-     * takes it back, with "Transcribe" and "Give up". Memory only: after a restart it is a stray file, which the next
-     * sheet of its account deletes.
-     */
-    internal class Held(val owner: String, val scope: String, val clip: String, val millis: Long, val message: String)
-
-    internal var held: Held? = null
-        private set
-
-    internal fun hold(clip: Held) {
-        held = clip
-    }
-
-    internal fun take(owner: String, scope: String): Held? = held?.takeIf { it.owner == owner && it.scope == scope }?.also { held = null }
-
-    /** The held clip of [owner], which a purge of that account's stray clips keeps. */
-    internal fun heldClip(owner: String): String? = held?.takeIf { it.owner == owner }?.clip
-
-    internal fun release(clip: String) {
-        if (held?.clip == clip) held = null
+    /** The app is ending (swiped away): the recording stops and its clip waits unsent for the next start. */
+    fun appEnding() {
+        active?.holdRecording(HeldReason.CLOSED)
     }
 }

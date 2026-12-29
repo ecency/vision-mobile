@@ -307,6 +307,100 @@ class AiModelsTest {
         assertEquals("Minimum 100 characters required", m.current.countText)
     }
 
+    @Test
+    fun suggestedTagsThatDoNotFitStayOnTheSheetWithTheReason() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        editor.setTagInput(List(10) { "tag$it" }.joinToString(" ") + " ")
+        val m = w.assist(editor, "suggest_tags")
+        assertFalse(w.improve(m, "[\"photo\"]"), "paid for: the sheet stays, they can be copied")
+        assertEquals("Only 10 tags allowed, remove some", m.current.alert)
+        assertEquals(10, editor.current.tags.size)
+        editor.removeTag("tag3")
+        m.clearAlert()
+        assertTrue(m.apply())
+        assertTrue("photo" in editor.current.tags)
+        assertNull(m.current.alert)
+    }
+
+    // ---- a text that is longer than one run takes, or changed since ----
+
+    /** [m]'s run answered with [output], applied. */
+    private fun World.improve(m: AiAssistModel, output: String): Boolean {
+        assistOutput = output
+        m.submit()
+        idle()
+        return m.apply()
+    }
+
+    @Test
+    fun whatIsLongerThanOneRunTakesKeepsItsRest() = runTest {
+        val w = World(this)
+        val start = "One more sentence of a long post. ".repeat(290) // 9,860
+        val rest = "\n\nThe second half of it. ".repeat(40)
+        val editor = w.editor("\n$start$rest")
+        val m = w.assist(editor)
+        assertTrue(m.current.partOnly, "the sheet says that only a part is sent")
+        assertTrue(w.improve(m, "The improved start."))
+        val sent = w.paid.single().second["text"]!!.jsonPrimitive.content
+        assertTrue(sent.length in 9_000..AiAssistModel.MAX_ASSIST_INPUT)
+        val whole = "\n$start$rest"
+        assertEquals("\nThe improved start." + whole.substring(1 + sent.length), editor.current.body, "nothing after the sent part is lost")
+        assertTrue(whole[1 + sent.length].isWhitespace(), "and it is not cut inside a word")
+        assertFalse(w.assist(w.editor()).current.partOnly)
+    }
+
+    @Test
+    fun aRunOnOnePartOfTheTextReplacesThatPart() = runTest {
+        val w = World(this)
+        val part = "This paragraph is the one that should be improved by the assistant."
+        val editor = w.editor("Before it.\n\n$part\n\nAfter it.")
+        val m = w.assist(editor)
+        m.setText("  $part\n")
+        assertTrue(w.improve(m, "This paragraph is better now."))
+        assertEquals("Before it.\n\nThis paragraph is better now.\n\nAfter it.", editor.current.body)
+    }
+
+    @Test
+    fun aTextThatIsNoLongerTheOneSentIsReplacedOnlyWhenTheAuthorSaysSo() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        w.answers += { down() }
+        val first = w.assist(editor)
+        first.submit()
+        w.idle()
+        first.close()
+        // the answer is fetched later; the post was written anew meanwhile
+        val now = "Another text altogether, which its author has worked on since then."
+        editor.setBody(now, TextSelection(0))
+        val m = w.assist(editor, action = null)
+        assertTrue(m.current.unresolved)
+        assertFalse(w.improve(m, "The old text, improved."), "not applied without a question")
+        assertEquals(now, editor.current.body)
+        assertTrue(m.current.asksReplace)
+        m.dismissReplace()
+        assertFalse(m.current.asksReplace)
+        assertEquals(now, editor.current.body)
+        assertFalse(m.apply())
+        assertTrue(m.replaceAll())
+        assertEquals("The old text, improved.", editor.current.body)
+        assertFalse(m.current.asksReplace)
+        // an empty editor has nothing to lose: no question
+        editor.setBody("", TextSelection(0))
+        assertTrue(m.apply())
+        assertEquals("The old text, improved.", editor.current.body)
+        // the same holds for the composers the sheet works for
+        val composer = w.app.env.waves.composer()
+        composer.setText("A wave that is long enough to be improved by the assistant, surely, yes.")
+        val wave = w.app.env.aiAssistModel(composer)
+        wave.start()
+        w.idle()
+        wave.selectAction("improve")
+        wave.setText("Something else that is long enough to be improved by the assistant.")
+        assertFalse(w.improve(wave, "Better."))
+        assertEquals("A wave that is long enough to be improved by the assistant, surely, yes.", composer.current.text)
+    }
+
     // ---- one run ----
 
     @Test
@@ -338,9 +432,10 @@ class AiModelsTest {
         assertEquals(body, sent["text"]!!.jsonPrimitive.content)
         assertEquals("key-1-abcdef", sent["idempotency_key"]!!.jsonPrimitive.content)
         assertEquals("Improved text", m.current.result?.output)
-        // delivered: the stored intent is gone
-        assertNull(w.app.env.paidIntents.load(user, AiAssistModel.KIND, "new"))
         assertTrue(m.apply())
+        w.idle()
+        // used: the stored intent is gone
+        assertNull(w.app.env.paidIntents.load(user, AiAssistModel.KIND, "new"))
         assertEquals("Improved text", editor.current.body)
         assertEquals(setOf("writing_edit"), editor.disclosedAiTools)
         // RN "Try again" is a new run: a new key
@@ -377,6 +472,113 @@ class AiModelsTest {
         assertTrue(editor.current.tags.containsAll(listOf("photo", "travel")))
         assertEquals(listOf("photo", "travel", "bad", "tag!"), editor.current.tags)
         assertNotNull(editor.current.tagWarning, "a tag the chain would refuse is flagged, as when it is typed")
+    }
+
+    // ---- a result that was not used yet ----
+
+    /** What the next sheet of [editor] shows; the assist sheet has no form while a result waits. */
+    private fun World.waits(editor: EditorModel, why: String): AiAssistModel {
+        val m = assist(editor, action = null)
+        assertEquals("Improved text", m.current.result?.output, why)
+        assertEquals(PaidCopy.KEPT, m.current.notice, why)
+        assertEquals("improve", m.current.action, why)
+        return m
+    }
+
+    @Test
+    fun aPaidResultWaitsUntilItIsUsedHoweverOftenItsSheetCloses() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        val m = w.assist(editor)
+        m.submit()
+        w.idle()
+        assertNull(m.current.notice, "nothing to explain while it is new")
+        // the lock, a swipe, a turned tablet: the sheet closes under it
+        m.close()
+        w.waits(editor, "the sheet closed").close()
+        // and in a new process, days later: the server has forgotten the request by then
+        val next = World(this, w.storage)
+        next.app.now += 3 * PaidIntent.MAX_AGE_MILLIS
+        val again = next.editor()
+        val sheet = next.waits(again, "after a restart")
+        assertTrue(sheet.apply())
+        sheet.close()
+        next.idle()
+        assertEquals("Improved text", again.current.body)
+        assertEquals(1, w.paid.size + next.paid.size, "paid once")
+        assertNull(next.assist(again, action = null).current.result, "used: the next sheet starts anew")
+    }
+
+    @Test
+    fun aResultIsOverOnceItWasCopiedOrAnotherOneIsAskedFor() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        val ways = listOf<Pair<String, (AiAssistModel) -> Unit>>("copy" to { it.copied() }, "try again" to { it.tryAgain() }, "try another" to { it.tryAnother() })
+        for ((way, use) in ways) {
+            val m = w.assist(editor)
+            m.submit()
+            w.idle()
+            m.close()
+            val again = w.waits(editor, way)
+            use(again)
+            again.close()
+            val fresh = w.assist(editor, action = null)
+            assertNull(fresh.current.result, way)
+            assertNull(fresh.current.notice, way)
+            fresh.close()
+        }
+        // back on the form after a result that waited, the text is the post as it is now
+        val m = w.assist(editor)
+        m.submit()
+        w.idle()
+        m.close()
+        editor.setBody("$body More was written since.", TextSelection(0))
+        val again = w.waits(editor, "a text that went on")
+        again.tryAgain()
+        assertEquals("$body More was written since.", again.current.text)
+        assertNull(again.current.notice)
+    }
+
+    @Test
+    fun aPaidImageWaitsUntilItIsInserted() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        w.image(editor).also { it.generate(); w.idle(); it.close() }
+        val again = w.image(editor, prompt = null)
+        assertEquals("https://images.example/ai/one.png", again.current.resultUrl)
+        assertEquals(PaidCopy.KEPT, again.current.notice)
+        assertEquals("A lighthouse at dawn", again.current.prompt)
+        assertTrue(again.insert())
+        again.close()
+        val used = w.image(editor, prompt = null)
+        assertNull(used.current.resultUrl)
+        // the screen opened on its own has nothing to insert into: Generate again is how it lets go
+        fun alone() = w.app.env.aiImageScreenModel().also { it.start(); w.idle() }
+        alone().also { it.setPrompt("A harbour"); it.generate(); w.idle(); it.close() }
+        val kept = alone()
+        assertEquals("https://images.example/ai/one.png", kept.current.resultUrl)
+        kept.generateAgain()
+        assertNull(kept.current.notice)
+        kept.close()
+        assertNull(alone().current.resultUrl)
+        assertEquals(2, w.paid.size)
+    }
+
+    /** An answer that is here and can no longer be used is asked for again, but only while that costs nothing. */
+    @Test
+    fun aKeptImageOfAnotherHostIsAskedForAgainOnlyWhileThatIsFree() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        w.image(editor).also { it.generate(); w.idle(); it.close() }
+        w.app.env.imageHost = "https://pictures.example"
+        val again = w.image(editor, prompt = null)
+        assertNull(again.current.resultUrl)
+        assertTrue(again.current.unresolved)
+        again.close()
+        w.app.now += PaidIntent.MAX_AGE_MILLIS + 1
+        val later = w.image(editor, prompt = null)
+        assertFalse(later.current.unresolved, "its key would pay again by now")
+        assertNull(later.current.resultUrl)
     }
 
     // ---- a lost answer ----
@@ -455,6 +657,8 @@ class AiModelsTest {
         assertEquals("key-1-abcdef", sent["idempotency_key"]!!.jsonPrimitive.content)
         assertEquals(body, sent["text"]!!.jsonPrimitive.content)
         assertEquals("Improved text", again.current.result?.output)
+        again.copied()
+        second.idle()
         assertNull(second.app.env.paidIntents.load(user, AiAssistModel.KIND, "new"))
     }
 
@@ -715,7 +919,7 @@ class AiModelsTest {
         w.idle()
         m.submit()
         w.idle()
-        assertEquals(listOf("key-1-abcdef", "key-1-abcdef"), w.keysSent())
+        assertEquals(listOf("key-1-abcdef"), w.keysSent(), "the answer is here: it is not asked for again")
         assertEquals("Improved text", m.current.result?.output)
     }
 
