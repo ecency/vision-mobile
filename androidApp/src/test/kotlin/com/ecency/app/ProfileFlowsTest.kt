@@ -208,6 +208,16 @@ class ProfileFlowsTest {
         override fun buildNumber() = "7"
     }
 
+    /**
+     * FileProvider remembers its folders per authority for the life of the JVM, while Robolectric gives every test its
+     * own: without this the camera's file is outside the folders another test left, and the camera does not open.
+     */
+    @Before
+    fun forgetFileProviderRoots() {
+        val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null)
+        synchronized(cache!!) { (cache as MutableMap<*, *>).clear() }
+    }
+
     @Before
     fun setUp() {
         acceptTerms()
