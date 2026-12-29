@@ -402,6 +402,11 @@ class DemoChat(private val nowMillis: () -> Long) {
         emit("post_edited", channelId, buildJsonObject { put("post", postJson(p).toString()) })
     }
 
+    /** [who] joins [channelId]; no one is told (tests). */
+    fun memberJoins(channelId: String, who: String) {
+        channels.first { it.id == channelId }.members += who
+    }
+
     /** Someone removes [postId]; the socket announces it (tests). */
     fun remove(channelId: String, postId: String) {
         val p = posts.firstOrNull { it.id == postId } ?: return

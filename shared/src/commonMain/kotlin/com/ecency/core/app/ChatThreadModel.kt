@@ -438,8 +438,11 @@ class ChatThreadModel internal constructor(
     /** A page is here: the people, the numbers and the rights that came with it, then its messages. False when those no longer fit ([merge]). */
     private fun land(u: String, read: PageRead, page: ChatPostsPage): Boolean {
         page.users.forEach { lookup[it.id] = it }
-        page.memberCount?.let { c -> setState { it.copy(memberCount = c) } }
-        page.onlineUserIds?.let { onlineIds = it }
+        if (read.asked > membersHeld) {
+            membersHeld = read.asked
+            page.memberCount?.let { c -> setState { it.copy(memberCount = c) } }
+            page.onlineUserIds?.let { onlineIds = it }
+        }
         applyRights(page, read.asked)
         lastVisit(page.lastViewedAt)
         val fits = merge(page.posts, read)
@@ -556,6 +559,9 @@ class ChatThreadModel internal constructor(
 
     /** The latest read whose rights stand ([PageRead.asked]): an older one landing late never overrides a newer one. */
     private var rightsHeld = 0
+
+    /** The same for the number of members and who is online. */
+    private var membersHeld = 0
     private val repliedHere = mutableSetOf<String>()
     private val typingUntil = mutableMapOf<String, Long>()
     private var lastTypingSent = 0L

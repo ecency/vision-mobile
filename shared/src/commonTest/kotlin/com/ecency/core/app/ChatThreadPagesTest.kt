@@ -317,6 +317,36 @@ class ChatThreadPagesTest {
         }
     }
 
+    /** The number of members in the header is the one of the page asked for last, whichever answers first. */
+    @Test
+    fun aPageAskedForEarlierDoesNotBringBackTheNumberOfMembers() = runTest {
+        for (later in listOf("a pull to refresh", "the page before")) {
+            val f = ChatFixture(this)
+            f.start()
+            f.chat.pageSize = 16
+            repeat(20) { f.chat.incoming("ch-ecency", "said $it"); f.run(1_000) }
+            val m = opened(f)
+            try {
+                m.setActive(false)
+                f.run(1)
+                val early = hold(f)
+                m.setActive(true)
+                f.run(1)
+                val then = m.current.memberCount
+                f.chat.memberJoins("ch-ecency", "spike-frank")
+                if (later == "the page before") m.loadMore() else m.refresh()
+                f.run(1)
+                assertEquals(then + 1, m.current.memberCount, later)
+                early.complete(Unit)
+                f.run(1)
+                assertEquals(then + 1, m.current.memberCount, "$later, the earlier page answers last")
+            } finally {
+                m.close()
+                f.run(1)
+            }
+        }
+    }
+
     /** A page before whose messages were all removed while it was on its way is not the beginning of the conversation. */
     @Test
     fun aPageBeforeWithNothingLeftOnItIsNotTheEnd() = runTest {
