@@ -2952,6 +2952,20 @@ class EditorModelTest {
         }
     }
 
+    /** Published with "Reblog" on: the post counts as reblogged at once, before a node lists it. */
+    @Test
+    fun aPostRebloggedWithItsPublishingCountsAsReblogged() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.selectCommunity(EditorCommunity("hive-100001", "Test Community"))
+        m.setReblog(true)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val done = m.current.done as EditorDone.Published
+        assertEquals(true, w.app.env.recentReblogs.of(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
+    }
+
     /** The trash button leaves an editor as a new one opens: no co-author, poll, planned time or reward of the old post. */
     @Test
     fun aClearedEditorIsAsANewOne() = runTest {

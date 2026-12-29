@@ -2040,7 +2040,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             env.background.launch {
                 try {
                     val signed = env.signing.broadcast(owner, com.ecency.core.api.broadcast.PostActionOps.reblog(owner, owner, permlink, false))
-                    withContext(dispatchers.main) { env.pointActivities.recordBroadcast(owner, PointActivity.REBLOG, signed) }
+                    withContext(dispatchers.main) {
+                        env.recentReblogs.changed(owner, PostKey(owner, permlink), reblogged = true)
+                        env.pointActivities.recordBroadcast(owner, PointActivity.REBLOG, signed)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

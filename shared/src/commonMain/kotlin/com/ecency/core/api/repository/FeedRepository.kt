@@ -65,8 +65,17 @@ class FeedRepository(
         val posts = if (resolveCrossPosts) resolve(raw, observer) else raw
         // a cross-post and its original each as the node has them: opened by its own address, a cross-post is itself
         postCache?.remember(raw + posts.mapNotNull { it.crossPostOriginal }, observer)
-        FeedPage(posts, next)
+        FeedPage(posts.map(::withEdits), next)
     }
+
+    /** As the edits made here left it and its original, while the node answers with the text from before ([PostRepository.withEdit]). */
+    private fun withEdits(post: Post): Post {
+        val cache = postCache ?: return post
+        return cache.withEdit(post).let { p -> p.crossPostOriginal?.let { p.copy(crossPostOriginal = cache.withEdit(it)) } ?: p }
+    }
+
+    /** [post] with the original it shares, as in a page; itself when it shares none or the original cannot be read. */
+    internal suspend fun resolved(post: Post, observer: String?): Post = guarded { withEdits(resolve(listOf(post), observer).single()) }
 
     /** A stateful pager for one list screen. */
     fun pager(source: FeedSource, observer: String? = null): FeedPager = FeedPager(this, source, observer)

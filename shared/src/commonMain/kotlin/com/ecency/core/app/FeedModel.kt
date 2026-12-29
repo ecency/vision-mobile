@@ -177,7 +177,8 @@ class FeedModel internal constructor(
         pinJob = scope.launch {
             try {
                 val nsfw = NsfwMode.of(env.prefs)
-                val found = env.api.posts.getPost(account, permlink, env.session.current.username) ?: return@launch
+                val observer = env.session.current.username
+                val found = env.api.feeds.resolved(env.api.posts.getPost(account, permlink, observer) ?: return@launch, observer)
                 val post = found.copy(stats = found.stats.copy(isPinnedBlog = true))
                 if (post.author != account || shown(listOf(post), nsfw).isEmpty()) return@launch
                 if (permlink != pinnedPermlink) return@launch

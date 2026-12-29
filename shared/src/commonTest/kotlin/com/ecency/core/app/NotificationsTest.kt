@@ -973,7 +973,23 @@ class NotificationsTest {
         f.model.toggleUnreadOnly(); f.idle()
         repeat(40) { f.model.loadMore(); f.idle() }
         assertEquals(listOf("u1", "u2", "u3"), f.model.current.shown.map { it.id })
-        assertTrue(f.backend.of("notifications").size <= NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")
+        // u3 is on the tenth page, and ten more are looked at
+        assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES, "${f.backend.of("notifications").size} pages")
+    }
+
+    /** An unread row may stand far below the others: every page between them is read, and the view goes on to it. */
+    @Test
+    fun anUnreadRowBelowTenPagesOfReadOnesIsReached() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("u1")) + (1..29).map { FakeNotificationsBackend.vote("r$it", read = 1) } +
+            listOf(FakeNotificationsBackend.vote("u2")) + (30..200).map { FakeNotificationsBackend.vote("r$it", read = 1) }
+        f.backend.unread[alice] = 9
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        repeat(60) { f.model.loadMore(); f.idle() }
+        assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
+        assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")
     }
 
     @Test

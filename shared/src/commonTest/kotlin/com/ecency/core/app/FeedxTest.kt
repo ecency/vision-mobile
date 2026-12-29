@@ -1695,6 +1695,28 @@ class FeedxTest {
     }
 
     /** RN reblogScreen writes the change into its list at once: the nodes list it seconds later, some later still. */
+    /** A tap while the list is still read waits for it: a post reblogged before is not reblogged again, nor is it undone. */
+    @Test
+    fun aTapBeforeTheReblogsAreReadWaitsForThem() = runTest {
+        for ((before, sent) in listOf(listOf("x", TestApp.USER) to 0, listOf("x") to 1)) {
+            val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val app = TestApp(this) { req ->
+                if (req.method == "condenser_api.get_reblogged_by") { held.await(); FakeTransport.result(req, Json.encodeToString(before)) } else reads()(req)
+            }
+            signedIn(app)
+            val model = app.env.reblogsModel("alice", "one")
+            model.start()
+            testScheduler.runCurrent()
+            model.toggle()
+            testScheduler.runCurrent()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, app.broadcasts().size, "$before")
+            assertEquals("Undo Reblog", model.current.buttonLabel)
+            model.close()
+        }
+    }
+
     @Test
     fun aReblogAndItsUndoShowOnTheReblogsScreenAtOnce() = runTest {
         var answer = listOf("x", "y")

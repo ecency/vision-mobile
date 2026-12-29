@@ -42,6 +42,7 @@ class CrossPostCardTest {
     private suspend fun TestScope.app(feed: () -> String = { array(shared()) }, original: () -> String? = { this@CrossPostCardTest.original }): TestApp {
         val app = TestApp(this) { req ->
             when (req.method.removeSuffix("_v2")) {
+                "bridge.get_account_posts" -> FakeTransport.result(req, "[]")
                 "bridge.get_ranked_posts" -> FakeTransport.result(req, if ("start_author\":\"\"" in req.params.toString() || "start_author" !in req.params.toString()) feed() else "[]")
                 "bridge.get_post" -> {
                     val asked = req.params.jsonObject.let { p -> PostKey(p["author"]!!.jsonPrimitive.content, p["permlink"]!!.jsonPrimitive.content) }
@@ -86,6 +87,34 @@ class CrossPostCardTest {
         assertEquals("cross post by bob in Test Community", card.crossPostLabel)
         assertEquals("bob", card.crossPostAuthor)
         assertEquals("2026-10-05T10:00:00", card.created)
+        feed.close()
+    }
+
+    /** An edit made here shows on the cards too, the post's own and those that share it, while the node still answers the old text. */
+    @Test
+    fun anEditShowsInTheFeedWhileTheNodeStillAnswersTheOldText() = runTest {
+        val app = app(feed = { array(shared(), original) })
+        val feed = feed(app)
+        assertEquals(listOf("Title of article", "Title of article"), feed.current.items.map { it.title })
+        val was = feed.post(feed.current.items.last())!!
+        app.env.api.posts.edited(was.copy(title = "A better title"), was)
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("A better title", "A better title"), feed.current.items.map { it.title })
+        feed.close()
+    }
+
+    /** A cross-post its author pinned is the same card as in the list below it. */
+    @Test
+    fun aPinnedCrossPostShowsTheOriginalToo() = runTest {
+        val app = app(feed = { "[]" })
+        val feed = app.env.feedModel(FeedSource.Account("bob"))
+        feed.start()
+        feed.pin("share")
+        testScheduler.advanceUntilIdle()
+        val card = feed.current.items.first()
+        assertEquals(listOf(article, share), listOf(card.key, card.rowKey))
+        assertTrue(card.isPinnedBlog)
         feed.close()
     }
 
