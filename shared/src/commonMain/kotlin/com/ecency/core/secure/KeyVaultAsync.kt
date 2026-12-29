@@ -40,7 +40,4 @@ class KeyVaultAsync(val vault: KeyVault, private val dispatcher: CoroutineDispat
 
     @Throws(SecureStoreException::class, kotlin.coroutines.cancellation.CancellationException::class)
     suspend fun setPinLockEnabled(enabled: Boolean) = io { setPinLockEnabled(enabled) }
-
-    @Throws(SecureStoreException::class, kotlin.coroutines.cancellation.CancellationException::class)
-    suspend fun wipe() = io { wipe() }
 }
