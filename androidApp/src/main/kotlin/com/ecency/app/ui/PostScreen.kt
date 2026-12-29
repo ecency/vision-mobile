@@ -226,7 +226,8 @@ fun PostScreen(
         androidx.compose.runtime.DisposableEffect(listen) { onDispose { listen.second.close(); listen.first.close() } }
     }
     val listenPost = state.post
-    LaunchedEffect(listen, listenPost?.updated, listenPost?.body) { listenPost?.let { listen?.first?.start(it) } }
+    LaunchedEffect(listen, listenPost?.updated, listenPost?.body, listenPost?.isTakenDown) { listenPost?.let { listen?.first?.start(it) } }
+    LaunchedEffect(listen, state.takenDown) { if (state.takenDown) listen?.first?.takenDown() }
     val me = env?.session?.state?.collectAsState()?.value?.username
     // RN commentsSection: replies under a top-level comment start collapsed (kept with the screen's entry)
     val expanded = remember(entry) { entry?.get("expandedThreads") { androidx.compose.runtime.mutableStateOf(emptySet<com.ecency.core.api.model.PostKey>()) } ?: androidx.compose.runtime.mutableStateOf(emptySet()) }

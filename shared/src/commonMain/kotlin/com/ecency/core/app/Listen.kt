@@ -471,19 +471,28 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
     private var reader: String? = null
     private var watching = false
 
+    /** The post left the screen, its account was taken down: what is open of its audio goes with it. */
+    fun takenDown() {
+        post = null
+        silence()
+        setState { it.withHidden() }
+    }
+
+    /** Nothing more is asked for the audio, a player loses its tracks, and the question about the Points goes. */
+    private fun silence() {
+        statusJob?.cancel()
+        reloadAfterRenewal = false
+        renewalJob?.cancel()
+        setState { it.copy(status = null, confirmCost = null) }
+    }
+
     /** Shows the bar for [post] (once per edit). */
     fun start(post: Post) {
         val previous = this.post
-        if (previous != null && previous.updated == post.updated && previous.body == post.body) return
+        if (previous != null && previous.updated == post.updated && previous.body == post.body && previous.isTakenDown == post.isTakenDown) return
         this.post = post
         noAudio = !post.parentAuthor.isNullOrEmpty() || post.depth > 0 || post.isTakenDown
-        if (post.isTakenDown) {
-            statusJob?.cancel()
-            reloadAfterRenewal = false
-            renewalJob?.cancel()
-            // the question about the Points goes too
-            setState { it.copy(status = null, confirmCost = null) }
-        }
+        if (post.isTakenDown) silence()
         if (previous?.body != post.body) guessed = false
         setState { it.withHidden() }
         scope.launch {
@@ -743,7 +752,9 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         val first = once(code)
         if (first !is UnlockOutcome.Refused || first.status != 401) return first
         val fresh = env.sessionRenewals.renew(owner)
-        return if (fresh != null && fresh != code) once(fresh) else first
+        // taken down meanwhile: nothing is spent on it any more
+        val listed = env.takedowns.hidesPost(p.author, p.permlink) || env.takedowns.hidesAccount(p.author)
+        return if (fresh != null && fresh != code && !listed) once(fresh) else first
     }
 
     private fun fail(alert: ListenAlert) {

@@ -315,6 +315,9 @@ struct PostScreen: View {
                 if extras.stats == nil { extras.update(p, env: app.env) }
             }
         }
+        .onChange(of: state.takenDown) { _, gone in
+            if gone { listen.model.takenDown() }
+        }
         .onChange(of: postVersion) { _, _ in
             if let p = post.state.post {
                 extras.update(p, env: app.env)
