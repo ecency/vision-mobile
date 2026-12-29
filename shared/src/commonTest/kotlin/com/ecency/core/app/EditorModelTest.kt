@@ -2613,6 +2613,27 @@ class EditorModelTest {
         assertEquals("", m.current.tagInput)
     }
 
+    /** Two places changed by the model before the field took over either (two pictures that arrived together): keys between them stay there. */
+    @Test
+    fun whatIsTypedBetweenTwoChangesOfTheModelStaysBetweenThem() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        m.setBody("one two three", TextSelection(0, 3))
+        val shown = m.current.bodyRevision
+        m.bold()
+        m.setSelection(TextSelection(12, 17))
+        m.bold()
+        assertEquals("**one** two **three**", m.current.body)
+        m.setBody("one two! three", TextSelection(8), shown)
+        assertEquals("**one** two! **three**", m.current.body)
+        assertEquals(TextSelection(12), m.current.selection)
+        // more keys than the bodies that are remembered, before the field took anything over
+        for (n in 2..20) m.setBody("one two${"!".repeat(n)} three", TextSelection(7 + n), shown)
+        assertEquals("**one** two${"!".repeat(20)} **three**", m.current.body)
+        m.setBody(m.current.body + ".", TextSelection(m.current.body.length + 1), m.current.bodyRevision)
+        assertEquals("**one** two${"!".repeat(20)} **three**.", m.current.body)
+    }
+
     @Test
     fun toolbarActionsEditAtTheSelection() = runTest {
         val w = World(this)

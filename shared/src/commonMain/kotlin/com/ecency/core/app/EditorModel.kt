@@ -961,29 +961,38 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** RN _handleChangeTitle: the first newline becomes a space; 250 characters at most. */
     fun setTitle(text: String) = change { it.copy(title = text.replaceFirst("\n", " ").take(MAX_TITLE_LENGTH)) }
 
-    /** The body as the text field shows it at an earlier [EditorState.bodyRevision], for a field that is behind. */
-    private val shownBodies = mutableMapOf<Int, String>()
+    /**
+     * For a field that is behind, by the [EditorState.bodyRevision] it shows: its text, then the body after every change
+     * the model made since, without the last one (that is [EditorState.body]).
+     */
+    private val shownBodies = mutableMapOf<Int, List<String>>()
+
+    /** The revision the field showed at its last change: it never shows an earlier one again. */
+    private var fieldRevision = 0
 
     /** The revision of a body the model writes over [s]; what the field shows until it took it over is kept ([setBody]). */
     private fun rewriting(s: EditorState): Int {
-        shownBodies[s.bodyRevision] = s.body
-        shownBodies.keys.filter { it <= s.bodyRevision - SHOWN_BODIES }.forEach(shownBodies::remove)
+        shownBodies.keys.toList().forEach { shownBodies[it] = shownBodies.getValue(it) + s.body }
+        shownBodies[s.bodyRevision] = listOf(s.body)
+        shownBodies.keys.filter { it < fieldRevision || (it <= s.bodyRevision - SHOWN_BODIES && it != fieldRevision) }.forEach(shownBodies::remove)
         return s.bodyRevision + 1
     }
 
     /**
      * The text field changed (typing, cut, paste) or its caret moved. [revision] is the [EditorState.bodyRevision] it
      * shows: a key can come before the field took over what the model just wrote (a finished upload), and then both
-     * changes stay.
+     * changes stay. Each change of the model is merged on its own: what is typed between two pictures stays there.
      */
     fun setBody(text: String, selection: TextSelection, revision: Int = current.bodyRevision) {
         if (current.isSending) return
         val s = current
+        fieldRevision = revision
         if (revision != s.bodyRevision) {
-            val shown = shownBodies[revision]
-            val both = if (shown == null) TextEdit(s.body, s.selection) else BodyMerge.merge(shown, text, selection, s.body)
-            shownBodies[revision] = text
+            val steps = (shownBodies[revision] ?: return) + s.body
+            val typed = steps.zipWithNext().runningFold(TextEdit(text, selection)) { own, (before, after) -> BodyMerge.merge(before, own.text, own.selection, after) }
+            val both = typed.last()
             if (both.text != s.body) applyEdit(both) else if (both.selection != s.selection) setState { it.copy(selection = both.selection, bodyRevision = rewriting(it)) }
+            shownBodies[revision] = typed.dropLast(1).map { it.text }
             return
         }
         if (s.body == text) {
