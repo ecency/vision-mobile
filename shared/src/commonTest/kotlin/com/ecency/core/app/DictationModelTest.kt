@@ -942,6 +942,28 @@ class DictationModelTest {
         assertEquals(setOf(clip), w.recorder.files.keys.toSet())
     }
 
+    /** One request cannot be read right now: what it needs is not known, so no recording goes. */
+    @Test
+    fun noRecordingGoesWhileARequestCannotBeRead() = world { w ->
+        val m = w.sheet(w.editor(args = EditorArgs(EditorKind.REPLY, "alice", "a-post")))
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        m.close()
+        w.idle()
+        val clip = w.recorder.files.keys.single()
+        val slot = w.storage.values.keys.single { "/paid:" in it }.substringAfter("draft/$user/")
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String) = if (slot == refused) error("the device refused") else w.storage.read(account, slot)
+            val refused = slot
+        }
+        w.sheet(w.editor("Another post."))
+        w.idle()
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet())
+    }
+
     @Test
     fun aRequestGoesWithThePostThatBecameADraft() = world { w ->
         val editor = w.editor()

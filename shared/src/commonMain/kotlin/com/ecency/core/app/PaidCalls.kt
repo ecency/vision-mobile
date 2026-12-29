@@ -266,7 +266,11 @@ class PaidIntents internal constructor(private val env: AppEnvironment) {
      */
     suspend fun named(owner: String, kind: String, field: String): Set<String>? = gate.withLock {
         val places = places(owner) ?: return@withLock null
-        places.filter { kindOf(it) == kind }.mapNotNull { read(owner, it)?.payload?.str(field) }.toSet()
+        places.filter { kindOf(it) == kind }.mapNotNull { at ->
+            // one that cannot be read may name something too
+            val intent = unsaved[owner to at] ?: PaidIntent.decode(env.localDrafts.readRaw(owner, at).getOrElse { return@withLock null }, kind, owner)
+            intent?.payload?.str(field)
+        }.toSet()
     }
 
     /** The places [owner]'s requests are in; null when the device cannot say. */
