@@ -17,6 +17,7 @@ import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.rpc.NodeFailureException
 import com.ecency.core.api.rpc.RpcErrorException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -117,7 +118,7 @@ class HiveApi(val client: HiveRpcClient) {
     /** `bridge.get_post_v2` (or `bridge.get_post` on a node without it). Null when the post does not exist. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun post(author: String, permlink: String, observer: String? = null): Post? = notFoundAsNull {
-        Post.fromJson(bridgeV2("get_post", postParams(author, permlink, observer)), observer?.takeIf { it.isNotBlank() }.orEmpty())
+        readPost(bridgeV2("get_post", postParams(author, permlink, observer)), observer?.takeIf { it.isNotBlank() }.orEmpty())
     }
 
     /**
@@ -133,7 +134,7 @@ class HiveApi(val client: HiveRpcClient) {
         val params = postParams(author, permlink, observer)
         val answeredBy = try {
             val first = client.callWithFallback("bridge.get_post_v2", params, "bridge.get_post")
-            Post.fromJson(first.result, viewer)?.let { return it }
+            readPost(first.result, viewer)?.let { return it }
             first.node
         } catch (e: RpcErrorException) {
             if (!isNotFound(e)) throw e
@@ -166,7 +167,7 @@ class HiveApi(val client: HiveRpcClient) {
             if (node == primary || !client.health.isNodeHealthy(node, "bridge")) continue
             asked++
             try {
-                val post = Post.fromJson(client.askCounted(node, "bridge.get_post", params), viewer)
+                val post = readPost(client.askCounted(node, "bridge.get_post", params), viewer)
                 if (post != null && post.author == author && post.permlink == permlink) return post
                 answered = true
             } catch (e: RpcErrorException) {
@@ -191,10 +192,12 @@ class HiveApi(val client: HiveRpcClient) {
                 put("observer", observer)
             },
         )
-        when (result) {
-            is JsonObject -> result.values.mapNotNull { Post.fromJson(it, observer) }
-            is JsonArray -> result.mapNotNull { Post.fromJson(it, observer) }
-            else -> emptyList()
+        withContext(client.parseOn) {
+            when (result) {
+                is JsonObject -> result.values.mapNotNull { Post.fromJson(it, observer) }
+                is JsonArray -> result.mapNotNull { Post.fromJson(it, observer) }
+                else -> emptyList()
+            }
         }
     }
 
@@ -417,10 +420,14 @@ class HiveApi(val client: HiveRpcClient) {
     private suspend fun bridgeV2(endpoint: String, params: JsonElement): JsonElement =
         client.callWithFallback("bridge.${endpoint}_v2", params, "bridge.$endpoint").result
 
-    private fun posts(result: JsonElement, observer: String?): List<Post> = when (result) {
-        is JsonArray -> result.mapNotNull { Post.fromJson(it, observer?.takeIf { o -> o.isNotBlank() }.orEmpty()) }
-        else -> emptyList() // null or a non-array: the SDK reads that as "no results"
+    private suspend fun posts(result: JsonElement, observer: String?): List<Post> = withContext(client.parseOn) {
+        when (result) {
+            is JsonArray -> result.mapNotNull { Post.fromJson(it, observer?.takeIf { o -> o.isNotBlank() }.orEmpty()) }
+            else -> emptyList() // null or a non-array: the SDK reads that as "no results"
+        }
     }
+
+    private suspend fun readPost(result: JsonElement, viewer: String): Post? = withContext(client.parseOn) { Post.fromJson(result, viewer) }
 
     private inline fun <T> notFoundAsNull(block: () -> T?): T? = try {
         block()

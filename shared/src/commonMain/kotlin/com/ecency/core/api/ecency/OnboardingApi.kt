@@ -7,11 +7,13 @@ import com.ecency.core.api.EcencyTimeoutException
 import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
 import com.ecency.core.auth.EcencyTokenApi
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +26,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -98,6 +102,8 @@ class OnboardingApi(
     private val private: EcencyPrivateApi,
     val host: String = EcencyTokenApi.DEFAULT_HOST,
     val releasesUrl: String = RELEASES_URL,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     /**
      * SDK signUp: `POST /private-api/account-create {username, email, referral, captcha_token}`. Returns the
@@ -128,9 +134,9 @@ class OnboardingApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun referrals(username: String, maxId: Long?): ReferralPage {
         val url = "$host/private-api/referrals/$username" + (maxId?.let { "?max_id=$it" } ?: "")
-        val rows = get(url).arr().orEmpty()
-        val items = rows.mapNotNull { row ->
-            val o = row as? JsonObject ?: return@mapNotNull null
+        val rows = get(url).arr()
+        val items = rows.rowsOrThrow { row ->
+            val o = row as? JsonObject ?: return@rowsOrThrow null
             Referral(
                 id = (o["id"] as? JsonPrimitive)?.longOrNull ?: 0,
                 referredUsername = o["username"].scalarText().orEmpty(),
@@ -139,7 +145,7 @@ class OnboardingApi(
             )
         }
         // SDK getNextPageParam: the last row's id when it is a number
-        val last = (rows.lastOrNull() as? JsonObject)?.get("id") as? JsonPrimitive
+        val last = (rows?.lastOrNull() as? JsonObject)?.get("id") as? JsonPrimitive
         return ReferralPage(items, last?.takeIf { !it.isString }?.longOrNull)
     }
 
@@ -196,7 +202,7 @@ class OnboardingApi(
         }
         if (result.status !in 200..299) throw result.failure("HTTP ${result.status}")
         if (result.body.isBlank()) return null
-        return SafeJson.parseOrNull(result.body)
+        return withContext(parseOn) { SafeJson.parseOrNull(result.body) }
     }
 
     companion object {

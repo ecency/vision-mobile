@@ -7,10 +7,13 @@ import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * Ecency's DMCA post list (`{"posts": ["@author/permlink", ...]}`), as the RN app fetched it for the SDK
@@ -18,7 +21,13 @@ import kotlinx.serialization.json.JsonPrimitive
  * a failed read is thrown to the caller, and to every caller in the next [RETRY_AFTER_MILLIS] without asking again
  * (a recap shows without the filter rather than wait on a list that is down), then tried again.
  */
-class DmcaPostList(private val http: AuthHttp, private val url: String, private val monotonicMillis: () -> Long) : DmcaPosts {
+class DmcaPostList(
+    private val http: AuthHttp,
+    private val url: String,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+    private val monotonicMillis: () -> Long,
+) : DmcaPosts {
 
     private val lock = Mutex()
     private var cached: Set<String>? = null
@@ -48,9 +57,10 @@ class DmcaPostList(private val http: AuthHttp, private val url: String, private 
             ?: throw EcencyTimeoutException()
         if (result.status !in 200..299) throw EcencyHttpException(result.status, "DMCA list failed (${result.status})")
         // never parsed past SafeJson's depth: an answer nested that deep is unreadable, not a list
-        val posts = (SafeJson.parseOrNull(result.body) as? JsonObject)?.get("posts") as? JsonArray
-            ?: throw EcencyHttpException(result.status, "DMCA list unreadable")
-        return posts.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.toSet()
+        return withContext(parseOn) {
+            val posts = (SafeJson.parseOrNull(result.body) as? JsonObject)?.get("posts") as? JsonArray
+            posts?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }?.toSet()
+        } ?: throw EcencyHttpException(result.status, "DMCA list unreadable")
     }
 
     companion object {

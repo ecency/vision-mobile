@@ -58,8 +58,10 @@ class ErrorReportLintTest {
             fun j() = try { x() } catch (e: java.io.IOException) { null }
             fun k() = try { x() } catch (e: Exception) { cleanup(); throw IllegalStateException("x", e) }
             fun l() = try { x() } catch (e: IllegalArgumentException) { null }
+            fun m() = try { x() } catch (e: Exception) { toast(failure(e, FAIL, "chatThread.send")) }
+            fun n() = try { x() } catch (e: Exception) { toast(failure(e, FAIL)) }
         """.trimIndent()
-        assertEquals(listOf(1, 11, 12, 13, 15), ErrorReportLint.kotlinCatches(kotlin))
+        assertEquals(listOf(1, 11, 12, 13, 15, 17), ErrorReportLint.kotlinCatches(kotlin))
         assertEquals(listOf(8, 9), ErrorReportLint.kotlinWheres(kotlin))
         val swift = """
             do { try a() } catch { ok = false }
@@ -162,7 +164,7 @@ object ErrorReportLint {
     /** The reporting calls a catch may use; a helper counts only when it is one of the known ones given a where literal. */
     private val KOTLIN_REPORTS = Regex(
         """\b(?:AppError\.(?:from|fromBroadcast)\(|ErrorReports\.(?:quiet|handled)\()|""" +
-            """(?<![\w])(?:ChatsModel\.)?message\([^()]*(?:\([^()]*\)[^()]*)*,\s*$WHERE_LITERAL\s*\)""",
+            """(?<![\w])(?:(?:ChatsModel\.)?message|failure)\([^()]*(?:\([^()]*\)[^()]*)*,\s*$WHERE_LITERAL\s*\)""",
     )
     private val SWIFT_REPORTS = Regex("""(?<![\w])(?:Reports\.(?:quiet|handled)\(|ErrorText\.(?:message|appError)\(|AppError\.companion\.(?:from|fromBroadcast)\()""")
 

@@ -6,6 +6,7 @@ import com.ecency.core.api.json.SafeJson
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -19,6 +20,8 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
 import kotlin.random.Random
@@ -189,6 +192,10 @@ class HiveRpcClient(
     @Volatile
     var nodes: List<String> = HiveNodes.sanitize(nodes)
         private set
+
+    /** Where the answers to reads, and the posts in them, are parsed: in the app its render threads, never the main one. */
+    @Volatile
+    internal var parseOn: CoroutineContext = EmptyCoroutineContext
 
     /** Shared by reads and broadcasts, as the SDK's rpcHealthTracker. */
     val health = NodeHealthTracker(nowMillis)
@@ -422,7 +429,8 @@ class HiveRpcClient(
             val node = health.orderedNodes(nodes, api).firstOrNull { it !in tried } ?: break
             tried += node
             try {
-                val result = attempt(node, method, params, broadcastTimeoutMillis)
+                // read where it arrives: a caller that goes away must not lose the word that the node took it
+                val result = attempt(node, method, params, broadcastTimeoutMillis, EmptyCoroutineContext)
                 // no latency sample: a broadcast's round trip says nothing about the node's read speed
                 health.recordSuccess(node, api)
                 return result
@@ -451,7 +459,7 @@ class HiveRpcClient(
         throw uncertain ?: lastFailure ?: AllNodesFailedException(method, emptyList())
     }
 
-    private suspend fun attempt(node: String, method: String, params: JsonElement, timeoutMillis: Long): JsonElement {
+    private suspend fun attempt(node: String, method: String, params: JsonElement, timeoutMillis: Long, parseOn: CoroutineContext = this.parseOn): JsonElement {
         val id = nextId.incrementAndFetch()
         val body = requestBody(method, params, id)
         val response = try {
@@ -470,7 +478,7 @@ class HiveRpcClient(
             currentCoroutineContext().ensureActive()
             throw classifyTransportError(node, method, timeoutMillis, e)
         }
-        return parseResponse(node, method, id, response)
+        return withContext(parseOn) { parseResponse(node, method, id, response) }
     }
 
     private fun parseResponse(node: String, method: String, id: Long, response: HttpResult): JsonElement {
@@ -485,7 +493,7 @@ class HiveRpcClient(
         if (response.status in 500..599) {
             throw NodeFailureException(node, "HTTP ${response.status}", mayHaveReachedNode = true, scope = NodeFailureException.Scope.API)
         }
-        val parsed = SafeJson.parseOrNull(response.body) as? JsonObject
+        val parsed = SafeJson.parseReplyOrNull(response.body) as? JsonObject
         val isReply = parsed != null &&
             (parsed["jsonrpc"] as? JsonPrimitive)?.takeIf { it.isString }?.content == "2.0" &&
             // the id we sent is a number: "1" (a string) is not a reply to it

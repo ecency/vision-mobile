@@ -87,6 +87,8 @@ class TestApp(
     separateIo: Boolean = false,
     /** Wraps the IO dispatcher (e.g. [HoldingDispatcher], to hold vault reads back). */
     ioWrap: ((kotlinx.coroutines.CoroutineDispatcher) -> kotlinx.coroutines.CoroutineDispatcher)? = null,
+    /** Wraps the render dispatcher (e.g. [HoldingDispatcher], to hold what is read there back). */
+    renderWrap: (CoroutineDispatcher) -> CoroutineDispatcher = { it },
     /** The secure store; an earlier [TestApp]'s stands for the same device after a relaunch. */
     val store: InMemorySecureStore = InMemorySecureStore(),
     /** The body renderer the environment wraps ([RecordingRenderer]); the interim one unless a test needs the real port. */
@@ -123,7 +125,7 @@ class TestApp(
         api = EcencyApi(NODES, transport),
         vault = KeyVaultAsync(KeyVault(store), io),
         renderer = renderer,
-        dispatchers = AppDispatchers(main, render, io),
+        dispatchers = AppDispatchers(main, renderWrap(render), io),
         proxyBase = PROXY,
         debugKeyImport = debugKeyImport,
         nowMillis = { clock() },
@@ -221,5 +223,11 @@ class HoldingDispatcher(private val delegate: kotlinx.coroutines.CoroutineDispat
     fun releaseOne() {
         val (c, b) = held.removeFirst()
         delegate.dispatch(c, b)
+    }
+
+    /** Holds nothing any more, what waits runs. */
+    fun release() {
+        hold = false
+        while (held.isNotEmpty()) releaseOne()
     }
 }

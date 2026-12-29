@@ -14,7 +14,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 data class FeedState(
@@ -172,7 +171,7 @@ class FeedModel internal constructor(
                 if (post.author != account || shown(listOf(post), nsfw).isEmpty()) return@launch
                 if (permlink != pinnedPermlink) return@launch
                 pinnedPost = post
-                pinnedCard = cards(listOf(post), nsfw).first()
+                pinnedCard = cards(listOf(post), nsfw).firstOrNull()
                 if (current.loaded) redisplay()
             } catch (e: CancellationException) {
                 throw e
@@ -316,8 +315,8 @@ class FeedModel internal constructor(
             val user = env.session.current.username
             if (user != observer) return@launch
             val local = env.localVotes.state.value
-            val cards = withContext(dispatchers.render) {
-                list.map { Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, promoted = true, nsfwWarn = nsfw == NsfwMode.WARN) }
+            val cards = dispatchers.rows(list, "feed.card") {
+                Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, promoted = true, nsfwWarn = nsfw == NsfwMode.WARN)
             }
             // the account may have changed while the cards rendered
             if (env.session.current.username != observer) return@launch
@@ -512,8 +511,8 @@ class FeedModel internal constructor(
     private suspend fun cards(posts: List<Post>, nsfw: NsfwMode): List<PostCard> {
         val user = env.session.current.username
         val local = env.localVotes.state.value
-        return withContext(dispatchers.render) {
-            posts.map { Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, nsfwWarn = nsfw == NsfwMode.WARN) }
+        return dispatchers.rows(posts, "feed.card") {
+            Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, nsfwWarn = nsfw == NsfwMode.WARN)
         }
     }
 

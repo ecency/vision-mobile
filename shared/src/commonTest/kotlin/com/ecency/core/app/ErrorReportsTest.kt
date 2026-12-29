@@ -442,6 +442,24 @@ class ErrorReportsTest {
         assertEquals("copy of <url> to <path> failed: <url>", m)
     }
 
+    /** A server's page or a parser's excerpt: its start is enough, cut at a space. */
+    @Test
+    fun aLongMessageIsSentInPartCutAtASpace() {
+        val wif = "5JdeC9P7Pbd1uGdFVEsJ41EkEnADbbHGq6p1BwFxm6txNBsQnsw"
+        val start = "word ".repeat(ErrorReports.MAX_MESSAGE / 5 - 5)
+        AppError.from(IllegalStateException(start + wif + " word".repeat(500)), "area.long")
+        assertEquals(start, reporter.reports.single().message)
+        assertEquals("word word", ErrorReports.normalise("word word " + "x".repeat(ErrorReports.MAX_MESSAGE)))
+    }
+
+    /** The words of a quotation make no issue of their own, also when there are more of them than a report holds. */
+    @Test
+    fun aLongQuotationCountsAsAQuotation() {
+        fun kind(quoted: String) = ErrorReports.normalise("Cannot read \"$quoted\" at offset 12, '$quoted' ends early")
+        assertEquals("Cannot read <q> at offset <n>, <q> ends early", kind("one"))
+        assertEquals(List(2) { kind("one") }, listOf("one ", "some other words ").map { kind(it.repeat(300)) })
+    }
+
     @Test
     fun aCorruptedVaultEntryNeverSendsItsText() = runTest {
         val app = TestApp(this, handler = { TestApp.chain(it) ?: com.ecency.core.api.rpc.HttpResult(500, "") })

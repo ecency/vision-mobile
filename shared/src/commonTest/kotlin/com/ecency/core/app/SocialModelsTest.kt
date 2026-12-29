@@ -8,6 +8,7 @@ import com.ecency.core.hive.AccountUpdate2
 import com.ecency.core.hive.GoldenVectors
 import com.ecency.core.hive.Transaction
 import com.ecency.core.hive.PrivateKey
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
@@ -618,6 +619,27 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** The bookmarks' placeholder stays for the favourites too (RN): until then neither an error nor "Nothing here" beside it. */
+    @Test
+    fun theBookmarksPlaceholderStandsAlone() = runTest {
+        for (answer in listOf(HttpResult(502, "bad gateway"), HttpResult(200, "[]"))) {
+            val app = TestApp(this, handler = ProfileFixtures.chain())
+            with(ProfileFixtures) { signIn(app) }
+            val favorites = CompletableDeferred<Unit>()
+            app.authBackend.gate = { r -> if ("/favorites?" in r.url) favorites.await() }
+            app.authBackend.rest = { r -> if ("/bookmarks?" in r.url) answer else if ("?format=wrapped" in r.url) HttpResult(200, "[]") else null }
+            val model = app.env.bookmarksModel(0)
+            model.start()
+            repeat(50) { testScheduler.runCurrent() }
+            fun shown() = with(model.current) { listOf(isLoading(BookmarksTab.BOOKMARKS), error(BookmarksTab.BOOKMARKS) != null, isEmpty(BookmarksTab.BOOKMARKS)) }
+            assertEquals(listOf(true, false, false), shown(), "${answer.status}")
+            favorites.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(false, answer.status == 502, answer.status == 200), shown(), "${answer.status}")
+            model.close()
+        }
+    }
+
     @Test
     fun bookmarksErrorIsPerTabAndRetries() = runTest {
         var fail = true
@@ -637,6 +659,69 @@ class SocialModelsTest {
         testScheduler.advanceUntilIdle()
         assertNull(model.current.error(BookmarksTab.BOOKMARKS))
         assertTrue(model.current.isEmpty(BookmarksTab.BOOKMARKS))
+        model.close()
+    }
+
+    /** A failure keeps the rows. Retry asks once, for what failed: the next page, or after a refresh the list from its start. */
+    @Test
+    fun retryAsksForTheBookmarksPageThatFailed() = runTest {
+        var down = false
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            val at = r.url.substringAfter("format=wrapped&offset=", "").substringBefore('&')
+            when {
+                at.isEmpty() -> null
+                down -> HttpResult(502, "")
+                else -> HttpResult(
+                    200, """{"data":[{"_id":"$at","author":"a$at","permlink":"p","account":"a$at","tag":"t$at","timestamp":1}],""" +
+                        """"pagination":{"total":2,"limit":20,"offset":$at,"has_next":${at == "0"}}}""",
+                )
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        val lists = mapOf<BookmarksTab, Pair<String, (BookmarksState) -> PagedList<*>>>(
+            BookmarksTab.BOOKMARKS to Pair("/bookmarks?", { it.bookmarks }),
+            BookmarksTab.FAVORITES to Pair("/favorites?", { it.favorites }),
+            BookmarksTab.TAGS to Pair("/favorite-tags?", { it.tags }),
+        )
+        for ((tab, list) in lists) {
+            val (path, of) = list
+            // a refresh reads all three lists
+            down = false
+            model.refresh()
+            testScheduler.advanceUntilIdle()
+            fun asked() = app.authBackend.sent.map { it.url }.filter { path in it }.map { it.substringAfter("offset=").substringBefore('&') }
+            fun shown() = of(model.current).items.size
+            fun answers(ok: Boolean, ask: () -> Unit): List<String> {
+                val before = asked().size
+                down = !ok
+                ask()
+                testScheduler.advanceUntilIdle()
+                assertEquals(ok, model.current.error(tab) == null, "$tab")
+                return asked().drop(before)
+            }
+            assertEquals(listOf("20"), answers(ok = false) { model.loadMore(tab) }, "$tab")
+            assertEquals(1, shown(), "$tab")
+            assertEquals(emptyList(), answers(ok = false) { model.loadMore(tab) }, "$tab waits for Retry")
+            // a refresh that fails: Retry starts over, though the page after the rows is known
+            assertEquals(listOf("0"), answers(ok = false) { model.refresh() }, "$tab")
+            assertEquals(listOf("0"), answers(ok = true) { model.retry(tab) }, "$tab")
+            assertEquals(1, shown(), "$tab")
+            assertEquals(listOf("20"), answers(ok = false) { model.loadMore(tab) }, "$tab")
+            assertEquals(listOf("20"), answers(ok = true) { repeat(2) { model.retry(tab) } }, "$tab once per tap")
+            assertEquals(2, shown(), "$tab")
+            // and with no page after them
+            assertEquals(listOf("0"), answers(ok = false) { model.refresh() }, "$tab")
+            assertEquals(2, shown(), "$tab")
+            down = false
+            model.retry(tab)
+            assertTrue(model.current.isLoadingMore(tab), "$tab below its rows")
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, shown(), "$tab")
+        }
         model.close()
     }
 

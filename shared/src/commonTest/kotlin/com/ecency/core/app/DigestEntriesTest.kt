@@ -156,9 +156,12 @@ class DigestEntriesTest {
         assertEquals(1, w.requests.count { "/subscriptions" in it.url }, "one lookup per viewer for the session")
         // subscribed elsewhere (the sheet, Stop all): the cards ask again and the subscribed list's card goes
         w.subscriptions = """{"subscriptions":[{"id":"1","email":"a@b.co","type":"creator","target":"alice","cadence":"weekly","status":"active"}]}"""
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>().also { w.gate = it }
         w.app.env.digest.invalidateSubscriptions()
+        repeat(50) { testScheduler.runCurrent() }
+        gate.complete(Unit)
         w.idle()
-        assertEquals(2, w.requests.count { "/subscriptions" in it.url })
+        assertEquals(1 + 2, w.requests.count { "/subscriptions" in it.url }, "both cards asked before either was answered")
         assertFalse(a.current.visible)
         assertTrue(b.current.visible)
     }

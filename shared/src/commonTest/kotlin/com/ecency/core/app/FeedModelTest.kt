@@ -187,6 +187,42 @@ class FeedModelTest {
         feed.close()
     }
 
+    @Test
+    fun aPostWhoseCardCannotBeMadeNeverHidesThePage() = runTest {
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String = if (post.permlink == "p-1") error("no card") else post.permlink
+        }
+        val app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("p-0", "p-2"), feed.current.items.map { it.key.permlink })
+        assertNull(feed.current.error)
+        feed.close()
+    }
+
+    @Test
+    fun aFeedLeftWhileItsCardsAreMadeMakesNoMore() = runTest {
+        var feed: FeedModel? = null
+        var made = 0
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String {
+                made++
+                feed!!.close()
+                return ""
+            }
+        }
+        val app = TestApp(this, bodyRenderer = renderer) { req ->
+            if (req.method != "bridge.get_ranked_posts") HttpResult(500, "no fixture") else FakeTransport.result(req, page("p", 3))
+        }
+        feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, made)
+    }
+
     /** Review of the delete filter: a delete that lands while a page's cards are made does not come back with them. */
     @Test
     fun aDeleteLandingWhileThePageRendersStaysOut() = runTest {

@@ -40,6 +40,12 @@ object ErrorReports {
     const val STACK_LINES = 40
 
     /**
+     * Characters read of an exception's message. A server's whole page or a parser's excerpt says nothing more, and the
+     * patterns below run on the thread that reports.
+     */
+    const val MAX_MESSAGE = 1_000
+
+    /**
      * How many recent exceptions are remembered by identity. Common Kotlin has no identity hash on every target, so the
      * objects themselves are held: a short bounded list (an exception is mapped again right where it was first mapped).
      */
@@ -244,18 +250,18 @@ object ErrorReports {
 
     /** Sends the report unless throttled or capped; returns the code of an unexpected failure (see [handled]). */
     private fun send(e: Throwable, where: String, kind: String, expected: Boolean, identity: Throwable?, quiet: Boolean = false): String? {
-        val type = typeOf(e)
-        val fingerprint = listOf("handled", where, kind, type, fingerprintMessage(e, kind))
-        val key = fingerprint.joinToString("\u0000")
-        val code = if (expected || quiet) null else codeOf(key)
         // nothing is sent before the platform set Sentry (or in a build without it): no code that would find nothing
         val s = sink.load() ?: return null
         val reporter = s.reporter()
         if (reporter === CrashReporter.None) return null
+        val type = typeOf(e)
+        val fingerprint = listOf("handled", where, kind, type, fingerprintMessage(e, kind))
+        val key = fingerprint.joinToString("\u0000")
+        val code = if (expected || quiet) null else codeOf(key)
         // addresses, URIs and file paths never leave as they are (an upload URL, a picked file's content:// URI), nor
         // account names (the issue's title: a typed username, ECENCY-MOBILE-3R6); secrets first, so an e-mail address
         // goes whole
-        val message = withoutNames(withoutPlaces(CrashScrubber.scrub(e.message.orEmpty()).orEmpty()).replace(QUOTED_IN_MESSAGE, "<q>"))
+        val message = withoutNames(withoutPlaces(CrashScrubber.scrub(startOf(e.message.orEmpty())).orEmpty()).replace(QUOTED_IN_MESSAGE, "<q>"))
         val now = s.nowMillis()
         while (true) {
             val before = seen.load()
@@ -352,7 +358,8 @@ object ErrorReports {
     private fun typeName(header: String): String =
         header.substringBefore(':').trim().substringAfterLast('.').substringAfterLast('$').ifEmpty { "Throwable" }
 
-    private val PATH = Regex("(?<![\\w.:/<>-])/(?:[\\w.@%+~-]+/)+[\\w.@%+~-]*")
+    // possessive (`++`): a long text needs no more memory than a short one
+    private val PATH = Regex("(?<![\\w.:/<>-])/(?:[\\w.@%+~-]++/)++[\\w.@%+~-]*")
 
     /** URLs and URIs (any scheme, content:// and file:// included) and absolute file paths replaced by placeholders. */
     fun withoutPlaces(text: String): String = text.replace(URL, "<url>").replace(PATH, "<path>")
@@ -379,13 +386,24 @@ object ErrorReports {
     private val NUMBER = Regex("\\d+(\\.\\d+)?")
     private val SPACES = Regex("\\s+")
 
+    /** The first [MAX_MESSAGE] characters, back to a space, so no word is cut. */
+    private fun startOf(message: String): String =
+        if (message.length <= MAX_MESSAGE) message else message.substring(0, MAX_MESSAGE).dropLastWhile { !it.isWhitespace() }
+
+    /** [startOf] for the fingerprint: a quotation that goes on past it counts as one, not by its words. */
+    private tailrec fun startOfKind(message: String): String {
+        val start = startOf(message)
+        val last = QUOTED.findAll(message).takeWhile { it.range.first < start.length }.lastOrNull()?.range
+        return if (last == null || last.last < start.length) start else startOfKind(message.replaceRange(last, "<q>"))
+    }
+
     /**
      * The message as the fingerprint keeps it: secrets scrubbed, then addresses (the node that answered last),
      * quoted names, account names ([withoutNames]), hex and numbers replaced (an account, a node, a block number or a trx id must not split one
      * bug into many issues), cut to [MESSAGE_CHARS].
      */
     fun normalise(message: String): String {
-        val scrubbed = CrashScrubber.scrub(message) ?: return ""
+        val scrubbed = CrashScrubber.scrub(startOfKind(message)) ?: return ""
         return scrubbed
             .let(::withoutPlaces)
             .replace(QUOTED, "<q>")

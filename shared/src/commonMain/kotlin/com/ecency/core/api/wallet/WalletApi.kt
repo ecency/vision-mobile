@@ -12,10 +12,12 @@ import com.ecency.core.api.model.asLong
 import com.ecency.core.api.model.int
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,6 +27,8 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** A pending savings withdrawal (get_savings_withdraw_from). */
@@ -105,6 +109,8 @@ class WalletApi(
     private val privateApi: EcencyPrivateApi,
     val host: String = "https://ecency.com",
     private val restNodes: List<String> = REST_NODES,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     // ---- chain ----
 
@@ -381,9 +387,9 @@ class WalletApi(
     /** `POST /private-api/point-list {username, type}` (0: every type; web's points filter sends one), in the API's order. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun pointHistory(username: String, type: Int = 0): List<PointTransaction> =
-        rest.post("$host/private-api/point-list", buildJsonObject { put("username", username); put("type", type) }).arr().orEmpty().mapNotNull { e ->
-            val o = e.obj() ?: return@mapNotNull null
-            PointTransaction(o["id"].asLong() ?: return@mapNotNull null, o.int("type") ?: 0, o.str("amount").orEmpty(), o.str("sender"), o.str("receiver"), o.str("memo"), o.str("created").orEmpty())
+        rest.post("$host/private-api/point-list", buildJsonObject { put("username", username); put("type", type) }).rowsOrThrow { e ->
+            val o = e.obj() ?: return@rowsOrThrow null
+            PointTransaction(o["id"].asLong() ?: return@rowsOrThrow null, o.int("type") ?: 0, o.str("amount").orEmpty(), o.str("sender"), o.str("receiver"), o.str("memo"), o.str("created").orEmpty())
         }
 
     /** `POST /private-api/points-claim {code}` (claims the unclaimed points). A 406 answers with a body. */
@@ -398,7 +404,7 @@ class WalletApi(
     suspend fun prices(username: String, path: String): List<DurationPrice> {
         val result = privateApi.post(path, username)
         if (result.status !in 200..299) throw result.failure()
-        return SafeJson.parseOrNull(result.body).arr().orEmpty().mapNotNull { e ->
+        return withContext(parseOn) { SafeJson.parseOrNull(result.body) }.arr().orEmpty().mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             val d = o["duration"].asDouble()?.takeIf { it.isFinite() }?.toInt() ?: return@mapNotNull null
             DurationPrice(d, o["price"].asDouble()?.takeIf { it.isFinite() } ?: return@mapNotNull null)
@@ -446,7 +452,7 @@ class WalletApi(
     /** `GET /private-api/engine-account-history?account&symbol&limit&offset`. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun engineHistory(account: String, symbol: String, limit: Int, offset: Int): List<JsonObject> =
-        rest.get("$host/private-api/engine-account-history?account=$account&symbol=$symbol&limit=$limit&offset=$offset").arr().orEmpty().mapNotNull { it.obj() }
+        rest.get("$host/private-api/engine-account-history?account=$account&symbol=$symbol&limit=$limit&offset=$offset").rowsOrThrow { it.obj() }
 
     private suspend fun engineFind(contract: String, table: String, query: JsonObject): List<JsonElement> {
         val body = rest.post("$host/private-api/engine-api", buildJsonObject {
@@ -462,7 +468,7 @@ class WalletApi(
         for (node in restNodes) {
             try {
                 val r = http.send(AuthHttpRequest("GET", node + path, mapOf("Accept" to "application/json"), timeoutMillis = 10_000))
-                if (r.status in 200..299) return SafeJson.parseOrNull(r.body)
+                if (r.status in 200..299) return withContext(parseOn) { SafeJson.parseOrNull(r.body) }
                 last = EcencyHttpException(r.status)
             } catch (e: CancellationException) {
                 throw e

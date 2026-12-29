@@ -8,17 +8,21 @@ import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.url.WebUrl
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** RN `src/constants/waves.ts`: the accounts whose root posts are waves containers, and the picker's sources. */
@@ -230,6 +234,9 @@ data class WaveEntry(
     }
 }
 
+/** One page of the waves or shorts feed: the rows that can be read and the cursor of the page after it, null at the end. */
+data class WavesPage(val entries: List<WaveEntry>, val next: String?)
+
 /** One tag of `waves/trending/tags`. */
 data class WaveTrendingTag(val tag: String, val posts: Int)
 
@@ -238,24 +245,32 @@ data class WaveTrendingTag(val tag: String, val posts: Int)
  * shorts variant (keyset paging), promoted waves and trending tags. All public GETs; the URLs are built the
  * way `URL.searchParams` builds them and are pinned by golden vectors from the SDK.
  */
-class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.com") {
+class WavesApi(
+    private val http: AuthHttp,
+    val host: String = "https://ecency.com",
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+) {
 
     /** SDK getWavesFeedQueryOptions: one page of `GET /private-api/waves/feed`. */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun feed(params: WavesFeedParams, cursor: String? = null): List<WaveEntry> =
-        rows(get(feedUrl(host, params, cursor), "Failed to fetch waves feed"))
+    suspend fun feed(params: WavesFeedParams, cursor: String? = null): WavesPage =
+        page(params.limit, get(feedUrl(host, params, cursor), "Failed to fetch waves feed"))
 
     /** SDK getShortsFeedQueryOptions: one page of `GET /private-api/waves/shorts` (no `following` filter). */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun shorts(params: WavesFeedParams, cursor: String? = null): List<WaveEntry> =
-        rows(get(shortsUrl(host, params, cursor), "Failed to fetch shorts feed"))
+    suspend fun shorts(params: WavesFeedParams, cursor: String? = null): WavesPage =
+        page(params.limit, get(shortsUrl(host, params, cursor), "Failed to fetch shorts feed"))
 
     /**
      * SDK getPromotedPostsQuery("waves"): bridge-shaped entries with votes and reputation, read for [observer] (as
      * [com.ecency.core.api.EcencyRestApi.promotedEntries]).
      */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun promoted(observer: String = ""): List<WaveEntry> = rows(get(promotedUrl(host), "Failed to fetch promoted waves"), observer)
+    suspend fun promoted(observer: String = ""): List<WaveEntry> {
+        val answer = get(promotedUrl(host), "Failed to fetch promoted waves")
+        return withContext(parseOn) { answer.rowsOrThrow { WaveEntry.fromJson(it, observer) } }
+    }
 
     /** SDK getWavesTrendingTagsQueryOptions; like the SDK, any failure is an empty list. */
     @Throws(CancellationException::class)
@@ -303,8 +318,13 @@ class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.co
         null
     }
 
-    private fun rows(element: JsonElement?, observer: String = ""): List<WaveEntry> =
-        element.arr().orEmpty().mapNotNull { WaveEntry.fromJson(it, observer) }
+    /**
+     * The page's length and its last cursor are those of the rows the server sent, also of rows that cannot be read (the
+     * SDK counts only those it reads).
+     */
+    private suspend fun page(limit: Int, answer: JsonElement?): WavesPage = withContext(parseOn) {
+        WavesPage(answer.rowsOrThrow { WaveEntry.fromJson(it) }, nextCursor(limit, answer.arr().orEmpty().map { it.obj()?.str("_cursor") }))
+    }
 
     private suspend fun get(url: String, what: String): JsonElement? {
         val result = try {
@@ -316,7 +336,7 @@ class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.co
         }
         if (result.status !in 200..299) throw result.failure("$what: ${result.status}")
         if (result.body.isBlank()) return null
-        return SafeJson.parseOrNull(result.body)
+        return withContext(parseOn) { SafeJson.parseReplyOrNull(result.body) }
     }
 
     companion object {
@@ -375,10 +395,7 @@ class WavesApi(private val http: AuthHttp, val host: String = "https://ecency.co
 }
 
 /** Keyset paging over the waves or shorts feed. Not thread-safe: one model drives one pager. */
-class WavesPager internal constructor(
-    private val limit: Int,
-    private val fetch: suspend (cursor: String?) -> List<WaveEntry>,
-) {
+class WavesPager internal constructor(private val fetch: suspend (cursor: String?) -> WavesPage) {
     private var cursor: String? = null
     private var started = false
 
@@ -391,10 +408,9 @@ class WavesPager internal constructor(
         if (isEndReached) return emptyList()
         val page = fetch(if (started) cursor else null)
         started = true
-        val next = WavesApi.nextCursor(limit, page.map { it.cursor })
         // a node that hands back the cursor it was given would page forever
-        if (next == null || next == cursor) isEndReached = true
-        cursor = next
-        return page
+        if (page.next == null || page.next == cursor) isEndReached = true
+        cursor = page.next
+        return page.entries
     }
 }

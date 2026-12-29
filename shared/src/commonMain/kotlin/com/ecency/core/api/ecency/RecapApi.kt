@@ -10,7 +10,10 @@ import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -190,6 +193,8 @@ class RecapApi(
     private val http: AuthHttp,
     private val privateApi: EcencyPrivateApi,
     private val host: String,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
     private val dmca: DmcaPosts,
 ) {
     /** A year recap of an account, as anyone may see it (no rewards, no Points). */
@@ -269,14 +274,14 @@ class RecapApi(
     }
 
     /** A 404 that names a known reason is an answer, not a failure. */
-    private fun unavailable(answer: HttpResult): Pair<RecapUnavailableReason, Long?>? {
+    private suspend fun unavailable(answer: HttpResult): Pair<RecapUnavailableReason, Long?>? {
         if (answer.status != 404) return null
         val data = parse(answer.body).asObject() ?: return null
         val reason = RecapUnavailableReason.ofKey(data["reason"].asString()) ?: return null
         return reason to data["posts"].asNumber()?.toLong()
     }
 
-    private fun ok(answer: HttpResult, year: Int): Pair<RecapMeta, JsonElement?> {
+    private suspend fun ok(answer: HttpResult, year: Int): Pair<RecapMeta, JsonElement?> {
         if (answer.status !in 200..299) throw answer.failure("Recap request failed (${answer.status})")
         val data = parse(answer.body).asObject()
         val meta = RecapParse.meta(data?.get("meta"), year) ?: throw EcencyHttpException(answer.status, "Unexpected recap answer")
@@ -302,12 +307,12 @@ class RecapApi(
         return recap.copy(topPosts = recap.topPosts.filter { "@$name/${it.permlink}" !in listed })
     }
 
+    /** Never parsed past [SafeJson]'s depth: such an answer reads as none. */
+    private suspend fun parse(body: String): JsonElement? = withContext(parseOn) { SafeJson.parseOrNull(body) }
+
     companion object {
         /** "@Name " -> "name", as the SDK sends it. */
         fun normalize(name: String): String = name.removePrefix("@").trim().lowercase()
-
-        /** Never parsed past [SafeJson]'s depth: such an answer reads as none. */
-        private fun parse(body: String): JsonElement? = SafeJson.parseOrNull(body)
 
         /** JavaScript's encodeURIComponent: everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` as UTF-8 percent escapes. */
         internal fun encode(s: String): String = buildString {

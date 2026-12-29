@@ -29,6 +29,8 @@ import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
 import com.ecency.core.render.RenderHelper
 import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.blocks.BlockParts
+import com.ecency.core.render.blocks.SafeTarget
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -185,6 +187,9 @@ data class EditorState(
 
     /** Image urls of the body, for the thumbnail row. */
     val images: List<String> get() = (EditorMeta.extractImageUrls(body) + videoThumbUrls).distinct()
+
+    /** What the thumbnail row draws for [address], one of [images]: the image server's small picture of it. */
+    fun thumbPicture(address: String, proxyBase: String): String? = SafeTarget.proxify(address, proxyBase, 288, 288)
 
     /** RN collectVideoThumbUrls: thumbnails of the videos that are still in the body. */
     val videoThumbUrls: List<String> get() = EditorMeta.collectVideoThumbUrls(videoThumbs, body)
@@ -1227,7 +1232,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val body = current.body.ifEmpty { "..." }
         val owner = current.owner.orEmpty()
         previewJob = scope.launch {
-            val blocks = withContext(dispatchers.render) { env.renderer.blocks(Post(author = owner, permlink = "preview", body = body)) }
+            val blocks = withContext(dispatchers.render) { BlockParts.of(env.renderer.blocks(Post(author = owner, permlink = "preview", body = body))) }
             setState { if (it.isPreview) it.copy(preview = blocks) else it }
         }
     }

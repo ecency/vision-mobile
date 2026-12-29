@@ -1,27 +1,35 @@
 package com.ecency.core.api.search
 
+import com.ecency.core.render.methods.Helper
+
 /** What RN's postUrlParser read out of a value: a post (author and permlink), a profile (author only) or a feed. */
 data class PostUrlParts(val author: String? = null, val permlink: String? = null, val feedType: String? = null, val tag: String? = null, val category: String? = null)
 
 /**
  * Port of RN `src/utils/postUrlParser.ts`, which the search screen uses to tell a pasted post link (or
- * `@author/permlink`) from a search term. Same regexes in the same order; golden vectors run the RN source itself.
+ * `@author/permlink`) from a search term. RN's patterns in the same order, written so that each goes through the
+ * address once and with the same answers (`SearchQueryTest` reads both); golden vectors run the RN source itself.
  */
 object PostUrlParser {
     private const val NAME = "[\\w.\\d-]+"
     private val WAVES = Regex("^https?://(?:www\\.)?(?:ecency\\.com|esteem\\.app|estm\\.to)/waves/@?([\\w.-]+)/([\\w-]+)", RegexOption.IGNORE_CASE)
-    private val FEED = Regex("^https://([\\w\\-.]*)/([\\w-]*)/?([\\w-]*)/?$")
-    private val BARE = Regex("^[/]?(@$NAME)/(.*?)(?:\\?|$)")
-    private val WITH_CATEGORY = Regex("($NAME)/(@$NAME)/(.*?)(?:\\?|$)")
+    private val FEED = Regex("^https://([\\w\\-.]*)/([\\w-]*)(?:/([\\w-]*))?/?$")
+    private val BARE = Regex("^[/]?(@$NAME)/([^?]*)")
+    // from the start of a name
+    private val WITH_CATEGORY = Regex("(?:^|[^\\w.-])($NAME)/(@$NAME)/([^?]*)")
     private val PROFILE = Regex("^https?://(.*)/(@$NAME)$")
-    private val CAT_POST = Regex("^https?://(.*)/(.*)/(@$NAME)/(.*?)(?:\\?|$)", RegexOption.IGNORE_CASE)
-    private val CAT_AUTHOR = Regex("^https?://(.*)/(.*)/(@$NAME)", RegexOption.IGNORE_CASE)
-    private val POST = Regex("^https?://(.*)/(@$NAME)/(.*?)(?:\\?|$)", RegexOption.IGNORE_CASE)
+    // RN's `(.*)/(.*)/(@name)`: the last name with a "/" before its own; its `(.*?)(?:\?|$)`, up to the query, is `[^?]*`
+    private val CAT_POST = Regex("^https?://[^/]*/.*/(@$NAME)/([^?]*)", RegexOption.IGNORE_CASE)
+    private val CAT_AUTHOR = Regex("^https?://[^/]*/.*/(@$NAME)", RegexOption.IGNORE_CASE)
+    private val POST = Regex("^https?://(.*)/(@$NAME)/([^?]*)", RegexOption.IGNORE_CASE)
     private val AUTHOR = Regex("^https?://(.*)/(@$NAME)", RegexOption.IGNORE_CASE)
     private val CAT_HOSTS = listOf("https://estm.to", "https://ecency.com", "https://esteem.app", "https://hive.blog", "https://peakd.com", "https://leofinance.io")
     private val HOSTS = listOf("https://ecency.com", "https://hive.blog", "https://peakd.com", "https://leofinance.io")
 
-    fun parse(input: String): PostUrlParts? {
+    /** What [input] names; null for anything else, and for what is no address ([Helper.isAddress]). */
+    fun parse(input: String): PostUrlParts? = if (Helper.isAddress(input)) read(input) else null
+
+    internal fun read(input: String): PostUrlParts? {
         var url = com.ecency.core.render.js.Js.toLowerCase(input)
         if (url.startsWith("ecency://") || url.startsWith("esteem://")) {
             url = url.replaceFirst("ecency://", "https://ecency.com/").replaceFirst("esteem://", "https://ecency.com/")
@@ -48,8 +56,8 @@ object PostUrlParser {
     }
 
     private fun catAuthorPermlink(u: String): PostUrlParts? {
-        CAT_POST.find(u)?.let { return PostUrlParts(it.groupValues[3].replaceFirst("@", ""), it.groupValues[4]) }
-        CAT_AUTHOR.find(u)?.let { return PostUrlParts(it.groupValues[3].replaceFirst("@", "")) }
+        CAT_POST.find(u)?.let { return PostUrlParts(it.groupValues[1].replaceFirst("@", ""), it.groupValues[2]) }
+        CAT_AUTHOR.find(u)?.let { return PostUrlParts(it.groupValues[1].replaceFirst("@", "")) }
         POST.find(u)?.let { return PostUrlParts(it.groupValues[2].replaceFirst("@", ""), it.groupValues[3]) }
         return null
     }

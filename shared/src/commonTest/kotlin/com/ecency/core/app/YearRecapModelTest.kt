@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.api.ecency.RecapUnavailableReason
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttpRequest
+import com.ecency.core.render.ImageProxy
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
@@ -569,6 +570,35 @@ class YearRecapModelTest {
         // whole plural messages, never a number glued to a label
         assertEquals(listOf("146 posts", "1 post"), view.topAuthors.map { it.detail })
         assertEquals(listOf("1 comment"), view.mostReplies.map { it.detail })
+    }
+
+    /** A post's picture is named by its author: a recap shows it from the image server, at the size of the post's card. */
+    @Test
+    fun aRecapsPostPicturesComeFromTheImageServer() = runTest {
+        val picture = "https://author.example/a.jpg"
+        val shown = ImageProxy(TestApp.PROXY).proxify(picture, 600, 500)
+        fun HttpResult.pictured() = copy(body = body.replace(""""image":null""", """"image":"$picture""""))
+        val app = app()
+        routes = { r ->
+            when {
+                r.url.endsWith("/recap/owner") -> ownerAnswer(alice).pictured()
+                r.url.endsWith("/recap/2026/$writer") -> publicAnswer(writer).pictured()
+                r.url.endsWith("/recap/2025/$writer") -> publicAnswer(writer, 2025, light = true).pictured()
+                r.url.endsWith("/recap/2026/community/hive-100001") -> HttpResult(
+                    200,
+                    """{"meta":${meta()},"recap":{"community":"hive-100001","year":2026,"posts":1200,"comments":5,"active_authors":310,"first_time_authors":41,"commenters":800,"busiest_month":11,"months":[1,1,1,1,1,1,1,1,1,1,1,1],"top_posts":[{"author":"recap-writer","permlink":"a-walk","title":"A walk","image":"$picture","votes":2,"comments":1},{"author":"recap-fan","permlink":"none","title":"No picture","image":null,"votes":1,"comments":1}],"top_authors":[],"most_replies":[]}}""",
+                )
+                else -> null
+            }
+        }
+        for ((account, year) in listOf(alice to 2026, writer to 2026, writer to 2025)) {
+            val pages = recap(app, account, year).current.pages
+            val post = pages.firstNotNullOf { (it as? RecapPage.Writing)?.topPost ?: (it as? RecapPage.Year)?.topPost }
+            assertEquals(shown, post.image, "$account $year")
+        }
+        val community = app.env.communityRecapModel("hive-100001").also { it.start() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(shown, null), community.current.view!!.topPosts.map { it.image })
     }
 
     @Test

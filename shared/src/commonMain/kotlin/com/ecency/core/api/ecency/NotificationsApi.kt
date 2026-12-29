@@ -6,6 +6,7 @@ import com.ecency.core.api.failure
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.AuthHttp
@@ -13,6 +14,7 @@ import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
 import com.ecency.core.l10n.LocaleFormat
 import com.ecency.core.l10n.TimeUnit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -26,6 +28,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** An account an `account_update` notification says was granted an authority. */
@@ -188,6 +192,8 @@ class NotificationsApi(
     private val private: EcencyPrivateApi,
     private val http: AuthHttp,
     private val host: String = private.host,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     /**
      * SDK getNotificationsInfiniteQueryOptions: `{code, filter, since}`. [filter] null is every type; [since] is the
@@ -199,7 +205,7 @@ class NotificationsApi(
             if (filter != null) put("filter", filter)
             put("since", since)
         }
-        return call(username, "notifications", fields).arr().orEmpty().mapNotNull { it.obj()?.let(ActivityNotification::fromJson) }
+        return call(username, "notifications", fields).rowsOrThrow { it.obj()?.let(ActivityNotification::fromJson) }
     }
 
     /** SDK getNotificationsUnreadCountQueryOptions: `notifications/unread` `{code}`, answer `{count}`. */
@@ -237,9 +243,9 @@ class NotificationsApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun leaderboard(duration: String): List<LeaderboardEntry> {
         val response = send(AuthHttpRequest("GET", "$host/private-api/leaderboard/$duration", mapOf("Content-Type" to "application/json")))
-        return parse(response).arr().orEmpty().mapNotNull { e ->
-            val o = e.obj() ?: return@mapNotNull null
-            val name = o.str("_id") ?: return@mapNotNull null
+        return parse(response).rowsOrThrow { e ->
+            val o = e.obj() ?: return@rowsOrThrow null
+            val name = o.str("_id") ?: return@rowsOrThrow null
             fun text(key: String) = (o[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content.orEmpty()
             val quests = (o["quests_done"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.doubleOrNull?.let { n -> n != 0.0 } ?: false) } ?: false
             LeaderboardEntry(name, text("count"), text("points"), quests)
@@ -278,8 +284,8 @@ class NotificationsApi(
         const val TIMEOUT_MILLIS = EcencyPrivateApi.TIMEOUT_MILLIS
     }
 
-    private fun parse(response: HttpResult): JsonElement? {
+    private suspend fun parse(response: HttpResult): JsonElement? {
         if (response.status !in 200..299) throw response.failure()
-        return runCatching { Json.parseToJsonElement(response.body) }.getOrNull()
+        return withContext(parseOn) { runCatching { Json.parseToJsonElement(response.body) }.getOrNull() }
     }
 }

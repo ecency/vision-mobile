@@ -12,10 +12,13 @@ import com.ecency.core.api.model.string
 import com.ecency.core.api.model.stringList
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** One hit of the search API (SDK `SearchResult`), the fields the RN posts tab shows. */
@@ -88,6 +91,8 @@ class SearchApiException(val status: Int, val detail: String?) :
 class SearchApi(
     private val http: AuthHttp,
     private val host: String = DEFAULT_HOST,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     /** One page; [scrollId] from the previous page continues it. [since] is "YYYY-MM-DDTHH:MM:SS". */
     @Throws(EcencyException::class, CancellationException::class)
@@ -107,7 +112,7 @@ class SearchApi(
             // a redirect the transport refused keeps its status: it is an answer, not a lost connection
             throw SearchApiException((e as? com.ecency.core.api.EcencyHttpException)?.takeIf { it.isRedirect }?.status ?: 0, e.message)
         }
-        val json = SafeJson.parseOrNull(result.body)
+        val json = withContext(parseOn) { SafeJson.parseReplyOrNull(result.body) }
         if (result.status !in 200..299) throw SearchApiException(result.status, errorDetail(json, result.body))
         val o = json as? JsonObject
         val results = o?.get("results").arr() ?: throw SearchApiException(result.status, "unexpected response")
@@ -133,7 +138,7 @@ class SearchApi(
             throw SearchApiException((e as? com.ecency.core.api.EcencyHttpException)?.takeIf { it.isRedirect }?.status ?: 0, e.message)
         }
         if (result.status !in 200..299) throw SearchApiException(result.status, "search path failed")
-        val paths = (SafeJson.parseOrNull(result.body) as? kotlinx.serialization.json.JsonArray)
+        val paths = (withContext(parseOn) { SafeJson.parseOrNull(result.body) } as? kotlinx.serialization.json.JsonArray)
             ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             ?: throw SearchApiException(result.status, "unexpected response")
         return paths.ifEmpty { listOf(q) }
