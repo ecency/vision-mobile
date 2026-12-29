@@ -98,8 +98,8 @@ object SafeTarget {
 
     /** The comment a post's address names in its fragment (`/@alice/my-post#@bob/re-my-post`, RN postUrlParser), or null. */
     fun comment(url: String?): LinkTarget.Post? {
-        val named = url?.substringAfter('#', "")?.substringBefore('?')?.trim()?.lowercase()?.split('/') ?: return null
-        return if (named[0].startsWith("@")) post(named[0].substring(1), named.getOrNull(1)) else null
+        val named = url?.substringAfter('#', "")?.substringBefore('?')?.trim()?.lowercase()?.removeSuffix("/")?.split('/') ?: return null
+        return if (named.size == 2 && named[0].startsWith("@")) post(named[0].substring(1), named[1]) else null
     }
 
     fun youtube(id: String?, startSeconds: Int): LinkTarget.Youtube? = youtubeId(id)?.let { LinkTarget.Youtube(it, maxOf(0, startSeconds)) }

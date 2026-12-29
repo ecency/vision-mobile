@@ -102,6 +102,9 @@ class BlockAnchorsTest {
         }
         assertEquals("spike-alice" to "anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#@x"))
         assertEquals("spike-alice" to "anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#comments"))
+        // an author and a permlink and nothing after them; a slash at the end is none
+        assertEquals("spike-bob" to "re-anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#@spike-bob/re-anchor-post/"))
+        assertEquals("spike-alice" to "anchor-post", card("https://ecency.com/hive-100000/@spike-alice/anchor-post#@spike-bob/re-anchor-post/section"))
     }
 
     @Test
