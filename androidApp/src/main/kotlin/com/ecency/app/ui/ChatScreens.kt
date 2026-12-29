@@ -684,10 +684,14 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                 Spinner(Modifier.align(Alignment.Center), size = 24.dp)
             }
             if (mine && s.items.isEmpty() && s.loaded && !s.isLoading) {
-                Text(
-                    s.error ?: ChatThreadModel.EMPTY, color = if (s.error != null) colors.redText else colors.darkGray, textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).padding(32.dp).testTag("threadEmpty"),
-                )
+                Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        s.error ?: ChatThreadModel.EMPTY, color = if (s.error != null) colors.redText else colors.darkGray, textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("threadEmpty"),
+                    )
+                    // over a join prompt it is the join that failed
+                    if (s.error != null && s.join == null) TextButton(onClick = model::retryOlder, modifier = Modifier.testTag("threadEmpty:retry")) { Text(UiCopy.RETRY, color = colors.blueText, fontWeight = FontWeight.Bold) }
+                }
             }
             s.joinNotice?.let { JoinPrompt(it, s.join, s.error, onJoin = model::join, Modifier.align(Alignment.Center)) }
         }

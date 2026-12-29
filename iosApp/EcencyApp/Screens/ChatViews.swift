@@ -888,8 +888,16 @@ struct ChatThreadView: View {
             .refreshable { try? await thread.refreshAndWait() }
             .overlay {
                 if s.account != nil, s.items.isEmpty, s.loaded, !s.isLoading {
-                    Text(s.error ?? ChatThreadModel.companion.EMPTY).scaledFont(14).foregroundStyle(s.error != nil ? theme.dangerText : theme.secondary)
-                        .multilineTextAlignment(.center).padding(32).announces(s.error).accessibilityIdentifier("chat-empty")
+                    VStack(spacing: 8) {
+                        Text(s.error ?? ChatThreadModel.companion.EMPTY).scaledFont(14).foregroundStyle(s.error != nil ? theme.dangerText : theme.secondary)
+                            .multilineTextAlignment(.center).announces(s.error).accessibilityIdentifier("chat-empty")
+                        // over a join prompt it is the join that failed
+                        if s.error != nil, s.joinNotice == nil {
+                            Button { thread.retryOlder() } label: { Text(UiCopy.shared.RETRY).scaledFont(14, weight: .bold).foregroundStyle(theme.accentText).tapTarget() }
+                                .accessibilityIdentifier("chat-empty-retry")
+                        }
+                    }
+                    .padding(32)
                 }
                 if let notice = s.joinNotice { joinPrompt(notice, s) }
             }

@@ -654,6 +654,23 @@ class ChatFlowsTest {
         waitUntil { !exists("refreshError") && !exists("olderError") }
     }
 
+    /** With no message to stand over, the error has its own Retry. */
+    @Test
+    fun aConversationThatDidNotLoadCanBeAskedForAgain() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        node.chat.refusePages()
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("threadEmpty:retry")
+        assertTrue(hasTextNode("Request failed (502)"))
+        compose.assertAccessible("a conversation that did not load")
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("threadEmpty:retry").performClick()
+        waitFor("messages")
+        waitUntil { !exists("threadEmpty") }
+    }
+
     /** Opened by its id alone, as a link opens it: the reader is asked, and what they tap decides. */
     @Test
     fun aLinkToAChannelTheReaderIsNotInAsksBeforeItJoins() {
