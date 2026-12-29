@@ -20,7 +20,7 @@ interface LegacyStorage {
 
     /**
      * Older copies of the RN storage that RN left behind and never reads again (iOS: the Documents folders RN copied
-     * into Application Support without deleting them). They hold old RN secrets too, so [LegacyCleanup] deletes them.
+     * into Application Support without deleting them, and value files its list does not point to). They hold old RN secrets too, so [LegacyCleanup] deletes them.
      */
     @Throws(LegacyImportError::class)
     fun hasStaleCopies(): Boolean = false
