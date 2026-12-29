@@ -558,6 +558,29 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** Removed on another device: the row goes here too, and nothing is called a failure. */
+    @Test
+    fun aBookmarkThatIsGoneAlreadyIsRemoved() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            when {
+                r.url.contains("/private-api/bookmarks?format=wrapped") -> HttpResult(200, """[{"_id":"b1","author":"alice","permlink":"old","timestamp":1}]""")
+                r.url.endsWith("/private-api/bookmarks-delete") -> HttpResult(404, "{}")
+                r.url.contains("?format=wrapped") -> HttpResult(200, "[]")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.removeBookmark(model.current.bookmarks.items.single())
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), model.current.bookmarks.items)
+        assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+        model.close()
+    }
+
     @Test
     fun bookmarksPageWrappedListsAndRemoveWithTheRightFields() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain())

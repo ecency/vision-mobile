@@ -80,9 +80,14 @@ class EcencyAccountApi(
         call(username, "bookmarks-add", buildJsonObject { put("author", author); put("permlink", permlink) })
     }
 
+    /** `bookmarks-delete`. A 404 means the bookmark is gone already (removed on another device): done. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun deleteBookmark(username: String, id: String) {
-        call(username, "bookmarks-delete", buildJsonObject { put("id", id) })
+        try {
+            call(username, "bookmarks-delete", buildJsonObject { put("id", id) })
+        } catch (e: EcencyHttpException) {
+            if (e.status != 404) throw e
+        }
     }
 
     // ---- favourite accounts ----
