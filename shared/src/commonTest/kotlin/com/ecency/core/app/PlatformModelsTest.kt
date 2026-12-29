@@ -72,6 +72,84 @@ class PlatformModelsTest {
         assertIs<QrOutcome.Unsupported>(scan("https://example.com/" + "a".repeat(QrScanModel.MAX_VALUE)))
     }
 
+    /** The website's "Login to Mobile App" QR code: the same link its button opens, with the tokens as its URLSearchParams writes them. */
+    private fun loginCode(user: String) = "ecency://auth-transfer?username=$user&accessToken=a%2Bb%2Fc%3D%3D&refreshToken=refresh-$user&expiresIn=604800"
+
+    private fun TestApp.scan(value: String): QrOutcome? =
+        env.qrScanModel(QrPurpose.LINKS).also { it.reset(); it.scanned(value) }.current.outcome
+
+    @Test
+    fun theWebsitesLoginCodeSignsInTheFirstAccountAndAnAddedOne() = runTest {
+        val app = app(this, signedIn = false)
+        val links = app.env.authLinks
+        for ((n, user) in listOf(alice, bob).withIndex()) {
+            assertEquals(QrOutcome.LinkHandled, app.scan(loginCode(user)))
+            testScheduler.advanceUntilIdle()
+            assertEquals(LinkPrompt.AuthTransfer(user, false), links.current.prompt)
+            assertEquals(if (n == 0) null else alice, app.env.session.current.username, "it asks first")
+            app.approveLink()
+            testScheduler.advanceUntilIdle()
+            assertEquals(user, app.env.session.current.username)
+        }
+        assertEquals(setOf(alice, bob), KeyVault(app.store).usernames().toSet())
+        assertEquals("access-$bob", KeyVault(app.store).account(bob)!!.accessToken)
+    }
+
+    /** The user went and scanned it, so it is the question they expect to see; the one before gets no yes. */
+    @Test
+    fun theWebsitesLoginCodeTakesThePlaceOfAnOpenQuestion() = runTest {
+        val app = app(this)
+        val links = app.env.authLinks
+        links.handle("ecency://transfer?to=$bob&amount=1&asset=HIVE")
+        testScheduler.advanceUntilIdle()
+        val payment = links.current.promptId
+        app.lookAt(payment)
+        app.scan(loginCode(bob))
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.AuthTransfer(bob, false), links.current.prompt)
+        links.confirm(payment)
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), app.broadcasts())
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals(bob, app.env.session.current.username)
+        assertEquals(emptyList(), app.broadcasts())
+    }
+
+    @Test
+    fun theWebsitesLoginCodeWaitsForTheUnlock() = runTest {
+        val app = app(this)
+        PinLock(KeyVault(app.store), 16).setPin("1234")
+        app.env.appLock.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.appLock.current.isLocked)
+        assertEquals(QrOutcome.LinkHandled, app.scan(loginCode(bob)))
+        testScheduler.advanceUntilIdle()
+        assertNull(app.env.authLinks.current.prompt)
+        "1234".forEach { app.env.appLock.enterDigit(it - '0') }
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.AuthTransfer(bob, false), app.env.authLinks.current.prompt)
+        app.approveLink()
+        testScheduler.advanceUntilIdle()
+        assertEquals(bob, app.env.session.current.username)
+        assertTrue(app.env.appLock.current.enabled, "the lock stays on")
+    }
+
+    @Test
+    fun aScannedEmailLinkAsksAndTheWebsitesOwnLoginsOpenInTheBrowser() = runTest {
+        val app = app(this, signedIn = false)
+        val code = com.ecency.core.auth.HiveSignerMessages.code(alice, AppTestKeys.key(alice, KeyRole.POSTING), TestApp.NOW)
+        assertEquals(QrOutcome.LinkHandled, app.scan("https://ecency.com/auth/app?username=$alice&code=$code"))
+        testScheduler.advanceUntilIdle()
+        assertEquals(LinkPrompt.CodeLogin(alice), app.env.authLinks.current.prompt)
+        app.env.authLinks.decline()
+        for (url in listOf("https://ecency.com/auth/app?username=$alice&code=$code&state=x", "https://ecency.com/auth?code=$code&state=x", "https://ecency.com/auth/hs-callback?code=$code", "https://ecency.com/auth/keychain-mobile")) {
+            assertEquals(QrOutcome.Browser(url), app.scan(url))
+        }
+        testScheduler.advanceUntilIdle()
+        assertNull(app.env.authLinks.current.prompt)
+    }
+
     @Test
     fun aScannedRecipientFillsTheTransfer() = runTest {
         val app = app(this)

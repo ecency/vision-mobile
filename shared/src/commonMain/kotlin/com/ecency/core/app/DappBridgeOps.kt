@@ -1,12 +1,12 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.OperationJson
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.wallet.Vests
 import com.ecency.core.auth.HiveUriOperations
 import com.ecency.core.auth.OperationAuthority
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.l10n.L
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -180,7 +180,10 @@ object BridgeOps {
                 put("memo", hiveMemo(data))
                 put("recurrence", int(data, "recurrence"))
                 put("executions", int(data, "executions"))
-                putJsonArray("extensions") {}
+                // which of several schedules to one person; none: the plain one
+                val pairId = if (data["pair_id"].let { it == null || it == JsonNull }) 0 else int(data, "pair_id")
+                if (pairId !in 0..0xff) throw BridgeRefused("Invalid pair_id.")
+                put("extensions", OperationJson.recurrentExtensions(pairId))
             },
         )
         "savings" -> when ((data["operation"] as? JsonPrimitive)?.contentOrNull) {
@@ -286,11 +289,7 @@ object BridgeOps {
     private fun int(data: JsonObject, key: String): Int =
         (data[key] as? JsonPrimitive)?.takeIf { !it.isString }?.contentOrNull?.toIntOrNull() ?: throw BridgeRefused("Invalid $key.")
 
-    private fun parseJson(text: String, what: String): JsonElement = try {
-        Json.parseToJsonElement(text)
-    } catch (_: Exception) {
-        throw BridgeRefused("Invalid $what.")
-    }
+    private fun parseJson(text: String, what: String): JsonElement = SafeJson.parseOrNull(text) ?: throw BridgeRefused("Invalid $what.")
 
     private fun op(name: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonArray =
         buildJsonArray {

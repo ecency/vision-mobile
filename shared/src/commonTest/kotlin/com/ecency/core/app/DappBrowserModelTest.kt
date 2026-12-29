@@ -1,10 +1,14 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.hive.KeyRole
+import com.ecency.core.hive.PrivateKey
 import com.ecency.core.hive.Signature
+import com.ecency.core.l10n.L
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.PinLock
+import com.ecency.core.secure.SecureStoreException
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -31,8 +35,8 @@ class DappBrowserModelTest {
     private suspend fun signedIn(scope: TestScope, account: VaultAccount? = VaultAccount(
         alice, AuthType.MASTER_PASSWORD,
         postingKey = AppTestKeys.wif(alice, KeyRole.POSTING), activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE), accessToken = "access-$alice",
-    )): TestApp {
-        val app = appWithAccounts(scope)
+    ), before: suspend (com.ecency.core.api.Sent) -> com.ecency.core.api.rpc.HttpResult? = { null }): TestApp {
+        val app = appWithAccounts(scope, before = before)
         if (account != null) KeyVault(app.store).run { save(account); setCurrentUsername(account.username) }
         app.env.session.start()
         scope.testScheduler.advanceUntilIdle()
@@ -89,6 +93,121 @@ class DappBrowserModelTest {
         assertEquals(1, b.current.tabs.size, "the last tab closing leaves a fresh home tab")
         assertTrue(b.current.showsHome)
         assertFalse(b.home(), "home on the home screen closes the browser")
+    }
+
+    /**
+     * Home leaves the page for good (RN unmounts its web view): the tab starts over as a new one in its place, so the
+     * platform drops the old view, what that page still reports finds no tab, and the next pick loads.
+     */
+    @Test
+    fun homeStartsTheTabOver() = runTest {
+        val app = signedIn(this)
+        val b = browser(app, null)
+        b.navigate("https://peakd.com")
+        val left = b.current.activeTab
+        b.addTab()
+        b.navigate("https://hive.blog")
+        b.switchTab(left.id)
+
+        assertTrue(b.home())
+        assertTrue(b.current.showsHome)
+        assertEquals(listOf(null, "https://hive.blog"), b.current.tabs.map { it.url }, "the tab keeps its place")
+        assertFalse(b.current.tabs.any { it.id == left.id }, "the page left behind has no tab any more")
+        assertEquals("", b.current.urlText)
+
+        // the page left behind says something late: nobody listens
+        b.pageCommitted(left.id, "https://peakd.com/trending")
+        b.pageChanged(left.id, "https://peakd.com/trending", "PeakD", canGoBack = false, canGoForward = false)
+        assertTrue(b.current.showsHome, "a page never brings itself back")
+        assertEquals(BrowserTab.HOME_TITLE, b.current.activeTab.title)
+
+        // the next pick is a load of its own, also when the page before was its tab's first
+        b.navigate("https://playhivegrove.com")
+        val next = b.current.activeTab
+        assertFalse(next.id == left.id && next.load == left.load, "the platforms load on a new tab or a new load")
+        b.addTab()
+        assertEquals(3, b.current.tabs.map { it.id }.toSet().size)
+    }
+
+    // ---- the address: the page that is open, or the one the user asked for ----
+
+    @Test
+    fun theAddressNamesThePageThatIsOpenUntilAnotherOneOpens() = runTest {
+        val app = signedIn(this)
+        val b = browser(app, "http://plain.example/app")
+        val tab = b.current.activeTabId
+        b.pageCommitted(tab, "http://plain.example/app")
+        // the page starts to go to another site, which has not answered
+        b.pageChanged(tab, "https://other.example/login", null, canGoBack = false, canGoForward = false)
+        assertEquals("plain.example", b.current.displayUrl)
+        assertFalse(b.current.isSecure, "no lock for a page that is not open")
+        b.setUrlFocused(true)
+        assertEquals("http://plain.example/app", b.current.urlText, "also when the user edits the address")
+        b.setUrlFocused(false)
+        // now it is open
+        b.pageCommitted(tab, "https://other.example/login")
+        assertEquals("other.example", b.current.displayUrl)
+        assertTrue(b.current.isSecure)
+        assertEquals("https://other.example/login", b.current.urlText)
+        // the open page moves within its site (iOS reports no commit for a history update)
+        b.pageChanged(tab, "https://other.example/in/app#x", "App", canGoBack = true, canGoForward = false)
+        assertEquals("https://other.example/in/app#x", b.current.activeTab.url)
+        assertEquals("App", b.current.activeTab.title)
+        // another scheme or port is another site
+        b.pageChanged(tab, "http://other.example/", null, canGoBack = true, canGoForward = false)
+        b.pageChanged(tab, "https://other.example:8443/", null, canGoBack = true, canGoForward = false)
+        assertEquals("https://other.example/in/app#x", b.current.activeTab.url)
+    }
+
+    @Test
+    fun anAddressTheUserAskedForShowsWhileItLoadsAndGoesWhenNoPageCame() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val tab = b.current.activeTabId
+        b.pageCommitted(tab, "$origin/app")
+        val load = b.current.activeTab.load
+        b.navigate("https://slow.example/")
+        assertEquals("slow.example", b.current.displayUrl)
+        // the load ended without a page: the web view names the open page again
+        b.pageChanged(tab, "$origin/app", null, canGoBack = false, canGoForward = false)
+        assertEquals("dapp.example", b.current.displayUrl)
+        // that report may come before the platform asked its web view: what the user typed still loads
+        assertEquals("https://slow.example/", b.current.activeTab.asked)
+        assertEquals(load + 1, b.current.activeTab.load)
+        b.pageCommitted(tab, "https://slow.example/")
+        assertEquals("slow.example", b.current.displayUrl)
+    }
+
+    @Test
+    fun aPageThatDoesNotLoadShowsItsAddressAndRetryAsksForItAgain() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val tab = b.current.activeTabId
+        val page = Page()
+        b.pageCommitted(tab, "$origin/app")
+        send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
+        testScheduler.advanceUntilIdle()
+        assertNotNull(b.current.prompt)
+        // a link on the page leads to an address that does not load; iOS names the page before it again first
+        b.pageChanged(tab, "$origin/app", null, canGoBack = false, canGoForward = false)
+        b.pageFailed(tab, "https://gone.example/x")
+        assertTrue(b.current.activeTab.hasError)
+        assertEquals("gone.example", b.current.displayUrl)
+        assertNull(b.current.prompt, "the page that asked shows no more")
+        // the page before it, still there on iOS, does not take the address back while the failed state shows
+        b.pageChanged(tab, "$origin/app", "Again", canGoBack = false, canGoForward = false)
+        assertEquals("gone.example", b.current.displayUrl)
+        val load = b.current.activeTab.load
+        b.retry()
+        assertFalse(b.current.activeTab.hasError)
+        assertEquals("https://gone.example/x", b.current.activeTab.asked)
+        assertEquals(load + 1, b.current.activeTab.load)
+        // a page that ended with its renderer is asked for again itself
+        b.pageCommitted(tab, "https://gone.example/x")
+        b.pageCommitted(tab, "https://gone.example/y")
+        b.pageGone(tab)
+        b.retry()
+        assertEquals("https://gone.example/y", b.current.activeTab.asked)
     }
 
     // ---- tabs kept for the session (owner request) ----
@@ -185,6 +304,195 @@ class DappBrowserModelTest {
         assertEquals("the page dapp.example", linkPrompt.requester, "the prompt names the page that fired the link")
     }
 
+    /** The login link of the account e-mail is this app's, so a page in the browser can neither open it nor lead there: refused for a tap, nothing without one. */
+    @Test
+    fun aPageCannotOpenTheAppsLoginLink() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val links = app.env.authLinks
+        val tab = b.current.activeTabId
+        b.pageCommitted(tab, "$origin/app")
+        val login = "https://ecency.com/auth/app?username=spike-bob&code=abc"
+        val refused = LinkPrompt.Refused(
+            AuthLinkModel.GRANT_REFUSED_TITLE,
+            "Sign-in links do not work in posts, chats, web pages or Explore. If Ecency emailed you this link, open it from your phone's mail app or browser. " +
+                "To add an account, use the login screen.",
+        )
+
+        assertFalse(b.shouldLoad(tab, login, true, false), "a page went there by itself")
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        assertFalse(b.shouldLoad(tab, login, true, true))
+        testScheduler.advanceUntilIdle()
+        assertEquals(refused, links.current.prompt)
+        links.dismiss()
+
+        // iOS
+        assertFalse(b.shouldLoad(tab, login, true, true, false, null), "nobody tapped the page")
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+        b.pageTapped(tab)
+        assertFalse(b.shouldLoad(tab, login, true, true, false, null))
+        testScheduler.advanceUntilIdle()
+        assertEquals(refused, links.current.prompt)
+        links.dismiss()
+
+        // a frame opens no link of the app, whoever tapped it: there it is a page like any other
+        b.pageTapped(tab)
+        assertTrue(b.shouldLoad(tab, login, false, true))
+        assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", false, true))
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+
+        // typed into the address bar it is no page either, and Go says why
+        b.setUrlText(login)
+        b.submitUrl()
+        testScheduler.advanceUntilIdle()
+        assertEquals(refused, links.current.prompt)
+        assertEquals("$origin/app", b.current.activeTab.url)
+        links.dismiss()
+
+        // the website's own logins load in the tab as ever
+        for (url in listOf("https://ecency.com/auth?username=spike-bob&code=abc&state=x", "https://ecency.com/auth?username=spike-bob&code=abc", "https://ecency.com/auth/hs-callback?code=abc")) {
+            assertTrue(b.shouldLoad(tab, url, true, true), url)
+            b.pageTapped(tab)
+            assertTrue(b.shouldLoad(tab, url, true, true, false, null), url)
+        }
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt)
+    }
+
+    /** iOS: one tap in the page opens one app link. */
+    @Test
+    fun onIosAPageOpensAnAppLinkOnlyForATapOfTheUser() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val links = app.env.authLinks
+        val tab = b.current.activeTabId
+        b.pageCommitted(tab, "$origin/app")
+        fun opens(assisted: Boolean = false): Boolean {
+            assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, assisted, null))
+            testScheduler.advanceUntilIdle()
+            return (links.current.prompt != null).also { if (it) links.decline() }
+        }
+        assertFalse(opens(), "nobody tapped the page")
+        b.pageTapped(tab)
+        assertTrue(opens())
+        assertFalse(opens(), "one tap, one link")
+        b.pageTapped(tab)
+        app.monotonic += DappBrowserModel.TAP_MILLIS + 1
+        assertFalse(opens(), "the tap is long over")
+        b.pageTapped(tab + 1)
+        assertFalse(opens(), "another tab was tapped")
+        b.pageTapped(tab)
+        b.pageCommitted(tab, "$origin/next")
+        assertFalse(opens(), "the page that was tapped is gone")
+        assertTrue(b.shouldLoad(tab, "https://dapp.example/x", true, true, false, null), "web pages load as ever")
+    }
+
+    /** iOS with VoiceOver or Switch Control: an app link opens without a touch, the next one after a pause. */
+    @Test
+    fun onIosAnAssistedLinkNeedsNoTapButHasItsPause() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val links = app.env.authLinks
+        val tab = b.current.activeTabId
+        fun opens(): Boolean {
+            b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, true, null)
+            testScheduler.advanceUntilIdle()
+            return (links.current.prompt != null).also { if (it) links.decline() }
+        }
+        assertTrue(opens())
+        assertFalse(opens())
+        app.monotonic += DappBrowserModel.TAP_MILLIS + 1
+        assertFalse(b.shouldLoad(tab + 1, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, true, null))
+        assertTrue(opens(), "what a page behind tries counts for nothing")
+        b.pageTapped(tab)
+        assertTrue(opens(), "a tap opens its link at once")
+        // pressed again too soon: the app asks, so nobody has to know about the pause
+        app.monotonic += 3_000
+        assertFalse(opens())
+        b.openLink(assertNotNull(b.current.link).id)
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.SignConfirm>(links.current.prompt)
+    }
+
+    /** iOS: a link pressed with a keyboard, by voice or in its menu shows no tap to the app, so the user is asked whether to open it. */
+    @Test
+    fun onIosALinkPressedWithoutATapIsOfferedToTheUser() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val links = app.env.authLinks
+        val tab = b.current.activeTabId
+        b.pageCommitted(tab, "$origin/app")
+        fun press(url: String = "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", tab: Int = b.current.activeTabId) {
+            assertFalse(b.shouldLoad(tab, url, true, true, false, "dapp.example"))
+            testScheduler.advanceUntilIdle()
+        }
+        press("ecency://settings")
+        assertNull(b.current.link, "no link the app knows")
+        press(tab = tab + 1)
+        assertNull(b.current.link, "a page behind")
+        press()
+        assertNull(links.current.prompt, "nothing is asked before the user said so")
+        val offered = assertNotNull(b.current.link)
+        assertEquals("The page dapp.example wants to open a link in Ecency. You will see what it asks for, and nothing happens before you agree.", offered.message)
+        b.openLink(offered.id)
+        testScheduler.advanceUntilIdle()
+        assertNull(b.current.link)
+        assertEquals("the page dapp.example", assertIs<LinkPrompt.SignConfirm>(links.current.prompt).requester)
+        links.decline()
+
+        // the user's own Open lets the page offer the next one; a closed offer is the last until a page opens
+        press()
+        val second = assertNotNull(b.current.link)
+        b.openLink(offered.id)
+        assertEquals(second, b.current.link, "the answer to an earlier one")
+        b.closeLink(second.id)
+        assertNull(b.current.link)
+        press()
+        assertNull(b.current.link, "once per page")
+        b.pageTapped(tab)
+        press()
+        assertIs<LinkPrompt.SignConfirm>(links.current.prompt, "a tap opens its link as ever")
+        links.decline()
+        b.pageCommitted(tab, "$origin/next")
+        press()
+        assertNotNull(b.current.link)
+    }
+
+    @Test
+    fun onIosAnOfferedLinkIsAQuestionLikeAnyOther() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val tab = b.current.activeTabId
+        val page = Page()
+        fun press() {
+            assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, false, null))
+            testScheduler.advanceUntilIdle()
+        }
+        val vote = keychain("vote", ""","author":"a","permlink":"p","weight":100""")
+        b.pageCommitted(tab, "$origin/app")
+        // the page's request is open: its link waits for another press
+        send(b, page, vote)
+        testScheduler.advanceUntilIdle()
+        press()
+        assertNull(b.current.link)
+        b.reject(assertNotNull(b.current.prompt).id)
+        press()
+        val offered = assertNotNull(b.current.link)
+        send(b, page, vote)
+        testScheduler.advanceUntilIdle()
+        assertEquals(DappBrowserModel.BUSY, page.error())
+        assertNull(b.current.prompt)
+        // the page may move on while the user reads: the question stays, and the next page's waits for its answer
+        b.pageCommitted(tab, "https://other.example/")
+        press()
+        assertEquals(offered, b.current.link)
+        b.closeLink(offered.id)
+        assertNull(b.current.link)
+    }
+
     @Test
     fun aPagesLinkNeverAnswersItsCallbackBeforeTheUserWasAsked() = runTest {
         // a page is content: naming an account in a login link must not tell it whether that account is here
@@ -212,15 +520,85 @@ class DappBrowserModelTest {
         val tab = b.current.activeTabId
         b.pageCommitted(tab, "https://evil.example/")
         b.pageChanged(tab, "https://ecency.com:8443/", null, false, false)
-        assertEquals("https://ecency.com:8443/", b.current.activeTab.url, "the provisional URL is shown")
+        assertEquals("https://evil.example/", b.current.activeTab.url)
         assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true))
         testScheduler.advanceUntilIdle()
         assertEquals("the page evil.example", assertIs<LinkPrompt.SignConfirm>(app.env.authLinks.current.prompt).requester)
         app.env.authLinks.decline()
         // the web view's own report of the source frame wins over the tab's state
-        assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, "widget.example"))
+        b.pageTapped(tab)
+        assertFalse(b.shouldLoad(tab, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, false, "widget.example"))
         testScheduler.advanceUntilIdle()
         assertEquals("the page widget.example", assertIs<LinkPrompt.SignConfirm>(app.env.authLinks.current.prompt).requester)
+    }
+
+    // ---- one question at a time, answered by its id ----
+
+    @Test
+    fun aConfirmCountsOnlyForTheRequestItWasGivenTo() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val page = Page()
+        b.pageCommitted(b.current.activeTabId, "$origin/app")
+        send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
+        testScheduler.advanceUntilIdle()
+        val first = b.current.prompt!!.id
+        app.lookAt(first)
+        // the page gives way to another site's, which asks for something else
+        b.pageCommitted(b.current.activeTabId, "https://other.example/")
+        send(b, page, keychain("vote", ""","author":"b","permlink":"q","weight":100""", id = 2), frame = "https://other.example")
+        testScheduler.advanceUntilIdle()
+        val second = b.current.prompt!!.id
+        // the screen may be a frame behind
+        app.lookAt(first)
+        b.confirm(first)
+        b.reject(first)
+        testScheduler.advanceUntilIdle()
+        assertEquals(second, b.current.prompt?.id, "the request that is open waits for its own answer")
+        // it needs its own moment in view too
+        b.confirm(second)
+        testScheduler.advanceUntilIdle()
+        assertEquals(second, b.current.prompt?.id)
+        assertTrue(app.broadcasts().isEmpty())
+        assertTrue(page.answers.isEmpty())
+        app.lookAt(second)
+        // also once its own yes would count
+        b.confirm(first)
+        testScheduler.advanceUntilIdle()
+        assertEquals(second, b.current.prompt?.id)
+        assertTrue(app.broadcasts().isEmpty())
+        b.confirm(second)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+    }
+
+    @Test
+    fun aPageAndItsLinksAskOneQuestionAtATime() = runTest {
+        val app = signedIn(this)
+        val links = app.env.authLinks
+        val b = browser(app)
+        val tab = b.current.activeTabId
+        val page = Page()
+        val link = "ecency://transfer?to=spike-bob&amount=1&asset=HIVE"
+        b.pageCommitted(tab, "$origin/app")
+        send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
+        testScheduler.advanceUntilIdle()
+        val open = b.current.prompt!!
+        app.lookAt(open.id)
+        assertFalse(b.shouldLoad(tab, link, true, true))
+        testScheduler.advanceUntilIdle()
+        assertNull(links.current.prompt, "the page's request is still open")
+        assertEquals(open, b.current.prompt)
+        b.reject(open.id)
+
+        assertFalse(b.shouldLoad(tab, link, true, true))
+        testScheduler.advanceUntilIdle()
+        assertIs<LinkPrompt.SignConfirm>(links.current.prompt)
+        app.lookAt(links.current.promptId)
+        send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100""", id = 2))
+        testScheduler.advanceUntilIdle()
+        assertEquals(DappBrowserModel.BUSY, page.error())
+        assertNull(b.current.prompt)
     }
 
     // ---- who may talk to the bridge ----
@@ -293,7 +671,7 @@ class DappBrowserModelTest {
         assertTrue(page.answers.isEmpty())
         assertTrue(app.broadcasts().isEmpty(), "nothing before confirm")
 
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
         assertEquals(true, page.lastResponse["success"]!!.jsonPrimitive.content.toBoolean())
@@ -310,9 +688,10 @@ class DappBrowserModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals("ACTIVE", b.current.prompt!!.authority)
         assertEquals("1.000 HIVE", b.current.prompt!!.operations.single().fields.first { it.name == "amount" }.value, "shown as it will be signed")
-        b.reject()
+        val asked = b.current.prompt!!.id
+        b.reject(asked)
         assertEquals(DappBrowserModel.REJECTED, page.error())
-        b.confirm()
+        b.confirm(asked)
         testScheduler.advanceUntilIdle()
         assertTrue(app.broadcasts().isEmpty())
     }
@@ -331,6 +710,49 @@ class DappBrowserModelTest {
         assertEquals("p", b.current.prompt!!.operations.single().fields.first { it.name == "permlink" }.value)
     }
 
+    /** JSON of a page that nests deeper than any real request gets the answer that text which is no JSON gets. */
+    @Test
+    fun aRequestPastTheReadersLimitIsNotRead() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val page = Page()
+        fun nested(levels: Int) = "{\"x\":".repeat(levels - 1) + "{}" + "}".repeat(levels - 1)
+        fun handshake(levels: Int) = """{"name":"swHandshake_hive","x":${nested(levels - 1)}}"""
+        send(b, page, handshake(SafeJson.MAX_DEPTH + 1))
+        assertTrue(page.answers.isEmpty(), "ignored")
+        send(b, page, handshake(SafeJson.MAX_DEPTH))
+        assertEquals("handshake", page.last["kind"]!!.jsonPrimitive.content)
+        for ((i, field) in listOf("json_metadata", "comment_options").withIndex()) {
+            for (text in listOf("no JSON", nested(SafeJson.MAX_DEPTH + 1))) {
+                send(b, page, keychain("post", ""","permlink":"p","title":"t","body":"b","parent_perm":"hive","$field":${JsonPrimitive(text)}""", id = i + 1))
+                testScheduler.advanceUntilIdle()
+                assertNull(b.current.prompt, field)
+                assertEquals("Invalid $field.", page.error())
+            }
+        }
+        send(b, page, keychain("post", ""","permlink":"p","title":"t","body":"b","parent_perm":"hive","json_metadata":${JsonPrimitive(nested(SafeJson.MAX_DEPTH))}""", id = 9))
+        testScheduler.advanceUntilIdle()
+        assertNotNull(b.current.prompt, "at the limit it is asked about as before")
+    }
+
+    /** What such a message says cannot be told, so it is never signed, also not as the plain text it could be. */
+    @Test
+    fun aMessagePastTheReadersLimitIsNotSigned() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val page = Page()
+        fun message(levels: Int) = """{"signed_message":{"type":"login","app":"other.app"},"x":${"[".repeat(levels - 1)}${"]".repeat(levels - 1)}}"""
+        for ((i, text) in listOf(message(SafeJson.MAX_DEPTH + 1), JsonPrimitive(message(SafeJson.MAX_DEPTH + 1)).toString()).withIndex()) {
+            send(b, page, keychain("signBuffer", ""","message":${JsonPrimitive(text)},"method":"Posting"""", id = i + 1))
+            testScheduler.advanceUntilIdle()
+            assertNull(b.current.prompt)
+            assertEquals(DappBrowserModel.RESERVED_MESSAGE, page.error())
+        }
+        send(b, page, keychain("signBuffer", ""","message":${JsonPrimitive(message(SafeJson.MAX_DEPTH))},"method":"Posting"""", id = 3))
+        testScheduler.advanceUntilIdle()
+        assertNotNull(b.current.prompt, "at the limit it is asked about as before")
+    }
+
     /** Review of #3706: a page whose renderer ended loses its waiting request; nothing can be confirmed for it. */
     @Test
     fun aPageWhoseRendererEndedLosesItsPrompt() = runTest {
@@ -339,11 +761,11 @@ class DappBrowserModelTest {
         val page = Page()
         send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
         testScheduler.advanceUntilIdle()
-        assertNotNull(b.current.prompt)
+        val asked = assertNotNull(b.current.prompt)
         b.pageGone(b.current.activeTabId)
         assertNull(b.current.prompt)
         assertTrue(b.current.activeTab.hasError)
-        b.confirm()
+        b.confirm(asked.id)
         testScheduler.advanceUntilIdle()
         assertTrue(page.answers.isEmpty())
         assertTrue(app.broadcasts().isEmpty())
@@ -360,8 +782,6 @@ class DappBrowserModelTest {
         b.pageGone(b.current.activeTabId)
         testScheduler.advanceUntilIdle()
         assertNull(b.current.prompt)
-        b.confirm()
-        testScheduler.advanceUntilIdle()
         assertTrue(app.broadcasts().isEmpty())
     }
 
@@ -376,8 +796,6 @@ class DappBrowserModelTest {
         b.retry()
         testScheduler.advanceUntilIdle()
         assertNull(b.current.prompt)
-        b.confirm()
-        testScheduler.advanceUntilIdle()
         assertTrue(app.broadcasts().isEmpty())
         // a message to sign, the same
         send(b, page, keychain("signBuffer", ""","message":"hello","method":"Posting"""", id = 2))
@@ -398,10 +816,12 @@ class DappBrowserModelTest {
         val page = Page()
         send(b, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
         testScheduler.advanceUntilIdle()
-        assertNotNull(b.current.prompt)
-        b.pageChanged(b.current.activeTabId, "https://other.example/", "Other", true, false)
+        val asked = assertNotNull(b.current.prompt)
+        b.pageChanged(b.current.activeTabId, "https://other.example/", null, true, false)
+        assertEquals(asked.id, b.current.prompt?.id, "the page is still open: it cannot take its question back by starting to leave")
+        b.pageCommitted(b.current.activeTabId, "https://other.example/")
         assertNull(b.current.prompt)
-        b.confirm()
+        b.confirm(asked.id)
         testScheduler.advanceUntilIdle()
         assertTrue(page.answers.isEmpty())
         assertTrue(app.broadcasts().isEmpty())
@@ -409,7 +829,7 @@ class DappBrowserModelTest {
         val b2 = browser(app)
         send(b2, page, keychain("vote", ""","author":"a","permlink":"p","weight":100"""))
         testScheduler.advanceUntilIdle()
-        b2.pageChanged(b2.current.activeTabId, "$origin/other", "Other", true, false)
+        b2.pageCommitted(b2.current.activeTabId, "$origin/other")
         assertNotNull(b2.current.prompt)
     }
 
@@ -505,6 +925,22 @@ class DappBrowserModelTest {
     }
 
     @Test
+    fun aHashTextTooLongForAnyMemoIsRefusedLikeAPlainOne() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val page = Page()
+        val long = com.ecency.core.hive.Memo.encode(PrivateKey.fromSeed("a"), PrivateKey.fromSeed("b").publicKey(), "#" + "x".repeat(3_000), 1)
+        send(b, page, keychain("transfer", ""","username":"$alice","to":"spike-bob","amount":"1.000","currency":"HIVE","memo":"$long""""))
+        testScheduler.advanceUntilIdle()
+        assertNull(b.current.prompt, "asks nothing")
+        assertEquals(BridgeGuards.HASH_MEMO_REFUSED, page.error())
+        send(b, page, keychain("broadcast", ""","operations":[["transfer",{"from":"$alice","to":"spike-bob","amount":"1.000 HIVE","memo":"$long"}]]""", id = 2))
+        testScheduler.advanceUntilIdle()
+        assertNull(b.current.prompt, "asks nothing")
+        assertEquals(listOf(2, 2), listOf(page.answers.size, page.answers.count { it["response"].toString().contains(BridgeGuards.HASH_MEMO_REFUSED) }))
+    }
+
+    @Test
     fun operationsTheSdkMapLeavesOutNeedTheActiveKey() = runTest {
         val app = signedIn(this, VaultAccount(alice, AuthType.HIVE_SIGNER, accessToken = "access-$alice"))
         val b = browser(app)
@@ -532,10 +968,27 @@ class DappBrowserModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals("ACTIVE", b.current.prompt!!.authority)
         assertEquals("Transfer", b.current.prompt!!.operations.single().title)
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
         assertTrue(page.lastResponse["success"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun severalOperationsAreCountedAndNumbered() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        val vote = """["vote",{"voter":"$alice","author":"a","permlink":"p","weight":100}]"""
+        val said = LinkField("Message from dapp.example", "\u201CVote\u201D")
+        send(b, Page(), peakVault("[$vote,$vote]", resId = 1))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(LinkField("Operations", "2"), said), b.current.prompt!!.details, "how many comes first")
+        assertEquals(listOf("1 of 2: Vote", "2 of 2: Vote"), b.current.prompt!!.operations.map { it.title })
+        b.reject()
+        send(b, Page(), peakVault("[$vote]", resId = 2))
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(said), b.current.prompt!!.details, "one needs no number")
+        assertEquals("Vote", b.current.prompt!!.operations.single().title)
     }
 
     @Test
@@ -549,11 +1002,76 @@ class DappBrowserModelTest {
         repeat(2) { i ->
             send(b, page, keychain("transfer", ""","to":"spike-bob","amount":"1","currency":"HIVE","memo":""""", id = i + 1))
             testScheduler.advanceUntilIdle()
-            b.confirm()
+            app.approve(b)
             testScheduler.advanceUntilIdle()
         }
         assertEquals(listOf("action-0", "action-1"), ids, "one id per confirmation")
         assertEquals(2, app.broadcasts().size, "the same transfer twice is two transfers")
+    }
+
+    @Test
+    fun aPagesPaymentEqualToOneNotConfirmedYetAsksAgain() = runTest {
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = signedIn(this, before = { if (it.method == "condenser_api.broadcast_transaction") answer.await(); null })
+        app.clocksOnTestTime()
+        val transfer = com.ecency.core.api.broadcast.WalletOps.transfer(alice, "spike-bob", "1.000 HIVE", "")
+        app.env.walletSends.send(alice, com.ecency.core.api.broadcast.WalletOps.ops(listOf(transfer)), KeyRole.ACTIVE, "form")
+        testScheduler.runCurrent()
+        val b = browser(app)
+        val page = Page()
+        send(b, page, keychain("transfer", ""","to":"spike-bob","amount":"1","currency":"HIVE","memo":"""""))
+        testScheduler.runCurrent()
+        app.approve(b)
+        testScheduler.runCurrent()
+        assertIs<SigningPrompt.SendAgain>(app.env.signing.current.prompt)
+        app.env.signing.cancel()
+        testScheduler.runCurrent()
+        assertEquals("User rejected the request.", page.error())
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+    }
+
+    /** The account leaves the phone while its payment may still go in: the page hears that, once, and its next request is asked about. */
+    @Test
+    fun aLogoutEndsTheWaitForAPagesPayment() = runTest {
+        for (checking in listOf(false, true)) {
+            var answers = false
+            val app = signedIn(this, before = {
+                if (it.method != "condenser_api.broadcast_transaction" || answers) null
+                else if (checking) throw IllegalStateException("connection reset by peer") else kotlinx.coroutines.awaitCancellation()
+            })
+            KeyVault(app.store).save(VaultAccount("spike-bob", AuthType.POSTING_KEY, postingKey = AppTestKeys.wif("spike-bob", KeyRole.POSTING)))
+            app.env.session.start()
+            testScheduler.advanceUntilIdle()
+            app.clocksOnTestTime()
+            app.txStatus = { "unknown" }
+            val b = browser(app)
+            val page = Page()
+            send(b, page, keychain("transfer", ""","to":"spike-bob","amount":"1","currency":"HIVE","memo":"""""))
+            testScheduler.runCurrent()
+            app.approve(b)
+            testScheduler.advanceTimeBy(1_000)
+            testScheduler.runCurrent()
+            val phase = app.env.walletSends.current.sends.values.single().phase
+            assertTrue(if (checking) phase is SendPhase.Checking else phase is SendPhase.Sending, "$phase")
+
+            app.env.session.logout(alice)
+            testScheduler.advanceTimeBy(1_000)
+            testScheduler.runCurrent()
+            assertFalse(b.current.working, "checking $checking")
+            assertEquals(1, page.answers.size, "checking $checking")
+            assertEquals("This may already have gone through. Please check your wallet or history before trying again.", page.error(), "checking $checking")
+
+            answers = true
+            send(b, page, keychain("vote", ""","author":"spike-carol","permlink":"p","weight":10000""", id = 2))
+            testScheduler.runCurrent()
+            app.approve(b)
+            testScheduler.advanceTimeBy(20 * 60_000)
+            testScheduler.runCurrent()
+            assertEquals(listOf(1L, 2L), page.answers.map { it["response"]!!.jsonObject["request_id"]!!.jsonPrimitive.content.toLong() }, "each request hears one answer")
+            assertEquals("true", page.lastResponse["success"]!!.jsonPrimitive.content, "checking $checking")
+        }
     }
 
     /** #3635 review: a key account signs the binary form, so the sheet shows that form, never a field it drops. */
@@ -568,7 +1086,7 @@ class DappBrowserModelTest {
         val fields = b.current.prompt!!.operations.single().fields.map { it.name }
         assertFalse("end_date" in fields, "shown: $fields")
         assertTrue("daily_pay" in fields)
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
         assertFalse("end_date" in app.broadcasts().single().params.toString())
@@ -612,7 +1130,7 @@ class DappBrowserModelTest {
         assertEquals("Sign Message", prompt.title)
         assertEquals(message, prompt.details.single { it.name == DappBrowserModel.MESSAGE }.value)
         assertTrue(page.answers.isEmpty())
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         val response = page.lastResponse
         assertTrue(response["success"]!!.jsonPrimitive.content.toBoolean())
@@ -635,7 +1153,7 @@ class DappBrowserModelTest {
             send(b, page, keychain("signBuffer", ""","message":${JsonPrimitive(message)},"method":"Posting"""", id = i + 1))
             testScheduler.advanceUntilIdle()
             assertNotNull(b.current.prompt, "asked, not refused: $message")
-            b.confirm()
+            app.approve(b)
             testScheduler.advanceUntilIdle()
             assertTrue(page.lastResponse["success"]!!.jsonPrimitive.content.toBoolean(), message)
         }
@@ -717,7 +1235,7 @@ class DappBrowserModelTest {
             send(ecency, page, keychain("signBuffer", ""","message":${JsonPrimitive(message)},"method":"Posting"""", id = i + 1), frame = "https://ecency.com")
             testScheduler.advanceUntilIdle()
             assertNotNull(ecency.current.prompt, "asked on ecency.com: $message")
-            ecency.confirm()
+            app.approve(ecency)
             testScheduler.advanceUntilIdle()
             assertTrue(page.lastResponse["success"]!!.jsonPrimitive.content.toBoolean(), message)
             val signature = page.lastResponse["result"]!!.jsonPrimitive.content
@@ -786,7 +1304,7 @@ class DappBrowserModelTest {
         assertTrue(shown.length < 400, "the padding does not fill the view")
         val said = b.current.prompt!!.details.single().value
         assertTrue("spike-mallory" in said && said.length < 200, "the page's message is shown whole: $said")
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         val op = app.broadcasts().single().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray
         assertEquals(json, op[1].jsonObject["json"]!!.jsonPrimitive.content, "what is signed is what the page sent, padding included")
@@ -807,7 +1325,7 @@ class DappBrowserModelTest {
             val marker = "[U+" + c.code.toString(16).uppercase().padStart(4, '0') + "]"
             assertEquals("a${marker}b", BridgeDisplay.shown("a${c}b"), "U+${c.code.toString(16)}")
         }
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         val op = app.broadcasts().single().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray
         assertEquals(json, op[1].jsonObject["json"]!!.jsonPrimitive.content, "the signed json keeps the character")
@@ -826,6 +1344,20 @@ class DappBrowserModelTest {
         assertTrue(shown.endsWith(DappBrowserModel.blankRun(52) + "#end-of-memo"), "nothing is cut: ${shown.takeLast(80)}")
     }
 
+    /** A request that ends the witness proxy names nobody: the question says so. */
+    @Test
+    fun anEmptyValueShowsAsNoneAndStaysEmptyInWhatIsSigned() = runTest {
+        val app = signedIn(this)
+        val b = browser(app)
+        send(b, Page(), keychain("proxy", ""","proxy":"""""))
+        testScheduler.advanceUntilIdle()
+        assertEquals("[none]", field(b, "proxy"))
+        app.approve(b)
+        testScheduler.advanceUntilIdle()
+        val op = app.broadcasts().single().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single()
+        assertEquals("""["account_witness_proxy",{"account":"$alice","proxy":""}]""", op.toString())
+    }
+
     @Test
     fun paddingCannotPushASignedMessageOutOfView() = runTest {
         val app = signedIn(this)
@@ -837,7 +1369,7 @@ class DappBrowserModelTest {
         val shown = b.current.prompt!!.details.single { it.name == DappBrowserModel.MESSAGE }.value
         assertTrue(shown.endsWith("approve 1000 HIVE to spike-mallory"), "the whole message is shown: ${shown.takeLast(80)}")
         assertTrue(DappBrowserModel.blankRun(2_001) in shown && shown.length < 200, "the line breaks show as a marker")
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         val signature = page.lastResponse["result"]!!.jsonPrimitive.content
         assertEquals(AppTestKeys.pub(alice, KeyRole.ACTIVE), Signature.fromHex(signature).recover(BridgeSignatures.digest(message)).toString(), "the signed message is the page's, unchanged")
@@ -866,13 +1398,37 @@ class DappBrowserModelTest {
         val page = Page()
         send(b, page, keychain("signBuffer", ""","message":"hello""""))
         testScheduler.advanceUntilIdle()
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(PinPurpose.VERIFY, app.env.appLock.current.prompt?.purpose)
         assertTrue(page.answers.isEmpty(), "no signature before the PIN")
         app.env.appLock.cancel()
         testScheduler.advanceUntilIdle()
         assertEquals(DappBrowserModel.REJECTED, page.error())
+    }
+
+    /** The phone's key store can be away for a moment: the page hears that once, and may ask again. */
+    @Test
+    fun aRequestWhoseAccountCannotBeReadIsAnsweredOnce() = runTest {
+        val requests = listOf(
+            keychain("vote", ""","author":"a","permlink":"p","weight":100"""),
+            keychain("signBuffer", ""","method":"Posting","message":"hello""""),
+        )
+        for (request in requests) {
+            val app = signedIn(this)
+            val b = browser(app)
+            val page = Page()
+            app.store.failingReads["account.$alice"] = SecureStoreException.Unavailable(-1)
+            send(b, page, request)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf<String?>(L.native.appError.secureStorageCannotBeUsed), page.answers.map { it["response"]!!.jsonObject["error"]?.jsonPrimitive?.contentOrNull }, request)
+            assertNull(b.current.prompt)
+            app.store.failingReads.clear()
+            send(b, page, request)
+            testScheduler.advanceUntilIdle()
+            assertNotNull(b.current.prompt, request)
+            assertEquals(1, page.answers.size, "the second one waits for the user")
+        }
     }
 
     @Test
@@ -900,7 +1456,7 @@ class DappBrowserModelTest {
         testScheduler.advanceUntilIdle()
         app.env.session.switchTo("spike-bob")
         testScheduler.advanceUntilIdle()
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(DappBrowserModel.ACCOUNT_CHANGED, page.error())
         assertTrue(app.broadcasts().isEmpty())
@@ -917,7 +1473,7 @@ class DappBrowserModelTest {
         val b = browser(app)
         val page = Page()
         send(b, page, peakVault("""[["peakvault-connect",{}]]""", account = ""))
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals("peakvault", page.last["kind"]!!.jsonPrimitive.content)
         assertEquals(alice, page.lastResponse["result"]!!.toString().trim('[', ']', '"'))
@@ -935,7 +1491,7 @@ class DappBrowserModelTest {
         // the page's title is shown as the page's words, never as the sheet's title
         assertEquals("Broadcast", b.current.prompt!!.title)
         assertEquals(LinkField("Message from dapp.example", "\u201CVote\u201D"), b.current.prompt!!.details.single())
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(1, app.broadcasts().size)
         assertEquals(4L, page.last["id"]!!.jsonPrimitive.content.toLong())
@@ -955,7 +1511,7 @@ class DappBrowserModelTest {
         val prompt = b.current.prompt!!
         assertEquals(DappBrowserModel.connectTitle("dapp.example"), prompt.title)
         assertEquals(alice, prompt.username)
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals(alice, page.lastResponse["result"]!!.toString().trim('[', ']', '"'))
         // asked once: the same origin hears it again without a prompt
@@ -977,18 +1533,19 @@ class DappBrowserModelTest {
         testScheduler.advanceUntilIdle()
         assertNull(b.current.prompt, "no new question on the same page load")
         assertEquals(DappBrowserModel.REJECTED, page.error())
-        // the page reloading itself (a new document on the same site) does not get to ask again
-        b.documentStarted(b.current.activeTabId, "$origin/again")
+        // the page reloading itself (a new document on the same site) does not get to ask again, nor by starting to leave
+        b.pageCommitted(b.current.activeTabId, "$origin/again")
+        b.pageChanged(b.current.activeTabId, "https://elsewhere.example/", null, true, false)
         send(b, page, connect)
         testScheduler.advanceUntilIdle()
         assertNull(b.current.prompt, "a reload of the same site keeps the refusal")
         // after the tab left the site, it may ask again, and the user answers again
-        b.documentStarted(b.current.activeTabId, "https://elsewhere.example/")
-        b.documentStarted(b.current.activeTabId, "$origin/")
+        b.pageCommitted(b.current.activeTabId, "https://elsewhere.example/")
+        b.pageCommitted(b.current.activeTabId, "$origin/")
         send(b, page, connect)
         testScheduler.advanceUntilIdle()
         assertEquals("spike-bob", b.current.prompt!!.username, "asked again after a new page load")
-        b.confirm()
+        app.approve(b)
         testScheduler.advanceUntilIdle()
         assertEquals("spike-bob", page.lastResponse["result"]!!.toString().trim('[', ']', '"'))
         // back to the first account: its approval was forgotten with the account change
@@ -1045,6 +1602,8 @@ class DappBrowserModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals(DappBrowserModel.LOCKED, page.error())
         assertNull(b.current.prompt)
+        assertFalse(b.shouldLoad(b.current.activeTabId, "ecency://transfer?to=spike-bob&amount=1&asset=HIVE", true, true, false, null))
+        assertNull(b.current.link)
     }
 
     @Test
@@ -1062,6 +1621,9 @@ class DappBrowserModelTest {
         // a frame never counts (Kotlin/Native once compiled this guard away; see BrowserPolicy.bridgeOrigin)
         assertNull(BrowserPolicy.bridgeOrigin("https://dapp.example", false, "https://dapp.example/x"))
         assertEquals("peakd.com", BrowserPolicy.displayHost("https://peakd.com/@alice"))
+        // read as the web view reads it, also before the page is open
+        assertEquals("one.example", BrowserPolicy.displayHost("https://one.example\\@two.example/"))
+        assertEquals("two.example", BrowserPolicy.displayHost("https://one.example:443@two.example/"))
     }
 
     @Test
