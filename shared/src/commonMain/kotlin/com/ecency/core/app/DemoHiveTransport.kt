@@ -184,7 +184,7 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
                 put("tokens", DemoWallet.PROFILE_TOKENS)
             }
         }.toString())
-        put("reputation", 0); put("post_count", if (demoEstablished) 50 else 6); put("created", "2021-03-14T09:00:00")
+        put("reputation", 0); put("post_count", if (demoEstablished) 50 else 6); put("created", "2021-03-14T09:00:00"); put("last_owner_update", "1970-01-01T00:00:00")
         // the same stake as the iOS fixture, so the voting power (873000000 mana of 1000 VESTS) reads 87.3 on both
         put("vesting_shares", "1000.000000 VESTS"); put("delegated_vesting_shares", "0.000000 VESTS"); put("received_vesting_shares", "0.000000 VESTS")
         put("vesting_withdraw_rate", "0.000000 VESTS"); put("to_withdraw", 0); put("withdrawn", 0)

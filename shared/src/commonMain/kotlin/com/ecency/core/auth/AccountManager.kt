@@ -376,14 +376,14 @@ class AccountManager(
     }
 
     /**
-     * [owner] are [username]'s owner keys, as two nodes agree on them: of the keys that only wait to be checked
-     * ([VaultAccount.keysToCheck]) those that are none of them go. Returns the account as it is stored then, null when it is not.
+     * [useless] are private keys that only waited to be checked ([VaultAccount.keysToCheck]) and, as two nodes agree, are of
+     * no use to [username]: they go. Returns the account as it is stored then, null when it is not.
      */
     @Throws(Exception::class)
-    internal suspend fun dropChecked(username: String, owner: List<String>): VaultAccount? = mutex.withLock {
+    internal suspend fun dropChecked(username: String, useless: List<String>): VaultAccount? = mutex.withLock {
         db {
             val stored = account(username) ?: return@db null
-            stored.copy(keysToCheck = stored.keysToCheck.filter { PrivateKey.publicKeyOf(it) in owner }).also { if (it != stored) save(it) }
+            stored.copy(keysToCheck = stored.keysToCheck - useless.toSet()).also { if (it != stored) save(it) }
         }
     }
 

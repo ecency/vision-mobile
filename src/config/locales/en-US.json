@@ -3009,7 +3009,9 @@
       "remove": "Remove key",
       "kept_body": "The earlier version of Ecency kept the owner key of @{account} for you. This key controls the whole account: whoever has it can change every other key. This version of Ecency does not need it. Save it somewhere safe, then Ecency can forget it.",
       "kept_later": "You can also do this later. Until then the key stays on this device. Logging out or deleting the app removes it.",
+      "replaced_body": "The owner key of @{account} was replaced on Hive less than 30 days ago, and the one before it, stored here, can still help to get the account back if somebody else did that.",
       "not_checked": "The key was not removed: the account could not be checked on Hive. Check your connection and try again.",
+      "still_used": "Nothing was removed: this key is no longer the owner key of @{account}, and the app still uses it.",
       "logout": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Save it first.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Save them first.}}",
       "wipe": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Go on only if it is saved somewhere else.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Go on only if they are saved somewhere else.}}",
       "logout_unchecked": "{count, plural, one {A key stored here for {accounts} may be the owner key. It has not been checked yet. It goes too, for good. Go on only if the owner key is saved somewhere else.} other {Keys stored here for {accounts} may be the owner keys. They have not been checked yet. They go too, for good. Go on only if the owner keys are saved somewhere else.}}"

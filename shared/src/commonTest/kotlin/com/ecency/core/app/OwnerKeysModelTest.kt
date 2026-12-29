@@ -41,17 +41,34 @@ class OwnerKeysModelTest {
 
     private var postingKey: (user: String) -> String = ::pub
 
+    /** When the owner authority changed last, as the account's row says; the chain's clock stands at [HEAD]. */
+    private var ownerChanged = "1970-01-01T00:00:00"
+
+    /** The owner keys of the last 30 days that [node] still lists for an account; null: it does not answer that. */
+    private var formerOwners: (node: String, user: String) -> List<String>? = { _, _ -> emptyList() }
+
+    /** Accounts on the owner authority. */
+    private var ownerAccounts: List<String> = emptyList()
+
+    private fun auth(keys: List<String>, accounts: List<String> = emptyList()): String {
+        fun rows(of: List<String>) = of.joinToString(",") { "[\"$it\",1]" }
+        return """{"weight_threshold":1,"account_auths":[${rows(accounts)}],"key_auths":[${rows(keys)}]}"""
+    }
+
     private fun TestScope.app(): TestApp = TestApp(this) { req ->
         val user = listOf(alice, bob).firstOrNull { "\"$it\"" in req.body }
-        val owners = if (req.method == "condenser_api.get_accounts" && user != null) ownerKeys(req.node, user) else null
-        if (owners == null) HttpResult(500, "") else {
-            fun auth(keys: List<String>) = """{"weight_threshold":1,"account_auths":[],"key_auths":[${keys.joinToString(",") { "[\"$it\",1]" }}]}"""
-            FakeTransport.result(
-                req,
-                """[{"name":"$user","owner":${auth(owners)},"active":${auth(listOf(AppTestKeys.pub(user!!, KeyRole.ACTIVE)))},""" +
-                    """"posting":${auth(listOf(postingKey(user)))},"memo_key":"${AppTestKeys.pub(user, KeyRole.MEMO)}"}]""",
-            )
+        val answer = when (req.method) {
+            "condenser_api.get_dynamic_global_properties" -> """{"time":"$HEAD"}"""
+            "condenser_api.get_owner_history" -> formerOwners(req.node, user!!)?.let { keys ->
+                """[{"id":1,"account":"$user","previous_owner_authority":${auth(keys)},"last_valid_time":"$ownerChanged"}]"""
+            }
+            "condenser_api.get_accounts" -> user?.let { ownerKeys(req.node, it) }?.let { owners ->
+                """[{"name":"$user","owner":${auth(owners, ownerAccounts)},"active":${auth(listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)))},""" +
+                    """"posting":${auth(listOf(postingKey(user)))},"memo_key":"${AppTestKeys.pub(user, KeyRole.MEMO)}","last_owner_update":"$ownerChanged"}]"""
+            }
+            else -> null
         }
+        if (answer == null) HttpResult(500, "") else FakeTransport.result(req, answer)
     }
 
     private fun TestScope.idle() = testScheduler.advanceUntilIdle()
@@ -347,6 +364,7 @@ class OwnerKeysModelTest {
         confirm(app)
         assertEquals(key(alice), app.stored().postingKey, "the account got an owner key of its own")
         assertNull(app.keys.current.question)
+        assertEquals("Nothing was removed: this key is no longer the owner key of @spike-alice, and the app still uses it.", app.env.ui.current.toast?.text)
         assertNull(app.notice)
         assertNull(app.toCheck)
     }
@@ -560,6 +578,107 @@ class OwnerKeysModelTest {
         assertEquals(listOf(ownerOf(alice)), offline.stored().keysToCheck)
         ownerKeys = separate
         assertEquals(OwnerKeyKind.FROM_RN, nextStart(offline).asked().kind)
+    }
+
+    /** Somebody else may have replaced the owner key: getting the account back takes the one before, for 30 days (Hive's account recovery). */
+    @Test
+    fun anOwnerKeyThatWasReplacedLatelyStaysAndIsAskedAbout() = runTest {
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        ownerChanged = "2026-12-26T12:00:00"
+        formerOwners = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.OWNER)) }
+        val app = started { it.keptByRn(alice) }
+        assertEquals(listOf(ownerOf(alice)), app.stored().keysToCheck, "it is still of use")
+        val asked = app.asked()
+        assertEquals(
+            "The owner key of @spike-alice was replaced on Hive less than 30 days ago, and the one before it, stored here, can still help to get the account back if somebody else did that.",
+            OwnerKeyCopy.body(asked),
+        )
+        assertTrue(asked.isUrgent)
+        assertEquals("Still stored here: the owner key of @spike-alice. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
+        // no node answers: the same question in the same words
+        val answers = ownerKeys
+        ownerKeys = { _, _ -> null }
+        app.keys.check(alice)
+        idle()
+        assertEquals(asked, app.asked())
+        ownerKeys = answers
+        assertEquals(asked.kind, nextStart(app).asked().kind, "every start asks until it is answered")
+        assertEquals(ownerOf(alice), show(app))
+        confirm(app)
+        assertEquals(emptyList(), app.stored().keysToCheck, "its user saved it")
+        assertEquals(key(alice), app.stored().postingKey)
+        assertNull(app.keys.current.question)
+        assertNull(nextStart(app).toCheck)
+    }
+
+    /** A password that was changed gives every role another key: only the owner key among the old ones is of use still. */
+    @Test
+    fun anOtherKeyThatWasReplacedLatelyGoesWithoutAQuestion() = runTest {
+        ownerKeys = separate
+        ownerChanged = "2026-12-26T12:00:00"
+        formerOwners = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.MEMO)) }
+        val app = started { it.outOfUse(alice) }
+        assertEquals(emptyList(), app.stored().keysToCheck)
+        assertNull(app.keys.current.question)
+        assertNull(app.toCheck)
+    }
+
+    @Test
+    fun anOwnerKeyThatWasReplacedLongAgoGoesWithoutAQuestion() = runTest {
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        for (changed in listOf("1970-01-01T00:00:00", "2026-11-28T11:59:59")) {
+            ownerChanged = changed
+            val app = started { it.keptByRn(alice) }
+            assertEquals(emptyList(), app.stored().keysToCheck, changed)
+            assertNull(app.keys.current.question, changed)
+            assertNull(app.toCheck, changed)
+            assertEquals(0, app.transport.sent.count { it.method == "condenser_api.get_owner_history" }, "$changed: Hive lists none that old")
+        }
+    }
+
+    /** What only one node says, or none, takes no key away. */
+    @Test
+    fun aDoubtAboutAReplacedOwnerKeyKeepsIt() = runTest {
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        ownerChanged = "2026-12-26T12:00:00"
+        for (answering in listOf(emptyList(), listOf(NODES[0]))) {
+            formerOwners = { node, _ -> if (node in answering) emptyList() else null }
+            val app = started { it.keptByRn(alice) }
+            assertEquals(listOf(ownerOf(alice)), app.stored().keysToCheck, "$answering")
+            assertNull(app.keys.current.question)
+            assertEquals(alice, app.toCheck, "looked at again at the next start")
+        }
+        // two answer and one of them lists it: enough to keep it and to ask
+        formerOwners = { node, user -> if (node == NODES[1]) listOf(AppTestKeys.pub(user, KeyRole.OWNER)) else emptyList() }
+        val app = started { it.keptByRn(alice) }
+        assertEquals(listOf(ownerOf(alice)), app.stored().keysToCheck)
+        assertEquals(alice, app.asked().account)
+    }
+
+    /** An owner authority of accounts only (no key can be it) answers the question about every stored key. */
+    @Test
+    fun anOwnerAuthorityWithoutAnyKeyOfItsOwnSettlesTheAccount() = runTest {
+        ownerKeys = { _, _ -> emptyList() }
+        ownerAccounts = listOf("spike-carol")
+        val app = started { it.outOfUse(alice) }
+        assertNull(app.keys.current.question)
+        assertEquals(emptyList(), app.stored().keysToCheck)
+        assertNull(app.toCheck, "nothing is left to look at")
+        val next = nextStart(app)
+        assertEquals(0, next.transport.sent.count { it.method == "condenser_api.get_accounts" })
+    }
+
+    /** The key was seen, saved and is in no use: the yes counts, whatever the account's owner key is by now. */
+    @Test
+    fun aKeyOutOfUseGoesWithTheYesAlsoWhenItIsNoOwnerKeyAnyMore() = runTest {
+        ownerKeys = separate
+        val app = started { it.keptByRn(alice) }
+        show(app)
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        confirm(app)
+        assertEquals(emptyList(), app.stored().keysToCheck)
+        assertNull(app.keys.current.question)
+        assertNull(app.toCheck)
     }
 
     /** The accounts may still be told as they were before the import wrote: such a list ends neither a question nor a doubt. */
@@ -1152,5 +1271,10 @@ class OwnerKeysModelTest {
         assertEquals(emptyList(), next.stored().keysToCheck)
         assertNull(next.keys.current.question)
         assertNull(next.prompt)
+    }
+
+    private companion object {
+        /** The head block's time. */
+        const val HEAD = "2026-12-29T12:00:00"
     }
 }

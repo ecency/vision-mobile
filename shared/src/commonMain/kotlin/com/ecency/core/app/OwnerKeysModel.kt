@@ -4,6 +4,7 @@ import com.ecency.core.auth.ChainAuthorities
 import com.ecency.core.auth.LoginMethod
 import com.ecency.core.auth.UnconfirmedChainRead
 import com.ecency.core.auth.loginMethod
+import com.ecency.core.hive.ChainTime
 import com.ecency.core.hive.PrivateKey
 import com.ecency.core.l10n.L
 import com.ecency.core.secure.VaultAccount
@@ -16,9 +17,11 @@ import kotlin.coroutines.cancellation.CancellationException
 /** The question's copy. Beyond RN, but for the words the keys screen has too. */
 object OwnerKeyCopy {
     val TITLE: String get() = L.native.ownerKey.title
-    fun body(question: OwnerKeyQuestion): String =
-        if (question.kind == OwnerKeyKind.FROM_RN) L.native.ownerKey.keptBody(account = question.account)
-        else L.native.ownerKey.body(account = question.account)
+    fun body(question: OwnerKeyQuestion): String = when (question.kind) {
+        OwnerKeyKind.FROM_RN -> L.native.ownerKey.keptBody(account = question.account)
+        OwnerKeyKind.REPLACED -> L.native.ownerKey.replacedBody(account = question.account)
+        else -> L.native.ownerKey.body(account = question.account)
+    }
 
     /** The line under it: a warning ([OwnerKeyQuestion.isUrgent]), or that it can wait. */
     fun note(question: OwnerKeyQuestion): String = if (question.isUrgent) L.native.ownerKey.onlyCopy else L.native.ownerKey.keptLater
@@ -54,6 +57,9 @@ enum class OwnerKeyKind {
 
     /** The RN app kept it, and it came along with the account. It signs nothing. */
     FROM_RN,
+
+    /** The account got another owner key less than 30 days ago. For that long the one before still helps to recover it. */
+    REPLACED,
 }
 
 /** Asked about one stored key of [account]. The key itself is never in here. */
@@ -88,7 +94,8 @@ data class OwnerKeyState(
  *
  * Found by the start's check ([start]: what the RN import wrote, names that still wait and entries with
  * [VaultAccount.keysToCheck]), after a sign-in that put other keys in place, and by the keys
- * screen ([check]). It takes two nodes that agree on the owner keys to ask, and two again before the key goes.
+ * screen ([check]). It takes two nodes that agree on the owner keys to ask, and two again before the key goes. A key out of
+ * use that is not an owner key goes by itself, unless it was one until lately ([OwnerKeyKind.REPLACED]).
  *
  * The private key is in the state only while it shows, and prints redacted; it never gets into preferences, logs or toasts.
  */
@@ -182,24 +189,29 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
             if (stored?.keysToCheck.isNullOrEmpty()) unchecked -= name else unchecked += name
             if (stored == null) return settled(name)
             // the words of a question go by what is stored now, also when no node answers
-            found.forEach { if (it.account == name) it.kind = kindOf(it.publicKey, stored) }
+            found.forEach { if (it.account == name) it.kind = kindOf(it.publicKey, stored, it.kind == OwnerKeyKind.REPLACED) }
             publish()
             val said = (read ?: env.chain.authorities(name))?.owner.orEmpty()
             // one node that names the owner keys is enough to see that there is nothing to ask, never to end a question or to drop a key
             if (said.isNotEmpty() && stored.keysToCheck.isEmpty() && found.none { it.account == name } && keysOn(said, stored.privateKeys).isEmpty()) return settled(name)
-            val owner = confirmedOwner(name)
+            val authorities = confirmed(name)
+            val owner = authorities.owner
+            val others = stored.keysToCheck.filter { PrivateKey.publicKeyOf(it) !in owner }
+            val former = if (others.isEmpty()) emptySet() else formerOwner(authorities)
             // what is stored after the nodes answered: nothing is asked about a key or an account that went meanwhile
-            val now = env.accounts.dropChecked(name, owner)
-            val keys = keysOn(owner, now?.privateKeys.orEmpty())
-            unchecked -= name
+            val now = env.accounts.dropChecked(name, if (former == null) emptyList() else others.filter { PrivateKey.publicKeyOf(it) !in former })
+            val inUse = now?.keysInUse.orEmpty()
+            val replaced = keysOn(former.orEmpty(), now?.keysToCheck.orEmpty()) - keysOn(former.orEmpty(), inUse).toSet()
+            val keys = (keysOn(owner, now?.privateKeys.orEmpty()) + replaced).distinct()
+            if (former != null) unchecked -= name
             found.removeAll { it.account == name && it.publicKey !in keys }
             for (key in keys) {
-                val kind = kindOf(key, now)
+                val kind = kindOf(key, now, key !in owner)
                 val known = found.firstOrNull { it.account == name && it.publicKey == key }
                 if (known != null) known.kind = kind
                 else found += Found(nextId++, name, key, kind).apply { later = restWaits && kind == OwnerKeyKind.FROM_RN }
             }
-            if (found.none { it.account == name }) settled(name)
+            if (former != null && found.none { it.account == name }) settled(name)
             publish()
         } catch (e: CancellationException) {
             throw e
@@ -209,16 +221,33 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
         }
     }
 
-    /** The owner keys two nodes agree on. None at all says nothing about a stored key, the same as no answer. */
-    private suspend fun confirmedOwner(name: String): List<String> =
-        env.chain.confirmedAuthorities(name)?.owner?.ifEmpty { null } ?: throw UnconfirmedChainRead(name)
+    /** The owner authority two nodes agree on. Neither a key nor an account on it says nothing about a stored key, the same as no answer. */
+    private suspend fun confirmed(name: String): ChainAuthorities =
+        env.chain.confirmedAuthorities(name)?.takeIf { it.owner.isNotEmpty() || it.ownerAccounts.isNotEmpty() } ?: throw UnconfirmedChainRead(name)
 
-    private fun keysOn(owner: List<String>, privateKeys: List<String>): List<String> =
+    /**
+     * The keys that were [account]'s owner keys until lately; null when that is not known. One of them, with a request of the
+     * account's recovery account, gives the account back to its user when somebody else replaced it. The chain takes it for
+     * 30 days, and time is the chain's here: the phone's clock may be wrong.
+     */
+    private suspend fun formerOwner(account: ChainAuthorities): Set<String>? = try {
+        val changed = account.lastOwnerUpdate?.let { runCatching { ChainTime.toEpochSeconds(it) * 1000 }.getOrNull() }
+        suspend fun isLongAgo(at: Long) = at == 0L || env.walletApi.chainGlobals().headTimeMillis?.let { it - at > RECOVERY_MILLIS } == true
+        if (changed != null && isLongAgo(changed)) emptySet() else env.chain.formerOwnerKeys(account.username)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "ownerKeys.former")
+        null
+    }
+
+    private fun keysOn(owner: Collection<String>, privateKeys: List<String>): List<String> =
         privateKeys.mapNotNull(PrivateKey::publicKeyOf).filter { it in owner }.distinct()
 
-    private fun kindOf(publicKey: String, account: VaultAccount?): OwnerKeyKind {
+    private fun kindOf(publicKey: String, account: VaultAccount?, isReplaced: Boolean): OwnerKeyKind {
         val hasRole = keysOn(listOf(publicKey), account?.keysInUse.orEmpty()).isNotEmpty()
         return when {
+            isReplaced && !hasRole -> OwnerKeyKind.REPLACED
             hasRole && account?.authType?.loginMethod() == LoginMethod.KEY -> OwnerKeyKind.IN_USE
             !hasRole && account?.keptByRn == true -> OwnerKeyKind.FROM_RN
             else -> OwnerKeyKind.UNUSED
@@ -308,7 +337,7 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
         setState { it.copy(removeAsks = false, isRemoving = true) }
         removing = scope.launch {
             val error = try {
-                val owner = confirmedOwner(key.account)
+                val owner = confirmed(key.account).owner
                 withContext(NonCancellable) { remove(key, owner) }
                 null
             } catch (e: CancellationException) {
@@ -324,9 +353,12 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     }
 
     private suspend fun remove(key: Found, owner: List<String>) {
-        // the account got another owner key meanwhile: this one is an ordinary key by now, and stays
-        val roles = if (key.publicKey in owner) env.accounts.removeKey(key.account, key.publicKey) else emptySet()
+        val inUse = env.accounts.vaultAccount(key.account)?.keysInUse.orEmpty()
+        // the account got another owner key meanwhile: this one is an ordinary key by now, and stays where it signs
+        val stays = key.publicKey !in owner && keysOn(listOf(key.publicKey), inUse).isNotEmpty()
+        val roles = if (stays) emptySet() else env.accounts.removeKey(key.account, key.publicKey)
         gone(key)
+        if (stays) env.ui.toast(L.native.ownerKey.stillUsed(account = key.account))
         if (roles.isEmpty()) return
         if (key.kind == OwnerKeyKind.IN_USE) env.accountNotices.ownerKeyRemoved(key.account)
         // the stored keys changed: the session reads them again
@@ -391,5 +423,8 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     companion object {
         /** Accounts whose stored keys are looked at again at the next start: not read yet, or asked about and not answered. */
         const val CHECK = "accounts.ownerKeyCheck"
+
+        /** HIVE_OWNER_AUTH_RECOVERY_PERIOD. */
+        private const val RECOVERY_MILLIS = 30L * 24 * 60 * 60 * 1000
     }
 }

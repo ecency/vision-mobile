@@ -26,6 +26,10 @@ data class ChainAuthorities(
     val weights: Map<KeyRole, Map<String, Int>> = emptyMap(),
     /** Each posting account auth's weight (unreadable: 0). */
     val postingAccountWeights: Map<String, Int> = emptyMap(),
+    /** Accounts on the owner authority: they can hold it without any key of its own. */
+    val ownerAccounts: List<String> = emptyList(),
+    /** When the owner authority was changed last, in the chain's time (1970: never); null: the row does not say. */
+    val lastOwnerUpdate: String? = null,
     /** The posting authority came whole: its threshold, its key list and its account list. */
     private val postingWhole: Boolean = false,
 ) {
@@ -70,8 +74,7 @@ data class ChainAuthorities(
         fun fromJson(element: JsonElement?): ChainAuthorities? {
             val o = element as? JsonObject ?: return null
             val name = o.text("name")?.takeIf { it.isNotBlank() } ?: return null
-            fun auths(role: String, field: String) = ((o[role] as? JsonObject)?.get(field) as? JsonArray).orEmpty()
-                .mapNotNull { ((it as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull }
+            fun auths(role: String, field: String) = named(o[role], field)
             val roles = listOf(KeyRole.OWNER to "owner", KeyRole.ACTIVE to "active", KeyRole.POSTING to "posting")
             fun weightsOf(role: String): Map<String, Int> = ((o[role] as? JsonObject)?.get("key_auths") as? JsonArray).orEmpty().mapNotNull { pair ->
                 val key = ((pair as? JsonArray)?.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
@@ -85,6 +88,8 @@ data class ChainAuthorities(
                 posting = auths("posting", "key_auths"),
                 memo = o.text("memo_key"),
                 postingAccountAuths = auths("posting", "account_auths"),
+                ownerAccounts = auths("owner", "account_auths"),
+                lastOwnerUpdate = o.text("last_owner_update"),
                 // an authority without a readable threshold is not one a single key can be trusted to satisfy
                 thresholds = roles.associate { (role, field) ->
                     role to (((o[field] as? JsonObject)?.get("weight_threshold") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: Int.MAX_VALUE)
@@ -98,6 +103,12 @@ data class ChainAuthorities(
             )
         }
 
+        /** The keys of one authority as the chain writes it. */
+        internal fun keysOf(authority: JsonElement?): List<String> = named(authority, "key_auths")
+
+        private fun named(authority: JsonElement?, field: String): List<String> = ((authority as? JsonObject)?.get(field) as? JsonArray).orEmpty()
+            .mapNotNull { ((it as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull }
+
         private fun JsonObject.text(field: String): String? =
             runCatching { get(field)?.jsonPrimitive?.contentOrNull }.getOrNull()
     }
@@ -109,12 +120,21 @@ fun interface ChainAccounts {
     suspend fun authorities(username: String): ChainAuthorities?
 
     /**
-     * The authorities as two different nodes agree on them (their owner keys), for a decision that deletes a stored
-     * key: one node's answer is never enough. Null when both say the account does not exist. Throws
-     * [UnconfirmedChainRead] when fewer than two nodes answered or they disagree.
+     * The authorities as two different nodes agree on them (their owner keys and accounts), for a decision that deletes a
+     * stored key: one node's answer is never enough. Null when both say the account does not exist. Throws
+     * [UnconfirmedChainRead] when fewer than two nodes answered or they disagree. [ChainAuthorities.lastOwnerUpdate] is the
+     * later of the two.
      */
     @Throws(Exception::class)
     suspend fun confirmedAuthorities(username: String): ChainAuthorities? = throw UnconfirmedChainRead(username)
+
+    /**
+     * The keys of the owner authorities that were replaced lately: the chain lists them for 30 days, and for as long an
+     * account can be recovered with them (`condenser_api.get_owner_history`). Two different nodes are asked, and what
+     * either of them lists counts. Throws [UnconfirmedChainRead] when fewer than two answered.
+     */
+    @Throws(Exception::class)
+    suspend fun formerOwnerKeys(username: String): Set<String> = throw UnconfirmedChainRead(username)
 
     /**
      * The account's whole row as two nodes on different hosts give it, for an operation that writes parts of it back
@@ -150,8 +170,21 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
         }
         if (answers.size < 2) throw UnconfirmedChainRead(username)
         val (first, second) = answers
-        if (first?.owner?.toSet() != second?.owner?.toSet()) throw UnconfirmedChainRead(username, disagree = true)
-        return first
+        fun owner(of: ChainAuthorities?) = of?.let { it.owner.toSet() to it.ownerAccounts.toSet() }
+        if (owner(first) != owner(second)) throw UnconfirmedChainRead(username, disagree = true)
+        val updates = listOfNotNull(first?.lastOwnerUpdate, second?.lastOwnerUpdate)
+        return first?.copy(lastOwnerUpdate = updates.takeIf { it.size == 2 }?.max())
+    }
+
+    @Throws(Exception::class)
+    override suspend fun formerOwnerKeys(username: String): Set<String> {
+        val answers = mutableListOf<List<String>>()
+        askHosts(GET_OWNER_HISTORY, buildJsonArray { add(JsonPrimitive(username)) }) { rows ->
+            answers += rows.flatMap { ChainAuthorities.keysOf((it as? JsonObject)?.get("previous_owner_authority")) }
+            answers.size == 2
+        }
+        if (answers.size < 2) throw UnconfirmedChainRead(username)
+        return answers.flatten().toSet()
     }
 
     @Throws(Exception::class)
@@ -166,19 +199,21 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
         return agreed ?: throw UnconfirmedChainRead(username, disagree = seen.size > 1)
     }
 
+    /** [enough] gets the account's row of each answer (null: that node does not know the account). */
+    private suspend fun askHosts(username: String, enough: (JsonObject?) -> Boolean) =
+        askHosts(GET_ACCOUNTS, buildJsonArray { add(buildJsonArray { add(JsonPrimitive(username)) }) }) { enough(row(it, username)) }
+
     /**
-     * Asks the nodes one by one, healthiest first and without failover, one answer per host, until [enough] of the
-     * account's rows came (null: that node does not know the account). Nodes the pool knows to be down come last, so
-     * they do not hold the user up.
+     * Asks the nodes one by one, healthiest first and without failover, one answer per host, until [enough] came. Nodes
+     * the pool knows to be down come last, so they do not hold the user up.
      */
-    private suspend fun askHosts(username: String, enough: (JsonObject?) -> Boolean) {
-        val params = buildJsonArray { add(buildJsonArray { add(JsonPrimitive(username)) }) }
+    private suspend fun askHosts(method: String, params: JsonArray, enough: (JsonArray) -> Boolean) {
         val answered = mutableSetOf<String>()
-        for (node in client.health.orderedNodes(client.nodes, NodeHealthTracker.apiOf(GET_ACCOUNTS), probe = false)) {
+        for (node in client.health.orderedNodes(client.nodes, NodeHealthTracker.apiOf(method), probe = false)) {
             val host = hostOf(node)
             if (host in answered) continue
             val result = try {
-                client.ask(node, GET_ACCOUNTS, params, client.readTimeoutMillis)
+                client.ask(node, method, params, client.readTimeoutMillis)
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -187,7 +222,7 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
             }
             if (result !is JsonArray) continue
             answered += host
-            if (enough(row(result, username))) return
+            if (enough(result)) return
         }
     }
 
@@ -199,5 +234,6 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
 
     private companion object {
         const val GET_ACCOUNTS = "condenser_api.get_accounts"
+        const val GET_OWNER_HISTORY = "condenser_api.get_owner_history"
     }
 }
