@@ -995,6 +995,33 @@ class NotificationsTest {
         assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")
     }
 
+    /** Back after a long trip away the first ten pages are read again: a row found below them is looked for again too. */
+    @Test
+    fun anUnreadRowFoundBelowTenPagesIsStillThereAfterALongTripAway() = runTest {
+        for (firstIsRead in listOf(true, false)) {
+            val f = NotificationFixture(this)
+            val rows = { read: Int -> listOf(FakeNotificationsBackend.vote("u1", read = read)) + (1..29).map { FakeNotificationsBackend.vote("r$it", read = 1) } +
+                listOf(FakeNotificationsBackend.vote("u2")) + (30..200).map { FakeNotificationsBackend.vote("r$it", read = 1) } }
+            f.backend.rows[alice] = rows(0)
+            f.backend.unread[alice] = 2
+            f.start()
+            f.model.show(); f.idle()
+            f.model.toggleUnreadOnly(); f.idle()
+            f.model.loadMore(); f.idle()
+            assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
+            if (firstIsRead) {
+                f.backend.rows[alice] = rows(1)
+                f.backend.unread[alice] = 1
+                f.model.markRead("u1"); f.idle()
+            }
+            f.env.freshness.onBackground()
+            f.app.monotonic += Freshness.STALE_AFTER_MILLIS
+            f.env.freshness.onForeground()
+            f.model.onForeground(); f.idle()
+            assertEquals(if (firstIsRead) listOf("u2") else listOf("u1", "u2"), f.model.current.shown.map { it.id })
+        }
+    }
+
     @Test
     fun aLongUnreadViewGoesOnAsItIsScrolled() = runTest {
         val f = NotificationFixture(this)

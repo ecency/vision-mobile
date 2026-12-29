@@ -379,6 +379,8 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val gen = generation
         val filter = current.filter
         val wanted = current.pages.coerceIn(1, WINDOW_PAGES)
+        // the Unread view had read on below them: it looks there again
+        val further = current.pages > WINDOW_PAGES
         val stamp = env.freshness.stamp()
         markedMeanwhile.clear()
         listJob = scope.launch {
@@ -405,7 +407,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 }
                 pageSizes.clear()
                 pageSizes.addAll(sizes)
-                pagesWithoutUnread = withoutUnread
+                pagesWithoutUnread = if (further) 0 else withoutUnread
                 seenIds.clear()
                 seenIds.addAll(seen)
                 readAt = stamp
@@ -413,7 +415,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 val marked = rows.map(::asMarked)
                 setState { it.copy(items = marked, endReached = end, pages = pages, loaded = true, error = null, moreError = null) }
                 // the Unread chip: no unread row left in the pages read again, so the next ones follow (once this job ended)
-                if (current.unreadOnly && current.shown.isEmpty()) scope.launch { if (gen == generation) fillUnread() }
+                if (current.unreadOnly && (further || current.shown.isEmpty())) scope.launch { if (gen == generation) fillUnread() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
