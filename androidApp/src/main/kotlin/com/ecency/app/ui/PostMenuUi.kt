@@ -461,13 +461,13 @@ private fun QuickProfileSheet(ui: FeedxUi, username: String) {
                 val haptics = rememberHaptics()
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
-                        onClick = { haptics(com.ecency.core.app.HapticEvent.TOGGLE); model.follow() }, enabled = !s.isFollowing && !s.actionRunning && !s.isMuted,
+                        onClick = { haptics(com.ecency.core.app.HapticEvent.TOGGLE); model.follow() }, enabled = s.canFollow,
                         colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.testTag("qpFollow"),
                     ) {
                         // the label swaps with a crossfade as the follow lands (Motion.kt)
                         AnimatedSwap(if (s.isMuted) UiCopy.MUTED else if (s.isFollowing) UiCopy.FOLLOWING else UiCopy.FOLLOW, label = "qpFollow") { Text(it, color = Color.White) }
                     }
-                    TextButton(onClick = { haptics(com.ecency.core.app.HapticEvent.TOGGLE); model.toggleFavorite() }, enabled = !s.actionRunning, modifier = Modifier.testTag("qpFavorite")) {
+                    TextButton(onClick = { haptics(com.ecency.core.app.HapticEvent.TOGGLE); model.toggleFavorite() }, enabled = s.canFavorite, modifier = Modifier.testTag("qpFavorite")) {
                         val ink by androidx.compose.animation.animateColorAsState(if (s.isFavorite) colors.redText else colors.blueText, LocalMotion.current.fade(), label = "qpFavorite")
                         AnimatedSwap(s.isFavorite, Modifier.popOnChange(s.isFavorite, enabled = s.isFavorite), label = "qpFavorite") { on ->
                             Row(verticalAlignment = Alignment.CenterVertically) {

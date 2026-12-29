@@ -341,6 +341,10 @@ class ProfileModel internal constructor(
 
     fun retry() = load(refresh = true)
 
+    /** What the reader changed here so far: a read that began before the last change says what was there before it. */
+    private var relationChanges = 0
+    private var favoriteChanges = 0
+
     /** [quiet]: a failure keeps the header on screen and says nothing (README "Foreground refresh"). */
     private fun load(refresh: Boolean, quiet: Boolean = false) {
         job?.cancel()
@@ -349,6 +353,8 @@ class ProfileModel internal constructor(
             return setState { it.copy(header = null, isLoading = false, loaded = true, notFound = true, error = AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false)) }
         }
         val stamp = env.freshness.stamp()
+        val relationBefore = relationChanges
+        val favoriteBefore = favoriteChanges
         setState { it.copy(isLoading = it.header == null, error = if (quiet) it.error else null) }
         job = scope.launch {
             try {
@@ -374,16 +380,17 @@ class ProfileModel internal constructor(
                 readAt = stamp
                 val header = header(acc, loaded.profile, loaded.counts, loaded.rc)
                 setState {
+                    val followed = relationChanges != relationBefore
                     it.copy(
-                        header = header,
+                        header = it.header?.takeIf { followed }?.let { h -> header.copy(followers = h.followers) } ?: header,
                         isLoading = false,
                         loaded = true,
                         notFound = false,
                         isOwn = own,
                         loggedIn = observer != null,
-                        isFollowing = loaded.relation?.follows ?: (if (own) false else it.isFollowing),
-                        isMuted = loaded.relation?.ignores ?: (if (own) false else it.isMuted),
-                        isFavorite = loaded.favorite ?: it.isFavorite,
+                        isFollowing = if (followed) it.isFollowing else loaded.relation?.follows ?: (if (own) false else it.isFollowing),
+                        isMuted = if (followed) it.isMuted else loaded.relation?.ignores ?: (if (own) false else it.isMuted),
+                        isFavorite = if (favoriteChanges != favoriteBefore) it.isFavorite else loaded.favorite ?: it.isFavorite,
                         isPro = loaded.pro == true,
                     )
                 }
@@ -475,6 +482,7 @@ class ProfileModel internal constructor(
             try {
                 if (add) env.accountApi.addFavorite(user, username) else env.accountApi.deleteFavorite(user, username)
                 if (env.session.current.username != user) return@finish setState { it.copy(busy = false) }
+                favoriteChanges++
                 setState { it.copy(busy = false, isFavorite = add) }
                 env.ui.toast(L.alert.success)
             } catch (e: CancellationException) {
@@ -548,6 +556,7 @@ class ProfileModel internal constructor(
             env.signing.broadcast(user, followOp(user, what), KeyRole.POSTING)
             // the account changed while signing: this result belongs to the previous one (no state, no toast)
             if (env.session.current.username != user) return setState { it.copy(busy = false) }
+            relationChanges++
             setState { update(it).copy(busy = false) }
             // the app-wide ignore list follows every mute, unmute and follow made here (RN currentAccount.mutes)
             env.setAuthorMuted(username, current.isMuted)

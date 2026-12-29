@@ -552,7 +552,11 @@ class FeedxTest {
     /** Follow in the author sheet and swiped away at once: the follow is sent and said all the same. */
     @Test
     fun aQuickProfileFollowGoesThroughWhenTheSheetIsClosedAtOnce() = runTest {
-        val app = TestApp(this, handler = reads())
+        val base = reads()
+        // the mute was taken back elsewhere: the chain has none, the app's list still does
+        val app = TestApp(this, handler = { req ->
+            if (req.method == "bridge.get_relationship_between_accounts") FakeTransport.result(req, """{"follows":false,"ignores":false}""") else base(req)
+        })
         app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(200, "{}") else null }
         signedIn(app)
         app.env.setAuthorMuted("alice", true)

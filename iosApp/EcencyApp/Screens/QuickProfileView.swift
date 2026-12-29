@@ -53,7 +53,7 @@ struct QuickProfileSheet: View {
                                 .contentTransition(motion.isOff ? .identity : .symbolEffect(.replace))
                                 .tapTarget()
                         }
-                        .disabled(s.isFollowing || s.isMuted || s.actionRunning)
+                        .disabled(!s.canFollow)
                         .accessibilityLabel(s.isFollowing ? UiCopy.shared.FOLLOWING : UiCopy.shared.FOLLOW)
                         .accessibilityIdentifier("quick-follow")
                         Button { Haptics.play(.toggle); profile.toggleFavorite() } label: {
@@ -64,7 +64,7 @@ struct QuickProfileSheet: View {
                                 .tapTarget()
                         }
                         .animation(motion.pop, value: s.isFavorite)
-                        .disabled(s.actionRunning)
+                        .disabled(!s.canFavorite)
                         .accessibilityLabel(s.isFavorite ? L.Native.Ios.Profile.removeFavourite : L.Native.Ios.Profile.addFavourite)
                         .accessibilityIdentifier("quick-favorite")
                         // RN ActionPanel: the direct message with this account
