@@ -266,7 +266,7 @@ fun PostScreen(
                 }
                 val card = state.card
                 if (card != null) {
-                    item(key = "title") {
+                    if (card.title.isNotEmpty()) item(key = "title") {
                         Text(
                             card.title, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, color = colors.text,
                             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp).testTag("postTitle"),

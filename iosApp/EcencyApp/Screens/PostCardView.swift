@@ -85,11 +85,16 @@ struct PostCardView: View {
                                 Text(featured).scaledFont(11, weight: .bold).foregroundStyle(theme.accentText).padding(.top, 10)
                                     .accessibilityIdentifier("card-featured")
                             }
-                            Text(card.title)
-                                .scaledFont(18, weight: .bold, relativeTo: .headline)
-                                .foregroundStyle(theme.text)
-                                .padding(.vertical, 12)
-                                .fixedSize(horizontal: false, vertical: true)
+                            // a post that was taken down has no title: no gap for one
+                            if card.title.isEmpty {
+                                Color.clear.frame(height: 12)
+                            } else {
+                                Text(card.title)
+                                    .scaledFont(18, weight: .bold, relativeTo: .headline)
+                                    .foregroundStyle(theme.text)
+                                    .padding(.vertical, 12)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             if !card.summary.isEmpty {
                                 Text(card.summary)
                                     .scaledFont(16)

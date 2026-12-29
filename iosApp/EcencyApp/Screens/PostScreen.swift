@@ -341,12 +341,14 @@ struct PostScreen: View {
 
     private func header(_ card: PostCard) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(card.title)
-                .scaledFont(24, weight: .semibold, relativeTo: .title2)
-                .foregroundStyle(theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("post-title")
+            if !card.title.isEmpty {
+                Text(card.title)
+                    .scaledFont(24, weight: .semibold, relativeTo: .title2)
+                    .foregroundStyle(theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("post-title")
+            }
             HStack(alignment: .top) {
                 AuthorLine(card: card, avatarSize: 36, nameSize: 15,
                            onAuthor: { app.openQuickProfile(card.author) },

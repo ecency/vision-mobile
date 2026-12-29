@@ -92,7 +92,8 @@ fun TextButton(
     val confirm = slot == DialogSlot.Confirm
     androidx.compose.material3.Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = ButtonMinHeight).widthIn(min = 96.dp),
+        // the space keeps two pills apart when a dialog puts them below each other
+        modifier = modifier.padding(vertical = 4.dp).heightIn(min = ButtonMinHeight).widthIn(min = 96.dp),
         enabled = enabled,
         shape = DialogPill,
         colors = ButtonDefaults.buttonColors(
@@ -111,5 +112,5 @@ fun TextButton(
  */
 @Composable
 fun DialogChoices(content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalDialogSlot provides DialogSlot.Confirm) {
-    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    Column(Modifier.padding(top = 8.dp), content = content)
 }

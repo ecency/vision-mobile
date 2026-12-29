@@ -340,7 +340,10 @@ fun VideoPlayerSheet(video: Route.VideoPlayer, onDismiss: () -> Unit) {
     val ratio = com.ecency.core.app.VideoBox.ratio(video.embedUrl, thumbnail.first, thumbnail.second).toFloat()
     // a tall box fits the screen, also on a tablet held sideways
     val tallest = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Black) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color.Black, properties = blackSheetProperties(),
+    ) {
         Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("videoSheet"), contentAlignment = Alignment.Center) {
             PlayerWebView(video.embedUrl, Modifier.heightIn(max = tallest).aspectRatio(1f / ratio).background(Color.Black).testTag("videoBox"))
         }
@@ -469,6 +472,7 @@ fun GallerySheet(urls: List<String>, index: Int, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color.Black,
+        properties = blackSheetProperties(),
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("gallery")) {
             val url = urls.getOrNull(pager.currentPage).orEmpty()

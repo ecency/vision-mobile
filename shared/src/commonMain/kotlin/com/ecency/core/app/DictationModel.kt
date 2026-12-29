@@ -194,7 +194,8 @@ data class DictationState(
         get() = price?.takeIf { isPriceReady && phase != DictationPhase.RECORDING && it.freeRemaining > 0 }?.let { L.dictation.freeRemaining(n = it.freeRemaining.toString(), s = it.unitSeconds.toString()) }
 
     val hintLine: String?
-        get() = price?.takeIf { isPriceReady && phase != DictationPhase.TRANSCRIBING }?.let {
+        // not while a stopped recording waits: there is nothing to stop
+        get() = price?.takeIf { isPriceReady && phase != DictationPhase.TRANSCRIBING && retry == null }?.let {
             if (segments > 0) L.native.dictation.inserted else L.native.plurals.dictation.stopHint(m = it.maxSeconds / 60)
         }
 

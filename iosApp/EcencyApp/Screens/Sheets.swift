@@ -85,7 +85,7 @@ struct ReplyComposer: View {
                             Image(appIcon: .error).foregroundStyle(theme.dangerText).accessibilityHidden(true)
                             Text(error.text).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText)
                         }
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 12)
                         if state.canRetryImage {
                             // the picture, not the reply without it
                             Button(UiCopy.shared.TRY_AGAIN) { draft.model.retryImage() }.accessibilityIdentifier("reply-image-retry")
@@ -196,7 +196,11 @@ struct VideoPlayerSheet: View {
                 .accessibilityIdentifier("video-player")
                 .navigationTitle(url.host ?? UiCopy.shared.VIDEO)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(UiCopy.shared.DONE) { dismiss() } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(UiCopy.shared.DONE) { dismiss() }.tint(.white) } }
+                // the bar lies on the player's black in both themes: a light title and button
+                .toolbarColorScheme(.dark, for: .navigationBar)
+                .toolbarBackground(Color.black, for: .navigationBar) // media: the video player letterbox
+                .toolbarBackground(.visible, for: .navigationBar)
         }
         // a web view that fills the sheet cannot be measured (#3728)
         .presentationDetents([.large])

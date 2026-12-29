@@ -7,6 +7,8 @@ import com.ecency.core.api.model.str
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.api.rpc.KtorTransport
 import com.ecency.core.api.rpc.textAtMost
+import com.ecency.core.app.AppError
+import com.ecency.core.app.ErrorKind
 import com.ecency.core.auth.ClientIdentity
 import com.ecency.core.auth.HiveSignerMessages
 import com.ecency.core.hive.PrivateKey
@@ -238,13 +240,15 @@ class ImageUploader(
         /** Whether the same picture may go through later: not one the server cannot take, nor for a refused account. */
         fun mayPassLater(e: Throwable): Boolean = !(e is ImageUploadRefused || e is EcencyHttpException && (e.status == 400 || e.status == 413))
 
-        /** RN's upload error copy (`alert.decrypt_fail_alert`, `payloadTooLarge`, `quotaExceeded`, `invalidImage`, `fail`), and a refused account. */
+        /** RN's upload error copy (`alert.decrypt_fail_alert`, `payloadTooLarge`, `quotaExceeded`, `invalidImage`, `fail`), a refused account and a lost connection. */
         fun message(e: Throwable): String = when {
             e is ImageSigningUnavailable -> L.alert.decryptFailAlert
             e is EcencyHttpException && e.status == 413 -> L.alert.payloadTooLarge
             e is EcencyHttpException && e.status == 429 -> L.alert.qoutaExceeded
             e is EcencyHttpException && e.status == 400 -> L.alert.invalidImage
             e is ImageUploadRefused -> L.native.uploads.refused
+            // RN says "Fail!" under the title "Fail!"
+            AppError.kindOf(e) == ErrorKind.NETWORK -> AppError.NETWORK_MESSAGE
             else -> L.alert.fail
         }
     }

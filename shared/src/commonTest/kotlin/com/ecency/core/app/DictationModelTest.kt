@@ -512,6 +512,7 @@ class DictationModelTest {
         assertEquals(DictationState.Retry.CONFIRM, m.current.retry)
         assertEquals(DictationModel.HELD_LOCKED, m.current.alert)
         assertEquals(DictationModel.HELD_TITLE, m.current.alertTitle)
+        assertNull(m.current.hintLine, "it is stopped already: nothing says to stop it")
         assertFalse(w.app.env.dictationSessions.isRecording, "the background session and its notification went")
         w.idle()
         assertTrue(w.uploads.isEmpty(), "nothing is sent behind the lock")

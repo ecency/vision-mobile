@@ -438,11 +438,12 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
                         .clip(RoundedCornerShape(8.dp)).background(colors.lightBackground),
                 )
             }
-            Text(
+            // a post that was taken down has no title: no gap for one
+            if (card.title.isNotEmpty()) Text(
                 card.title,
                 fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.text,
                 modifier = Modifier.padding(start = 17.dp, end = 17.dp, top = 12.dp, bottom = 10.dp).testTag("title"),
-            )
+            ) else Spacer(Modifier.height(12.dp))
             if (card.summary.isNotEmpty()) {
                 Text(
                     card.summary,

@@ -346,7 +346,10 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
     @Environment(\.appTheme) private var theme
 
     private func themed(_ item: Item?) -> some View {
-        presented(item).environment(\.appTheme, theme).presentationBackground(theme.background).modifier(SaysItIsOpen())
+        presented(item).environment(\.appTheme, theme)
+            // also for the sheet's own alerts, which drew their buttons in the light theme's blue in the dark one
+            .tint(theme.rootTint)
+            .presentationBackground(theme.background).modifier(SaysItIsOpen())
     }
 
     func body(content: Content) -> some View {
