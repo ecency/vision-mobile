@@ -2431,6 +2431,7 @@
         "thumbnail_number": "Thumbnail {number}",
         "recording_busy": "A recording is already in progress. Finish it in the camera first.",
         "photo_lost": "The photo was lost while the camera was open. Please take it again.",
+        "photo_waits": "The photo you took has not been added yet.",
         "add_snippet_button": "+ Snippet",
         "words_count": "{count, plural, one {# word} other {# words}}",
         "community_search": "search"

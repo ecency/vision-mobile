@@ -52,7 +52,7 @@ class EditorModelTest {
     private val other = "spike-other"
 
     /** A scripted world: posts on chain, drafts on the server, and switches for failures. */
-    private inner class World(scope: TestScope) {
+    private inner class World(scope: TestScope, val storage: InMemoryDraftStorage = InMemoryDraftStorage()) {
         val posts = mutableMapOf<String, String>()
         val drafts = mutableListOf<JsonObject>()
         val schedules = mutableListOf<JsonObject>()
@@ -133,7 +133,6 @@ class EditorModelTest {
             ).toString()
         }
         var stripped = false
-        val storage = InMemoryDraftStorage()
 
         /** While true the lists answer 20 rows from the offset asked for, as the server pages them. */
         var paged = false
@@ -4612,6 +4611,156 @@ class EditorModelTest {
         uploads.clearAlert()
         assertFalse(uploads.current.canRetry)
         assertNull(m.leavingQuestion(uploads, video))
+    }
+
+    /** A new start of the app over what [before] left on the device. */
+    private fun startedAgain(before: World, scope: TestScope, host: FakeImageHost = FakeImageHost()): World = World(scope, before.storage).also {
+        it.drafts += before.drafts
+        it.app.env.imageTransport = host
+        it.app.env.imageHost = "https://images.example"
+        it.app.env.uploadRetryDelay = { 1 }
+    }
+
+    /** A photo taken in the app is in no library: until its address is in the text, the next start offers it again. */
+    @Test
+    fun aPhotoTakenHereWhoseUploadEndedWithTheAppIsOfferedAgain() = runTest {
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val first = startedAgain(World(this), this, host)
+        val m = first.newPost(this)
+        first.fill(m, this, body = "text")
+        val running = first.app.env.uploadsModel(m)
+        running.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        assertEquals(1, host.requests.size)
+        m.close()
+        running.close()
+
+        val second = startedAgain(first, this)
+        val again = second.newPost(this)
+        val uploads = second.app.env.uploadsModel(again)
+        testScheduler.advanceUntilIdle()
+        assertEquals("text", again.current.body.trim())
+        assertNotNull(uploads.current.alert)
+        assertTrue(uploads.current.canRetry)
+        assertNotNull(again.leavingQuestion(uploads, second.app.env.videoUploadModel(again)))
+        uploads.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in again.current.body)
+
+        // in the text, and the text is on the device: it is not offered any more
+        val third = startedAgain(second, this)
+        val last = third.newPost(this)
+        val none = third.app.env.uploadsModel(last)
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in last.current.body)
+        assertNull(none.current.alert)
+        assertFalse(none.current.canRetry)
+    }
+
+    @Test
+    fun aPhotoItsWriterGaveUpIsNotOfferedAgain() = runTest {
+        val giveUp: List<(EditorModel, UploadsModel) -> Unit> = listOf(
+            { _, uploads -> uploads.clearAlert() },
+            { m, _ -> m.leave() },
+        )
+        for (way in giveUp) {
+            val host = FakeImageHost()
+            val first = startedAgain(World(this), this, host)
+            val m = first.newPost(this)
+            first.fill(m, this, body = "text")
+            val uploads = first.app.env.uploadsModel(m)
+            host.answers.add { HttpResult(500, "") }
+            uploads.uploadTaken(listOf(image("photo.jpg")))
+            testScheduler.advanceUntilIdle()
+            assertTrue(uploads.current.canRetry)
+            // the message still stands: the next start asks too
+            val asked = startedAgain(first, this)
+            val offered = asked.app.env.uploadsModel(asked.newPost(this))
+            testScheduler.advanceUntilIdle()
+            assertTrue(offered.current.canRetry)
+            way(m, uploads)
+            testScheduler.advanceUntilIdle()
+            assertTrue(first.storage.values.keys.none { "photo" in it }, first.storage.values.keys.toString())
+        }
+        // stopped while it uploads
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val w = startedAgain(World(this), this, host)
+        val uploads = w.app.env.uploadsModel(w.newPost(this))
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        uploads.cancelUploads()
+        testScheduler.runCurrent()
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
+    }
+
+    /** Published without the photo that waited: the next new post is another one and does not ask for it. */
+    @Test
+    fun aPhotoIsNotOfferedToAnotherPostOnceItsPostIsPublished() = runTest {
+        val host = FakeImageHost()
+        val w = startedAgain(World(this), this, host)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        val uploads = w.app.env.uploadsModel(m)
+        host.answers.add { HttpResult(500, "") }
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        m.close()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
+    }
+
+    @Test
+    fun aPhotoGoesWithThePostThatIsSavedAsADraft() = runTest {
+        val host = FakeImageHost()
+        val first = startedAgain(World(this), this, host)
+        val m = first.newPost(this)
+        first.fill(m, this, body = "text")
+        val uploads = first.app.env.uploadsModel(m)
+        host.answers.add { HttpResult(500, "") }
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        val id = assertNotNull(m.current.draftId)
+
+        val second = startedAgain(first, this)
+        val new = second.app.env.uploadsModel(second.newPost(this))
+        val draft = second.app.env.uploadsModel(second.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = id)))
+        testScheduler.advanceUntilIdle()
+        assertFalse(new.current.canRetry)
+        assertTrue(draft.current.canRetry)
+    }
+
+    /** The address is only in memory while the device refuses the text: the photo stays until the text is kept. */
+    @Test
+    fun aPhotoStaysOnTheDeviceWhileTheTextWithItsAddressIsNot() = runTest {
+        val w = startedAgain(World(this), this)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        var refused = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun write(account: String, slot: String, value: String?) {
+                if (refused && slot == LocalDrafts.NEW_POST) throw IllegalStateException("disk full")
+                w.storage.write(account, slot, value)
+            }
+        }
+        val uploads = w.app.env.uploadsModel(m)
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(m.current.localSaveFailed)
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        // published with its address: nothing is left to offer
+        refused = false
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
     }
 
     /** Leaving asks while something uploads, and no saved draft ever holds the placeholder. */

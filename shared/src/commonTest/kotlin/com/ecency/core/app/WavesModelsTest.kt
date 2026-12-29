@@ -1084,6 +1084,32 @@ class WavesModelsTest {
         assertTrue(app.reportTypes().isEmpty(), "an edit of the wave that is out earns nothing")
     }
 
+    /** A wave's text is not on the device, so a photo taken for it stays there until the wave is out. */
+    @Test
+    fun aPhotoStaysOnTheDeviceUntilItsWaveIsOut() = runTest {
+        val app = app(Backend())
+        val storage = InMemoryDraftStorage()
+        app.env.draftStorage = storage
+        signIn(app)
+        app.env.waves.attacher = object : WaveImageAttacher {
+            override suspend fun attach(username: String, source: WaveImageSource): String? = null
+            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                taken(PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8))
+                return "https://images.ecency.com/DQm/photo.jpg"
+            }
+        }
+        val composer = app.env.waves.composer()
+        composer.setText("Look at this")
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.ecency.com/DQm/photo.jpg", composer.current.imageUrl)
+        assertTrue(storage.values.keys.any { "photo" in it })
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertTrue(storage.values.keys.none { "photo" in it }, storage.values.keys.toString())
+    }
+
     @Test
     fun deletingAJustPublishedWaveRemovesItsLocalCopyToo() = runTest {
         val backend = Backend()

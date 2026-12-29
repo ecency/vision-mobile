@@ -1059,7 +1059,7 @@ struct EditorScreen: View {
         case .dictation: DictationSheet(work.hold { Observed(env.dictationModel(editor: model), ownsModel: true) })
         case .video: VideoUploadSheet(video: video)
         case .aiImage: AiImageSheet(work.hold { Observed(env.aiImageModel(editor: model), ownsModel: true) })
-        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
+        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea()
         }
     }
 }
@@ -1499,7 +1499,7 @@ struct UploadFailedAlert: ViewModifier {
         content.alert(UiCopy.shared.FAIL, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
             // closing the message gives the pictures up, so only its own buttons do
             if uploads.state.canRetry { Button(UiCopy.shared.TRY_AGAIN) { model.retry() } }
-            Button(uploads.state.canRetry ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
+            Button(uploads.state.canRetry ? EditorUiCopy.shared.DISCARD : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(uploads.state.alert ?? "") }
     }
 }

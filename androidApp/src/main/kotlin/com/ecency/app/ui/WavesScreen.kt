@@ -844,7 +844,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
             confirmButton = {
                 if (state.canRetryImage) TextButton(onClick = model::retryImage, modifier = Modifier.testTag("waveImageRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = model::clearError) { Text(UiCopy.OK) }
             },
-            dismissButton = if (state.canRetryImage) ({ TextButton(onClick = model::clearError) { Text(UiCopy.CANCEL) } }) else null,
+            dismissButton = if (state.canRetryImage) ({ TextButton(onClick = model::clearError, modifier = Modifier.testTag("waveImageGiveUp")) { Text(com.ecency.core.app.EditorUiCopy.DISCARD) } }) else null,
         )
     }
 }

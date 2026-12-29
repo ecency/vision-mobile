@@ -847,7 +847,7 @@ struct WaveComposerSheet: View {
         .alert(state.errorTitle, isPresented: Binding(get: { composer.state.error != nil }, set: { _ in })) {
             // closing the message gives the picture up, so only its own buttons do
             if state.canRetryImage { Button(UiCopy.shared.TRY_AGAIN) { model.retryImage() } }
-            Button(state.canRetryImage ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearError() }
+            Button(state.canRetryImage ? EditorUiCopy.shared.DISCARD : UiCopy.shared.OK, role: .cancel) { model.clearError() }
         } message: {
             Text(state.error?.text ?? "")
         }

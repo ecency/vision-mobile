@@ -1173,6 +1173,9 @@ class AppEnvironment(
     /** Paid requests that have no answer yet, per account. */
     val paidIntents: PaidIntents by lazy { PaidIntents(this) }
 
+    /** Photos taken in the app that are not in their text yet, per account. */
+    internal val keptPhotos: KeptPhotos by lazy { KeptPhotos(this) }
+
     /** The platform's microphone recorder for dictation; null until an app sets one (then dictation says it is unavailable). */
     var dictationRecorder: DictationRecorder? = null
 

@@ -378,12 +378,13 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             confirmButton = {
                 if (uploadState.canRetry) TextButton(onClick = uploads::retry, modifier = Modifier.testTag("uploadRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = uploads::clearAlert) { Text(UiCopy.OK) }
             },
-            dismissButton = if (uploadState.canRetry) ({ TextButton(onClick = uploads::clearAlert, modifier = Modifier.testTag("uploadGiveUp")) { Text(UiCopy.CANCEL) } }) else null,
+            dismissButton = if (uploadState.canRetry) ({ TextButton(onClick = uploads::clearAlert, modifier = Modifier.testTag("uploadGiveUp")) { Text(EditorUiCopy.DISCARD) } }) else null,
         )
     }
 
     // ---- pickers (registered here so a result still arrives after its sheet closed) ----
-    fun upload(uris: List<android.net.Uri>, insert: Boolean = true) {
+    // [taken]: with the camera just now, so the picture is in no library
+    fun upload(uris: List<android.net.Uri>, insert: Boolean = true, taken: Boolean = false) {
         if (uris.isEmpty()) return
         if (uris.size > ImageUploader.MAX_IMAGES_PER_PICK) env.ui.toast(EditorUiCopy.tooManyImages(ImageUploader.MAX_IMAGES_PER_PICK))
         // an upload outlives this screen's composition (the lock may cover it): the app context and the model's scope
@@ -392,7 +393,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             // decoded and resized off the main thread, subsampled: a full-size bitmap is never held
             val files = uris.take(ImageUploader.MAX_IMAGES_PER_PICK).mapIndexedNotNull { i, uri -> EditorImages.prepare(appContext, uri, i) }
             uris.drop(ImageUploader.MAX_IMAGES_PER_PICK).forEach { EditorImages.deleteIfCapture(appContext, it) }
-            if (files.isEmpty()) env.ui.toast(UiCopy.INVALID_IMAGE) else uploads.upload(files, insert = insert)
+            if (files.isEmpty()) env.ui.toast(UiCopy.INVALID_IMAGE) else if (taken) uploads.uploadTaken(files) else uploads.upload(files, insert = insert)
         }
     }
     // RN hasSharedIntent: content shared into the app lands in a new post once it loaded (text at the caret, images
@@ -416,7 +417,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         val uri = cameraUri
         cameraUri = null
         when {
-            ok && uri != null -> upload(listOf(uri))
+            ok && uri != null -> upload(listOf(uri), taken = true)
             ok -> env.ui.toast(EditorUiCopy.PHOTO_LOST)
             uri != null -> EditorImages.deleteIfCapture(context, uri) // cancelled: no temp file stays behind
         }

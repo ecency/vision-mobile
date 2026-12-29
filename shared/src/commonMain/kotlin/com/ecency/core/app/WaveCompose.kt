@@ -78,6 +78,10 @@ object WaveComposeCopy {
 interface WaveImageAttacher {
     @Throws(Exception::class)
     suspend fun attach(username: String, source: WaveImageSource): String?
+
+    /** As [attach]; a photo the camera just took goes through [taken] before its upload ([KeptPhotos]). */
+    @Throws(Exception::class)
+    suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? = attach(username, source)
 }
 
 /** Width / height of an image, for RN's `image_ratios` metadata; null when it cannot be read. */
@@ -144,7 +148,9 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         waiting?.complete(image?.let { { it } })
     }
 
-    override suspend fun attach(username: String, source: WaveImageSource): String? {
+    override suspend fun attach(username: String, source: WaveImageSource): String? = attach(username, source) {}
+
+    override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
         val offer = offers.lastOrNull() ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false))
         // a picker left over from an earlier request counts as cancelled
         waiting?.complete(null)
@@ -160,7 +166,9 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
                 openedBy = null
             }
         }
-        return ImageUploads.uploadOrKeep(env, username, prepare?.invoke() ?: return null)
+        val image = prepare?.invoke() ?: return null
+        if (source == WaveImageSource.CAMERA) taken(image)
+        return ImageUploads.uploadOrKeep(env, username, image)
     }
 
     companion object {
@@ -558,6 +566,29 @@ class WaveComposeModel internal constructor(
         if (mapped == WaveImageSource.CLIPBOARD) pasteClipboardImage() else attach(mapped)
     }
 
+    /** The attached image when it was taken here: kept on the device until the wave is out, as nothing else of it is. */
+    private var attachedPhoto: String? = null
+
+    init {
+        if (owner != null) scope.launch {
+            val waiting = env.keptPhotos.of(owner, PAID_SCOPE).lastOrNull() ?: return@launch
+            val s = current
+            if (s.isAttaching || s.isSending || s.imageUrl != null || s.videoEmbedUrl != null || s.error != null) return@launch
+            attachFailed(AppError(ErrorKind.NETWORK, UploadsCopy.PHOTO_WAITS, true), waiting)
+        }
+    }
+
+    private fun giveUpPhoto(vararg photos: String?) {
+        env.keptPhotos.dropLater(owner ?: return, photos.filterNotNull())
+    }
+
+    /** [url] is the wave's image now, [photo] when it was taken here; what was there or waited before it goes. */
+    private fun attached(url: String, photo: String?, waited: PickedImage?) {
+        giveUpPhoto(attachedPhoto.takeIf { it != photo }, waited?.kept.takeIf { it != photo })
+        attachedPhoto = photo
+        setState { it.copy(isAttaching = false, imageUrl = url) }
+    }
+
     private var draft: CommentDraft? = null
     private var draftBody: String? = null
     private var draftContainer: Post? = null
@@ -640,7 +671,11 @@ class WaveComposeModel internal constructor(
         return true
     }
 
-    fun removeImage() = setState { it.copy(imageUrl = null) }
+    fun removeImage() {
+        giveUpPhoto(attachedPhoto)
+        attachedPhoto = null
+        setState { it.copy(imageUrl = null) }
+    }
 
     /**
      * RN's poll button: attach, update (the wizard's result) or remove (null) the wave's poll. Only a valid poll
@@ -652,7 +687,11 @@ class WaveComposeModel internal constructor(
         setState { it.copy(poll = poll, sent = null) }
     }
 
-    fun clearError() = setState { it.copy(error = null, unsentImage = null) }
+    /** The message was read; a picture it was about is given up. */
+    fun clearError() {
+        giveUpPhoto(current.unsentImage?.kept)
+        setState { it.copy(error = null, unsentImage = null) }
+    }
 
     /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
     fun retryImage() {
@@ -680,15 +719,21 @@ class WaveComposeModel internal constructor(
         val user = owner ?: return
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
+            var photo: String? = null
             try {
-                val url = attacher.attach(user, source)
-                // uploaded for [owner]: an account change meanwhile disposed this model, so nothing lands
-                setState { it.copy(isAttaching = false, imageUrl = url ?: it.imageUrl) }
+                val url = attacher.attach(user, source) { image ->
+                    photo = env.keptPhotos.mark(image)
+                    env.keptPhotos.keep(user, image) { PAID_SCOPE }
+                }
+                // uploaded for [owner]: an account change meanwhile disposed this model, so nothing lands.
+                // Nothing picked: a picture that waits for "Try again" still does
+                if (url != null) attached(url, photo, s.unsentImage) else setState { it.copy(isAttaching = false, error = s.error, unsentImage = s.unsentImage) }
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
+                if (unsent == null) giveUpPhoto(photo)
                 attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attach"), unsent?.image)
             }
         }
@@ -705,7 +750,8 @@ class WaveComposeModel internal constructor(
         if (s.isAttaching || s.isSending) return
         if (refuseOtherAccount()) return
         if (!UploadNames.isClean(url)) return
-        setState { it.copy(imageUrl = url, sent = null, error = null) }
+        attached(url, null, s.unsentImage)
+        setState { it.copy(sent = null, error = null, unsentImage = null) }
     }
 
     /**
@@ -725,12 +771,13 @@ class WaveComposeModel internal constructor(
         scope.launch {
             try {
                 val url = ImageUploads.uploadOrKeep(env, user, image)
-                setState { it.copy(isAttaching = false, imageUrl = if (replaces) url else it.imageUrl ?: url) }
+                if (replaces || current.imageUrl == null) attached(url, image.kept, null) else setState { it.copy(isAttaching = false) }
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
+                if (unsent == null) giveUpPhoto(image.kept)
                 attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attachPrepared"), unsent?.image)
             }
         }
@@ -801,6 +848,8 @@ class WaveComposeModel internal constructor(
                 draftContainer = null
                 draftPoll = null
                 attempted = false
+                attachedPhoto = null
+                env.keptPhotos.dropAll(author, PAID_SCOPE)
                 setState { WaveComposeState(username = owner, sent = item.key) }
                 env.waves.sent(this@WaveComposeModel)
                 env.ui.toast(SUCCESS)

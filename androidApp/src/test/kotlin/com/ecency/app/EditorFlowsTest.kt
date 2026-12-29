@@ -1037,6 +1037,30 @@ class EditorFlowsTest {
         assertEquals(draft, com.ecency.core.app.NavState.decode(navigator.state.encode()).screens.last())
     }
 
+    /** The camera app wrote the photo for this app only: it stays on the device until its address is in the post. */
+    @Test
+    fun aPhotoTakenInTheEditorStaysOnTheDeviceUntilItIsInThePost() {
+        launchSignedIn()
+        shadowOf(appContext).grantPermissions(android.Manifest.permission.CAMERA)
+        openEditor()
+        write(title = "A title", body = "Start")
+        compose.onNodeWithTag("toolImage").performScrollTo().performClick()
+        waitFor("openCamera")
+        tap("openCamera")
+        settle()
+        val camera = shadowOf(compose.activity).nextStartedActivityForResult.intent
+        val photo = com.ecency.app.EditorImages.captureFile(appContext, androidx.core.content.IntentCompat.getParcelableExtra(camera, android.provider.MediaStore.EXTRA_OUTPUT, android.net.Uri::class.java)!!)!!
+        photo.parentFile!!.mkdirs()
+        val bitmap = android.graphics.Bitmap.createBitmap(1600, 1200, android.graphics.Bitmap.Config.ARGB_8888)
+        photo.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        compose.runOnUiThread { shadowOf(compose.activity).receiveResult(camera, android.app.Activity.RESULT_OK, null) }
+        fun kept() = synchronized(storage) { storage.values.keys.any { "/photo:" in it } }
+        waitUntil { kept() }
+        uploadGate.complete(Unit)
+        waitUntil { "https://images.example/" in model().current.body && model().current.uploading == 0 }
+        waitUntil { !kept() }
+    }
+
     @Test
     fun theDigestOfferAfterAFirstPostAsksForAnAddressAndClosesWithItsAccount() {
         launchSignedIn()

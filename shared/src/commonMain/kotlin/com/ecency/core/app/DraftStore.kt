@@ -341,6 +341,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     private fun indexOf(slot: String): String? = when {
         slot.startsWith(TEMPLATE) || slot.startsWith(CLEARED) -> OWN_SLOTS
         slot.startsWith(PAID) -> PAID_SLOTS
+        slot.startsWith(PHOTO) -> PHOTO_SLOTS
         else -> null
     }
 
@@ -351,6 +352,11 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** Where [account]'s paid requests are ([PaidIntents]); null when the storage refused, which is not "none". */
     suspend fun paidSlots(account: String): List<String>? = withContext(dispatchers.io) {
         runCatching { gate.withLock { listed(account, PAID_SLOTS) } + PAID_UNLISTED }.getOrNull()
+    }
+
+    /** Where [account]'s photos are that are not in their text yet ([KeptPhotos]). */
+    internal suspend fun photoSlots(account: String): List<String> = withContext(dispatchers.io) {
+        runCatching { gate.withLock { listed(account, PHOTO_SLOTS) } }.getOrDefault(emptyList())
     }
 
     /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time: done again later ([finishClears]). */
@@ -474,6 +480,14 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
         /** Where a version that kept no list yet may have left a recording's request. */
         private val PAID_UNLISTED = listOf(NEW_POST, STAGED, WaveComposeModel.PAID_SCOPE).map { "$PAID${DictationModel.KIND}:$it" }
+
+        /** Before the id and the text's slot of a photo ([KeptPhotos]). */
+        internal const val PHOTO = "photo:"
+
+        /** The [PHOTO] slots in use, one a line ([photoSlots]). */
+        private const val PHOTO_SLOTS = "photoSlots"
+
+        internal fun photo(id: String, scope: String) = "$PHOTO$id:$scope"
 
         fun draft(id: String) = "id:$id"
 

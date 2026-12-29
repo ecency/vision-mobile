@@ -147,12 +147,38 @@ class ComposeReplyModel internal constructor(
      * image upload (the wave composer's [WaveImageAttacher]), attach one image; a second one replaces it, as RN.
      * Saved with the draft, apart from the text, as RN's reply cache kept it.
      */
-    fun attach(source: WaveImageSource) = attaching { user, attacher -> attacher.attach(user, source) }
+    fun attach(source: WaveImageSource) = attaching { user, attacher ->
+        attacher.attach(user, source) { image ->
+            photo = env.keptPhotos.mark(image)
+            env.keptPhotos.keep(user, image) { slot }
+        }
+    }
+
+    /** The photo taken here that is being attached or attached, until its address is kept with the draft ([KeptPhotos]). */
+    private var photo: String? = null
+
+    private fun giveUpPhoto(id: String?) {
+        env.keptPhotos.dropLater(owner ?: return, listOfNotNull(id))
+    }
+
+    private fun letGo() {
+        giveUpPhoto(photo)
+        photo = null
+    }
+
+    /** The message was read; a picture it was about is given up. */
+    fun clearError() {
+        giveUpPhoto(current.unsentImage?.kept)
+        setState { it.copy(error = null, unsentImage = null) }
+    }
 
     /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
     fun retryImage() {
         val image = current.unsentImage ?: return
-        attaching { user, _ -> ImageUploads.uploadOrKeep(env, user, image) }
+        attaching { user, _ ->
+            photo = image.kept
+            ImageUploads.uploadOrKeep(env, user, image)
+        }
     }
 
     private fun attaching(upload: suspend (String, WaveImageAttacher) -> String?) {
@@ -170,15 +196,26 @@ class ComposeReplyModel internal constructor(
         }
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
+            val before = photo
+            photo = null
             try {
                 val url = upload(user, attacher)
-                setState { it.copy(isAttaching = false, imageUrl = url ?: it.imageUrl, sent = null) }
-                if (url != null) saveNow()
+                if (url != null) {
+                    listOf(before, s.unsentImage?.kept).forEach { if (it != photo) giveUpPhoto(it) }
+                    setState { it.copy(isAttaching = false, imageUrl = url, sent = null) }
+                    saveNow()
+                } else {
+                    // nothing picked: a picture that waits for "Try again" still does
+                    photo = before
+                    setState { it.copy(isAttaching = false, error = s.error, unsentImage = s.unsentImage, sent = null) }
+                }
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
+                if (unsent == null) giveUpPhoto(photo)
+                photo = before
                 setState { it.copy(isAttaching = false, error = AppError.from(unsent?.cause ?: e, "composeReply.attach"), unsentImage = unsent?.image) }
             }
         }
@@ -199,13 +236,16 @@ class ComposeReplyModel internal constructor(
             return
         }
         if (!UploadNames.isClean(url)) return
-        setState { it.copy(imageUrl = url, sent = null, error = null) }
+        giveUpPhoto(s.unsentImage?.kept)
+        letGo()
+        setState { it.copy(imageUrl = url, sent = null, error = null, unsentImage = null) }
         saveNow()
     }
 
     /** RN: a tap on the thumbnail takes the image off. */
     fun removeImage() {
         if (current.isSending) return
+        letGo()
         setState { it.copy(imageUrl = null) }
         saveNow()
     }
@@ -243,7 +283,16 @@ class ComposeReplyModel internal constructor(
             } finally {
                 draftRead.complete(Unit)
             }
+            offerKept()
         }
+    }
+
+    /** A photo taken for this reply whose upload ended with the app ([KeptPhotos]) is offered again. */
+    private suspend fun offerKept() {
+        val waiting = env.keptPhotos.of(owner ?: return, slot).lastOrNull() ?: return
+        val s = current
+        if (s.isAttaching || s.isSending || s.error != null) return
+        setState { it.copy(error = AppError(ErrorKind.NETWORK, UploadsCopy.PHOTO_WAITS, true), unsentImage = waiting) }
     }
 
     private suspend fun readDraft() {
@@ -283,16 +332,19 @@ class ComposeReplyModel internal constructor(
     }
 
     /** The slot's draft with [text] and [image] (the attached one); the pending publish is always carried along. */
-    private suspend fun store(user: String, text: String, image: String?) {
+    private suspend fun store(user: String, text: String, image: String?): Boolean {
         val base = env.localDrafts.load(user, slot)
         // the editor's reply mode may have sent this reply since the sheet read the slot (its permlink is saved before
         // the broadcast): kept, so a lost answer is asked about from here too and never sent twice
         if (pending == null) pending = base?.pending
         if (text.isEmpty() && image == null && pending == null) {
             env.localDrafts.delete(user, slot)
-        } else {
-            env.localDrafts.save(user, slot, (base ?: LocalDraft()).copy(body = text, updated = env.nowMillis(), pending = pending, replyImage = image))
+            return true
         }
+        val saved = env.localDrafts.save(user, slot, (base ?: LocalDraft()).copy(body = text, updated = env.nowMillis(), pending = pending, replyImage = image))
+        // the address is on the device now: the photo may go
+        if (saved && image != null && image == current.imageUrl) letGo()
+        return saved
     }
 
     /** The image changed: the draft is written at once, with the latest text. */
@@ -341,11 +393,16 @@ class ComposeReplyModel internal constructor(
         if (current.isAttaching) return
         val user = owner
         // RN editorContainer: the quick reply's image (replyMediaUrls) continues in the editor's body
-        val text = bodyOf(current)
-        if (current.imageUrl != null) setState { it.copy(text = text, imageUrl = null, prefillSeq = it.prefillSeq + 1) }
+        val s = current
+        val text = bodyOf(s)
+        // a photo that waits is offered by the editor, which reads the same place
+        val waits = s.unsentImage?.kept != null
+        if (s.imageUrl != null || waits) setState {
+            it.copy(text = text, imageUrl = null, prefillSeq = it.prefillSeq + 1, error = it.error.takeUnless { waits }, unsentImage = it.unsentImage.takeUnless { waits })
+        }
         scope.launch {
             saveJob?.cancel()
-            if (user != null) store(user, text, null)
+            if (user != null && store(user, text, null) && s.imageUrl != null) letGo()
             onReady(EditorArgs(EditorKind.REPLY, parent.author, parent.permlink, rootAuthor = root.author, rootPermlink = root.permlink))
         }
     }
@@ -441,6 +498,7 @@ class ComposeReplyModel internal constructor(
                 env.api.posts.addLocalComment(root, local)
                 pending = null
                 env.localDrafts.delete(author, slot)
+                env.keptPhotos.dropAll(author, slot)
                 setState { ReplyState(sent = local.key) }
                 env.replySent(this@ComposeReplyModel)
                 env.emit(AppEvent.CommentPosted(root, local.key))
@@ -492,8 +550,6 @@ class ComposeReplyModel internal constructor(
             send()
         }
     }
-
-    fun clearError() = setState { it.copy(error = null, unsentImage = null) }
 
     private fun localPost(author: String, permlink: String, body: String): Post {
         val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)

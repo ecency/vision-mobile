@@ -326,6 +326,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      */
     override val paidScope: String get() = slot
 
+    /** The photos taken here that are not in the text yet ([KeptPhotos]): leaving without them gives them up. */
+    internal val unsentPhotos = mutableSetOf<String>()
+
     /** What opens this editor again where it is now, after the process ended: a new post that was saved opens as its draft. */
     val reopenArgs: EditorArgs
         get() = current.draftId?.takeIf { it != args.draftId }?.let { EditorArgs(EditorKind.NEW_POST, draftId = it) } ?: args
@@ -1375,11 +1378,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         asStaged = edits == stagedEdits,
     )
 
-    private suspend fun saveLocal() {
+    /** Writes the text to the device now; false when it is not kept there. */
+    internal suspend fun saveLocal(): Boolean {
         val s = current
-        val owner = s.owner ?: return
+        val owner = s.owner ?: return false
         // RN _saveCurrentDraft: nothing after a publish, so a late save cannot bring a published post back as a draft
-        if (published || s.loading || s.draftLoadFailed) return
+        if (published || s.loading || s.draftLoadFailed) return false
         dirty = false
         savingLocal = true
         val key = slot
@@ -1396,6 +1400,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         if (ok && args.kind == EditorKind.REPLY) env.replyDraftWrittenElsewhere(PostKey(args.author, args.permlink))
         localSaved(ok, owner)
+        return ok
     }
 
     /** How a write of the text to the device ended. */
@@ -1459,6 +1464,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val s = current
         val owner = s.owner ?: return
         if (published) return
+        env.keptPhotos.dropLater(owner, unsentPhotos.toSet())
         when {
             s.isEdit -> {
                 saveJob?.cancel()
@@ -1651,6 +1657,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                     }
                     if (moved) env.localDrafts.delete(owner, oldSlot) else staleSlot = oldSlot
                     env.paidIntents.move(owner, oldSlot, LocalDrafts.draft(created.id))
+                    env.keptPhotos.move(owner, oldSlot, LocalDrafts.draft(created.id))
                 }
             }
             onMain {
@@ -1770,6 +1777,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 }
                 published = true
                 env.localDrafts.delete(owner, slot)
+                env.keptPhotos.dropAll(owner, slot)
                 // a post saved as a draft from here leaves nothing in its first slot. The unfinished new post is not this
                 // editor's when it was opened with a saved draft (RN deleted it)
                 if (s.kind == EditorKind.NEW_POST) {

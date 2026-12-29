@@ -714,7 +714,7 @@ class Wave3IntegrationTest {
         }
     }
 
-    private class WaveWorld(scope: TestScope) {
+    private class WaveWorld(scope: TestScope, val storage: InMemoryDraftStorage = InMemoryDraftStorage()) {
         val app = TestApp(scope) { req -> TestApp.chain(req) ?: HttpResult(500, "") }
         val host = ImageHost()
         val attacher: WaveUploadAttacher
@@ -724,6 +724,7 @@ class Wave3IntegrationTest {
             val vault = KeyVault(app.store)
             listOf(NotificationFixture.ALICE, NotificationFixture.BOB).forEach { vault.save(VaultAccount(it, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$it")) }
             vault.setCurrentUsername(NotificationFixture.ALICE)
+            app.env.draftStorage = storage
             app.env.imageTransport = host
             app.env.imageHost = "https://images.example"
             app.env.uploadRetryDelay = { 0 }
@@ -856,6 +857,64 @@ class Wave3IntegrationTest {
         take(composer::attach)
         composer.clearError()
         assertFalse(composer.current.canRetryImage)
+    }
+
+    /** The app ended while a photo taken in a composer was on its way: the composer that opens next offers it. */
+    @Test
+    fun aPhotoWhoseUploadEndedWithTheAppIsOfferedByTheNextComposer() = runTest {
+        val url = "https://images.example/DQm/photo.jpg"
+        val parent = com.ecency.core.api.model.Post("spike-author", "a-post")
+        fun reply(w: WaveWorld) = ComposeReplyModel(w.app.env, parent.key, parent).also { testScheduler.advanceUntilIdle() }
+        fun wave(w: WaveWorld) = w.app.env.waves.composer().also { testScheduler.advanceUntilIdle() }
+        val first = WaveWorld(this)
+        first.host.gate = CompletableDeferred()
+        listOf<(WaveImageSource) -> Unit>(wave(first)::attach, reply(first)::attach).forEach { attach ->
+            attach(WaveImageSource.CAMERA)
+            testScheduler.runCurrent()
+            first.attacher.picked(photo())
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, first.host.signers.size)
+
+        val second = WaveWorld(this, first.storage)
+        val composer = wave(second)
+        val reply = reply(second)
+        assertTrue(composer.current.canRetryImage && reply.current.canRetryImage)
+        composer.retryImage()
+        reply.retryImage()
+        testScheduler.advanceUntilIdle()
+        assertEquals(url, composer.current.imageUrl)
+        assertEquals(url, reply.current.imageUrl)
+
+        // the reply's address is kept with its draft; an unsent wave is not on the device, so its photo still is
+        val third = WaveWorld(this, first.storage)
+        assertEquals(url, reply(third).current.imageUrl)
+        assertFalse(reply(third).current.canRetryImage)
+        val unsent = wave(third)
+        assertTrue(unsent.current.canRetryImage)
+        unsent.clearError()
+        testScheduler.advanceUntilIdle()
+        assertFalse(wave(WaveWorld(this, first.storage)).current.canRetryImage)
+        assertTrue(first.storage.values.keys.none { "photo" in it }, first.storage.values.keys.toString())
+    }
+
+    /** The camera opened over a photo that still waits, and closed without another one. */
+    @Test
+    fun aPhotoThatWaitsIsNotGoneWhenThePickerIsClosed() = runTest {
+        val w = WaveWorld(this)
+        val reply = ComposeReplyModel(w.app.env, PostKey("spike-author", "a-post"), com.ecency.core.api.model.Post("spike-author", "a-post"))
+        testScheduler.advanceUntilIdle()
+        w.host.answer = { HttpResult(503, "") }
+        reply.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        w.attacher.picked(photo())
+        testScheduler.advanceUntilIdle()
+        assertTrue(reply.current.canRetryImage)
+        reply.attach(WaveImageSource.GALLERY)
+        testScheduler.advanceUntilIdle()
+        w.attacher.picked(null)
+        testScheduler.advanceUntilIdle()
+        assertTrue(reply.current.canRetryImage)
     }
 
     @Test

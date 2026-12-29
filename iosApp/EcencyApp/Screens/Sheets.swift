@@ -89,6 +89,7 @@ struct ReplyComposer: View {
                         if state.canRetryImage {
                             // the picture, not the reply without it
                             Button(UiCopy.shared.TRY_AGAIN) { draft.model.retryImage() }.accessibilityIdentifier("reply-image-retry")
+                            Button(EditorUiCopy.shared.DISCARD, role: .destructive) { draft.model.clearError() }.accessibilityIdentifier("reply-image-give-up")
                         } else if error.retryable {
                             Button(UiCopy.shared.RETRY) { draft.model.send() }.accessibilityIdentifier("reply-retry")
                         }
