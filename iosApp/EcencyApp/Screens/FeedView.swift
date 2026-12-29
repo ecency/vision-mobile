@@ -514,68 +514,6 @@ struct FeedScreen: View {
     }
 }
 
-/// RN tagResult: TOP / HOT / NEW over the tag (promoted entries injected) and, signed in, the follow row.
-struct TagFeedScreen: View {
-    let tag: String
-    let title: String
-    @EnvironmentObject private var app: AppContainer
-    @Environment(\.appTheme) private var theme
-    @State private var selected: Int
-    @State private var scrollTop = 0
-    @StateObject private var feeds = TagFeeds()
-    @StateObject private var follow: Observed<TagFollowState>
-
-    static var sorts: [(RankedSort, String)] { [(.trending, ReadingUiCopy.shared.TOP_CAPS), (.hot, UiCopy.shared.HOT), (.created, UiCopy.shared.NEW)] }
-
-    init(tag: String, sort: RankedSort, title: String, env: AppEnvironment) {
-        self.tag = tag
-        self.title = title
-        _selected = State(initialValue: Self.sorts.firstIndex { $0.0 == sort } ?? 0)
-        _follow = StateObject(wrappedValue: Observed(env.tagFollowModel(tag: tag), ownsModel: true))
-    }
-
-    private var followModel: TagFollowModel { follow.model as! TagFollowModel }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if follow.state.visible {
-                HStack {
-                    Text(follow.state.hint).scaledFont(12).foregroundStyle(theme.secondary)
-                    Spacer()
-                    Button(follow.state.buttonLabel) { followModel.toggle() }
-                        .buttonStyle(.subtleFill)
-                        .disabled(follow.state.busy)
-                        .accessibilityIdentifier("tag-follow")
-                }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-            }
-            FilterPills(titles: Self.sorts.map(\.1), selected: selected, onSelect: { selected = $0 }, onReselect: { scrollTop += 1 })
-            FeedListView(feed: feed(selected), scrollToTop: scrollTop).id(selected)
-        }
-        .screenTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { followModel.start() }
-    }
-
-    private func feed(_ index: Int) -> Observed<FeedState> {
-        feeds.feed(index) { Observed(app.env.feedModel(source: FeedSourceRanked(sort: Self.sorts[index].0, tag: tag), withPromoted: true), ownsModel: true) }
-    }
-}
-
-/// The tag screen's three feeds, kept while the screen lives.
-@MainActor
-final class TagFeeds: ObservableObject {
-    private var feeds: [Int: Observed<FeedState>] = [:]
-
-    func feed(_ index: Int, make: () -> Observed<FeedState>) -> Observed<FeedState> {
-        if let f = feeds[index] { return f }
-        let f = make()
-        feeds[index] = f
-        return f
-    }
-}
-
-
 /// The blank row at the end of a list with a header and a pinned row (#3734): tall enough that the list can scroll the
 /// header away even while the content below is short or loading, so a pinned row stays pinned, as X. Computed from
 /// the stack's height without itself, so it settles.

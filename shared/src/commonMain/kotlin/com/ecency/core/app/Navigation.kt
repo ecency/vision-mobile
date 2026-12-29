@@ -204,8 +204,17 @@ sealed interface AppScreen {
         override val route get() = RouteName.ACCOUNT_LIST
     }
 
-    /** A tag (TagResult) or community feed. */
+    /** A community's or an account's feed; a tag's is [TagResult] ([tagScreen]). */
     data class Feed(val source: FeedSource, val title: String) : AppScreen {
+        /**
+         * The tag screen for a plain tag's feed, which the platforms show instead (stacks saved by an earlier version
+         * hold such feeds); null for the feed of a community, an account, the joined communities ("my") or all posts.
+         */
+        val tagScreen: TagResult?
+            get() = (source as? FeedSource.Ranked)
+                ?.takeIf { it.tag.isNotEmpty() && it.tag != "my" && !it.tag.startsWith("hive-") }
+                ?.let { TagResult(it.tag, it.sort.apiValue) }
+
         override val route: RouteName
             get() = when (source) {
                 is FeedSource.Ranked -> if (source.tag.startsWith("hive-")) RouteName.COMMUNITY else RouteName.TAG_RESULT

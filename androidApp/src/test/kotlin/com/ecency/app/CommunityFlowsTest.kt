@@ -2,6 +2,7 @@ package com.ecency.app
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -510,6 +512,46 @@ class CommunityFlowsTest {
         push(AppScreen.TagResult("photography", "hot"))
         waitFor("searchInput")
         waitFor("card:alice/hot-one")
+    }
+
+    /** RN tagResultScreen: below the field the row that follows the tag on screen, and promoted posts in its lists. */
+    @Test
+    fun theTagScreenFollowsItsTagAndAsksForPromotedPosts() {
+        node.auth.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/favorite-tags-check") -> HttpResult(200, "false")
+                r.url.endsWith("/private-api/favorite-tags-add") -> HttpResult(200, "{}")
+                "/private-api/promoted-entries" in r.url -> HttpResult(200, "[]")
+                else -> null
+            }
+        }
+        fun asked(path: String) = node.auth.requests.toList().filter { path in it.url }
+        launchSignedIn()
+        val promoted = asked("/private-api/promoted-entries").size
+        push(AppScreen.TagResult("photography", "hot"))
+        waitFor("card:alice/hot-one")
+        waitFor("followTag")
+        compose.onNodeWithTag("followTag").assertTextEquals("Follow")
+        compose.await("asked for promoted posts") { idleMain(); asked("/private-api/promoted-entries").size > promoted }
+        compose.onNodeWithTag("followTag").performClick()
+        compose.await("followed") { idleMain(); asked("favorite-tags-add").isNotEmpty() }
+        assertTrue(asked("favorite-tags-add").single().body!!.contains(""""tag":"photography""""))
+        waitForText("Following")
+        // another tag typed into the field has its own answer
+        compose.onNodeWithTag("searchInput").performTextReplacement("travel")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1_100))
+        compose.await("asked about the typed tag") { idleMain(); asked("favorite-tags-check").any { """"tag":"travel"""" in it.body.orEmpty() } }
+        waitFor("followTag")
+        compose.onNodeWithTag("followTag").assertTextEquals("Follow")
+    }
+
+    /** A stack saved with a tag's feed in it (an earlier version) opens the same tag screen. */
+    @Test
+    fun aTagsFeedInASavedStackIsTheTagScreen() {
+        launchSignedIn()
+        push(AppScreen.Feed(com.ecency.core.api.repository.FeedSource.Ranked(com.ecency.core.api.RankedSort.HOT, "photography"), "#photography"))
+        waitFor("card:alice/hot-one")
+        assertTrue("the tag's field", exists("searchInput"))
     }
 
     // the scroll to top above the system navigation bar on these pushed screens (no tab bar below them)

@@ -86,6 +86,7 @@ import com.ecency.core.app.SearchModel
 import com.ecency.core.app.SearchPostRow
 import com.ecency.core.app.SearchPostsMode
 import com.ecency.core.app.SearchTab
+import com.ecency.core.app.TagFollowModel
 import com.ecency.core.app.TagResultModel
 import com.ecency.core.app.TagTab
 import com.ecency.core.app.TimeAgo
@@ -298,14 +299,32 @@ fun SearchFiltersSheet(initial: SearchFilters, validate: (SearchFilters) -> Stri
 fun TagResultScreen(model: TagResultModel, env: AppEnvironment, entry: StackEntry, now: Long, feedActions: FeedActions, nav: ScreenNav) {
     val state by model.state.collectAsState()
     SearchBar(state.input, model::setInput, nav.pop, Modifier.fillMaxWidth(), prefix = "#", placeholder = "")
+    key(state.tag) { FollowTagRow(entry.get("follow:${state.tag}") { env.tagFollowModel(state.tag) }) }
     PillTabs(TagTab.entries.map { it.label }, TagTab.entries.map { it.name }, state.tab.ordinal,
         rememberTabTap(state.tab.ordinal, { entry.get("list:${state.tab.name}:${state.tag}") { LazyListState() } }) { model.selectTab(TagTab.entries[it]) })
     val tab = state.tab
     val tag = state.tag
     key(tab, tag) {
-        Guarded({ entry.get("feed:${tab.name}:$tag") { env.feedModel(model.feedSource(tab, tag)) } }) { feed ->
+        Guarded({ entry.get("feed:${tab.name}:$tag") { env.feedModel(model.feedSource(tab, tag), withPromoted = true) } }) { feed ->
             FeedList(feed, entry.get("list:${tab.name}:$tag") { LazyListState() }, env.votes.state, now, feedActions, scrollTopModifier = Modifier.navigationBarsPadding())
         }
+    }
+}
+
+/** RN FollowTagButton: follow the tag on screen for news about its posts (signed in, and only a name that can be followed). */
+@Composable
+private fun FollowTagRow(follow: TagFollowModel) {
+    val colors = LocalEcencyColors.current
+    LaunchedEffect(follow) { follow.start() }
+    val state by follow.state.collectAsState()
+    if (!state.visible) return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(state.hint, fontSize = 12.sp, color = colors.darkGray, modifier = Modifier.weight(1f).padding(end = 12.dp))
+        Text(
+            state.buttonLabel, color = if (state.following) colors.darkGray else Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (state.following) colors.lightBackground else colors.blue)
+                .clickable(enabled = !state.busy, onClick = follow::toggle, role = Role.Button).padding(horizontal = 14.dp, vertical = 6.dp).testTag("followTag"),
+        )
     }
 }
 

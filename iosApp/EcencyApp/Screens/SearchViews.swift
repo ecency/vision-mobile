@@ -316,13 +316,45 @@ struct TagResultScreen: View {
         VStack(spacing: 0) {
             SearchField(text: Binding(get: { model.state.input }, set: { tagModel.setInput(text: $0) }), prefix: "#", placeholder: "")
                 .padding(.horizontal, 12).padding(.vertical, 8)
+            FollowTagRow(tag: state.tag, env: app.env).id(state.tag)
             PillTabs(labels: tabs.map { $0.label }, selected: Binding(get: { Int(model.state.tab.ordinal) }, set: { tagModel.selectTab(tab: tabs[$0]) })) { scrollTop += 1 }
             let key = "\(state.tab.name):\(state.tag)"
-            FeedListView(feed: feeds.feed(key, source: tagModel.feedSource(tab: state.tab, tag: state.tag), env: app.env), scrollToTop: scrollTop).id(key)
+            FeedListView(feed: feeds.feed(key, source: tagModel.feedSource(tab: state.tab, tag: state.tag), promoted: true, env: app.env), scrollToTop: scrollTop).id(key)
         }
         .background(theme.background)
         .screenTitle("#\(state.tag)")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// RN FollowTagButton: follow the tag on screen for news about its posts (signed in, and only a name that can be followed).
+private struct FollowTagRow: View {
+    @StateObject private var follow: Observed<TagFollowState>
+    @Environment(\.appTheme) private var theme
+
+    init(tag: String, env: AppEnvironment) {
+        _follow = StateObject(wrappedValue: Observed(env.tagFollowModel(tag: tag), ownsModel: true))
+    }
+
+    private var model: TagFollowModel { follow.model as! TagFollowModel }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // there before the row is: an empty view would never appear, and the row comes only once it was asked about
+            Color.clear.frame(height: 0)
+            if follow.state.visible {
+                HStack {
+                    Text(follow.state.hint).scaledFont(12).foregroundStyle(theme.secondary)
+                    Spacer()
+                    Button(follow.state.buttonLabel) { model.toggle() }
+                        .buttonStyle(.subtleFill)
+                        .disabled(follow.state.busy)
+                        .accessibilityIdentifier("tag-follow")
+                }
+                .padding(.horizontal, 16).padding(.bottom, 8)
+            }
+        }
+        .onAppear { model.start() }
     }
 }
 

@@ -76,7 +76,6 @@ import com.ecency.core.api.DiffSpan
 import com.ecency.core.api.EditHistory
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
-import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.app.AppEnvironment
 import com.ecency.core.app.AppScreen
 import com.ecency.core.app.EditHistoryModel
@@ -216,42 +215,6 @@ fun Pill(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
             .semantics { this.selected = selected }
             .padding(horizontal = 16.dp, vertical = 4.dp).testTag("tab:$tag"),
     )
-}
-
-/** RN tag screen: TOP / HOT / NEW over the tag, the follow row for signed-in readers, promoted entries. */
-@Composable
-fun TagFeedScreen(env: AppEnvironment, entry: StackEntry, tag: String, title: String, now: Long, actions: FeedActions, onBack: () -> Unit) {
-    val colors = LocalEcencyColors.current
-    // the tags stay these ids in every language
-    val sorts = listOf(com.ecency.core.api.RankedSort.TRENDING to "TOP", com.ecency.core.api.RankedSort.HOT to "HOT", com.ecency.core.api.RankedSort.CREATED to "NEW")
-    val sortLabels = listOf(ReadingUiCopy.TOP_CAPS, UiCopy.HOT, UiCopy.NEW)
-    val selected = entry.get("sort") { mutableIntStateOf(0) }
-    val follow = entry.get("follow") { env.tagFollowModel(tag) }
-    LaunchedEffect(follow) { follow.start() }
-    val fs by follow.state.collectAsState()
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar(title, onBack = onBack)
-        if (fs.visible) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(fs.hint, fontSize = 12.sp, color = colors.darkGray, modifier = Modifier.weight(1f))
-                Text(
-                    fs.buttonLabel, color = if (fs.following) colors.darkGray else Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (fs.following) colors.lightBackground else colors.blue)
-                        .clickable(enabled = !fs.busy, onClick = follow::toggle, role = Role.Button).padding(horizontal = 14.dp, vertical = 6.dp).testTag("followTag"),
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(8.dp).testTag("filterStrip")) {
-            val tap = rememberTabTap(selected.intValue, { entry.get("list:${sorts[selected.intValue].first.name}") { LazyListState() } }) { selected.intValue = it }
-            sorts.forEachIndexed { i, (_, id) -> Pill(sortLabels[i], i == selected.intValue, tag = id) { tap(i) } }
-        }
-        val sort = sorts[selected.intValue].first
-        androidx.compose.runtime.key(sort) {
-            Guarded({ entry.get("feed:${sort.name}") { env.feedModel(FeedSource.Ranked(sort, tag), withPromoted = true) } }) { feed ->
-                FeedList(feed, entry.get("list:${sort.name}") { LazyListState() }, env.votes.state, now, actions, scrollTopModifier = Modifier.navigationBarsPadding())
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- voters, reblogs, history, bots

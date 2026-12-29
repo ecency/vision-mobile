@@ -160,8 +160,9 @@ struct DestinationView: View {
         case let s as AppScreenAccountList:
             AccountListScreen(title: s.title, users: s.users)
         case let s as AppScreenFeed:
-            if let ranked = s.source as? FeedSourceRanked, !ranked.tag.isEmpty, !ranked.tag.hasPrefix("hive-"), ranked.tag != "my" {
-                TagFeedScreen(tag: ranked.tag, sort: ranked.sort, title: s.title, env: app.env)
+            // a tag's feed (from a stack an earlier version saved) is the tag screen
+            if let tag = s.tagScreen {
+                TagResultScreen(tag: tag.tag, filter: tag.filter, env: app.env)
             } else {
                 FeedScreen(source: s.source, title: s.title, env: app.env)
             }

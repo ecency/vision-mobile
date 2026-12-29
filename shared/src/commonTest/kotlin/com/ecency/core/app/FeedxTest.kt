@@ -1433,6 +1433,31 @@ class FeedxTest {
         model.close()
     }
 
+    /** The row belongs to the account that reads: it comes once the session is known and asks again for the next account. */
+    @Test
+    fun theTagFollowRowKeepsToTheAccountThatReads() = runTest {
+        val app = TestApp(this, handler = reads())
+        // the first account follows the tag, the second one does not
+        app.authBackend.rest = { r ->
+            if (r.url.endsWith("/private-api/favorite-tags-check")) HttpResult(200, ("token-${TestApp.USER}" in r.body.orEmpty()).toString()) else null
+        }
+        addOther(app)
+        KeyVault(app.store).run {
+            save(VaultAccount(TestApp.USER, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-${TestApp.USER}"))
+            setCurrentUsername(TestApp.USER)
+        }
+        val model = app.env.tagFollowModel("photography")
+        // a tag link that started the app: the stored session is still being read
+        model.start()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.visible && model.current.following, "${model.current}")
+        switchToOther(app)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.visible && !model.current.following && !model.current.busy, "${model.current}")
+        model.close()
+    }
+
     @Test
     fun aPollVoteFinishesAfterItsRowCloses() = runTest {
         // a wave or reply row owns its poll: scrolling it away mid-vote must not drop the vote

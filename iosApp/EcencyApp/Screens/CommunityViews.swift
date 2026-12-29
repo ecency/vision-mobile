@@ -9,9 +9,10 @@ import SwiftUI
 final class TabFeeds: ObservableObject {
     private var feeds: [String: Observed<FeedState>] = [:]
 
-    func feed(_ key: String, source: FeedSource, env: AppEnvironment) -> Observed<FeedState> {
+    /// [promoted]: with Ecency's promoted posts among the feed's own (a tag's lists, not a community's).
+    func feed(_ key: String, source: FeedSource, promoted: Bool = false, env: AppEnvironment) -> Observed<FeedState> {
         if let feed = feeds[key] { return feed }
-        let feed = Observed(env.feedModel(source: source), ownsModel: true)
+        let feed = Observed(env.feedModel(source: source, withPromoted: promoted), ownsModel: true)
         feeds[key] = feed
         return feed
     }

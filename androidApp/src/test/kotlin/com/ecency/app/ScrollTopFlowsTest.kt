@@ -139,7 +139,7 @@ class ScrollTopFlowsTest {
         val navigator = Navigator(NavState().push(AppScreen.Feed(FeedSource.Ranked(RankedSort.TRENDING, "photography"), "#photography")))
         compose.setContent { EcencyApp(env, host, navigator) }
         scrollFeedDown()
-        compose.onNodeWithTag("tab:TOP").performClick()
+        compose.onNodeWithTag("tab:TRENDING").performClick()
         waitFor("card:alice/long-1")
     }
 }

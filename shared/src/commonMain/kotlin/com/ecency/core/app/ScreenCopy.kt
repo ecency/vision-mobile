@@ -244,7 +244,6 @@ object ReadingUiCopy {
     val THE_AUDIO_COULD_NOT: String get() = L.native.ui.reading.theAudioCouldNotBeLoaded
     val THIS_POST_DOES_NOT: String get() = L.native.ui.reading.thisPostDoesNotExistOr
     val TOP: String get() = L.home.top
-    val TOP_CAPS: String get() = L.commentFilter.top
     val TOP_USERS: String get() = L.notification.leaderboardTitle
     val TRENDING_TAGS: String get() = L.waves.trendingTags
     val UNMUTE: String get() = L.native.ui.reading.unmuteSound

@@ -1185,6 +1185,15 @@ class ProfileFlowsTest {
         waitFor("user:bob")
     }
 
+    @Test
+    fun aBookmarkedTagOpensTheTagScreen() {
+        node.signIn()
+        launch(AppScreen.Bookmarks(2))
+        waitFor("tag:photography")
+        compose.onNodeWithTag("tag:photography").performClick()
+        compose.await("the tag screen") { idleMain(); navigator.top.screen == AppScreen.TagResult("photography") }
+    }
+
     /** The next page did not load: the rows stay, the error stands below them, and Retry asks for that page once. */
     @Test
     fun theNextPageOfBookmarksCanBeAskedForAgain() {
