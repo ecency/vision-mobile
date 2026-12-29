@@ -194,9 +194,12 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         val rebloggedDeferred = async {
             when {
                 user == null -> false
-                context.ownProfile -> post.author != user
-                user in post.rebloggedBy -> true
-                else -> quiet { env.api.hive.rebloggedBy(post.author, post.permlink) }?.contains(user) == true
+                // done or undone here moments ago: a list read before it, or a node behind, does not have it
+                else -> env.recentReblogs.of(user, post.key) ?: when {
+                    context.ownProfile -> post.author != user
+                    user in post.rebloggedBy -> true
+                    else -> quiet { env.api.hive.rebloggedBy(post.author, post.permlink) }?.contains(user) == true
+                }
             }
         }
         // RN keeps the wrapper's community on a cross-post
@@ -429,6 +432,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             return
         }
         env.ui.toast(if (undo) L.alert.successReblogDeleted else L.alert.successRebloged)
+        env.recentReblogs.changed(user, post.key, reblogged = !undo)
         changed(post.key)
     }
 

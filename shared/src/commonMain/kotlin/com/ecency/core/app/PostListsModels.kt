@@ -160,6 +160,8 @@ data class ReblogsState(
     val error: AppError? = null,
     /** The signed-in account is in the list: the button undoes the reblog. */
     val rebloggedByMe: Boolean = false,
+    /** Pulled down over a list that stays shown. */
+    val isRefreshing: Boolean = false,
 ) {
     /** RN header `${reblog.title} (${count})`. */
     val title: String get() = L.native.postLists.reblogsTitle(total = total.toString())
@@ -168,38 +170,88 @@ data class ReblogsState(
     val buttonLabel: String get() = if (rebloggedByMe) L.reblog.reblogDelete else L.reblog.reblogPost
 }
 
+/**
+ * What this device reblogged and undid moments ago, over node answers from before it (RN reblogScreen writes the change
+ * into its list; a node lists it seconds later, another one later still). Main thread only.
+ */
+internal class RecentReblogs(private val nowMillis: () -> Long) {
+    private class Change(val key: PostKey, val user: String, val reblogged: Boolean, val at: Long)
+
+    private var changes: List<Change> = emptyList()
+
+    private fun recent() = changes.filter { nowMillis() - it.at <= KEPT_MILLIS }
+
+    fun changed(user: String, key: PostKey, reblogged: Boolean) {
+        changes = recent().filter { it.key != key || it.user != user } + Change(key, user, reblogged, nowMillis())
+    }
+
+    /** Whether [user] reblogged [key], where this device knows better than a node; else null. */
+    fun of(user: String, key: PostKey): Boolean? = recent().firstOrNull { it.key == key && it.user == user }?.reblogged
+
+    /** The [accounts] a node lists for [key] with the changes made here; a new one first, as RN. */
+    fun over(key: PostKey, accounts: List<String>): List<String> = recent().filter { it.key == key }.fold(accounts) { list, change ->
+        when {
+            !change.reblogged -> list - change.user
+            change.user in list -> list
+            else -> listOf(change.user) + list
+        }
+    }
+
+    companion object {
+        /** Long past what a slow node needs to list a reblog, and short enough that one undone elsewhere shows soon. */
+        const val KEPT_MILLIS = 60_000L
+    }
+}
+
 /** RN reblogScreen: `get_reblogged_by`, search, and the reblog / undo button (the menu's action). */
 class ReblogsModel internal constructor(private val env: AppEnvironment, val key: PostKey) :
     StateModel<ReblogsState>(ReblogsState(), env.dispatchers) {
     private var all: List<String> = emptyList()
+    private var loaded = false
     private var job: Job? = null
 
     init {
         scope.launch {
-            env.events.collect { if (it is AppEvent.PostChanged && it.key == key || it is AppEvent.SessionChanged) refresh() }
+            env.events.collect {
+                if (it is AppEvent.PostChanged && it.key == key || it is AppEvent.SessionChanged) {
+                    // the reblog made here shows at once, whatever the read answers and when
+                    if (loaded) show(all)
+                    load(pulled = false)
+                }
+            }
         }
     }
 
     fun start() {
         if (all.isNotEmpty() || job?.isActive == true) return
-        refresh()
+        load(pulled = false)
     }
 
-    fun refresh() {
+    /** Pull to refresh, and the retry of a failed read. */
+    fun refresh() = load(pulled = loaded)
+
+    private fun load(pulled: Boolean) {
         job?.cancel()
-        setState { it.copy(isLoading = true, error = null) }
+        setState { it.copy(isLoading = true, isRefreshing = pulled, error = null) }
         job = scope.launch {
             try {
                 // hived lists the author too; RN shows the list as returned
-                all = env.api.hive.rebloggedBy(key.author, key.permlink)
-                setState { it.copy(isLoading = false, total = all.size, rebloggedByMe = env.session.current.username in all) }
-                search(current.query)
+                val listed = env.api.hive.rebloggedBy(key.author, key.permlink)
+                loaded = true
+                show(listed)
+                setState { it.copy(isLoading = false, isRefreshing = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isLoading = false, error = AppError.from(e, "reblogs.refresh")) }
+                setState { it.copy(isLoading = false, isRefreshing = false, error = AppError.from(e, "reblogs.refresh")) }
             }
         }
+    }
+
+    private fun show(accounts: List<String>) {
+        all = env.recentReblogs.over(key, accounts)
+        setState { it.copy(total = all.size, rebloggedByMe = env.session.current.username in all) }
+        search(current.query)
     }
 
     fun search(query: String) = setState { s ->
@@ -207,9 +259,9 @@ class ReblogsModel internal constructor(private val env: AppEnvironment, val key
     }
 
     /** The button: reblog, or undo when already reblogged; the menu action's toasts. */
-    fun toggle(post: Post) {
+    fun toggle() {
         val item = if (current.rebloggedByMe) PostMenuItem.UNDO_REBLOG else PostMenuItem.REBLOG
-        scope.launch { env.postActions.select(item, post) }
+        scope.launch { env.postActions.select(item, Post(author = key.author, permlink = key.permlink)) }
     }
 }
 

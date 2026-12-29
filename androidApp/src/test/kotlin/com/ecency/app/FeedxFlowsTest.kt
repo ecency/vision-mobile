@@ -16,6 +16,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -315,6 +317,11 @@ class FeedxFlowsTest {
         waitFor("reblogsScreen")
         pump { exists("reblogger:carol") }
         assertTrue(compose.onAllNodes(hasText("Reblog Post")).fetchSemanticsNodes().isNotEmpty())
+        // RN's RefreshControl: a pull reads the list again
+        node.sent.clear()
+        compose.onNodeWithTag("reblogsRefresh").performTouchInput { swipeDown() }
+        pump { node.sent.any { "get_reblogged_by" in it } }
+        assertTrue(exists("reblogger:carol"))
     }
 
     /** Tester report: with three-button navigation the Reblog Post / Undo Reblog button sat on the navigation bar. */

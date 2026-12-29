@@ -1618,6 +1618,63 @@ class FeedxTest {
         model.close()
     }
 
+    /** RN reblogScreen writes the change into its list at once: the nodes list it seconds later, some later still. */
+    @Test
+    fun aReblogAndItsUndoShowOnTheReblogsScreenAtOnce() = runTest {
+        var answer = listOf("x", "y")
+        val app = TestApp(this) { req -> if (req.method == "condenser_api.get_reblogged_by") FakeTransport.result(req, Json.encodeToString(answer)) else reads()(req) }
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        val shown = { listOf(model.current.title, model.current.buttonLabel, model.current.accounts.joinToString(",")) }
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (2)", "Reblog Post", "x,y"), shown())
+
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "${TestApp.USER},x,y"), shown(), "the node does not list it yet")
+        // a pull, the menu and the screen opened again say the same
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "${TestApp.USER},x,y"), shown())
+        assertTrue(PostMenuItem.UNDO_REBLOG in app.env.postActions.menu(post(entry("alice", "one")), PostMenuContext()))
+        val again = app.env.reblogsModel("alice", "one")
+        again.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(again.current.rebloggedByMe)
+        again.close()
+
+        // undone while the nodes have the reblog by now
+        answer = listOf("x", "y", TestApp.USER)
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals("delete", app.broadcasts().last().params.toString().substringAfterLast("delete\\\":\\\"").substringBefore("\\\""))
+        assertEquals(listOf("Reblog Info (2)", "Reblog Post", "x,y"), shown())
+        assertTrue(PostMenuItem.REBLOG in app.env.postActions.menu(post(entry("alice", "one")).copy(rebloggedBy = listOf(TestApp.USER)), PostMenuContext()))
+
+        // only for a short time: later the node's word counts again (reblogged from another device)
+        app.monotonic += 10 * 60_000L
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "x,y,${TestApp.USER}"), shown())
+        model.close()
+    }
+
+    @Test
+    fun aFailedReblogLeavesTheReblogsListAlone() = runTest {
+        val app = TestApp(this) { req -> if (req.method == "condenser_api.broadcast_transaction") HttpResult(503, "") else reads(reblogged = listOf("x"))(req) }
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("x"), model.current.accounts)
+        assertFalse(model.current.rebloggedByMe)
+        model.close()
+    }
+
     @Test
     fun editHistoryRebuildsPatchedBodiesAndDiffs() = runTest {
         val patch = "@@ -1,14 +1,20 @@\n Hello \n+brave \n world, t\n@@ -24,13 +24,17 @@\n  is the \n+new \n body.\n"

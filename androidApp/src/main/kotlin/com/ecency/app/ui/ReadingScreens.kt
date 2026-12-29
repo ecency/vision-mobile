@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -298,35 +299,43 @@ fun VotersScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, onBack: (
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ReblogsScreen(env: AppEnvironment, entry: StackEntry, key: PostKey, loggedIn: Boolean, onBack: () -> Unit, onProfile: (String) -> Unit, onLogin: () -> Unit) {
     val colors = LocalEcencyColors.current
     val model = entry.get("reblogs") { env.reblogsModel(key.author, key.permlink) }
+    val haptics = rememberHaptics()
     LaunchedEffect(model) { model.start() }
     val s by model.state.collectAsState()
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().testTag("reblogsScreen")) {
         Column(Modifier.fillMaxSize()) {
             TopBar(s.title, onBack = onBack)
             OutlinedTextField(s.query, model::search, placeholder = { Text(UiCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
-            // the last rows scroll clear of the button and the navigation bar
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
-                when {
-                    s.isLoading && s.accounts.isEmpty() -> item { LoadingBlock(Modifier.padding(top = 48.dp)) }
-                    s.error != null && s.accounts.isEmpty() -> item { ErrorBlock(s.error!!, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::refresh) }
-                    s.accounts.isEmpty() -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, ReadingUiCopy.NOTHING_HERE_YET, Modifier.padding(top = 48.dp)) }
-                }
-                items(s.accounts, key = { it }) { name ->
-                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onProfile(name) }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("reblogger:$name"), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(PostCard.avatarUrl(name, env.proxyBase), 40.dp)
-                        Text(name, fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.padding(start = 12.dp))
-                        ProBadge(env, name)
+            PullToRefreshBox(
+                isRefreshing = s.isRefreshing,
+                onRefresh = { haptics(com.ecency.core.app.HapticEvent.REFRESH); model.refresh() },
+                modifier = Modifier.fillMaxSize().testTag("reblogsRefresh"),
+            ) {
+                // the last rows scroll clear of the button and the navigation bar
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())) {
+                    when {
+                        s.isLoading && s.accounts.isEmpty() -> item { LoadingBlock(Modifier.padding(top = 48.dp)) }
+                        s.error != null && s.accounts.isEmpty() -> item { ErrorBlock(s.error!!, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::refresh) }
+                        s.accounts.isEmpty() -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, ReadingUiCopy.NOTHING_HERE_YET, Modifier.padding(top = 48.dp)) }
+                    }
+                    items(s.accounts, key = { it }) { name ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onProfile(name) }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("reblogger:$name"), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(PostCard.avatarUrl(name, env.proxyBase), 40.dp)
+                            Text(name, fontWeight = FontWeight.Bold, color = colors.text, modifier = Modifier.padding(start = 12.dp))
+                            ProBadge(env, name)
+                        }
                     }
                 }
             }
         }
         Button(
             onClick = {
-                if (!loggedIn) onLogin() else model.toggle(Post(author = key.author, permlink = key.permlink))
+                if (!loggedIn) onLogin() else model.toggle()
             },
             colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
             // above three-button navigation (tester report: it sat on the bar beside back)

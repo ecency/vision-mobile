@@ -84,16 +84,13 @@ struct VotersView: View {
 
 /// RN reblogScreen: "Reblog Info (N)", search, and the Reblog Post / Undo Reblog button.
 struct ReblogsView: View {
-    let key: PostKey
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var session: Observed<SessionState>
     @Environment(\.appTheme) private var theme
     @StateObject private var model: Observed<ReblogsState>
     @State private var query = ""
-    @State private var post: Post?
 
     init(author: String, permlink: String, env: AppEnvironment) {
-        key = PostKey(author: author, permlink: permlink)
         _model = StateObject(wrappedValue: Observed(env.reblogsModel(author: author, permlink: permlink), ownsModel: true))
     }
 
@@ -125,17 +122,15 @@ struct ReblogsView: View {
         .onChange(of: query) { _, q in reblogs.search(query: q) }
         .refreshable { reblogs.refresh() }
         .safeAreaInset(edge: .bottom) {
-            if session.state.isLoggedIn, let post {
-                Button(s.buttonLabel) { reblogs.toggle(post: post) }
-                    .buttonStyle(.prominentFill)
-                    .padding(16)
-                    .accessibilityIdentifier("reblog-toggle")
-            }
+            // signed out it asks to log in, as RN and Android
+            Button(s.buttonLabel) { if session.state.isLoggedIn { reblogs.toggle() } else { app.sheet = .login } }
+                .buttonStyle(.prominentFill)
+                .padding(16)
+                .accessibilityIdentifier("reblog-toggle")
         }
         .screenTitle(s.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { reblogs.start() }
-        .task { post = try? await app.env.api.posts.getPost(author: key.author, permlink: key.permlink, observer: session.state.username, refresh: false) }
         .accessibilityIdentifier("reblogs-screen")
     }
 }
