@@ -430,7 +430,8 @@ class HiveApi(val client: HiveRpcClient) {
         if (number == null || id == null) {
             throw NodeFailureException(node, "malformed dynamic global properties")
         }
-        return ChainHead(number, id, props.str("time") ?: "")
+        // a time that cannot be read says nothing about the clock; the block serves all the same
+        return ChainHead(number, id, props.str("time")?.takeIf { runCatching { com.ecency.core.hive.ChainTime.toEpochSeconds(it) }.isSuccess } ?: "")
     }
 
     /** `previous` of a block header: the id of the block before [blockNumber]. */

@@ -1108,6 +1108,48 @@ class BroadcastTest {
         assertEquals("2026-10-06T12:00:00", transport.expirations().single())
     }
 
+    /** How long a send may be sent again follows its own transaction, whatever another read of the head says of the clock meanwhile. */
+    @Test
+    fun aSendIsRetriedForAsLongAsItsOwnTransactionHolds() = runTest {
+        val ends = listOf(false, true).map { another ->
+            clock = now - 3 * 60_000L
+            var head = "2026-10-06T11:59:00"
+            val all = chain()
+            val b = broadcaster(FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$head"}""")
+            })
+            val pending = b.prepare(listOf(com.ecency.core.hive.Vote("spike-voter", "ecency", "native-golden-vote", 10000)), key)
+            pending.send()
+            if (another) {
+                head = "2026-10-06T11:56:00"
+                b.reference()
+            }
+            pending.resendDeadline
+        }
+        assertEquals(ends[0], ends[1])
+        assertTrue(ends[0]!! < clock + HiveBroadcaster.EXPIRATION_MILLIS, "by the device's clock")
+    }
+
+    /** A head without a time that can be read still names its block, and says nothing about the clock. */
+    @Test
+    fun aHeadWithoutAReadableTimeStillServes() = runTest {
+        for (time in listOf("soon", "")) {
+            clock = now - 3 * 60_000L
+            var head = "2026-10-06T11:59:00"
+            val all = chain()
+            val transport = FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$head"}""")
+            }
+            val b = broadcaster(transport)
+            b.vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            head = time
+            b.vote("spike-voter", "ecency", "native-golden-vote", 5000, key)
+            assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations(), time)
+        }
+    }
+
     /** A clock found to be fast stays so while only one node answers: that one alone says neither that it is, nor that it is not. */
     @Test
     fun aFastClockIsNotForgottenWhileOneNodeAnswersAlone() = runTest {

@@ -29,7 +29,14 @@ import kotlin.time.ExperimentalTime
 data class TxReference(val refBlockNum: Int, val refBlockPrefix: Long)
 
 /** A transaction ready to send: [json] is exactly what goes into broadcast_transaction's params. */
-class SignedTransaction(val transaction: Transaction, val signatures: List<String>) {
+class SignedTransaction internal constructor(
+    val transaction: Transaction,
+    val signatures: List<String>,
+    /** By how much the chain's clock was ahead of the device's when this was signed ([HiveBroadcaster.head]): its expiration is the chain's time. */
+    internal val clockOffset: Long,
+) {
+    constructor(transaction: Transaction, signatures: List<String>) : this(transaction, signatures, 0)
+
     val id: String get() = transaction.id()
     val json: JsonObject get() = OperationJson.signedTransaction(transaction, signatures)
 
@@ -243,7 +250,7 @@ class HiveBroadcaster(
     }
 
     /** Past [AGE_OUT_MILLIS] after its transaction's expiration: the chain has long decided (or never will). */
-    private fun PendingBroadcast.agedOut(now: Long): Boolean = signed?.let { now >= expiresAt(it) - clockOffset + AGE_OUT_MILLIS } ?: false
+    private fun PendingBroadcast.agedOut(now: Long): Boolean = signed?.let { now >= expiresAt(it) - it.clockOffset + AGE_OUT_MILLIS } ?: false
 
     private fun expiresAt(tx: SignedTransaction): Long = ChainTime.toEpochSeconds(tx.transaction.expiration) * 1000
 
@@ -403,13 +410,14 @@ class HiveBroadcaster(
     }
 
     /** Until when, by the device's clock, a send of [tx] may still fail over or be re-sent (hive-tx: expiry - timeout - 5 s). */
-    internal fun failoverDeadline(tx: SignedTransaction): Long = expiresAt(tx) - clockOffset - api.client.broadcastTimeoutMillis - 5_000
+    internal fun failoverDeadline(tx: SignedTransaction): Long = expiresAt(tx) - tx.clockOffset - api.client.broadcastTimeoutMillis - 5_000
 
     /**
      * The chain's head for a new transaction, and from its time whether the device's clock is wrong ([clockOffset]): the
      * chain's decides whether a transaction has expired (SDK chain-clock). A head ahead of the device's time says that this is
      * slow. One from long ago comes from a node that stopped or says that the device's clock is fast: other nodes tell which,
-     * and while none answers, what was known of the clock stays. With it that offset, for the send that asked.
+     * and while none answers, what was known of the clock stays, as after a head without a time. With it that offset, for the
+     * send that asked.
      */
     private suspend fun head(): Pair<ChainHead, Long> {
         fun ahead(of: ChainHead) = if (of.time.isEmpty()) 0 else ChainTime.toEpochSeconds(of.time) * 1000 - nowMillis()
@@ -418,6 +426,7 @@ class HiveBroadcaster(
         val head = (heads + first).maxBy { it.time }
         val ahead = ahead(head)
         val offset = when {
+            head.time.isEmpty() -> clockOffset
             ahead > SLOW_CLOCK_MILLIS || ahead < -FAST_CLOCK_MILLIS && heads.size > 1 -> ahead
             ahead < -FAST_CLOCK_MILLIS -> clockOffset
             else -> 0
@@ -450,7 +459,7 @@ class HiveBroadcaster(
         val (ref, offset) = referenceInternal()
         val expiration = ChainTime.fromEpochSeconds((nowMillis() + offset + expirationMillis) / 1000)
         val tx = Transaction(ref.refBlockNum, ref.refBlockPrefix, expiration, operations)
-        val signed = SignedTransaction(tx, listOf(tx.sign(key, chainId).toHex()))
+        val signed = SignedTransaction(tx, listOf(tx.sign(key, chainId).toHex()), offset)
         if (signed.size > MAX_TRANSACTION_SIZE) throw BroadcastException.TooLarge(signed.size)
         return signed
     }
