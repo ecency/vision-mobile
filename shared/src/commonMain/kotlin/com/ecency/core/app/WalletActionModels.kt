@@ -158,7 +158,7 @@ sealed interface TradePrompt {
 /**
  * RN TradeScreen / swapTokenContent: a HIVE <-> HBD swap on the internal market as one `limit_order_create`
  * (orderid "9" + now % 1e8, minimum to receive = the quoted amount, 27 days, not fill or kill). The order book
- * refreshes every minute; after the send the open orders tell "pending" from "swapped".
+ * refreshes every minute; after the send the open orders tell "pending" from "swapped": the swap's own order is among them.
  */
 class TradeModel internal constructor(private val env: AppEnvironment, fund: String) :
     StateModel<TradeState>(TradeState(from = if (fund == "HBD") "HBD" else "HIVE"), env.dispatchers) {
@@ -173,7 +173,9 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var bids: List<BookOrder> = emptyList()
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
-    private var ordersBefore = 0
+
+    /** The order id of the last swap sent. */
+    private var lastOrder = 0L
     private var started = false
     private var user: String? = null
 
@@ -297,26 +299,22 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         val ops = WalletOps.ops(listOf(op))
         val actionId = env.idempotencyKey()
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending, sold = prompt.amountToSell, received = prompt.minToReceive) }
-        scope.launch {
-            ordersBefore = runCatching { env.walletApi.openOrders(owner).size }.getOrDefault(0)
-            // the sale is the wallet's to know whoever watches the send: a screen closed before it ended included
-            val sold = prompt.amountToSell.split(' ').takeIf { it.size == 2 }
-            val wallet = env.wallet
-            val sends = env.walletSends
-            sends.afterOutcome(actionId) { s ->
-                val phase = s.phase
-                // landed, or may have: only a refusal or a cancel left the funds where they were
-                val mayHaveLanded = phase is SendPhase.Done || phase is SendPhase.Unconfirmed || (phase as? SendPhase.Failed)?.error?.undecided == true
-                if (!mayHaveLanded) return@afterOutcome
-                val keySigned = phase is SendPhase.Done && phase.method == SigningMethod.KEY
-                val expiresAt = (phase as? SendPhase.Done)?.expiresAtMillis?.takeIf { keySigned }
-                // undecided: a wallet app may still approve it later (a HiveAuth request closed while waiting)
-                val undecided = (phase as? SendPhase.Failed)?.error?.undecided == true
-                sold?.let { (amount, symbol) -> amount.toDoubleOrNull()?.let { wallet.spent(owner, symbol, it, keySigned, actionId, expiresAt, order, undecided) } }
-                wallet.refreshLater()
-            }
-            sends.send(owner, ops, OperationAuthority.required(ops), actionId)
-            owned.owns(actionId)
+        lastOrder = order
+        // the sale is the wallet's to know whoever watches the send: a screen closed before it ended included
+        val sold = prompt.amountToSell.split(' ').takeIf { it.size == 2 }
+        val wallet = env.wallet
+        val sends = env.walletSends
+        sends.afterOutcome(actionId) { s ->
+            val phase = s.phase
+            // landed, or may have: only a refusal or a cancel left the funds where they were
+            val mayHaveLanded = phase is SendPhase.Done || phase is SendPhase.Unconfirmed || (phase as? SendPhase.Failed)?.error?.undecided == true
+            if (!mayHaveLanded) return@afterOutcome
+            val keySigned = phase is SendPhase.Done && phase.method == SigningMethod.KEY
+            val expiresAt = (phase as? SendPhase.Done)?.expiresAtMillis?.takeIf { keySigned }
+            // undecided: a wallet app may still approve it later (a HiveAuth request closed while waiting)
+            val undecided = (phase as? SendPhase.Failed)?.error?.undecided == true
+            sold?.let { (amount, symbol) -> amount.toDoubleOrNull()?.let { wallet.spent(owner, symbol, it, keySigned, actionId, expiresAt, order, undecided) } }
+            wallet.refreshLater()
         }
     }
 
@@ -338,11 +336,15 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         when (phase) {
             is SendPhase.Done -> {
                 owned.done(id)
+                val order = lastOrder
                 scope.launch {
-                    delay(1_000)
-                    val after = runCatching { env.walletApi.openOrders(user ?: return@launch).size }.getOrDefault(ordersBefore)
+                    // no node lists the order before it is in a block
+                    delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS)
+                    val open = runCatching { env.walletApi.openOrders(user ?: return@launch) }.getOrNull()
+                    // a list that could not be read does not say that the swap went through
+                    val pending = open == null || open.any { it.orderId == order }
                     // a "New Swap" in the meantime started another form: this outcome is not its
-                    setState { if (it.actionId != id) it else it.copy(outcome = if (after != ordersBefore) TradeOutcome.PENDING else TradeOutcome.SUCCESSFUL) }
+                    setState { if (it.actionId != id) it else it.copy(outcome = if (pending) TradeOutcome.PENDING else TradeOutcome.SUCCESSFUL) }
                 }
             }
             // may have gone through (a HiveSigner page closed after signing, a lost wallet relay): the form stays blocked

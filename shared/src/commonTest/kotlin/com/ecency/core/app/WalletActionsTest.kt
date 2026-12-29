@@ -988,8 +988,7 @@ class WalletActionsTest {
         val w = world(this)
         w.rpc["condenser_api.get_order_book"] = { """{"bids":[{"created":"x","hbd":2500,"hive":10000,"order_price":{"base":"x","quote":"y"},"real_price":"0.25000000"}],"asks":[{"created":"x","hbd":2600,"hive":10000,"real_price":"0.26000000"}]}""" }
         w.rpc["condenser_api.get_ticker"] = { """{"latest":"0.25","lowest_ask":"0.26","highest_bid":"0.25"}""" }
-        var orders = 0
-        w.rpc["condenser_api.get_open_orders"] = { if (orders++ == 0) "[]" else """[{"orderid":1,"created":"x","expiration":"y","for_sale":1,"sell_price":{"base":"1.000 HIVE","quote":"0.250 HBD"}}]""" }
+        w.rpc["condenser_api.get_open_orders"] = { """[{"orderid":${TradeModel.orderId(TestApp.NOW)},"created":"x","expiration":"y","for_sale":1,"sell_price":{"base":"1.000 HIVE","quote":"0.250 HBD"}}]""" }
         w.env.wallet.start()
         val m = w.env.tradeModel("HIVE")
         // closed even when an assertion fails: the order book timer would otherwise run forever in runTest's cleanup
@@ -1023,6 +1022,40 @@ class WalletActionsTest {
             m.close()
         }
     }
+
+    /** The swap's own order tells: another one open since is none of it, and a list that could not be read does not say "swapped". */
+    @Test
+    fun aSwapIsPendingWhileItsOwnOrderIsOpenOrUnknown() = runTest {
+        fun order(id: Long) = """[{"orderid":$id,"created":"x","expiration":"y","for_sale":1,"sell_price":{"base":"4.000 HIVE","quote":"1.000 HBD"}}]"""
+        suspend fun outcome(open: (Int) -> String?): TradeOutcome? {
+            val w = world(this)
+            w.rpc["condenser_api.get_order_book"] = { """{"bids":[{"hbd":2500,"hive":10000,"real_price":"0.25"}],"asks":[{"hbd":2600,"hive":10000,"real_price":"0.26"}]}""" }
+            w.rpc["condenser_api.get_ticker"] = { """{"lowest_ask":"0.26"}""" }
+            // the order is in a block, and in the list, 2 seconds after it was sent
+            w.rpc["condenser_api.get_open_orders"] = { open(if (testScheduler.currentTime >= sentAt + 2_000) 1 else 0) }
+            val m = w.env.tradeModel("HIVE")
+            try {
+                m.start()
+                testScheduler.advanceTimeBy(1_000)
+                m.setAmount("4")
+                m.next()
+                sentAt = testScheduler.currentTime
+                m.confirm()
+                testScheduler.advanceTimeBy(4_000)
+                testScheduler.runCurrent()
+                assertTrue(m.current.finished)
+                return m.current.outcome
+            } finally {
+                m.close()
+            }
+        }
+        val own = TradeModel.orderId(TestApp.NOW)
+        assertEquals(TradeOutcome.PENDING, outcome { block -> if (block == 0) "[]" else order(own) })
+        assertEquals(TradeOutcome.SUCCESSFUL, outcome { block -> if (block == 0) "[]" else order(17) })
+        assertEquals(TradeOutcome.PENDING, outcome { throw IllegalStateException("node down") })
+    }
+
+    private var sentAt = 0L
 
     @Test
     fun aRefreshThatFindsAnEmptyBookDropsTheOldQuote() = runTest {
