@@ -333,7 +333,7 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                 if (state.symbol == "POINTS") item(key = "earn") {
                     // RN HorizontalIconList of POINTS_KEYS: the ways to earn points
                     androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().testTag("pointsEarn"), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(WalletCopy.POINTS_EARN, key = { it.name }) { way ->
+                        items(WalletCopy.POINTS_EARN, key = { it.id }) { way ->
                             Column(Modifier.clip(RoundedCornerShape(10.dp)).background(colors.lightBackground).clickable(role = Role.Button) { env.ui.toast(way.description) }.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(way.points, color = colors.blueText, fontWeight = FontWeight.Bold)
                                 Text(way.name, color = colors.text, fontSize = 12.sp)

@@ -369,7 +369,7 @@ struct AssetDetailsView: View {
                 // RN HorizontalIconList of POINTS_KEYS: the ways to earn points
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(copy.POINTS_EARN, id: \.name) { way in
+                        ForEach(copy.POINTS_EARN, id: \.id) { way in
                             Button { _ = app.env.ui.toast(text: way.description_) } label: {
                                 VStack { Text(way.points).bold().foregroundStyle(theme.accentText); Text(way.name).font(.caption).foregroundStyle(theme.text) }
                                     .padding(10).background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 10))
