@@ -9,6 +9,7 @@ import com.ecency.core.api.rpc.HttpResult
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -106,6 +107,17 @@ class FeedRepositoryTest {
         assertEquals("zed/orig", posts[0].crossPostOriginal?.key.toString())
         assertNull(posts[1].crossPostOriginal)
         assertEquals(listOf("alice", "bob"), posts.map { it.author })
+    }
+
+    /** Anyone can write any original into a post: one that names itself is a post of its own, with nothing quoted. */
+    @Test
+    fun aPostThatNamesItselfAsItsOriginalIsNoCrossPost() = runTest {
+        val own = entry("alice", "own", metadata = """{"tags":["cross-post"],"original_author":"alice","original_permlink":"own"}""")
+        val transport = FakeTransport { req -> FakeTransport.result(req, if (req.method == "bridge.get_post") own else array(own)) }
+        val post = FeedRepository(HiveApi(clientWith(transport))).page(FeedSource.Ranked(RankedSort.CREATED)).posts.single()
+        assertNull(post.crossPostOriginal)
+        assertFalse(post.isCrossPost)
+        assertEquals(0, transport.sent.count { it.method == "bridge.get_post" })
     }
 
     @Test

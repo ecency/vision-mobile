@@ -129,10 +129,13 @@ data class Post(
     /** Payout declined by the author (max_accepted_payout of zero). */
     val isDeclinedPayout: Boolean get() = assetAmount(maxAcceptedPayout) == 0.0
 
-    /** A cross-post wrapper: its body is a link to [PostMetadata.originalAuthor]/[PostMetadata.originalPermlink]. */
+    /**
+     * A cross-post wrapper: its body is a link to [PostMetadata.originalAuthor]/[PostMetadata.originalPermlink]. Anyone can
+     * write any original into a post: one that names itself is a post of its own (SDK resolvePost).
+     */
     val isCrossPost: Boolean
         get() = metadata.originalAuthor != null && metadata.originalPermlink != null &&
-            metadata.tags.firstOrNull() == "cross-post"
+            metadata.tags.firstOrNull() == "cross-post" && (metadata.originalAuthor != author || metadata.originalPermlink != permlink)
 
     val isDownvoted: Boolean get() = netRshares < 0
 
