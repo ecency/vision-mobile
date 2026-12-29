@@ -1,11 +1,11 @@
 // Golden vectors for the wallet operations (WalletOperations.kt, WalletOps.kt), fully offline:
-// - operation JSON from the @ecency/sdk 2.12.0 builders and mutations themselves (the shape the RN app broadcasts);
+// - operation JSON from the @ecency/sdk 2.12.9 builders and mutations themselves (the shape the RN app broadcasts);
 // - serialized bytes, transaction id and digest from the SDK's own serializer (HiveTxTransaction), checked against
 //   hived's own code by generate-wax.mjs;
 // - deterministic RFC 6979 signatures (noble, extraEntropy false), plus the SDK's own randomised signature must recover.
 //
 // The SDK and noble come from a scratch install (not from the RN app's node_modules, which pins an older SDK):
-//   npm install --prefix /tmp/golden-wallet @ecency/sdk@2.12.0 @noble/curves@2 @noble/hashes@2 @tanstack/react-query@5 react
+//   npm install --prefix /tmp/golden-wallet @ecency/sdk@2.12.9 @noble/curves@2 @noble/hashes@2 @tanstack/react-query@5 react
 //   GOLDEN_MODULES=/tmp/golden-wallet node tools/golden/generate-wallet.mjs \
 //     shared/src/commonTest/kotlin/com/ecency/core/hive/WalletGoldenVectors.kt
 //
@@ -26,7 +26,7 @@ const out = process.argv[2]
 if (!out) throw new Error('usage: generate-wallet.mjs <output.kt>')
 const version = (pkg) => JSON.parse(readFileSync(join(base, 'node_modules', pkg, 'package.json'), 'utf8')).version
 const sdkVersion = version('@ecency/sdk')
-if (sdkVersion !== '2.12.0') throw new Error(`expected @ecency/sdk 2.12.0, found ${sdkVersion}`)
+if (sdkVersion !== '2.12.9') throw new Error(`expected @ecency/sdk 2.12.9, found ${sdkVersion}`)
 
 const hex = (b) => Buffer.from(b).toString('hex')
 const SEED = 'ecency-native-spike-golden-vector-throwaway'
@@ -46,11 +46,15 @@ const scot = (tokens) => ['custom_json', {
   json: JSON.stringify(tokens.map((symbol) => ({ symbol }))),
 }]
 
+const recurrentPair = ([name, body], pairId) => [name, { ...body, extensions: [{ type: 1, value: { pair_id: pairId } }] }]
+
 const cases = [
   ['transfer_multi', sdk.buildMultiTransferOps(U, 'ecency, spike-bob  spike-carol', '1.250 HIVE', 'thanks')],
   ['transfer_hbd_unicode_memo', [sdk.buildTransferOp(U, 'ecency', '0.001 HBD', 'Привет 🐝 memo')]],
   ['recurrent_transfer_daily', [sdk.buildRecurrentTransferOp(U, 'ecency', '2.000 HIVE', 'monthly', 24, 12)]],
   ['recurrent_transfer_delete', [sdk.buildRecurrentTransferOp(U, 'ecency', '0.000 HBD', '', 731, 2)]],
+  // the builder takes no pair id (which of several schedules to one person); the SDK's serializer knows the extension
+  ['recurrent_transfer_pair_id', [recurrentPair(sdk.buildRecurrentTransferOp(U, 'ecency', '0.000 HBD', '', 731, 2), 3)]],
   ['transfer_to_savings', [sdk.buildTransferToSavingsOp(U, U, '10.500 HBD', '')]],
   ['transfer_from_savings', [sdk.buildTransferFromSavingsOp(U, U, '3.000 HIVE', 'out', 1791288000 >>> 0)]],
   ['cancel_transfer_from_savings', [sdk.buildCancelTransferFromSavingsOp(U, 4294967295)]],

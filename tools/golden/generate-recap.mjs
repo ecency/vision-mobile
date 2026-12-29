@@ -2,7 +2,7 @@
 // SDK's recap module sends and what it makes of the answer (the parsed recap, an "unavailable" result, or a
 // RecapApiError with its status). Synthetic accounts and texts only. No network: fetch is stubbed.
 //
-//   npm install --prefix /tmp/golden-recap @ecency/sdk@2.12.0 @tanstack/react-query@5 react
+//   npm install --prefix /tmp/golden-recap @ecency/sdk@2.12.9 @tanstack/react-query@5 react
 //   GOLDEN_MODULES=/tmp/golden-recap node tools/golden/generate-recap.mjs \
 //     shared/src/commonTest/kotlin/com/ecency/core/api/ecency/RecapGoldenVectors.kt
 import { createRequire } from 'node:module'
@@ -16,7 +16,7 @@ const sdk = await import(require.resolve('@ecency/sdk'))
 const out = process.argv[2]
 if (!out) throw new Error('usage: generate-recap.mjs <output.kt>')
 const sdkVersion = JSON.parse(readFileSync(join(base, 'node_modules', '@ecency/sdk', 'package.json'), 'utf8')).version
-if (sdkVersion !== '2.12.0') throw new Error(`expected @ecency/sdk 2.12.0, found ${sdkVersion}`)
+if (sdkVersion !== '2.12.9') throw new Error(`expected @ecency/sdk 2.12.9, found ${sdkVersion}`)
 
 const { CONFIG, ConfigManager } = sdk
 CONFIG.privateApiHost = 'https://ecency.com'
