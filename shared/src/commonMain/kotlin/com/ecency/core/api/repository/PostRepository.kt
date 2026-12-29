@@ -160,6 +160,12 @@ class PostRepository(
     @Volatile
     private var deletedHere: Map<PostKey, Long> = emptyMap()
 
+    /** [post] as an edit from this device left it, and the [Post.updated] it had [before]. */
+    private class EditedReply(val post: Post, val before: String, val editedAt: Long)
+
+    /** Replies edited here ([editedReply]), for the local copies' time. Replaced whole under [localMutex]. */
+    private var editedReplies: Map<PostKey, EditedReply> = emptyMap()
+
     /** What was deleted from this device in the local copies' time ([localCommentTtlMillis]): lists leave it out. */
     fun deletedRecently(): Set<PostKey> {
         val now = nowMillis()
@@ -276,6 +282,15 @@ class PostRepository(
     }
 
     /**
+     * The reply [post] was edited from this device, it was [before] ([Post.updated]) until then: discussions show the edit
+     * while hivemind answers with a version that is not newer than that one (SDK withRecentChanges).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun editedReply(post: Post, before: String): Unit = guarded {
+        localMutex.withLock { editedReplies = editedReplies + (post.key to EditedReply(post, before, nowMillis())) }
+    }
+
+    /**
      * [key] was deleted from this device: its local copies (a post or a comment) are dropped, and discussions leave it
      * out for the local copies' time ([localCommentTtlMillis]), while a cached discussion or hivemind still holds it.
      */
@@ -323,6 +338,7 @@ class PostRepository(
         localMutex.withLock {
             local.clear()
             localPosts.clear()
+            editedReplies = emptyMap()
         }
     }
 
@@ -338,15 +354,20 @@ class PostRepository(
      */
     private suspend fun mergeLocal(root: PostKey, all: List<Post>): Triple<List<Post>, Set<PostKey>, Set<PostKey>> {
         val (fetched, kept) = localMutex.withLock {
+            val now = nowMillis()
+            editedReplies = editedReplies.filterValues { now - it.editedAt <= localCommentTtlMillis }
+            fun edited(post: Post): Post {
+                val edit = editedReplies[post.key]?.takeIf { post.key != root && !post.isTakenDown && post.updated <= it.before } ?: return post
+                return post.copy(body = edit.post.body, metadata = edit.post.metadata, updated = edit.post.updated)
+            }
             val gone = deletedRecently()
             // expired keys go here; reads elsewhere only filter
             if (gone.size != deletedHere.size) deletedHere = deletedHere.filterKeys { it in gone }
-            val fetched = if (gone.isEmpty()) all else all.filter { it.key !in gone }
+            val fetched = (if (gone.isEmpty()) all else all.filter { it.key !in gone }).let { if (editedReplies.isEmpty()) it else it.map(::edited) }
             val fetchedKeys = fetched.mapTo(HashSet()) { it.key }
-            val now = nowMillis()
             val kept = local[root].orEmpty().filter { it.post.key !in fetchedKeys && now - it.addedAt <= localCommentTtlMillis }
             if (kept.isEmpty()) local.remove(root) else local[root] = kept
-            fetched to kept
+            fetched to kept.map { LocalComment(edited(it.post), it.addedAt, it.onChain) }
         }
         val stillPending = kept.map { it.post }
         val sending = kept.filter { !it.onChain }.mapTo(HashSet()) { it.post.key }

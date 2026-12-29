@@ -59,6 +59,9 @@ class EditorModelTest {
         val api = mutableListOf<Pair<String, JsonObject>>()
         var broadcastAnswer: suspend (Sent) -> HttpResult = { FakeTransport.result(it, "{}") }
 
+        /** What `bridge.get_discussion` answers. */
+        var threadAnswer: (() -> String)? = null
+
         /** Overrides every `database_api.find_comments` answer (null: the post from [posts], else no post). */
         var contentAnswer: (suspend (Sent) -> HttpResult)? = null
         var supportPercent = 0
@@ -144,6 +147,7 @@ class EditorModelTest {
                 }
                 "rc_api.get_rc_stats" -> if (rcGate != null) FakeTransport.result(req, """{"rc_stats":{}}""") else HttpResult(500, "")
                 "condenser_api.broadcast_transaction" -> broadcastAnswer(req)
+                "bridge.get_discussion" -> FakeTransport.result(req, threadAnswer?.invoke() ?: "null")
                 "bridge.get_post" -> {
                     val p = req.params.jsonObject
                     val k = "${p["author"]!!.jsonPrimitive.content}/${p["permlink"]!!.jsonPrimitive.content}"
@@ -2013,6 +2017,29 @@ class EditorModelTest {
         assertEquals("theirs", field(ops, 0, "parent_permlink"))
         assertEquals("", field(ops, 0, "title"))
         assertTrue(w.activities().isEmpty(), "a reply edit earns nothing")
+    }
+
+    @Test
+    fun aThreadShowsAnEditedReplyBeforeTheNodesHaveTheEdit() = runTest {
+        val w = World(this)
+        val root = entry("alice", "theirs", "Theirs", "body")
+        val before = entry(user, "re-alice-1", "", "my reply", ""","parent_author":"alice"""").replace("\"depth\":0", "\"depth\":1").replace("\"parent_permlink\":\"ecency\"", "\"parent_permlink\":\"theirs\"")
+        w.posts["alice/theirs"] = root
+        w.posts["$user/re-alice-1"] = before
+        var answer = before
+        w.threadAnswer = { """{"alice/theirs":$root,"$user/re-alice-1":$answer}""" }
+        suspend fun shown() = w.app.env.api.posts.getDiscussion("alice", "theirs", user, refresh = true).entries.values.associate { it.permlink to it.body }
+
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "re-alice-1"))
+        m.setBody("my reply, edited", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        assertEquals(mapOf("theirs" to "body", "re-alice-1" to "my reply, edited"), shown(), "the node still answers the old text")
+
+        // a node that has the edit, or a later one from another device, is taken at its word
+        answer = before.replace("my reply", "edited elsewhere").replace(Regex("\"updated\":\"[^\"]*\""), "\"updated\":\"2099-01-01T00:00:00\"")
+        assertEquals("edited elsewhere", shown()["re-alice-1"])
     }
 
     // ---- replies ----

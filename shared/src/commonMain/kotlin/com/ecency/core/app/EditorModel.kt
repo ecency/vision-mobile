@@ -2115,11 +2115,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         } else {
             broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, EditorMeta.editBody(p.body, s.body), jsonText))
         }
-        // a post still shown from its local copy (hivemind has not listed it yet) shows the edit, not what was published
-        if (s.kind != EditorKind.EDIT_REPLY) {
-            val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
-            env.api.posts.updateLocalPost(p.copy(title = title, body = s.body, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now))
-        }
+        val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
+        val edited = p.copy(title = title, body = s.body, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now)
+        // hivemind has the edit a moment later: until then the thread shows it on the reply all the same, and so does a
+        // post still shown from its local copy (hivemind has not listed it yet)
+        if (s.kind == EditorKind.EDIT_REPLY) env.api.posts.editedReply(edited, before = p.updated) else env.api.posts.updateLocalPost(edited)
         env.emit(AppEvent.PostChanged(p.key))
         return EditorDone.Edited(p.key)
     }
