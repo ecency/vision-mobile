@@ -96,13 +96,16 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         }
     }
 
-    /** RN actionPanel follow (the sheet only follows; the button is disabled once following). */
+    /**
+     * RN actionPanel follow (the sheet only follows; the button is disabled once following). It goes through and is said
+     * also when the sheet is closed meanwhile ([finish]).
+     */
     fun follow() {
         val me = env.session.current.username ?: return
         val s = current
         if (s.isOwn || s.isFollowing || s.actionRunning) return
         setState { it.copy(actionRunning = true) }
-        scope.launch {
+        finish(env) {
             try {
                 val json = JsonArray(
                     listOf(
@@ -118,7 +121,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
                 // the account changed while signing: this result belongs to the previous one (no state, no list, no toast)
                 if (env.session.current.username != me) {
                     setState { it.copy(actionRunning = false) }
-                    return@launch
+                    return@finish
                 }
                 setState { it.copy(actionRunning = false, isFollowing = true, isMuted = false, followers = it.followers?.plus(1)) }
                 // following replaces an ignore on chain: the account is no longer in the ignore list (RN)
@@ -129,7 +132,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
             } catch (e: Exception) {
                 val error = AppError.fromBroadcast(e, "quickProfile.follow")
                 setState { it.copy(actionRunning = false) }
-                if (error.kind != ErrorKind.CANCELLED && !env.offerRcIfShort(e)) env.ui.toast(L.native.profileSheet.fail(message = error.text), error)
+                if (error.kind != ErrorKind.CANCELLED && env.session.current.username == me && !env.offerRcIfShort(e)) env.ui.toast(L.native.profileSheet.fail(message = error.text), error)
             }
         }
     }
@@ -140,7 +143,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         val s = current
         if (s.isOwn || s.actionRunning) return
         setState { it.copy(actionRunning = true) }
-        scope.launch {
+        finish(env) {
             try {
                 if (!s.isFavorite) env.accountApi.addFavorite(me, s.username) else env.accountApi.deleteFavorite(me, s.username)
                 setState { it.copy(actionRunning = false, isFavorite = !s.isFavorite) }

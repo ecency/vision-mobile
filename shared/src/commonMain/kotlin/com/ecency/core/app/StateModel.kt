@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.l10n.L
 import com.ecency.core.render.methods.orFallback
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -71,6 +73,28 @@ abstract class StateModel<S : Any>(initial: S, protected val dispatchers: AppDis
 
     protected fun setState(transform: (S) -> S) = mutableState.update(transform)
 
-    /** Stops all work. The model must not be used afterwards. */
+    /** The screen is gone: nobody sees this state any more. */
+    internal val isClosed: Boolean get() = !scope.isActive
+
+    /**
+     * Runs a [write] the user asked for to its end: in the app's scope, so leaving the screen ([close]) does not stop it
+     * and it neither gets lost nor goes out without a word. It keeps to the account it was asked of and says how it went
+     * where the user is by then: in [AppEnvironment.ui], a failure through [alertOrToast]. What it still puts into the
+     * state of a closed model nobody sees.
+     */
+    internal fun finish(env: AppEnvironment, write: suspend CoroutineScope.() -> Unit): Job = env.background.launch(block = write)
+
+    /**
+     * What this screen's alert shows about the failed write of [user]: [error], or null when it is not the screen's to
+     * say. The screen is gone: the app's toast says it. The user closed the prompt, or another account is signed in by
+     * now: nothing does.
+     */
+    internal fun alertOrToast(env: AppEnvironment, user: String?, error: AppError): AppError? = when {
+        error.kind == ErrorKind.CANCELLED || env.session.current.username != user -> null
+        isClosed -> null.also { env.ui.toast(L.native.profileSheet.fail(message = error.text), error) }
+        else -> error
+    }
+
+    /** Stops all work but a write on its way ([finish]). The model must not be used afterwards. */
     open fun close() = scope.cancel()
 }

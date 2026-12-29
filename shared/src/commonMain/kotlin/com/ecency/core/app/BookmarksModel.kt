@@ -170,10 +170,10 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
         setState { s -> s.copy(tags = s.tags.copy(items = s.tags.items.filter { it.tag != tag.tag })) }
     }
 
-    /** RN mutation hooks: "Success!" (or the tag message) when it went through, "Fail!" otherwise. */
+    /** RN mutation hooks: "Success!" (or the tag message) when it went through, "Fail!" otherwise; also once the screen is left. */
     private fun remove(success: String, block: suspend (String) -> Unit) {
         val user = env.session.current.username ?: return
-        scope.launch {
+        finish(env) {
             try {
                 block(user)
                 env.ui.toast(success)

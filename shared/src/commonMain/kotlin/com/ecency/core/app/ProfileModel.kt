@@ -439,14 +439,14 @@ class ProfileModel internal constructor(
         )
     }
 
-    // ---- actions (RN profileContainer) ----
+    // ---- actions (RN profileContainer): each goes on to its end and is said also when the profile is left ([finish]) ----
 
     /** Follow, or unfollow when following (RN _handleFollowUnfollowUser). */
     fun toggleFollow() {
         val s = current
         if (!canAct(s)) return
         val follow = !s.isFollowing
-        act(followOp(if (follow) "blog" else null), if (follow) L.alert.successFollow else L.alert.successUnfollow) { st ->
+        act(if (follow) "blog" else null, if (follow) L.alert.successFollow else L.alert.successUnfollow) { st ->
             // following replaces an ignore on chain (one "what" per pair)
             st.copy(isFollowing = follow, isMuted = if (follow) false else st.isMuted)
         }
@@ -459,7 +459,7 @@ class ProfileModel internal constructor(
         val mute = !s.isMuted
         // RN unmutes with the unfollow operation and its "Unfollow success!" toast, and keeps showing the
         // muted view until a reload; here the state and the toast say what happened
-        act(followOp(if (mute) "ignore" else null), if (mute) L.alert.successMute else L.alert.successUnmute) { st ->
+        act(if (mute) "ignore" else null, if (mute) L.alert.successMute else L.alert.successUnmute) { st ->
             st.copy(isMuted = mute, isFollowing = false)
         }
     }
@@ -471,15 +471,17 @@ class ProfileModel internal constructor(
         if (!canAct(s) || user == null) return
         val add = !s.isFavorite
         setState { it.copy(busy = true) }
-        actionJob = scope.launch {
+        actionJob = finish(env) {
             try {
                 if (add) env.accountApi.addFavorite(user, username) else env.accountApi.deleteFavorite(user, username)
+                if (env.session.current.username != user) return@finish setState { it.copy(busy = false) }
                 setState { it.copy(busy = false, isFavorite = add) }
                 env.ui.toast(L.alert.success)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(busy = false, alert = AppError.from(e, "profile.toggleFavorite")) }
+                val shown = alertOrToast(env, user, AppError.from(e, "profile.toggleFavorite"))
+                setState { it.copy(busy = false, alert = shown) }
             }
         }
     }
@@ -487,28 +489,27 @@ class ProfileModel internal constructor(
     /**
      * Report the account, after the UI asked "Are you sure you want report?". "Reported objectionable content"
      * only when the report went through (RN toasts it either way, #3599); a failure shows the error and does not
-     * mute. A report that went through mutes the account, as RN.
+     * mute. A report that went through mutes the account, as RN, for the account that reported it.
      */
     fun report() {
         val s = current
         val user = env.session.current.username
         if (!canAct(s) || user == null) return
         setState { it.copy(busy = true) }
-        actionJob = scope.launch {
-            val ok = try {
+        actionJob = finish(env) {
+            try {
                 env.accountApi.reportAccount(user, username)
-                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(busy = false, alert = AppError.from(e, "profile.report")) }
-                return@launch
+                val shown = alertOrToast(env, user, AppError.from(e, "profile.report"))
+                setState { it.copy(busy = false, alert = shown) }
+                return@finish
             }
-            env.ui.toast(L.report.added)
+            if (env.session.current.username == user) env.ui.toast(L.report.added)
             // RN auto-mutes the reported account
-            val ops = if (ok && !current.isMuted) followOp("ignore") else null
-            if (ops == null) setState { it.copy(busy = false) }
-            else perform(ops, L.alert.successMute) { st -> st.copy(isMuted = true, isFollowing = false) }
+            if (current.isMuted) setState { it.copy(busy = false) }
+            else perform(user, "ignore", L.alert.successMute) { st -> st.copy(isMuted = true, isFollowing = false) }
         }
     }
 
@@ -518,8 +519,7 @@ class ProfileModel internal constructor(
         s.showsActions && !s.busy && env.session.current.username != null && actionJob?.isActive != true
 
     /** SDK buildFollowOp / buildUnfollowOp / buildIgnoreOp: what = [what] or nothing. */
-    private fun followOp(what: String?): JsonArray? {
-        val follower = env.session.current.username ?: return null
+    private fun followOp(follower: String, what: String?): JsonArray {
         val payload = JsValue.Arr(
             listOf(
                 JsValue.Str("follow"),
@@ -536,17 +536,16 @@ class ProfileModel internal constructor(
         return JsonArray(listOf(OperationJson.encode(op)))
     }
 
-    private fun act(ops: JsonArray?, success: String, update: (ProfileState) -> ProfileState) {
-        if (ops == null || env.session.current.username == null) return
+    private fun act(what: String?, success: String, update: (ProfileState) -> ProfileState) {
+        val user = env.session.current.username ?: return
         setState { it.copy(busy = true) }
-        actionJob = scope.launch { perform(ops, success, update) }
+        actionJob = finish(env) { perform(user, what, success, update) }
     }
 
-    /** Signs and broadcasts [ops] as the signed-in account, then applies [update] (busy is cleared either way). */
-    private suspend fun perform(ops: JsonArray, success: String, update: (ProfileState) -> ProfileState) {
-        val user = env.session.current.username ?: return setState { it.copy(busy = false) }
+    /** Signs and broadcasts [what] as [user], who asked for it, then applies [update] (busy is cleared either way). */
+    private suspend fun perform(user: String, what: String?, success: String, update: (ProfileState) -> ProfileState) {
         try {
-            env.signing.broadcast(user, ops, KeyRole.POSTING)
+            env.signing.broadcast(user, followOp(user, what), KeyRole.POSTING)
             // the account changed while signing: this result belongs to the previous one (no state, no toast)
             if (env.session.current.username != user) return setState { it.copy(busy = false) }
             setState { update(it).copy(busy = false) }
@@ -559,8 +558,9 @@ class ProfileModel internal constructor(
         } catch (e: Exception) {
             val error = AppError.from(e, "profile.action")
             // RN profileContainer: out of RC is the app-wide offer (top up or boost), not a dead-end alert
-            val offered = error.kind != ErrorKind.CANCELLED && env.offerRcIfShort(e)
-            setState { it.copy(busy = false, alert = if (error.kind == ErrorKind.CANCELLED || offered) null else error) }
+            val offered = error.kind != ErrorKind.CANCELLED && env.session.current.username == user && env.offerRcIfShort(e)
+            val shown = if (offered) null else alertOrToast(env, user, error)
+            setState { it.copy(busy = false, alert = shown) }
         }
     }
 

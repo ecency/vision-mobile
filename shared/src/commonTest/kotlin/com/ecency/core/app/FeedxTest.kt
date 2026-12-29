@@ -521,6 +521,29 @@ class FeedxTest {
         assertNull(app.env.ui.current.toast)
     }
 
+    /** Follow in the author sheet and swiped away at once: the follow is sent and said all the same. */
+    @Test
+    fun aQuickProfileFollowGoesThroughWhenTheSheetIsClosedAtOnce() = runTest {
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(200, "{}") else null }
+        signedIn(app)
+        app.env.setAuthorMuted("alice", true)
+        fun TestScope.leave(action: (QuickProfileModel) -> Unit): String? {
+            val sheet = app.env.quickProfileModel("alice")
+            sheet.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            action(sheet)
+            sheet.close()
+            testScheduler.advanceUntilIdle()
+            return app.env.ui.current.toast?.text
+        }
+        assertEquals("Follow success!", leave { it.follow() })
+        assertEquals(1, app.broadcasts().size)
+        assertFalse("alice" in app.env.mutedAuthors, "a follow replaces the mute")
+        assertEquals(PostActionsModel.SUCCESS, leave { it.toggleFavorite() })
+    }
+
     @Test
     fun aQuickProfileFollowThatLandsAfterAnAccountSwitchChangesNothing() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
