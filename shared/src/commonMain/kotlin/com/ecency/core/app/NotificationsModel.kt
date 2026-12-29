@@ -248,6 +248,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val filter = current.filter
         val since = if (reset) "" else current.items.lastOrNull()?.id ?: return
         listJob?.cancel()
+        markedMeanwhile.clear()
         if (reset) readAt = env.freshness.stamp()
         setState {
             it.copy(
@@ -260,7 +261,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 val page = env.notificationsApi.notifications(user, filter.apiValue, since)
                 val rate = if (page.any { it.type == "delegations" && "VESTS" in it.amount }) hivePerMVests() else 0.0
                 if (gen != generation || filter != current.filter) return@launch
-                val rows = page.map { NotificationFormat.row(it, rate, env.proxyBase) }
+                val rows = page.map { asMarked(NotificationFormat.row(it, rate, env.proxyBase)) }
                 // computed once, outside the state update (it changes the window's bookkeeping)
                 if (reset) {
                     pageSizes.clear()
@@ -365,6 +366,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val filter = current.filter
         val wanted = current.pages.coerceIn(1, WINDOW_PAGES)
         val stamp = env.freshness.stamp()
+        markedMeanwhile.clear()
         listJob = scope.launch {
             try {
                 val sizes = ArrayDeque<Int>()
@@ -376,7 +378,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                     val page = env.notificationsApi.notifications(user, filter.apiValue, rows.lastOrNull()?.id.orEmpty())
                     val rate = if (page.any { it.type == "delegations" && "VESTS" in it.amount }) hivePerMVests() else 0.0
                     if (gen != generation || filter != current.filter) return@launch
-                    val fresh = page.map { NotificationFormat.row(it, rate, env.proxyBase) }.distinctBy { it.id }.filter { seen.add(it.id) }
+                    val fresh = page.map { asMarked(NotificationFormat.row(it, rate, env.proxyBase)) }.distinctBy { it.id }.filter { seen.add(it.id) }
                     pages++
                     if (fresh.isEmpty()) {
                         end = true
@@ -408,6 +410,11 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     }
 
     // ---- mark as read ----
+
+    /** What was marked read (null: everything) since the rows that are on their way were asked for: they still say unread. */
+    private val markedMeanwhile = mutableSetOf<String?>()
+
+    private fun asMarked(row: NotificationRow) = if (!row.read && (null in markedMeanwhile || row.id in markedMeanwhile)) row.copy(read = true) else row
 
     /**
      * The swipe on a row (and its accessibility action): marks one unread row read without opening it (SDK
@@ -479,6 +486,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         setUnread(guess)
         // the Unread chip: the last unread row on screen was read, more may wait further down
         if (current.unreadOnly && current.shown.isEmpty()) fillUnread()
+        markedMeanwhile += id
         scope.launch {
             try {
                 val result = env.notificationsApi.markRead(user, id)
@@ -489,6 +497,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
             } catch (e: Exception) {
                 ErrorReports.handled(e, "notifications.markRead")
                 if (gen != generation) return@launch
+                markedMeanwhile -= id
                 setState { s -> s.copy(items = s.items.map { if (it.id in wasUnread) it.copy(read = false) else it }) }
                 setUnread(before.unread)
                 env.ui.toast(L.alert.fail)

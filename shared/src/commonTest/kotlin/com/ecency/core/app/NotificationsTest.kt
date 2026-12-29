@@ -1008,6 +1008,32 @@ class NotificationsTest {
         assertTrue("2026-10-06T12:00:00" in broadcast)
     }
 
+    /** Rows that were asked for before they were marked arrive as unread: they show as read, like the ones on screen. */
+    @Test
+    fun rowsAskedForBeforeAMarkArriveAsRead() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("n1"), FakeNotificationsBackend.vote("n2"))
+        f.backend.unread[alice] = 2
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly()
+        for (mark in listOf<(NotificationsModel) -> Unit>({ it.markAllRead() }, { it.markFromPush("n1") })) {
+            val held = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { request -> if (request.url.endsWith("/notifications")) held.await() }
+            f.model.toggleQuickFilter(NotificationFilter.REPLIES)
+            f.step()
+            mark(f.model)
+            f.step()
+            held.complete(Unit)
+            f.idle()
+            assertEquals(listOf("n1", "n2"), f.model.current.items.map { it.id })
+            assertTrue(f.model.current.items.first().read)
+        }
+        // asked for after the mark, the server's word counts
+        f.model.refresh(); f.idle()
+        assertEquals(listOf("n1", "n2"), f.model.current.shown.map { it.id })
+    }
+
     @Test
     fun markAllDoesNothingOffline() = runTest {
         val f = NotificationFixture(this)
