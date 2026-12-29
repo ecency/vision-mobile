@@ -8,6 +8,7 @@ import com.ecency.core.api.broadcast.Dec
 import com.ecency.core.api.broadcast.WalletOps
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.CryptoJsCipher
+import com.ecency.core.hive.ChainTime
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
@@ -20,6 +21,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -576,6 +579,36 @@ class WalletDeltaFixesTest {
         answer.complete(Unit)
         testScheduler.advanceUntilIdle()
         assertEquals(1, w.app.broadcasts().size)
+    }
+
+    /** The chain takes an order that ends within 28 days of its own time, whatever the phone's clock says. */
+    @Test
+    fun aSwapsOrderEndsByTheChainsClock() = runTest {
+        for (daysAhead in listOf(2, 0, -40)) {
+            val w = WalletWorld(this)
+            val start = testScheduler.currentTime
+            w.app.clock = { TestApp.NOW + daysAhead * 86_400_000L + testScheduler.currentTime - start }
+            w.env.api.broadcaster.nowMillis = { w.app.clock() }
+            w.rpc["condenser_api.get_order_book"] = { """{"bids":[{"hbd":2500,"hive":10000,"real_price":"0.25"}],"asks":[{"hbd":2600,"hive":10000,"real_price":"0.26"}]}""" }
+            w.rpc["condenser_api.get_ticker"] = { """{"lowest_ask":"0.26"}""" }
+            w.rpc["condenser_api.get_open_orders"] = { "[]" }
+            w.env.wallet.start()
+            val m = w.env.tradeModel("HIVE")
+            // closed whatever happens: the order book's timer never ends by itself
+            try {
+                m.start()
+                testScheduler.advanceTimeBy(1_000)
+                m.setAmount("4")
+                m.next(); m.confirm()
+                testScheduler.advanceTimeBy(3_000)
+                testScheduler.runCurrent()
+                val end = ChainTime.toEpochSeconds(w.broadcastOps().single()[1].jsonObject["expiration"]!!.jsonPrimitive.content)
+                val days = (end - ChainTime.toEpochSeconds(w.chainTime)) / 86_400.0
+                assertTrue(days in 26.9..27.1, "$days days, a phone $daysAhead days ahead")
+            } finally {
+                m.close()
+            }
+        }
     }
 
     @Test

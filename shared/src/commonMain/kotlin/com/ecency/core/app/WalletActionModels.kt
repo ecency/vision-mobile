@@ -174,6 +174,9 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
 
+    /** By how much the chain's clock is ahead of the phone's when that one is wrong; null until a node told. */
+    private var clockOffset: Long? = null
+
     /** The order id of the last swap sent. */
     private var lastOrder = 0L
     private var started = false
@@ -189,6 +192,7 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             user = env.session.current.username
             balance()
             while (isActive) {
+                if (clockOffset == null) launch { clockOffset = env.api.broadcaster.chainClock() }
                 loadBook()
                 delay(BOOK_REFRESH_MILLIS)
             }
@@ -287,10 +291,11 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         val now = env.nowMillis()
         val order = orderId(now)
         val op = try {
-            // the amounts the question showed, never the live quote
+            // the amounts the question showed, never the live quote. The end is the chain's time, which refuses one more than
+            // 28 days ahead of it
             WalletOps.limitOrderCreate(
                 owner, prompt.amountToSell, prompt.minToReceive, false,
-                ChainTime.fromEpochSeconds(now / 1000 + EXPIRATION_SECONDS), order,
+                ChainTime.fromEpochSeconds((now + (clockOffset ?: 0)) / 1000 + EXPIRATION_SECONDS), order,
             )
         } catch (e: Exception) {
             setState { it.copy(prompt = TradePrompt.Alert(TradeCopy.SWAP_FAILED, AppError.from(e, "trade.swap").text)) }

@@ -435,6 +435,16 @@ class HiveBroadcaster(
         return head to offset
     }
 
+    /** By how much the chain's clock is ahead of the device's when that one is wrong, else 0. Null when no node told. */
+    internal suspend fun chainClock(): Long? = try {
+        head().second
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        com.ecency.core.app.ErrorReports.quiet(e, "broadcast.chainClock")
+        null
+    }
+
     private suspend fun referenceInternal(): Pair<TxReference, Long> {
         val (head, offset) = head()
         var refNum = head.headBlockNumber
