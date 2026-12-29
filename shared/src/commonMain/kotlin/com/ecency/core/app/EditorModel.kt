@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.EcencyHttpException
+import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.broadcast.Comments
 import com.ecency.core.api.broadcast.OperationJson
 import com.ecency.core.api.ecency.RemoteDraft
@@ -2108,6 +2109,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         return EditorDone.Scheduled
     }
 
+    /**
+     * The edits that went out from here without an answer, as whole texts: the chain may hold any of them or the text
+     * before. A patch is made for one text and garbles another, so the next edit goes whole.
+     */
+    private val unanswered = mutableListOf<Comment>()
+
     private suspend fun submitEdit(owner: String, s: EditorState): EditorDone {
         val p = post ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
         val old = JsValue.parse(p.metadata.rawJson) as? JsValue.Obj
@@ -2121,23 +2128,31 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val title = if (s.kind == EditorKind.EDIT_REPLY) "" else s.title
         val parentPermlink = p.parentPermlink.orEmpty().ifEmpty { p.category }
         val jsonText = EditorMeta.stringify(json)
+        val edit = Comment(p.parentAuthor.orEmpty(), parentPermlink, owner, p.permlink, title, s.body, jsonText)
         // the text as the chain keeps it: the next edit's patch starts from it
-        val text: String
-        // the patch is made against the version loaded here: if the post changed on chain since, it would revert that
+        var text: String? = null
+        // the patch is made against the version loaded here: if the post changed on chain since, it would revert that,
+        // unless it changed into what an earlier send from here made of it, whose answer was lost
         if (changedSinceOpened(owner, p)) {
-            // unless it changed into this very edit: an earlier send whose answer was lost went in, and nothing is left to send
-            // (a patch leads to the trimmed text)
-            val edit = Comment(p.parentAuthor.orEmpty(), parentPermlink, owner, p.permlink, title, s.body, jsonText)
             val chain = env.api.hive.content(owner, p.permlink)
-            if (chain == null || !chain.isAsSetBy(edit) && !chain.isAsSetBy(edit.copy(body = Js.trim(s.body)))) {
-                throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
+            // a patch leads to the trimmed text
+            fun holds(sent: Comment) = chain != null && (chain.isAsSetBy(sent) || chain.isAsSetBy(sent.copy(body = Js.trim(sent.body))))
+            // this very edit: nothing is left to send
+            if (holds(edit)) text = chain?.body
+            else if (unanswered.none(::holds)) throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
+        }
+        if (text == null) {
+            val sent = if (unanswered.isEmpty()) EditorMeta.editBody(p.body, s.body) else s.body
+            try {
+                broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, sent, jsonText))
+            } catch (e: Exception) {
+                // what a node refused is not on chain
+                if (e !is BroadcastException || e is BroadcastException.Network || e is BroadcastException.Unconfirmed) unanswered += edit
+                throw e
             }
-            text = chain.body
-        } else {
-            val sent = EditorMeta.editBody(p.body, s.body)
-            broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, sent, jsonText))
             text = if (sent == s.body) s.body else Js.trim(s.body)
         }
+        unanswered.clear()
         val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
         val edited = p.copy(title = title, body = text, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now)
         // hivemind has the edit a moment later: until then its own screen, the thread and the next editor show it all the

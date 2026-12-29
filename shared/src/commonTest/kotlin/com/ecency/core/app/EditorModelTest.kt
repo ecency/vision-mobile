@@ -1998,6 +1998,61 @@ class EditorModelTest {
         }
     }
 
+    /**
+     * The answer to an edit was lost and its author corrects a word: whichever text the chain holds by now, the
+     * corrected one goes whole. A patch is made for one text, and on the other it can leave a paragraph in twice.
+     */
+    @Test
+    fun anEditCorrectedAfterItsAnswerWasLostIsSentWhole() = runTest {
+        for (wentIn in listOf(false, true)) {
+            val w = World(this)
+            val old = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
+            val key = "$user/my-first-post"
+            w.posts[key] = entry(user, "my-first-post", "My first post", old)
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+            val first = "$old One more sentense."
+            m.setBody(first, TextSelection(0))
+            w.broadcastAnswer = { req ->
+                if (wentIn) {
+                    w.land(req)
+                    w.posts[key] = JsonObject(Json.parseToJsonElement(w.posts.getValue(key)).jsonObject + ("body" to kotlinx.serialization.json.JsonPrimitive(first))).toString()
+                }
+                throw IllegalStateException("connection reset by peer")
+            }
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.done)
+            assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+            w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+            val corrected = "$old One more sentence."
+            m.setBody(corrected, TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(corrected, field(w.ops().last(), 0, "body"), "went in: $wentIn")
+            assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done, "went in: $wentIn")
+        }
+    }
+
+    /** Refused, the edit is not on chain: the next one is a patch again, which costs less. */
+    @Test
+    fun anEditCorrectedAfterARefusalIsStillAPatch() = runTest {
+        val w = World(this)
+        val old = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
+        w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", old)
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+        m.setBody("$old One more sentense.", TextSelection(0))
+        w.broadcastAnswer = { FakeTransport.error(it, -32000, "Assert Exception: body is too odd") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done)
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.setBody("$old One more sentence.", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+        assertNotNull(m.current.done)
+    }
+
     @Test
     fun anEditOfSomeoneElsesPostIsRefusedAndAReplyEditHasNoTitle() = runTest {
         val w = World(this)
