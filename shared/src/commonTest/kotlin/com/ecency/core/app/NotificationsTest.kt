@@ -1074,6 +1074,44 @@ class NotificationsTest {
         }
     }
 
+    /** The same while the pages on screen are read again together: the refusal comes between two of them. */
+    @Test
+    fun aMarkRefusedWhileThePagesAreReadAgainLeavesNoneOfThemRead() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..6).map { FakeNotificationsBackend.vote("n$it") }
+        f.backend.unread[alice] = 6
+        f.start()
+        f.model.show(); f.idle()
+        f.model.loadMore(); f.idle()
+        assertEquals(2, f.model.current.pages)
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val mark = CompletableDeferred<Unit>()
+        f.backend.markStatus = 500
+        f.app.authBackend.gate = { request ->
+            when {
+                request.url.endsWith("/mark") -> mark.await()
+                request.url.endsWith("/notifications") -> if ("\"since\":\"n3\"" in request.body.orEmpty()) second.await() else first.await()
+            }
+        }
+        val asked = f.backend.of("notifications").size
+        f.env.freshness.onBackground()
+        f.app.monotonic += Freshness.STALE_AFTER_MILLIS
+        f.env.freshness.onForeground()
+        f.model.onForeground()
+        f.step()
+        f.model.markAllRead()
+        f.step()
+        first.complete(Unit)
+        f.step()
+        mark.complete(Unit)
+        f.step()
+        second.complete(Unit)
+        f.idle()
+        assertEquals(asked + 2, f.backend.of("notifications").size, "both pages, once")
+        assertEquals(List(6) { false }, f.model.current.items.map { it.read })
+    }
+
     @Test
     fun markAllDoesNothingOffline() = runTest {
         val f = NotificationFixture(this)

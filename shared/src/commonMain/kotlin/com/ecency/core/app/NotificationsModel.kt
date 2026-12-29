@@ -383,7 +383,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                     val page = env.notificationsApi.notifications(user, filter.apiValue, rows.lastOrNull()?.id.orEmpty())
                     val rate = if (page.any { it.type == "delegations" && "VESTS" in it.amount }) hivePerMVests() else 0.0
                     if (gen != generation || filter != current.filter) return@launch
-                    val fresh = page.map { asMarked(NotificationFormat.row(it, rate, env.proxyBase)) }.distinctBy { it.id }.filter { seen.add(it.id) }
+                    val fresh = page.map { NotificationFormat.row(it, rate, env.proxyBase) }.distinctBy { it.id }.filter { seen.add(it.id) }
                     pages++
                     if (fresh.isEmpty()) {
                         end = true
@@ -397,7 +397,9 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 seenIds.clear()
                 seenIds.addAll(seen)
                 readAt = stamp
-                setState { it.copy(items = rows, endReached = end, pages = pages, loaded = true, error = null, moreError = null) }
+                // by the marks of now: one may have been refused since the first page
+                val marked = rows.map(::asMarked)
+                setState { it.copy(items = marked, endReached = end, pages = pages, loaded = true, error = null, moreError = null) }
                 // the Unread chip: no unread row left in the pages read again, so the next ones follow (once this job ended)
                 if (current.unreadOnly && current.shown.isEmpty()) scope.launch { if (gen == generation) fillUnread() }
             } catch (e: CancellationException) {
