@@ -858,6 +858,35 @@ class WalletModelsTest {
         assertTrue(d.current.recurrent.isEmpty())
     }
 
+    /** A node a block behind lists a cancelled order once more, and one that fails says nothing about the others. */
+    @Test
+    fun aCancelledOrderLeavesTheRequestsAndAFailedReadKeepsTheOthers() = runTest {
+        fun order(id: Int) = """{"id":$id,"created":"2026-10-06T00:00:00","expiration":"2026-10-07T00:00:00","seller":"spike-voter","orderid":$id,"for_sale":1000,"sell_price":{"base":"1.000 HIVE","quote":"0.250 HBD"}}"""
+        val w = world(this)
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        var reads = 0
+        w.rpc["condenser_api.get_open_orders"] = { reads++; "[${order(911)},${order(922)}]" }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(911L, 922L), d.current.pending.map { it.trxIndex })
+        d.cancelOrder(911)
+        d.confirmPrompt()
+        testScheduler.advanceTimeBy(2_500)
+        assertEquals(1, reads, "no node knows more before the next block")
+        assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        testScheduler.advanceUntilIdle()
+        assertTrue(reads > 1)
+        assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        for (answer in listOf<() -> String?>({ throw IllegalStateException("node down") }, { """{"orders":[]}""" })) {
+            w.rpc["condenser_api.get_open_orders"] = { answer() }
+            d.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        }
+    }
+
     /** Review: the wallet details' delete sends an empty memo for a `#` one, as the transfer screen's does. */
     @Test
     fun aScheduleDeletedFromTheWalletDetailsSendsAnEmptyHashMemo() = runTest {

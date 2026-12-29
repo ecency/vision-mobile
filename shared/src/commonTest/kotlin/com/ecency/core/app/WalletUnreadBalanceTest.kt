@@ -207,4 +207,18 @@ class WalletUnreadBalanceTest {
             m.close()
         }
     }
+
+    /** The side chain's own answer: no list is a failed read, and the amount lent out comes with the balance. */
+    @Test
+    fun aFailedSideChainReadIsNoZeroInTheTransferForm() = runTest {
+        val w = WalletWorld(this, tokensJson = tokens)
+        w.http["/private-api/engine-api"] = { HttpResult(200, """{"jsonrpc":"2.0","id":1,"error":{"code":-32603}}""") }
+        fun form(type: String) = w.env.transferModel(AppScreen.Transfer(type, "LEO", "engine"))!!.also {
+            it.start()
+            testScheduler.advanceTimeBy(1_000)
+        }
+        assertTrue(form("transfer").current.balanceFailed)
+        w.http["/private-api/engine-api"] = { HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"LEO","balance":"3.5","stake":"7.25","delegationsOut":"2.00"}]}""") }
+        assertEquals("2", form("undelegate").current.balance, "the wallet was never read here")
+    }
 }
