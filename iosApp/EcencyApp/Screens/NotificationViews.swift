@@ -122,9 +122,15 @@ private struct NotificationListView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         Color.clear.frame(height: 0).id("top")
-                        placeholder(state, mine: mine, empty: items.isEmpty)
+                        placeholder(state, mine: mine)
                         rows(items)
-                        if state.isLoadingMore { ProgressView().padding(.vertical, 16) }
+                        if !items.isEmpty {
+                            if state.isLoadingMore {
+                                ProgressView().padding(.vertical, 16)
+                            } else if let error = state.moreError {
+                                InlineErrorRow(error: error) { notifications.retry() }
+                            }
+                        }
                         Color.clear.frame(height: 60)
                     }
                 }
@@ -169,18 +175,12 @@ private struct NotificationListView: View {
 
     /// RN's placeholder, error with retry (QueryErrorRetry) and "No recent activity" ("No unread notifications" with
     /// the Unread chip).
-    @ViewBuilder private func placeholder(_ state: NotificationsState, mine: Bool, empty: Bool) -> some View {
-        if !mine || (empty && (state.isLoading || !state.loaded)) {
+    @ViewBuilder private func placeholder(_ state: NotificationsState, mine: Bool) -> some View {
+        if !mine || state.isWaiting {
             RowsSkeleton(count: 8, identifier: "notifications-loading")
-        } else if empty, state.error != nil {
-            VStack(spacing: 12) {
-                EsieView(.error)
-                Text(ReadingUiCopy.shared.LOAD_FAILED_RETRY).multilineTextAlignment(.center).foregroundStyle(theme.secondary)
-                    .announces(ReadingUiCopy.shared.LOAD_FAILED_RETRY)
-                Button(UiCopy.shared.TRY_AGAIN_QUESTION) { notifications.retry() }.accessibilityIdentifier("retry")
-            }
-            .padding(.top, 48).padding(.horizontal, 24)
-        } else if empty {
+        } else if state.hasFailed {
+            LoadFailedView { notifications.retry() }
+        } else if state.isEmpty {
             Text(state.emptyText).foregroundStyle(theme.secondary)
                 .accessibilityIdentifier("notifications-empty").esieAbove(.empty).padding(.top, 48)
         }
@@ -200,6 +200,22 @@ private struct NotificationListView: View {
 
     private func tap(_ row: NotificationRow) {
         if let entry = notifications.open(id: row.id) { app.open(entry: entry, fromList: true) }
+    }
+}
+
+/// RN QueryErrorRetry: in place of a list that did not load.
+struct LoadFailedView: View {
+    let retry: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            EsieView(.error)
+            Text(ReadingUiCopy.shared.LOAD_FAILED_RETRY).multilineTextAlignment(.center).foregroundStyle(theme.secondary)
+                .announces(ReadingUiCopy.shared.LOAD_FAILED_RETRY)
+            Button(action: retry) { Text(UiCopy.shared.TRY_AGAIN_QUESTION).foregroundStyle(theme.accentText) }.accessibilityIdentifier("retry")
+        }
+        .padding(.top, 48).padding(.horizontal, 24)
     }
 }
 
@@ -379,9 +395,11 @@ private struct LeaderboardView: View {
             .accessibilityAddTraits(.isHeader)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if state.users.isEmpty, state.isLoading || !state.loaded {
+                    if state.error != nil {
+                        LoadFailedView { board.retry() }
+                    } else if state.users.isEmpty, state.isLoading || !state.loaded {
                         PageLoading()
-                    } else if state.users.isEmpty {
+                    } else if state.isEmpty {
                         Text(UiCopy.shared.NOTHING_HERE).foregroundStyle(theme.secondary).esieAbove(.empty).padding(.top, 48)
                     }
                     ForEach(Array(state.users.enumerated()), id: \.element.username) { index, user in

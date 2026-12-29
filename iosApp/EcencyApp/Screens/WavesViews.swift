@@ -884,6 +884,9 @@ struct ShortsReelsView: View {
     @State private var position: PostKey?
     @State private var visible = false
 
+    /// The page after the last reel ([ShortsState.hasMorePage]): no reel's, so none plays while it is in view.
+    private static let more = PostKey(author: "", permlink: "")
+
     private var model: ShortsModel { shorts.model as! ShortsModel }
 
     var body: some View {
@@ -892,12 +895,10 @@ struct ShortsReelsView: View {
             ZStack {
                 Color.black // media: the shorts player, video full screen
                 if state.items.isEmpty {
-                    if let error = state.error {
-                        Button(L.Native.Ios.Waves.retry(message: error.text)) { model.retry() }.foregroundStyle(.white)
-                    } else if state.loaded {
+                    if state.error == nil, state.loaded {
                         Text(ShortsModel.companion.EMPTY).foregroundStyle(.white).accessibilityIdentifier("shorts-empty")
                     } else {
-                        ProgressView().tint(.white)
+                        ReelsNote(error: state.error, retry: model.retry)
                     }
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
@@ -906,7 +907,9 @@ struct ShortsReelsView: View {
                                 ReelView(item: item, state: state, model: model)
                                     .frame(width: geo.size.width, height: geo.size.height)
                                     .id(item.key)
-                                    .onAppear { if item.key == state.items.suffix(2).first?.key { model.loadMore() } }
+                            }
+                            if state.hasMorePage {
+                                ReelsNote(error: state.error, retry: model.retry).frame(width: geo.size.width, height: geo.size.height).id(Self.more)
                             }
                         }
                         .scrollTargetLayout()
@@ -923,23 +926,48 @@ struct ShortsReelsView: View {
             visible = true
             model.start()
             focus()
-            activate(state)
+            settle(state)
         }
         .onDisappear {
             visible = false
             model.setFocused(focused: false)
         }
         .onChange(of: scenePhase) { _, _ in focus() }
-        .onChange(of: position) { _, _ in activate(shorts.state) }
-        .onChange(of: state.items.count) { _, _ in activate(shorts.state) }
+        .onChange(of: position) { _, _ in settle(shorts.state) }
+        .onChange(of: [state.items.count, state.hasMorePage ? 1 : 0, state.isRefreshing ? 1 : 0]) { old, new in
+            // the page after the last reel is gone: the next reels took its place, or the last one is in view again
+            if position == Self.more, new[1] == 0 { position = state.items.prefix(old[0] + 1).last?.key }
+            settle(shorts.state)
+        }
     }
 
     private func focus() { model.setFocused(focused: visible && scenePhase == .active) }
 
-    /// The reel the pager settled on; before any scroll, the first one.
-    private func activate(_ state: ShortsState) {
-        let key = position.flatMap { p in state.items.first { $0.key == p }?.key } ?? state.items.first?.key
-        model.setActive(key: key)
+    /// The reel the pager settled on plays: before any scroll the first one, none on the page after the last. From the
+    /// last but one on the next page is asked for, also after one that had none to show and after a refresh.
+    private func settle(_ state: ShortsState) {
+        let at = position == Self.more ? state.items.count : state.items.firstIndex { $0.key == position } ?? 0
+        model.setActive(key: at < state.items.count ? state.items[at].key : nil)
+        if !state.items.isEmpty, at >= state.items.count - 2 { model.loadMore() }
+    }
+}
+
+/// On the reels' black: why reels did not load (announced, as a list's error is) with Retry, or the wait for them.
+private struct ReelsNote: View {
+    let error: AppError?
+    let retry: () -> Void
+
+    var body: some View {
+        if let error {
+            VStack(spacing: 12) {
+                Text(error.text).multilineTextAlignment(.center).foregroundStyle(.white)
+                    .announces(error.text, attempt: ObjectAttempt(error), sticky: true)
+                Button(UiCopy.shared.TRY_AGAIN, action: retry).buttonStyle(.prominentFill).accessibilityIdentifier("retry")
+            }
+            .padding(24)
+        } else {
+            ProgressView().tint(.white)
+        }
     }
 }
 

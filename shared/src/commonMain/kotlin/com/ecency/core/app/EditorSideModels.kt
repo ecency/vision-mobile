@@ -58,6 +58,13 @@ data class DraftsState(
     val hasSelection: Boolean get() = if (tab == 1) selectedSchedules.isNotEmpty() else selectedDrafts.isNotEmpty()
     /** The shown tab's list stopped paging for its own failed load (#3782: the list pages as it scrolls, never in a loop). */
     val loadFailed: Boolean get() = if (tab == 1) schedulesFailed else draftsFailed
+
+    /** The shown tab has nothing to list: known only from a load that went through, a failed one says so instead. */
+    val showsEmpty: Boolean get() = loaded && !loadFailed && when (tab) {
+        0 -> !loadingDrafts && drafts.isEmpty() && localDraft == null
+        1 -> !loadingSchedules && schedules.isEmpty()
+        else -> !loadingDrafts && templates.isEmpty()
+    }
 }
 
 class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int) :
@@ -577,7 +584,16 @@ data class SnippetsState(
     val loaded: Boolean = false,
     val endReached: Boolean = false,
     val error: AppError? = null,
-)
+) {
+    /** The last load failed: its error, with a retry ([SnippetsModel.refresh]); snippets already shown stay. */
+    val showsError: Boolean get() = loaded && error != null
+
+    /** The account has no snippets. */
+    val showsEmpty: Boolean get() = loaded && error == null && snippets.isEmpty()
+
+    /** More pages to load; not while an error shows (its retry starts over). */
+    val showsLoadMore: Boolean get() = loaded && !endReached && !showsError
+}
 
 class SnippetsModel internal constructor(private val env: AppEnvironment) : StateModel<SnippetsState>(SnippetsState(), env.dispatchers) {
     private var next: Int? = 0

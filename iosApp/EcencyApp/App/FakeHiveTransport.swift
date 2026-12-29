@@ -23,6 +23,15 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     Thanks for reading.
     """
 
+    /// The body of a fake post: the few posts with one of their own, `body` for every other.
+    static func body(of permlink: String) -> String {
+        switch permlink {
+        case linkingPermlink: linkingBody
+        case DemoHiveTransport.companion.GONE_PLAYERS_PERMLINK: DemoHiveTransport.companion.GONE_PLAYERS_BODY
+        default: body
+        }
+    }
+
     /// Markdown for every fake post: a heading, text, a mention, an external link on its own line and a video.
     /// Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787).
     static let carouselImages = ["https://ecency.com/assets/illustration-decentralization.png", "https://ecency.com/assets/ecency-wallet1.jpg", "https://ecency.com/assets/cover-fallback-day.png"]
@@ -40,7 +49,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
     """
 
     func post(url: String, body: String, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
-        if DemoNetwork.intercept(completionHandler) { return }
+        if DemoNetwork.intercept(url, body, completionHandler) { return }
         completionHandler(answerSync(body), nil)
     }
 
@@ -131,8 +140,8 @@ final class FakeHiveTransport: NSObject, RpcTransport {
             result = params["last"] == nil ? authors.map { [$0, $0 == "spike-bob" ? "member" : "guest", NSNull(), "2026-01-01T00:00:00"] } : []
         case "bridge.account_notifications":
             result = params["last_id"] == nil
-                ? (1...3).map { ["id": "\(100 - $0)", "type": "subscribe", "msg": "@\(authors[$0]) subscribed to Spike Community",
-                                 "date": "2026-10-01T10:0\($0):00", "score": 50, "url": "c/hive-100001"] as [String: Any] }
+                ? (1...(DemoRetry.shared.on ? 50 : 3)).map { ["id": "\(100 - $0)", "type": "subscribe", "msg": "@\(authors[$0 % authors.count]) subscribed to Spike Community",
+                                 "date": String(format: "2026-10-01T10:%02d:00", $0), "score": 50, "url": "c/hive-100001"] as [String: Any] }
                 : []
         case "condenser_api.lookup_accounts":
             let prefix = ((request["params"] as? [Any])?.first as? String) ?? ""
@@ -304,7 +313,7 @@ final class FakeHiveTransport: NSObject, RpcTransport {
         let root = (rootAuthor, rootPermlink)
         var all: [[String: Any]] = [
             entry(author: rootAuthor, permlink: rootPermlink, title: "Fixture post",
-                  body: rootPermlink == linkingPermlink ? linkingBody : FakeHiveTransport.body, children: 5, votes: 9,
+                  body: body(of: rootPermlink), children: 5, votes: 9,
                   replies: ["spike-bob/re-c1", "spike-carol/re-c2"]),
             entry(author: "spike-bob", permlink: "re-c1", parent: root, depth: 1, body: "First fixture comment.",
                   replies: ["spike-dave/re-r1"]),
@@ -379,12 +388,21 @@ final class FakeHiveTransport: NSObject, RpcTransport {
 
 /// `-demoNetwork hold` keeps every fake Hive and REST call waiting (2 minutes), `-demoNetwork fail` answers each with a
 /// 503: every screen's first load stays in its loading state, or shows its error state (ThemedBackgroundUITests).
+/// `-demoNetwork retry` answers what follows a list's first page and the leaderboard with a 503 at first ([DemoRetry]).
 enum DemoNetwork {
-    static let mode = UserDefaults.standard.string(forKey: "demoNetwork")
+    static let mode: String? = {
+        let mode = UserDefaults.standard.string(forKey: "demoNetwork")
+        DemoRetry.shared.on = mode == "retry"
+        return mode
+    }()
 
     /// True when the mode answered (or will answer) the call instead of the fake data.
-    static func intercept(_ completionHandler: @escaping (HttpResult?, Error?) -> Void) -> Bool {
+    static func intercept(_ url: String, _ body: String?, _ completionHandler: @escaping (HttpResult?, Error?) -> Void) -> Bool {
         switch mode {
+        case "retry":
+            guard let answer = DemoRetry.shared.answer(url: url, body: body, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)) else { return false }
+            completionHandler(answer, nil)
+            return true
         case "hold":
             DispatchQueue.global().asyncAfter(deadline: .now() + 120) { completionHandler(HttpResult(status: 503, body: "offline"), nil) }
             return true
@@ -406,7 +424,7 @@ final class FakeRestHttp: NSObject, AuthHttp {
     init(fallback: AuthHttp) { self.fallback = fallback }
 
     func send(request: AuthHttpRequest, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
-        if DemoNetwork.intercept(completionHandler) { return }
+        if DemoNetwork.intercept(request.url, request.body, completionHandler) { return }
         if let body = Self.answer(request.url) {
             completionHandler(HttpResult(status: 200, body: body), nil)
         } else {
@@ -433,10 +451,10 @@ final class FakeRestHttp: NSObject, AuthHttp {
         if url.contains("/private-api/waves/trending/tags") { return #"[{"tag":"hive","posts":12},{"tag":"art","posts":7},{"tag":"photography","posts":3}]"# }
         if url.contains("/private-api/waves/shorts") {
             if url.contains("cursor=") { return "[]" }
-            return "[" + ["clip-one", "clip-two", "clip-three"].enumerated().map { i, p in
+            return "[" + (["clip-one", "clip-two", "clip-three"].enumerated().map { i, p in
                 wave(author: i == 1 ? "spike-bob" : "spike-carol", permlink: p, body: "Short number \(i + 1) https://play.3speak.tv/embed?v=spike-carol/\(p)",
                      extra: #","video":{"platform":"3speak","author":"spike-carol","permlink":"\#(p)","embed_url":"https://play.3speak.tv/embed?v=spike-carol/\#(p)","thumbnail_url":null,"duration_secs":20}"#)
-            }.joined(separator: ",") + "]"
+            } + DemoRetry.shared.moreOfAPage(size: 20)).joined(separator: ",") + "]"
         }
         if url.contains("/private-api/waves/feed") {
             if url.contains("cursor=") { return "[]" }

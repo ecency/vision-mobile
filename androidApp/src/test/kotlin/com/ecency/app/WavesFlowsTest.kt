@@ -1,10 +1,13 @@
 package com.ecency.app
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -19,6 +22,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -63,6 +70,12 @@ class WavesFlowsTest {
            "timestamp":"2026-10-06T11:00:00+00:00","pending_payout_value":"0.100 HBD","net_votes":2,"children":1,"host":"ecency.waves","_cursor":"c-$permlink"
            ${if (video) ""","video":{"platform":"3speak","author":"$author","permlink":"v-$permlink","embed_url":"https://play.3speak.tv/embed?v=$author/v-$permlink","thumbnail_url":null}""" else ""}}"""
 
+    /** The answer for the page after the reels' first one; null: there is none. */
+    @Volatile private var nextReels: HttpResult? = null
+
+    /** A full page has 20 rows; those without a video are no reels. */
+    private fun noReels(ids: IntRange) = ids.map { row("frank", "n$it") }
+
     /** Replaces the For you page when set. */
     @Volatile private var feedOverride: String? = null
 
@@ -75,7 +88,12 @@ class WavesFlowsTest {
             "/waves/feed" in url && "following=" in url -> HttpResult(200, "[${row("friend", "f1")}]")
             "/waves/feed" in url && "tag=hive" in url -> HttpResult(200, "[${row("tagged", "t1")}]")
             "/waves/feed" in url -> HttpResult(200, "[${row("alice", "w1", body = "Hello #hive world")},${row("bob", "w2")}]")
-            "/waves/shorts" in url -> HttpResult(200, "[${row("carol", "s1", video = true)},${row("dave", "s2", video = true)}]")
+            "/waves/shorts" in url && "cursor=c-n40" in url -> HttpResult(200, "[${row("grace", "s4", video = true)}]")
+            "/waves/shorts" in url && "cursor=" in url -> nextReels ?: HttpResult(200, "[]")
+            "/waves/shorts" in url -> {
+                val rest = if (nextReels == null) emptyList() else noReels(3..20)
+                HttpResult(200, (listOf(row("carol", "s1", video = true), row("dave", "s2", video = true)) + rest).joinToString(",", "[", "]"))
+            }
             "api/embed" in url -> HttpResult(200, """{"videoUrl":"https://play.3speak.tv/hls?u=${url.substringAfterLast('/')}"}""")
             "trending/tags" in url -> HttpResult(200, """[{"tag":"art","posts":3}]""")
             else -> HttpResult(200, "[]")
@@ -197,6 +215,15 @@ class WavesFlowsTest {
             .assert(androidx.compose.ui.test.hasContentDescription("Profile of @alice"))
             .assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button))
         compose.onAllNodes(hasTestTag("wave:body") and hasAnyAncestor(hasTestTag("wave:alice/w1")))[0].performClick()
+        waitFor("postScreen")
+    }
+
+    @Test
+    fun aVeryLongWaveShowsItsStartAndMoreOpensItsThread() {
+        feedOverride = "[${row("alice", "w1", body = (1..700).joinToString("\\n\\n") { "Line $it" })}]"
+        launch()
+        openWaves()
+        click("body-more")
         waitFor("postScreen")
     }
 
@@ -560,6 +587,94 @@ class WavesFlowsTest {
         waitFor("wave:alice/w1")
         compose.await("playing.isEmpty()") { playing.isEmpty() }
         assertEquals(1, wavesRequests.count { "api/embed" in it })
+    }
+
+    private fun reelPages() = wavesRequests.count { "/waves/shorts" in it }
+
+    private fun openReels() {
+        env.prefs.putString(com.ecency.core.app.WavesTabsModel.CONTAINERS_KEY, "shorts")
+        launch()
+        openWaves()
+        click("waves:tab:container:shorts")
+        waitFor("reel:carol/s1")
+    }
+
+    private fun nextReel() {
+        val before = playing.toList()
+        compose.onNodeWithTag("shorts").performTouchInput { swipeUp() }
+        compose.await("another page is in view") { playing.toList() != before }
+    }
+
+    /** The next reels did not load: a page after the last one says so, aloud too, and nothing plays on it. */
+    private fun openReelsUpToRetry() {
+        nextReels = HttpResult(400, "")
+        // where failures are reported, the screen shows the report's code
+        env.crashReporter = object : com.ecency.core.app.CrashReporter {
+            override fun capture(report: com.ecency.core.app.CrashReport) {}
+            override fun breadcrumb(category: String, message: String, data: Map<String, String>) {}
+        }
+        openReels()
+        nextReel()
+        compose.await("the second reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        nextReel()
+        waitFor("retry")
+        val why = compose.onNode(hasText("Error code", substring = true))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithTag("retry").assert(hasText("Try again")).fetchSemanticsNode().boundsInRoot
+        val page = compose.onNodeWithTag("shorts").fetchSemanticsNode().boundsInRoot
+        with(compose.density) {
+            assertTrue("$why keeps away from the edges of $page", why.left - page.left >= 16.dp.toPx() && page.right - why.right >= 16.dp.toPx())
+            assertTrue("a gap between $why and $button", button.top - why.bottom >= 8.dp.toPx())
+        }
+        compose.await("nothing plays") { playing.isEmpty() }
+        assertEquals(2, reelPages())
+    }
+
+    @Test
+    fun retryBringsTheNextReelsInItsPlace() {
+        openReelsUpToRetry()
+        nextReels = HttpResult(200, "[${row("erin", "s3", video = true)}]")
+        click("retry")
+        waitFor("reel:erin/s3")
+        compose.await("the next reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s3") }
+        assertEquals(3, reelPages())
+        assertFalse(exists("retry"))
+    }
+
+    /** Of a page may be left nothing to show (muted authors, bots): the one after it is asked for at once. */
+    @Test
+    fun aPageWithoutReelsIsFollowedByTheNextOne() {
+        nextReels = HttpResult(200, noReels(21..40).joinToString(",", "[", "]"))
+        openReels()
+        compose.await("the page after it") { reelPages() == 3 }
+        repeat(2) { nextReel() }
+        compose.await("its reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s4") }
+        assertEquals("nothing is asked for past the end", 3, reelPages())
+    }
+
+    /** Only a reel or two came and the next ones did not load: a pull to refresh asks for them again too. */
+    @Test
+    fun aRefreshAsksForTheNextReelsAgain() {
+        openReelsUpToRetry()
+        fun back() = compose.onNodeWithTag("shorts").performTouchInput { swipeDown() }
+        for (reel in listOf("v-s2", "v-s1")) {
+            back()
+            compose.await("$reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=$reel") }
+        }
+        nextReels = HttpResult(200, "[${row("erin", "s3", video = true)}]")
+        back()
+        compose.await("the first page, then the next one") { reelPages() == 4 }
+        repeat(2) { nextReel() }
+        compose.await("the next reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s3") }
+    }
+
+    @Test
+    fun withoutMoreReelsTheLastOneIsInViewAgain() {
+        openReelsUpToRetry()
+        nextReels = HttpResult(200, "[]")
+        click("retry")
+        compose.await("the last reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        assertFalse(exists("retry"))
     }
 
     @Test

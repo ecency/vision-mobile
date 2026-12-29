@@ -372,7 +372,7 @@ class WavesFeedModel internal constructor(
         val startedIn = generation
         val stamp = env.freshness.stamp()
         val fresh = try {
-            build(visible(env.waves.api.feed(params)), user, promoted = false)
+            build(visible(env.waves.api.feed(params).entries), user, promoted = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -407,9 +407,7 @@ class WavesFeedModel internal constructor(
 
     private suspend fun build(entries: List<WaveEntry>, user: String?, promoted: Boolean): List<WaveItem> {
         val warn = NsfwMode.of(env.prefs) == NsfwMode.WARN
-        return withContext(dispatchers.render) {
-            entries.distinctBy { it.post.key }.map { WaveItems.build(env, it, user, promoted, local = false, nsfwWarn = warn) }
-        }
+        return dispatchers.rows(entries.distinctBy { it.post.key }, "waves.item") { WaveItems.build(env, it, user, promoted, local = false, nsfwWarn = warn) }
     }
 
     private fun loadPromoted(startedIn: Int, user: String?) {
@@ -441,7 +439,7 @@ class WavesFeedModel internal constructor(
             return
         }
         if (reset) pager = null
-        val activePager = pager ?: WavesPager(params.limit) { cursor -> env.waves.api.feed(params, cursor) }.also { pager = it }
+        val activePager = pager ?: WavesPager { cursor -> env.waves.api.feed(params, cursor) }.also { pager = it }
         setState {
             it.copy(
                 isLoading = reset && !refreshing,

@@ -759,7 +759,15 @@ struct CommunityActivitiesScreen: View {
                 .accessibilityIdentifier("activity-\(row.id)")
                 .onAppear { if index >= state.items.count - 3 { activities.loadMore() } }
             }
-            if state.loadingMore { ListLoadingRow(topPadding: 0) }
+            if state.loadingMore {
+                ListLoadingRow(topPadding: 0)
+            } else if let error = state.error {
+                if state.items.isEmpty {
+                    ErrorStateView(error: error, sticky: true) { activities.retry() }
+                } else {
+                    InlineErrorRow(error: error) { activities.retry() }.listRowInsets(EdgeInsets()).listStateRow()
+                }
+            }
         }
         .listStyle(.plain)
         .themedList()

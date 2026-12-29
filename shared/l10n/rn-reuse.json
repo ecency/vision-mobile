@@ -160,6 +160,7 @@
   "chats.ban-reason-spray": "You're paused from posting because the same message went to several channels at once.",
   "chats.ban-remaining-soon": "in under a minute",
   "chats.banned_from_chat": "Unusual activity detected. Please try again after some time.",
+  "chats.channel": "Channel",
   "chats.channel_members": "Channel Members",
   "chats.channel_options": "Channel options",
   "chats.channels": "Channels",

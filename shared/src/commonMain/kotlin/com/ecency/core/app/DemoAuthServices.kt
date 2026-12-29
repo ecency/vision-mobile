@@ -31,6 +31,7 @@ object DemoAuthServices {
         val demoChat = DemoChat(nowMillis).also { chat = it }
         val http = AuthHttp { request ->
             if (demoChat.holdSignIn && "/api/mattermost/bootstrap" in request.url) delay(120_000)
+            DemoRetry.answer(request.url, request.body, nowMillis())?.let { return@AuthHttp it }
             demoChat.http(request)?.let { return@AuthHttp it }
             DemoWallet.http(request.url, request.body)?.let { return@AuthHttp it }
             demoBlog(request.method, request.url, request.body)?.let { return@AuthHttp it }
@@ -205,7 +206,7 @@ object DemoAuthServices {
     /** Synthetic answers of the Ecency private API calls the profile area makes (bookmarks, favourites, tags, Pro). */
     private fun demoPrivateApi(url: String, nowMillis: Long, body: String? = null): HttpResult? {
         val path = url.substringAfter("/private-api/", "").takeIf { it.isNotEmpty() } ?: return null
-        fun wrapped(data: String) = HttpResult(200, """{"data":$data,"pagination":{"total":2,"limit":20,"offset":0,"has_next":false}}""")
+        fun wrapped(data: String) = HttpResult(200, """{"data":$data,"pagination":{"total":2,"limit":20,"offset":0,"has_next":${DemoRetry.on && "offset=0" in path}}}""")
         return when {
             path == "notifications" -> HttpResult(200, demoNotifications(nowMillis / 1000))
             path == "notifications/unread" -> HttpResult(200, """{"count":3}""")
@@ -217,8 +218,13 @@ object DemoAuthServices {
             )
             // waves and shorts: synthetic rows shaped like the combined feed's, so demo runs never show live content
             path.startsWith("promoted-entries") -> HttpResult(200, "[]")
+            path == "public/bots" -> HttpResult(200, "[]")
             path.startsWith("waves/trending/tags") -> HttpResult(200, """[{"tag":"hive","posts":12},{"tag":"art","posts":7},{"tag":"photography","posts":3}]""")
-            path.startsWith("waves/shorts") -> HttpResult(200, if ("cursor=" in path) "[]" else "[${demoWave("spike-carol", "clip-one", "A synthetic short", video = true)}]")
+            path.startsWith("waves/shorts") -> HttpResult(
+                200,
+                if ("cursor=" in path) "[]"
+                else (listOf(demoWave("spike-carol", "clip-one", "A synthetic short", video = true)) + DemoRetry.moreOfAPage(20)).joinToString(",", "[", "]"),
+            )
             path.startsWith("waves/feed") -> HttpResult(
                 200,
                 when {
@@ -456,7 +462,7 @@ object DemoAuthServices {
         """{"_id":"demo-o$i","title":"Older draft $i","body":"An older synthetic draft.","tags":"spike","modified":"2026-09-${day}T10:00:00.000Z","created":"2026-09-${day}T10:00:00.000Z","meta":{}}"""
     }
 
-    private fun demoWave(author: String, permlink: String, body: String, video: Boolean = false): String =
+    internal fun demoWave(author: String, permlink: String, body: String, video: Boolean = false): String =
         """{"id":1,"author":"$author","permlink":"$permlink","title":"","body":${Json.encodeToString(body)},"json_metadata":{"app":"ecency/4.0.0-mobile","tags":["waves"]},""" +
             """"timestamp":"2026-10-06T11:00:00+00:00","pending_payout_value":"0.250 HBD","net_votes":3,"children":2,"tip_count":0,"host":"ecency.waves","_cursor":"c-$permlink"""" +
             (if (video) ""","video":{"platform":"3speak","author":"$author","permlink":"$permlink","embed_url":"https://play.3speak.tv/embed?v=$author/$permlink","thumbnail_url":null,"duration_secs":20}""" else "") + "}"

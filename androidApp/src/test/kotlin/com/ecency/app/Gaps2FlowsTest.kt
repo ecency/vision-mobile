@@ -500,6 +500,20 @@ class Gaps2FlowsTest {
         compose.await("collapsed again") { !exists("comment:dave/re-two") }
     }
 
+    /** A comment is one row of the list, drawn in one go; its own page draws it as it is scrolled. */
+    @Test
+    fun aVeryLongCommentShowsItsStartAndMoreOpensItsPage() {
+        node.commentBodyExtra = (1..700).joinToString("") { "\\n\\nLine $it" }
+        openPost()
+        compose.scrollListTo("postList", hasTestTag("comment:carol/re-one"))
+        waitFor("body-more")
+        assertEquals("the rest", 0, compose.onAllNodes(androidx.compose.ui.test.hasText("Line 700")).fetchSemanticsNodes().size)
+        fun reads() = node.sent.count { "get_discussion" in it && "carol" in it }
+        assertEquals(0, reads())
+        click("body-more")
+        compose.await("the comment's own page") { reads() == 1 }
+    }
+
     private fun threadOfTwo() {
         node.extra = { method, _ ->
             if (method == "bridge.get_discussion") {

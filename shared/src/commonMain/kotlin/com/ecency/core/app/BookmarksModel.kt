@@ -30,6 +30,7 @@ data class PagedList<T>(
     val pages: Int = 0,
 ) {
     val hasMore: Boolean get() = nextOffset != null
+    val isEmpty: Boolean get() = loaded && !isLoading && items.isEmpty() && error == null
 }
 
 data class BookmarksState(
@@ -46,17 +47,19 @@ data class BookmarksState(
         else -> bookmarks.isLoading || favorites.isLoading
     }
 
-    fun error(tab: BookmarksTab): AppError? = when (tab) {
-        BookmarksTab.BOOKMARKS -> bookmarks.error
-        BookmarksTab.FAVORITES -> favorites.error
-        BookmarksTab.TAGS -> tags.error
-    }
+    /** More is on its way below [tab]'s rows. */
+    fun isLoadingMore(tab: BookmarksTab): Boolean = list(tab).isLoadingMore
 
-    /** RN "Nothing here" when a loaded list is empty. */
-    fun isEmpty(tab: BookmarksTab): Boolean = when (tab) {
-        BookmarksTab.BOOKMARKS -> bookmarks.loaded && bookmarks.items.isEmpty() && bookmarks.error == null
-        BookmarksTab.FAVORITES -> favorites.loaded && favorites.items.isEmpty() && favorites.error == null
-        BookmarksTab.TAGS -> tags.loaded && tags.items.isEmpty() && tags.error == null
+    /** Why [tab] did not load; without rows only once its placeholder is gone. */
+    fun error(tab: BookmarksTab): AppError? = list(tab).let { if (it.items.isEmpty() && isLoading(tab)) null else it.error }
+
+    /** RN "Nothing here" when a loaded list is empty, once the placeholder is gone. */
+    fun isEmpty(tab: BookmarksTab): Boolean = list(tab).isEmpty && !isLoading(tab)
+
+    internal fun list(tab: BookmarksTab): PagedList<*> = when (tab) {
+        BookmarksTab.BOOKMARKS -> bookmarks
+        BookmarksTab.FAVORITES -> favorites
+        BookmarksTab.TAGS -> tags
     }
 }
 
@@ -75,31 +78,28 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
     }
 
     /** Loads the three lists unless already loaded. */
-    fun start() = BookmarksTab.entries.forEach { if (!list(it).loaded && jobs[it]?.isActive != true) load(it, reset = true) }
+    fun start() = BookmarksTab.entries.forEach { if (!current.list(it).loaded && jobs[it]?.isActive != true) load(it, reset = true) }
 
     fun refresh() = BookmarksTab.entries.forEach { load(it, reset = true) }
 
     fun loadMore(tab: BookmarksTab) {
-        val l = list(tab)
+        val l = current.list(tab)
         if (jobs[tab]?.isActive == true || !l.loaded || !l.hasMore || l.error != null) return
         load(tab, reset = false)
     }
 
+    /** Asks again for what failed: the next page, or the list from its start (a refresh drops the place of the next page). */
     fun retry(tab: BookmarksTab) {
         if (jobs[tab]?.isActive == true) return
-        load(tab, reset = !list(tab).loaded || list(tab).items.isEmpty())
+        val l = current.list(tab)
+        load(tab, reset = l.items.isEmpty() || !l.hasMore, below = l.items.isNotEmpty())
     }
 
-    private fun list(tab: BookmarksTab): PagedList<*> = when (tab) {
-        BookmarksTab.BOOKMARKS -> current.bookmarks
-        BookmarksTab.FAVORITES -> current.favorites
-        BookmarksTab.TAGS -> current.tags
-    }
-
-    private fun load(tab: BookmarksTab, reset: Boolean) {
+    /** [below]: the wait shows below the rows. */
+    private fun load(tab: BookmarksTab, reset: Boolean, below: Boolean = !reset) {
         jobs[tab]?.cancel()
-        val offset = if (reset) 0 else (list(tab).nextOffset ?: return)
-        update(tab) { it.copy(isLoading = reset, isLoadingMore = !reset, error = null) }
+        val offset = if (reset) 0 else (current.list(tab).nextOffset ?: return)
+        update(tab) { it.copy(isLoading = !below, isLoadingMore = below, error = null, nextOffset = if (reset) null else offset) }
         jobs[tab] = scope.launch {
             try {
                 env.session.awaitLoaded()
