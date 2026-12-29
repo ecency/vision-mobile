@@ -32,6 +32,9 @@ data class WalletCurrency(val code: String, val symbol: String) {
  * `Amounts` (POSIX).
  */
 object WalletFormat {
+    /** In place of a figure that is not known (RN's total before its first load): never a zero. */
+    const val UNKNOWN = "--.--"
+
     /** [value] with [decimals] decimals (JS toFixed rounding) and the app language's grouping and separators. */
     fun grouped(value: Double, decimals: Int): String = LocaleFormat.fixed(value, decimals)
 

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -73,6 +74,7 @@ import com.ecency.core.app.PostCard
 import com.ecency.core.app.ReceiveQr
 import com.ecency.core.app.RecurrentCopy
 import com.ecency.core.app.SendPhase
+import com.ecency.core.app.TransferCopy
 import com.ecency.core.app.WalletCopy
 import com.ecency.core.app.UiCopy
 import com.ecency.core.app.WalletUiCopy
@@ -125,7 +127,7 @@ fun WalletTab(env: AppEnvironment, host: AppHost, username: String, list: LazyLi
             items(rows, key = { it.symbol }) { row ->
                 AssetCard(row, onOpen = { push(AppScreen.AssetDetails(row.symbol)) }, onClaim = {
                     if (row.pendingText == null && row.symbol == "POINTS") push(AppScreen.of(com.ecency.core.app.RouteName.BOOST, username)) else model.claim(row.symbol)
-                })
+                }, onRetry = model::refresh)
             }
         }
     }
@@ -197,7 +199,7 @@ fun JournalNotice(entry: JournalEntry, onDismiss: () -> Unit) {
 
 /** RN AssetCard: icon, symbol and name, balance and fiat, the claim button when something is pending. */
 @Composable
-private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit) {
+private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit, onRetry: () -> Unit) {
     val colors = LocalEcencyColors.current
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(colors.lightBackground)
@@ -214,6 +216,7 @@ private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit) {
                 row.fiatText?.let { Text(it, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("assetFiat:${row.symbol}")) }
             }
         }
+        if (row.item.unread) BalanceFailed("assetFailed:${row.symbol}", onRetry)
         val pending = row.pendingText
         // RN ClaimButton: the pill at its own width, centred in the card (claimContainer justifyContent center)
         if (pending != null || row.symbol == "POINTS") Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
@@ -228,6 +231,16 @@ private fun AssetCard(row: AssetRow, onOpen: () -> Unit, onClaim: () -> Unit) {
             }
         }
     }
+}
+
+/** A balance that could not be read says so; a tap asks for it again (as on the transfer form). */
+@Composable
+private fun BalanceFailed(tag: String, onRetry: () -> Unit) {
+    Text(
+        TransferCopy.BALANCE_FAILED, color = LocalEcencyColors.current.redText, fontSize = 13.sp,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onRetry, role = Role.Button).heightIn(min = 48.dp)
+            .wrapContentHeight(Alignment.CenterVertically).testTag(tag),
+    )
 }
 
 /** RN receiveQrSheet. */
@@ -311,6 +324,7 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                                 }
                             }
                         }
+                        if (state.asset?.unread == true) BalanceFailed("detailsFailed", model::refresh)
                         state.summary.forEach { r ->
                             Row(
                                 // a row that opens a list is a 48 dp target: the delegation rows sit next to each other

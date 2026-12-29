@@ -188,6 +188,21 @@ class ManageAssetsTest {
         assertEquals(listOf(bnb, leo), w.writtenTokens())
     }
 
+    /** A token of the side chain named like a coin has its own name and logo, and is none of the account's coins. */
+    @Test
+    fun aTokenNamedLikeACoinIsNotShownAsTheCoin() = runTest {
+        val w = world(this, tokens = """[{"symbol":"BNB","type":"ENGINE","meta":{"show":true}}]""")
+        w.http["/private-api/engine-api"] = { HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"HIVE","balance":"9","stake":"0"},{"account":"spike-voter","symbol":"BEE","balance":"9","stake":"0"}]}""") }
+        val m = w.opened(this)
+        val picked = m.current.selected.single()
+        assertEquals("BNB", picked.name)
+        assertEquals(null, picked.iconUrl)
+        assertEquals(listOf("BEE", "LEO"), m.current.available.map { it.symbol }.sorted())
+        // nor when the portfolio cannot be read
+        w.http["/wallet-api/portfolio-v2"] = { HttpResult(500, "") }
+        assertEquals(listOf("BEE"), w.opened(this).current.available.map { it.symbol })
+    }
+
     /** A profile only in the old json_metadata moves along: hivemind reads nothing of it once a posting one exists. */
     @Test
     fun savingTokensKeepsAProfileStillInTheOldMetadata() = runTest {

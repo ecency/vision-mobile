@@ -1277,12 +1277,12 @@ class WalletActionsTest {
         try {
             swapAcceptedNow(w, m, amount = "3", left = "9.345")
             m.reset()
-            assertEquals(9.345, m.current.balance, 0.0001, "12.345 less the 3 swapped, before any reload")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "12.345 less the 3 swapped, before any reload")
             // a pull to refresh, sent after the swap, reads 12.345 less the whole 3: that read has it
             w.env.wallet.refresh()
             advance(100)
             assertEquals(9.345, w.env.wallet.current.item("HIVE")?.liquid)
-            assertEquals(9.345, m.current.balance, 0.0001, "not taken off that read again")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "not taken off that read again")
         } finally {
             m.close()
         }
@@ -1300,13 +1300,13 @@ class WalletActionsTest {
             m.reset()
             w.env.wallet.refresh()
             advance(100)
-            assertEquals(6.345, m.current.balance, 0.0001, "the swap's 3 are still committed, whatever the balance dropped by")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "the swap's 3 are still committed, whatever the balance dropped by")
             // the swap lands: its order is in the history and the balance down by it too
             w.ordersInHistory = true
             hiveLeft(w, "6.345")
             w.env.wallet.refresh()
             advance(100)
-            assertEquals(6.345, m.current.balance, 0.0001, "a read with the swap's own order takes it off at once")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "a read with the swap's own order takes it off at once")
         } finally {
             m.close()
         }
@@ -1322,10 +1322,10 @@ class WalletActionsTest {
             w.ordersInHistory = false
             m.reset()
             advance(3_500)
-            assertEquals(6.345, m.current.balance, 0.0001, "no order on chain yet: still taken off")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "no order on chain yet: still taken off")
             w.ordersInHistory = true
             advance(5_500)
-            assertEquals(9.345, m.current.balance, 0.0001, "a short look finds the order, long before the swap's expiration")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "a short look finds the order, long before the swap's expiration")
         } finally {
             m.close()
         }
@@ -1340,7 +1340,7 @@ class WalletActionsTest {
             w.ordersInHistory = false
             m.reset()
             advance(3_500)
-            assertEquals(6.345, m.current.balance, 0.0001, "no order on chain yet: still taken off")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "no order on chain yet: still taken off")
             // the next short look fails
             val portfolio = w.http.getValue("/wallet-api/portfolio-v2")
             w.http["/wallet-api/portfolio-v2"] = { HttpResult(503, "") }
@@ -1348,7 +1348,7 @@ class WalletActionsTest {
             w.http["/wallet-api/portfolio-v2"] = portfolio
             w.ordersInHistory = true
             advance(5_500)
-            assertEquals(9.345, m.current.balance, 0.0001, "the look after the failed one finds the order within seconds")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "the look after the failed one finds the order within seconds")
         } finally {
             m.close()
         }
@@ -1365,11 +1365,11 @@ class WalletActionsTest {
             hiveLeft(w, "12.345")
             advance(keySettle - 10_000)
             assertEquals(12.345, w.env.wallet.current.item("HIVE")?.liquid, "the scheduled reload landed")
-            assertEquals(9.345, m.current.balance, 0.0001, "accepted is not decided: the swap stays off")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "accepted is not decided: the swap stays off")
             // it landed, and 1 HIVE came in
             hiveLeft(w, "10.345")
             advance(15_000)
-            assertEquals(10.345, m.current.balance, 0.0001, "decided: the read stands as read")
+            assertEquals(10.345, m.current.balance!!, 0.0001, "decided: the read stands as read")
         } finally {
             m.close()
         }
@@ -1382,10 +1382,10 @@ class WalletActionsTest {
         try {
             swapAcceptedNow(w, m, amount = "3", left = "12.345")
             m.reset()
-            assertEquals(9.345, m.current.balance, 0.0001)
+            assertEquals(9.345, m.current.balance!!, 0.0001)
             // it expired unincluded (or its order was cancelled): the 3 HIVE never left, or came back
             advance(keySettle + 5_000)
-            assertEquals(12.345, m.current.balance, 0.0001, "past its expiration the chain's balance stands")
+            assertEquals(12.345, m.current.balance!!, 0.0001, "past its expiration the chain's balance stands")
         } finally {
             m.close()
         }
@@ -1403,9 +1403,9 @@ class WalletActionsTest {
             // by the phone's clock it expired; a pull to refresh asks the chain
             w.env.wallet.refresh()
             advance(100)
-            assertEquals(9.345, m.current.balance, 0.0001, "the chain has not passed its expiration: still off")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "the chain has not passed its expiration: still off")
             advance(5 * 60_000L)
-            assertEquals(12.345, m.current.balance, 0.0001, "past it on the chain's clock: it never landed")
+            assertEquals(12.345, m.current.balance!!, 0.0001, "past it on the chain's clock: it never landed")
         } finally {
             m.close()
         }
@@ -1418,19 +1418,19 @@ class WalletActionsTest {
         try {
             swapAcceptedNow(w, m, amount = "4", left = "8.345")
             m.reset()
-            assertEquals(8.345, m.current.balance, 0.0001)
+            assertEquals(8.345, m.current.balance!!, 0.0001)
             advance(20_000)
-            assertEquals(8.345, m.current.balance, 0.0001, "the reload after it read the 4 gone: off once")
+            assertEquals(8.345, m.current.balance!!, 0.0001, "the reload after it read the 4 gone: off once")
             m.setAmount("2")
             m.next()
             m.confirm()
             hiveLeft(w, "6.345")
             untilAccepted(m)
             m.reset()
-            assertEquals(6.345, m.current.balance, 0.0001, "the second off the read that has the first")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "the second off the read that has the first")
             advance(5_000)
             assertEquals(6.345, w.env.wallet.current.item("HIVE")?.liquid, "the reload after the second landed")
-            assertEquals(6.345, m.current.balance, 0.0001, "each taken off once")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "each taken off once")
         } finally {
             m.close()
         }
@@ -1449,14 +1449,14 @@ class WalletActionsTest {
             m.confirm()
             untilAccepted(m)
             m.reset()
-            assertEquals(6.345, m.current.balance, 0.0001)
+            assertEquals(6.345, m.current.balance!!, 0.0001)
             advance(5_000)
             assertEquals(8.345, w.env.wallet.current.item("HIVE")?.liquid, "the reloads landed")
-            assertEquals(6.345, m.current.balance, 0.0001, "the first shown and gone, the second still off")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "the first shown and gone, the second still off")
             hiveLeft(w, "6.345")
             w.env.wallet.refresh()
             advance(100)
-            assertEquals(6.345, m.current.balance, 0.0001, "both shown: each off once")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "both shown: each off once")
         } finally {
             m.close()
         }
@@ -1474,7 +1474,7 @@ class WalletActionsTest {
             portfolioReads(w, "12.345")
             advance(keySettle + 5_000)
             assertEquals(12.345, w.env.wallet.current.item("HIVE")?.liquid, "the portfolio still lags")
-            assertEquals(9.5, m.current.balance, 0.0001, "the chain's balance, not the portfolio's")
+            assertEquals(9.5, m.current.balance!!, 0.0001, "the chain's balance, not the portfolio's")
         } finally {
             m.close()
         }
@@ -1491,13 +1491,13 @@ class WalletActionsTest {
         try {
             again.start()
             advance(500)
-            assertEquals(9.345, again.current.balance, 0.0001, "the new screen knows the swap the closed one sent")
+            assertEquals(9.345, again.current.balance!!, 0.0001, "the new screen knows the swap the closed one sent")
             advance(5_000)
             // a deposit after the reload that showed the swap
             w.chainHive = "9.5"
             w.env.wallet.refresh()
             advance(100)
-            assertEquals(9.5, again.current.balance, 0.0001, "and the reads after it are not reduced again")
+            assertEquals(9.5, again.current.balance!!, 0.0001, "and the reads after it are not reduced again")
         } finally {
             again.close()
         }
@@ -1524,7 +1524,7 @@ class WalletActionsTest {
         try {
             again.start()
             advance(500)
-            assertEquals(9.345, again.current.balance, 0.0001, "the swap no screen saw end is still off")
+            assertEquals(9.345, again.current.balance!!, 0.0001, "the swap no screen saw end is still off")
         } finally {
             again.close()
         }
@@ -1544,17 +1544,17 @@ class WalletActionsTest {
             advance(WalletSends.CHECK_BOUND_MILLIS - 10_000)
             repeat(400) { if (m.current.phase !is SendPhase.Unconfirmed) advance(500) }
             assertIs<SendPhase.Unconfirmed>(m.current.phase)
-            assertEquals(9.345, m.current.balance, 0.0001, "its own form takes it off as the outcome lands")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "its own form takes it off as the outcome lands")
             m.close()
             val again = w.env.tradeModel("HIVE")
             try {
                 again.start()
                 advance(500)
-                assertEquals(9.345, again.current.balance, 0.0001, "it may have landed: off")
+                assertEquals(9.345, again.current.balance!!, 0.0001, "it may have landed: off")
                 advance(30 * 60_000L)
-                assertEquals(9.345, again.current.balance, 0.0001, "a transaction may live an hour")
+                assertEquals(9.345, again.current.balance!!, 0.0001, "a transaction may live an hour")
                 advance(40 * 60_000L)
-                assertEquals(12.345, again.current.balance, 0.0001, "past any lifetime the chain's balance stands")
+                assertEquals(12.345, again.current.balance!!, 0.0001, "past any lifetime the chain's balance stands")
             } finally {
                 again.close()
             }
@@ -1575,7 +1575,7 @@ class WalletActionsTest {
             m.confirm()
             advance(2_000)
             assertIs<TradePrompt.Alert>(m.current.prompt, "the chain refused it")
-            assertEquals(12.345, m.current.balance, 0.0001, "nothing left the wallet")
+            assertEquals(12.345, m.current.balance!!, 0.0001, "nothing left the wallet")
         } finally {
             m.close()
         }
@@ -1598,12 +1598,12 @@ class WalletActionsTest {
             m.confirm()
             untilAccepted(m)
             m.reset()
-            assertEquals(9.345, m.current.balance, 0.0001)
+            assertEquals(9.345, m.current.balance!!, 0.0001)
             w.gates.remove("condenser_api.get_accounts")
             gate.complete(Unit)
             advance(500)
             assertEquals(9.345, w.env.wallet.current.item("HIVE")?.liquid, "the earlier read landed")
-            assertEquals(6.345, m.current.balance, 0.0001, "that read cannot have the swap, even one 3 HIVE lower")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "that read cannot have the swap, even one 3 HIVE lower")
         } finally {
             m.close()
         }
@@ -1630,10 +1630,10 @@ class WalletActionsTest {
             gate.complete(Unit)
             untilAccepted(m)
             m.reset()
-            assertEquals(6.345, m.current.balance, 0.0001)
+            assertEquals(6.345, m.current.balance!!, 0.0001)
             w.chainHive = "9.5"
             advance(keySettle + 5_000)
-            assertEquals(9.5, m.current.balance, 0.0001, "taken off once, not twice for good")
+            assertEquals(9.5, m.current.balance!!, 0.0001, "taken off once, not twice for good")
         } finally {
             m.close()
         }
@@ -1648,13 +1648,13 @@ class WalletActionsTest {
             swapAcceptedNow(w, m, amount = "3", left = "12.345")
             m.reset()
             advance(5_000)
-            assertEquals(9.345, m.current.balance, 0.0001, "the reload's read, the swap off it")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "the reload's read, the swap off it")
             // account reads fail from now on; the portfolio has something else
             w.rpc["condenser_api.get_accounts"] = { "[]" }
             portfolioReads(w, "12.5")
             advance(keySettle * 3)
             assertEquals(12.5, w.env.wallet.current.item("HIVE")?.liquid, "reloads landed, their account reads failed")
-            assertEquals(9.345, m.current.balance, 0.0001, "the last chain read stands and no read settled the swap")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "the last chain read stands and no read settled the swap")
         } finally {
             m.close()
         }
@@ -2030,7 +2030,7 @@ class WalletActionsTest {
             swapAcceptedNow(w, m, amount = "3", left = "9.345")
             m.reset()
             advance(keySettle + 5_000)
-            assertEquals(9.345, m.current.balance, 0.0001, "settled")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "settled")
             // a node stuck ten minutes back answers the next load: no swap there, and nothing left to take off
             val stuck = TestApp.NOW + testScheduler.currentTime - 10 * 60_000L
             w.chainClock = { stuck }
@@ -2038,7 +2038,7 @@ class WalletActionsTest {
             w.env.wallet.refresh()
             advance(100)
             assertEquals(12.345, w.env.wallet.current.item("HIVE")?.liquid, "the load landed")
-            assertEquals(9.345, m.current.balance, 0.0001, "a read behind the last never moves the chain read back")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "a read behind the last never moves the chain read back")
         } finally {
             m.close()
         }
@@ -2052,7 +2052,7 @@ class WalletActionsTest {
             swapAcceptedNow(w, m, amount = "3", left = "9.345")
             m.reset()
             advance(keySettle + 5_000)
-            assertEquals(9.345, m.current.balance, 0.0001, "settled")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "settled")
             // the time read never answers; the account read comes from a node without the swap
             val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             w.gates["condenser_api.get_dynamic_global_properties"] = gate
@@ -2060,7 +2060,7 @@ class WalletActionsTest {
             w.env.wallet.refresh()
             advance(60_000)
             assertEquals(12.345, w.env.wallet.current.item("HIVE")?.liquid, "the load landed")
-            assertEquals(9.345, m.current.balance, 0.0001, "an account read with no chain time to place it is set aside")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "an account read with no chain time to place it is set aside")
             w.gates.remove("condenser_api.get_dynamic_global_properties")
             gate.complete(Unit)
         } finally {
@@ -2079,10 +2079,10 @@ class WalletActionsTest {
             val portfolio = w.http.getValue("/wallet-api/portfolio-v2")
             w.http["/wallet-api/portfolio-v2"] = { HttpResult(503, "") }
             advance(30_000)
-            assertEquals(9.345, m.current.balance, 0.0001)
+            assertEquals(9.345, m.current.balance!!, 0.0001)
             w.http["/wallet-api/portfolio-v2"] = portfolio
             advance(keySettle + WalletModel.NODE_LAG_MILLIS * 2)
-            assertEquals(12.345, m.current.balance, 0.0001, "a later look, booked by the failed one, settled it")
+            assertEquals(12.345, m.current.balance!!, 0.0001, "a later look, booked by the failed one, settled it")
         } finally {
             m.close()
         }
@@ -2107,7 +2107,7 @@ class WalletActionsTest {
             m.reset()
             advance(5_000)
             assertEquals(9.345, w.env.wallet.current.item("HIVE")?.liquid, "the reload landed")
-            assertEquals(6.345, m.current.balance, 0.0001, "the transfer's 3 are not the swap's: it stays off")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "the transfer's 3 are not the swap's: it stays off")
         } finally {
             m.close()
         }
@@ -2127,7 +2127,7 @@ class WalletActionsTest {
             w.env.wallet.refresh()
             advance(100)
             assertEquals(9.345, w.env.wallet.current.item("HIVE")?.liquid, "the read has the transfer")
-            assertEquals(6.345, m.current.balance, 0.0001, "the transfer's 3 are not the swap's: it stays off")
+            assertEquals(6.345, m.current.balance!!, 0.0001, "the transfer's 3 are not the swap's: it stays off")
         } finally {
             m.close()
         }
@@ -2154,9 +2154,9 @@ class WalletActionsTest {
             // not in a block yet when the reload reads
             advance(5_000)
             assertEquals(12.345, w.env.wallet.current.item("HIVE")?.liquid, "the reload landed")
-            assertEquals(9.345, m.current.balance, 0.0001, "its signed expiration, a minute on, has not passed")
+            assertEquals(9.345, m.current.balance!!, 0.0001, "its signed expiration, a minute on, has not passed")
             advance(keySettle + 5_000)
-            assertEquals(12.345, m.current.balance, 0.0001, "past it on the chain: it never landed")
+            assertEquals(12.345, m.current.balance!!, 0.0001, "past it on the chain: it never landed")
         } finally {
             m.close()
         }

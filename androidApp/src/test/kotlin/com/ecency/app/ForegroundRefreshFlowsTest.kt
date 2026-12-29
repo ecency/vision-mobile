@@ -186,12 +186,15 @@ class ForegroundRefreshFlowsTest {
         node.auth.rest = { r ->
             if (r.url.endsWith("/wallet-api/portfolio-v2")) HttpResult(
                 200,
-                """{"wallets":[{"name":"Hive","symbol":"HIVE","layer":"hive","balance":12.345,"fiatRate":0.25,"precision":3,"actions":[],"pendingRewards":0,"liquid":12.345}]}""",
+                // whole: one that lacks an asset of the account is asked for again
+                listOf("POINTS" to "points", "HP" to "hive", "HIVE" to "hive", "HBD" to "hive").joinToString(",", """{"wallets":[""", "]}") { (symbol, layer) ->
+                    """{"name":"$symbol","symbol":"$symbol","layer":"$layer","balance":12.345,"fiatRate":0.25,"precision":3,"actions":[],"pendingRewards":0}"""
+                },
             ) else null
         }
         fun reads() = node.auth.requests.count { it.url.endsWith("/wallet-api/portfolio-v2") }
         compose.setContent { EcencyTheme(dark = false) { EcencyApp(env, host, Navigator(NavState().selectTab(AppTab.WALLET))) } }
-        waitFor("asset:HIVE")
+        waitFor("asset:POINTS")
         val before = reads()
 
         away(Freshness.STALE_AFTER_MILLIS - 1)
@@ -200,6 +203,6 @@ class ForegroundRefreshFlowsTest {
 
         away(Freshness.STALE_AFTER_MILLIS)
         compose.await("the portfolio was read again") { idleMain(); reads() > before }
-        assertTrue(exists("asset:HIVE"))
+        assertTrue(exists("asset:POINTS"))
     }
 }

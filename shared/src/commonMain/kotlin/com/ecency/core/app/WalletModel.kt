@@ -21,6 +21,7 @@ import kotlin.math.abs
 data class AssetRow(
     val item: PortfolioItem,
     val name: String,
+    /** The amount, or [WalletFormat.UNKNOWN] when it could not be read ([PortfolioItem.unread]). */
     val balanceText: String,
     /** "$12.34", null without a fiat rate. */
     val fiatText: String?,
@@ -37,7 +38,8 @@ data class WalletState(
     val rows: List<AssetRow> = emptyList(),
     /** Everything the portfolio answered (the total counts all of it, as RN); a claimed reward it still reports reads 0. */
     val all: List<PortfolioItem> = emptyList(),
-    val totalText: String = "--.--",
+    /** The value of [all], or [WalletFormat.UNKNOWN] before a load and while one of the account's own coins or its price is missing. */
+    val totalText: String = WalletFormat.UNKNOWN,
     val updatedAtMillis: Long? = null,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -115,6 +117,8 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                     served = emptyList()
                     servedFor = null
                     override = null
+                    unreadAsk?.cancel()
+                    unreadAsks = 0
                     setState { WalletState() }
                     if (e.username != null) load(refresh = false)
                 }
@@ -147,10 +151,14 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
     /** Pull to refresh, the header's refresh icon, the app coming to the foreground (RN guards with !isFetching). */
     fun refresh() {
         if (job?.isActive == true) return
+        unreadAsks = 0
         load(refresh = true)
     }
 
-    fun retry() = load(refresh = false)
+    fun retry() {
+        unreadAsks = 0
+        load(refresh = false)
+    }
 
     /** The portfolio again without the spinner (README "Foreground refresh"; asset details on show). */
     internal fun refreshQuietly() {
@@ -180,6 +188,21 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 load(refresh = true)
                 env.emit(AppEvent.WalletSent(user))
             }
+        }
+    }
+
+    private var unreadAsk: Job? = null
+
+    /** How often a balance that could not be read was asked for again since the last answer that had them all, or the last pull. */
+    private var unreadAsks = 0
+
+    /** [items] lack a balance: often a coin of another chain that did not answer in time, and does a moment later. */
+    private fun askForUnread(items: List<PortfolioItem>) {
+        unreadAsk?.cancel()
+        if (items.none { it.unread }) unreadAsks = 0
+        else if (unreadAsks++ < UNREAD_ASKS) unreadAsk = scope.launch {
+            delay(UNREAD_ASK_MILLIS)
+            if (!env.freshness.inBackground) refreshQuietly()
         }
     }
 
@@ -315,7 +338,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         } catch (e: Exception) {
             // not reported: rethrown (the caller maps it) unless the claim landed after all
             val fresh = runCatching { api.portfolio(user, current.currency.code, true) }.getOrNull()
-            if (fresh?.firstOrNull { it.symbol == "POINTS" }?.pendingRewards == 0.0) true else throw e
+            if (fresh?.firstOrNull { it.symbol == "POINTS" && !it.unread }?.pendingRewards == 0.0) true else throw e
         }
     }
 
@@ -427,7 +450,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
             return null
         }
         val account = current.account ?: return null
-        val base = chainRead?.takeIf { it.account == account }?.liquid?.get(symbol) ?: current.item(symbol)?.let(::liquid) ?: return null
+        val base = chainRead?.takeIf { it.account == account }?.liquid?.get(symbol) ?: current.item(symbol)?.takeUnless { it.unread }?.let(::liquid) ?: return null
         val pending = swaps.filter { it.account == account && it.symbol == symbol }.sumOf { it.amount }
         return (base - pending).coerceAtLeast(0.0)
     }
@@ -656,6 +679,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 val selection = tokens?.let(::selectionFor) ?: current.selection
                 served = if (refresh && servedFor == key) merged(served, items, selection) else items
                 servedFor = key
+                askForUnread(items)
                 // the chain read only moves forward: one without a head time, or from a node behind the last, is set
                 // aside (a failed one too), and settles nothing
                 val head = chainNow?.headTimeMillis
@@ -690,12 +714,22 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
      * [DEFAULT_ASSETS], which a whole answer always holds) and the symbol is still in [selection], so a partial answer
      * (POINTS alone after quick claims) never drops a row or the total's share of it, while a token turned off in Manage
      * Assets (the enabled-only portfolio leaves it out) or one a whole answer no longer has goes, with its value and any
-     * stale pending reward. A full load ([retry], the first load, a currency or account change) replaces.
+     * stale pending reward. A balance that could not be read keeps the last one, and one without a price the last price.
+     * A full load ([retry], the first load, a currency or account change) replaces.
      */
     private fun merged(old: List<PortfolioItem>, fresh: List<PortfolioItem>, selection: List<String>): List<PortfolioItem> {
         val bySymbol = fresh.associateBy { it.symbol }
-        val partial = DEFAULT_ASSETS.any { it !in bySymbol }
-        val kept = old.mapNotNull { bySymbol[it.symbol] ?: it.takeIf { partial && it.symbol in selection } }
+        val partial = DEFAULT_ASSETS.any { bySymbol[it]?.unread != false }
+        val kept = old.mapNotNull { last ->
+            // in a partial answer a side chain token may have the symbol of the coin that is missing
+            val now = bySymbol[last.symbol]?.takeUnless { partial && it.layer != last.layer }
+            when {
+                now == null -> last.takeIf { partial && it.symbol in selection }
+                now.layer != last.layer -> now
+                now.unread -> last
+                else -> now.copy(fiatRate = now.fiatRate ?: last.fiatRate)
+            }
+        }
         val known = old.mapTo(HashSet()) { it.symbol }
         return kept + fresh.filter { it.symbol !in known }
     }
@@ -732,14 +766,16 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
             AssetRow(
                 item = item,
                 name = WalletCopy.assetName(item),
-                balanceText = WalletFormat.amount(item.balance),
-                fiatText = item.fiatRate?.let { WalletFormat.fiat(item.balance * it, s.currency) },
+                balanceText = if (item.unread) WalletFormat.UNKNOWN else WalletFormat.amount(item.balance),
+                fiatText = item.fiatRate?.takeUnless { item.unread }?.let { WalletFormat.fiat(item.balance * it, s.currency) },
                 pendingText = if (item.pendingRewards > 0) "${WalletFormat.amount(item.pendingRewards)} ${item.symbol}" else null,
                 claiming = claimKey(s.account, item.symbol) in claimingNow,
             )
         }
+        // without one of the account's own coins, or its price, a total would look like lost money (SDK 2.12.7's wallet)
+        val known = s.loaded && all.none { it.layer == AssetLayer.HIVE && (it.unread || it.balance > 0 && it.fiatRate == null) }
         val total = all.sumOf { it.balance * (it.fiatRate ?: 0.0) }
-        return s.copy(all = all, rows = rows, totalText = if (s.loaded) WalletFormat.fiat(total, s.currency) else "--.--")
+        return s.copy(all = all, rows = rows, totalText = if (known) WalletFormat.fiat(total, s.currency) else WalletFormat.UNKNOWN)
     }
 
     /**
@@ -755,7 +791,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         private const val CLAIM_EPSILON = 1e-9
 
         /** RN DEFAULT_ASSETS. */
-        val DEFAULT_ASSETS = listOf("POINTS", "HP", "HIVE", "HBD")
+        val DEFAULT_ASSETS = PortfolioItem.OWN.keys.toList()
 
         /** SDK refetchInterval. */
         const val POLL_MILLIS = 120_000L
@@ -767,6 +803,10 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         val CLAIM_REREAD_MILLIS = listOf(2_000L, 3_000L, 5_000L, 10_000L, 20_000L)
 
         const val AFTER_BROADCAST_DELAY_MILLIS = 3_000L
+
+        /** A balance that could not be read is asked for again this soon, [UNREAD_ASKS] times at most: the poll goes on after. */
+        const val UNREAD_ASK_MILLIS = 5_000L
+        const val UNREAD_ASKS = 3
 
         /** Half of 0.001, the chain's smallest HIVE/HBD amount: float noise in a balance comparison. */
         private const val HALF_UNIT = 0.0005

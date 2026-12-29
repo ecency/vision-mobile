@@ -196,8 +196,8 @@ class WalletReloadMergeTest {
         }
         val s = w.env.wallet.current
         assertEquals(bob, s.account)
-        assertEquals(listOf("POINTS"), s.rows.map { it.symbol })
-        assertEquals("7.000", s.rows.single().balanceText)
-        assertEquals(listOf("POINTS"), s.all.map { it.symbol })
+        // the coins its answer lacks are there, without an amount
+        assertEquals(listOf("7.000", "--.--", "--.--", "--.--"), s.rows.map { it.balanceText })
+        assertEquals(listOf("POINTS", "HP", "HIVE", "HBD"), s.all.map { it.symbol })
     }
 }

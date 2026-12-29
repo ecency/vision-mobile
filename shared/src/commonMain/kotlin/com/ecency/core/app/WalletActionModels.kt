@@ -91,7 +91,8 @@ data class TradeState(
     val from: String = "HIVE",
     val fromAmount: String = "",
     val toAmount: Double = 0.0,
-    val balance: Double = 0.0,
+    /** What of [from] can be swapped, null until it was read. */
+    val balance: Double? = null,
     val rateText: String? = null,
     val bookLoading: Boolean = true,
     val quote: SwapQuote? = null,
@@ -126,7 +127,10 @@ data class TradeState(
     /** The typed amount through the one amount reading (".5" is 0.5); 0 when empty or not an amount. */
     val fromValue: Double get() = Dec.of(fromAmount)?.toString()?.toDouble() ?: 0.0
 
-    val moreThanBalance: Boolean get() = fromValue > balance
+    /** The balance as shown, a placeholder until one was read. */
+    val balanceText: String get() = balance?.let { LocaleFormat.toFixed(it, 3) } ?: WalletFormat.UNKNOWN
+
+    val moreThanBalance: Boolean get() = balance != null && fromValue > balance
 
     val errors: List<String>
         get() = if (finished) emptyList() else buildList {
@@ -138,7 +142,7 @@ data class TradeState(
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
 
     val continueEnabled: Boolean
-        get() = !bookLoading && !moreThanBalance && quote?.invalidAmount != true && fromValue > 0 && toAmount > 0 && !busy && actionId == null && !finished
+        get() = !bookLoading && balance != null && !moreThanBalance && quote?.invalidAmount != true && fromValue > 0 && toAmount > 0 && !busy && actionId == null && !finished
 }
 
 sealed interface TradePrompt {
@@ -199,7 +203,7 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     }
 
     // less the swaps no chain read is known to include (WalletModel.available), so "New Swap" never offers them again
-    private fun balance() = setState { s -> env.wallet.available(s.from)?.let { s.copy(balance = it) } ?: s }
+    private fun balance() = setState { it.copy(balance = env.wallet.available(it.from)) }
 
     private suspend fun loadBook() {
         try {
@@ -245,8 +249,11 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         requote()
     }
 
-    /** RN: a tap on the balance fills the whole balance. */
-    fun useBalance() = setAmount(Num.fixed(SwapCalculator.strip3(current.balance), 3))
+    /** RN: a tap on the balance fills the whole balance. One that could not be read is asked for again. */
+    fun useBalance() {
+        val balance = current.balance ?: return env.wallet.refresh()
+        setAmount(Num.fixed(SwapCalculator.strip3(balance), 3))
+    }
 
     /** RN handleAssetChange: the other side, with the previous "to" amount as the new "from". */
     fun flip() {
@@ -694,7 +701,7 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
             }
             if (user == null) return@launch
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
-            fun bal(sym: String) = all.firstOrNull { it.symbol == sym }?.let { Amounts.fixed(Num.fixed(it.liquid ?: it.balance, 3), 3) }.orEmpty()
+            fun bal(sym: String) = all.firstOrNull { it.symbol == sym && !it.unread }?.let { Amounts.fixed(Num.fixed(it.liquid ?: it.balance, 3), 3) }.orEmpty()
             val engine = all.filter { it.layer == AssetLayer.ENGINE && it.balance > 0 }.sortedBy { it.symbol }
                 .map { TipCurrency(it.symbol, it.precision.takeIf { p -> p in 0..8 } ?: 8, Amounts.tokenQuantity(it.balance.toString(), it.precision), true) }
             setState { s ->
@@ -833,14 +840,15 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
             }
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
             val selectable = all.filter { it.layer != AssetLayer.HIVE && it.layer != AssetLayer.POINTS }.map(::selectable).toMutableList()
-            // RN: engine balances the portfolio did not list can still be picked
+            // RN: engine balances the portfolio did not list can still be picked, but none named like a coin
             runCatching { env.walletApi.engineBalances(user) }.getOrNull()?.keys?.forEach { sym ->
-                if (selectable.none { it.symbol == sym }) selectable += SelectableAsset(sym, sym, null, AssetLayer.ENGINE)
+                if (selectable.none { it.symbol == sym } && !PortfolioItem.isTaken(sym, all)) selectable += SelectableAsset(sym, sym, null, AssetLayer.ENGINE)
             }
             // the profile says what an entry is, the balances only its name and logo: an engine token may have an external wallet's symbol
             val selected = existing.filter { it.show && it.type != "HIVE" && it.symbol != "SPK" }.map { t ->
-                val known = selectable.firstOrNull { it.symbol == t.symbol }
-                SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE)
+                val layer = if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE
+                val known = selectable.firstOrNull { it.symbol == t.symbol && it.layer == layer }
+                SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, layer)
             }
             setState { it.copy(selected = selected, available = selectable.filter { a -> selected.none { s -> s.symbol == a.symbol } }, isLoading = false) }
         }

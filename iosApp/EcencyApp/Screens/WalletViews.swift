@@ -47,7 +47,7 @@ struct WalletTabView: View {
                 AssetCardView(row: row) { app.push(AppScreenAssetDetails(symbol: row.symbol), fromList: true) } onClaim: {
                     if row.pendingText == nil && row.symbol == "POINTS" { app.push(AppScreenCompanion.shared.of(route: .boost, arg: user)) }
                     else { model.claim(symbol: row.symbol) }
-                }
+                } onRetry: { model.refresh() }
                 .listRowSeparator(.hidden)
                 // the phone's 16 pt beside the cards, also where the list is a column beside the user menu (two
                 // panes), whose default row margin is none
@@ -170,6 +170,7 @@ struct AssetCardView: View {
     let row: AssetRow
     let onOpen: () -> Void
     let onClaim: () -> Void
+    let onRetry: () -> Void
     @Environment(\.appTheme) private var theme
 
     private var assetName: some View {
@@ -212,6 +213,7 @@ struct AssetCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier("asset-\(row.symbol)")
+            if row.item.unread { BalanceFailedButton(id: "asset-failed-\(row.symbol)", action: onRetry) }
             // RN ClaimButton: the pill at its own width, centred in the card (claimContainer justifyContent center)
             if row.pendingText != nil || row.symbol == "POINTS" {
                 HStack(spacing: 0) {
@@ -237,6 +239,22 @@ struct AssetCardView: View {
             .frame(minHeight: minTapTarget)
         }
         .buttonStyle(.borderless).disabled(row.claiming).accessibilityIdentifier("claim-\(row.symbol)")
+    }
+}
+
+/// A balance that could not be read says so; a tap asks for it again (as on the transfer form).
+private struct BalanceFailedButton: View {
+    let id: String
+    let action: () -> Void
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Text(TransferCopy.shared.BALANCE_FAILED).font(.footnote).foregroundStyle(theme.dangerText).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: minTapTarget, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless).accessibilityIdentifier(id)
     }
 }
 
@@ -466,6 +484,7 @@ struct AssetDetailsView: View {
                         .buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.OPEN_ANALYTICS).largeContent(UiCopy.shared.OPEN_ANALYTICS, appIcon: .chartLine).accessibilityIdentifier("open-analytics")
                 }
             }
+            if s.asset?.unread == true { BalanceFailedButton(id: "details-failed") { model.refresh() } }
             ForEach(Array(s.summary.enumerated()), id: \.offset) { _, r in
                 Button { if let o = r.opens { sheet = o } } label: {
                     // label and value stack at accessibility sizes instead of squeezing each other

@@ -353,7 +353,11 @@ class WalletApi(
 
     // ---- Ecency ----
 
-    /** `POST {host}/wallet-api/portfolio-v2 {username, onlyEnabled, currency}` (SDK getPortfolioQueryOptions). */
+    /**
+     * `POST {host}/wallet-api/portfolio-v2 {username, onlyEnabled, currency}` (SDK getPortfolioQueryOptions). A side chain
+     * token named like another asset is left out ([PortfolioItem.isTaken]): the app finds an asset by its symbol. One of the
+     * account's own assets that the answer lacks comes as [PortfolioItem.unread].
+     */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun portfolio(username: String, currency: String, onlyEnabled: Boolean): List<PortfolioItem> {
         val body = rest.post("$host/wallet-api/portfolio-v2", buildJsonObject {
@@ -364,7 +368,8 @@ class WalletApi(
             // RN: SPK support removed
             .filter { it.symbol.uppercase() !in setOf("SPK", "LARYNX", "LP") }
         if (items.isEmpty()) throw EcencyHttpException(200, "Portfolio payload contained no tokens")
-        return items
+        val kept = items.filterNot { it.layer == AssetLayer.ENGINE && PortfolioItem.isTaken(it.symbol, items) }
+        return kept + PortfolioItem.OWN.filterKeys { own -> kept.none { it.symbol == own } }.map { (symbol, layer) -> PortfolioItem.unread(symbol, layer, fiat) }
     }
 
     /** `POST /private-api/points {username}`: balance and unclaimed points. */

@@ -106,11 +106,11 @@ class WalletCurrencyTest {
         }
     }
 
-    /** A rate of 0 is 0 in every currency: the sign still follows. */
+    /** Nothing is worth 0 in every currency: the sign still follows. */
     @Test
     fun anUnchangedRateTakesTheNewSignToo() = runTest {
         val w = world(this)
-        w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, WalletWorld.PORTFOLIO.replace("\"fiatRate\":0.25", "\"fiatRate\":0")) }
+        w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, WalletWorld.PORTFOLIO.replace("\"balance\":12.345", "\"balance\":0")) }
         val details = w.env.assetDetailsModel("HIVE")
         details.start()
         testScheduler.advanceUntilIdle()

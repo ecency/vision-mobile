@@ -454,7 +454,7 @@ struct TradeView: View {
             } else {
                 Section {
                     WalletField(label: "\(tcopy.FROM) (\(s.from))", text: binding(model.current.fromAmount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "trade-from")
-                    Button(UiCopy.shared.balance(amount: "\(LocaleFormat.shared.toFixed(value: s.balance, decimals: 3)) \(s.from)")) { model.useBalance() }.font(.footnote).accessibilityIdentifier("trade-balance")
+                    Button(UiCopy.shared.balance(amount: "\(s.balanceText) \(s.from)")) { model.useBalance() }.font(.footnote).accessibilityIdentifier("trade-balance")
                     Button { model.flip() } label: { Image(appIcon: .sort).tapTarget() }.accessibilityLabel(WalletUiCopy.shared.SWAP).frame(maxWidth: .infinity).disabled(s.busy).accessibilityIdentifier("trade-flip")
                     Text("\(tcopy.TO) (\(bidiValue(s.to))): \(bidiValue(LocaleFormat.shared.toFixed(value: s.toAmount, decimals: 3)))").bold().accessibilityIdentifier("trade-to")
                     if let rate = s.rateText { Text(rate).font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("trade-rate") }
