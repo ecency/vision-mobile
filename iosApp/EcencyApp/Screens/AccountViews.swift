@@ -67,13 +67,20 @@ struct AccountSwitcherSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(UiCopy.shared.DONE) { dismiss() } } }
         }
         .alert(AccountCopy.shared.LOGOUT_TITLE, isPresented: Binding(get: { confirmLogout != nil }, set: { if !$0 { confirmLogout = nil } }), presenting: confirmLogout) { name in
-            Button(UiCopy.shared.CANCEL, role: .cancel) {}.accessibilityIdentifier("logout-cancel")
+            Button(UiCopy.shared.CANCEL, role: .cancel) { askAgain([name]) }.accessibilityIdentifier("logout-cancel")
             Button(AccountCopy.shared.LOGOUT, role: .destructive) { app.logout(name) }.accessibilityIdentifier("logout-confirm")
-        } message: { name in Text("@\(name)") }
+        } message: { name in Text(app.env.ownerKeys.logoutMessage(text: "@\(name)", names: [name]) ?? "") }
         .alert(AccountCopy.shared.LOGOUT_ALL_TITLE, isPresented: $confirmAll) {
-            Button(UiCopy.shared.CANCEL, role: .cancel) {}
+            Button(UiCopy.shared.CANCEL, role: .cancel) { askAgain(session.state.accounts.map(\.username)) }
             Button(AccountCopy.shared.LOGOUT, role: .destructive) { app.logoutAll(); dismiss() }
+        } message: {
+            if let warning = app.env.ownerKeys.logoutMessage(text: nil, names: session.state.accounts.map(\.username)) { Text(warning) }
         }
+    }
+
+    /// A key the sign-out named can be saved now: its question comes in a sheet of its own, once this one is gone.
+    private func askAgain(_ names: [String]) {
+        if app.env.ownerKeys.askAgain(names: names) { dismiss() }
     }
 
     private func switchTo(_ account: AccountSummary) {

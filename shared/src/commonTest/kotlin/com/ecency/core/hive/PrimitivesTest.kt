@@ -26,6 +26,8 @@ class PrimitivesTest {
         assertEquals("112", Base58.encode(byteArrayOf(0, 0, 1)))
         assertContentEquals(byteArrayOf(0, 0, 1), Base58.decode("112"))
         assertFailsWith<IllegalArgumentException> { Base58.decode("0OIl") }
+        assertEquals(Base58.MAX_LENGTH, Base58.decode("1".repeat(Base58.MAX_LENGTH)).size)
+        assertFailsWith<IllegalArgumentException>("too long to be read") { Base58.decode("1".repeat(Base58.MAX_LENGTH + 1)) }
     }
 
     /** The step by step division Base58 is defined by, against the one the app uses, for every length up to a few keys and one long input. */

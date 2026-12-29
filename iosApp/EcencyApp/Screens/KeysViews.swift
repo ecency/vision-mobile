@@ -20,8 +20,6 @@ struct BackupKeysSheet: View {
     @State private var copied = false
     /// The window is recorded, mirrored or AirPlayed (Viewport.swift `onSceneCaptureChange`).
     @State private var captured = false
-    /// The app is not active (app switcher, control centre, a system prompt): the sheet shows its cover.
-    @State private var covered = false
     /// A screenshot was taken while keys were on screen: revealed keys were hidden, and the sheet says so.
     @State private var screenshotNotice = false
 
@@ -69,23 +67,17 @@ struct BackupKeysSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { model.dismiss() }.accessibilityIdentifier("keys-close") } }
         }
-        .overlay { if covered { KeysPrivacyCover() } }
-        .accessibilityIdentifier("backup-keys")
-        .onAppear { model.start() }
-        // the cover goes up when the app stops being active, before the system takes its app switcher snapshot;
-        // the lock window's cover only exists once the app is locked, which is later
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in covered = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in covered = false }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+        .keysPrivacy(onScreenshot: {
             let shown = observed.state.rows.contains { $0.revealed }
             model.hideAll()
             if shown || !ScreenShield.isAvailable { screenshotNotice = true }
-        }
-        .onChange(of: state.phase) { _, phase in if phase == .closed { dismiss() } }
-        .onSceneCaptureChange { isCaptured in
+        }, onCapture: { isCaptured in
             captured = isCaptured
             if isCaptured { model.hideAll() }
-        }
+        })
+        .accessibilityIdentifier("backup-keys")
+        .onAppear { model.start() }
+        .onChange(of: state.phase) { _, phase in if phase == .closed { dismiss() } }
         .interactiveDismissDisabled(state.isImporting)
         // RN settings.keys_warning: Cancel leaves, Set PIN opens the new PIN pad
         .alert(copy.WARNING, isPresented: .constant(state.phase == .needsPin)) {
@@ -146,7 +138,7 @@ private struct KeyBoxView: View {
         VStack(alignment: .leading, spacing: 6) {
             AdaptiveStack {
                 Text(row.label).font(.subheadline.bold()).accessibilityAddTraits(.isHeader).foregroundStyle(theme.text).accessibilityIdentifier("key-label-\(row.role.name)")
-                FormRowGap()
+                FormRowGap(minLength: 12)
                 if let note = row.note {
                     // the owner row: public only, nothing to reveal and nothing to import (RN offers "Import Private")
                     Text(note).font(.caption).foregroundStyle(theme.secondary).accessibilityIdentifier("key-note-\(row.role.name)")
@@ -182,7 +174,7 @@ private struct KeyBoxView: View {
     }
 }
 
-/// What covers the keys sheet while the app is not active.
+/// What covers a sheet with keys while the app is not active.
 private struct KeysPrivacyCover: View {
     @Environment(\.appTheme) private var theme
 
@@ -195,16 +187,43 @@ private struct KeysPrivacyCover: View {
     }
 }
 
+/// What a sheet that shows keys does around them (the keys sheet, the owner key question). The cover goes up when the app
+/// stops being active, before the system takes its app switcher snapshot; the lock window's cover only exists once the
+/// app is locked, which is later.
+private struct KeysPrivacy: ViewModifier {
+    let onScreenshot: () -> Void
+    let onCapture: (Bool) -> Void
+    /// The app is not active (app switcher, control centre, a system prompt).
+    @State private var covered = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay { if covered { KeysPrivacyCover() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in covered = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in covered = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in onScreenshot() }
+            .onSceneCaptureChange(onCapture)
+    }
+}
+
+extension View {
+    func keysPrivacy(onScreenshot: @escaping () -> Void, onCapture: @escaping (Bool) -> Void) -> some View {
+        modifier(KeysPrivacy(onScreenshot: onScreenshot, onCapture: onCapture))
+    }
+}
+
 /// The fallback when `ScreenShield` is not available: the value is on screen only while the box is pressed, so
 /// a screenshot or a glance needs a finger held down. Nothing of the value is exposed to accessibility here.
 struct HoldToShowValue: View {
     let value: String
+    /// nil: as many as it takes.
+    var lines: Int? = 1
     @State private var held = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         Text(held ? value : (value.isEmpty ? "" : L.Native.Ios.Keys.holdToShow))
-            .font(.system(.footnote, design: .monospaced)).lineLimit(1).truncationMode(.tail)
+            .font(.system(lines == 1 ? .footnote : .body, design: .monospaced)).lineLimit(lines).truncationMode(.tail)
             .foregroundStyle(held ? theme.text : theme.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -213,13 +232,15 @@ struct HoldToShowValue: View {
     }
 }
 
-/// One line of text that screenshots, screen recordings and mirroring leave out: the label lives in the canvas
+/// Text that screenshots, screen recordings and mirroring leave out, on one line or all of it: the label lives in the canvas
 /// view UIKit draws secure text entry in. iOS has no public switch for this, so it fails closed: when a secure
 /// field has no subview of that class (`isShielding` false) the label is put nowhere and nothing is drawn, and
 /// the sheet falls back to `HoldToShowValue`. A unit test checks the class on the running iOS.
 struct ScreenShield: UIViewRepresentable {
     let text: String
     let color: UIColor
+    /// 1: cut with dots, at the keys sheet's size. 0: all of it, larger, in as many lines as it takes (to write it down).
+    var lines = 1
 
     /// The part of the class name of the view a secure `UITextField` draws its text in (`_UITextLayoutCanvasView`).
     static let secureCanvasMarker = "LayoutCanvasView"
@@ -274,7 +295,21 @@ struct ScreenShield: UIViewRepresentable {
         required init?(coder: NSCoder) { fatalError("not used") }
     }
 
-    func makeUIView(context: Context) -> Holder { Holder(frame: .zero) }
+    func makeUIView(context: Context) -> Holder {
+        let holder = Holder(frame: .zero)
+        if lines != 1 {
+            holder.label.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
+            holder.label.numberOfLines = lines
+            holder.label.lineBreakMode = .byCharWrapping
+        }
+        return holder
+    }
+
+    /// One line fills the box it is given; all of the text asks for the height it takes.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Holder, context: Context) -> CGSize? {
+        guard lines != 1, let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: uiView.label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
 
     func updateUIView(_ view: Holder, context: Context) {
         view.label.text = text

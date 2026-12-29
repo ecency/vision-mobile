@@ -1,4 +1,5 @@
 import EcencyCore
+import SwiftUI
 import XCTest
 @testable import EcencyApp
 
@@ -68,6 +69,73 @@ final class KeysTests: XCTestCase {
         let dark = try Self.darkPixels(image)
         XCTAssertGreaterThan(dark, 50, "the key's text is drawn")
         window.isHidden = true
+    }
+
+    /// The owner key question shows all of a key, so it can be written down: the shielded text takes the lines it needs.
+    func testAKeyThatShowsWholeTakesTheLinesItNeeds() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 600))
+        let host = UIHostingController(rootView: ScreenShield(text: String(repeating: "5Jthrowaway", count: 5), color: .black, lines: 0))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        let label = try XCTUnwrap(Self.label(in: host.view))
+        let line = label.font.lineHeight
+        let height = host.sizeThatFits(in: CGSize(width: 240, height: 600)).height
+        XCTAssertGreaterThan(height, 1.9 * line, "more than one line")
+        XCTAssertLessThan(height, 6 * line, "and no more room than the text takes")
+        XCTAssertGreaterThanOrEqual(label.bounds.height + 1, label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height, "nothing is cut off")
+    }
+
+    /// The owner key question with its key on screen: a screenshot takes the key away and leaves the question.
+    func testAScreenshotHidesTheKeyAndLeavesTheOwnerKeyQuestion() throws {
+        let store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.ownerkey")
+        try store.wipe()
+        defer { try? store.wipe() }
+        let vault = KeyVault(store: store)
+        try vault.save(account: VaultAccount(
+            username: "spike-alice", authType: .postingKey,
+            postingKey: PrivateKey.companion.fromLogin(username: "spike-alice", password: FakeHiveTransport.password, role: .posting).toWif(),
+            activeKey: nil, memoKey: nil,
+            accessToken: "demo-access-spike-alice", hiveAuthKey: nil, hiveAuthToken: nil, hiveAuthExpiry: 0
+        ))
+        try vault.setCurrentUsername(username: "spike-alice")
+        let env = AppEnvironment(
+            api: try EcencyApi(nodes: ["https://fake-hive.invalid", "https://fake-hive-2.invalid"], transport: FakeHiveTransport()),
+            vault: KeyVaultAsync(vault: vault),
+            renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
+            dispatchers: AppDispatchers.companion.platform(),
+            proxyBase: ImageProxy.companion.DEFAULT_BASE,
+            debugKeyImport: true,
+            nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) },
+            security: SecurityConfig.companion.DEFAULT
+        )
+        env.setWelcomeDone(done: true)
+        try DemoAuthServices.shared.demoOwnerKey(env: env, step: "shown")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: OwnerKeySheetHost(env: env))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        env.session.start()
+        env.appLock.start()
+        var state: OwnerKeyState { env.ownerKeys.current as! OwnerKeyState }
+        func wait(_ condition: () -> Bool) {
+            let end = Date().addingTimeInterval(10)
+            while !condition() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        }
+        wait { state.shown != nil && window.rootViewController?.presentedViewController?.isBeingPresented == false }
+        XCTAssertNotNil(state.shown, "the key is on screen")
+
+        NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: UIApplication.shared)
+        wait { state.shown == nil }
+        XCTAssertNil(state.shown)
+        XCTAssertEqual(state.question?.account, "spike-alice")
+        XCTAssertTrue(state.canRemove, "it was seen")
+    }
+
+    private static func label(in view: UIView) -> UILabel? {
+        (view as? UILabel) ?? view.subviews.lazy.compactMap(label(in:)).first
     }
 
     /// Dark pixels of [image], row by row (rows are padded: the padding is not part of the picture).

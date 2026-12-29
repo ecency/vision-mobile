@@ -54,17 +54,19 @@ class VaultAccountStore(private val vault: KeyVault, private val store: SecureSt
     override fun session(username: String): TokenSession? {
         if (!KeyVault.isValidUsername(username)) return null
         val account = vault.account(username) ?: return null
-        val token = account.accessToken?.takeIf { it.isNotEmpty() } ?: return null
+        val token = account.accessToken.orEmpty()
         val raw = try {
             store.getString(SESSION_PREFIX + username)
         } catch (_: SecureStoreException.Corrupted) {
             null
         }
         val o = raw?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        val refresh = runCatching { o?.get("refreshToken")?.jsonPrimitive?.contentOrNull }.getOrNull()
+        if (token.isEmpty() && refresh.isNullOrEmpty()) return null
         return TokenSession(
             username = username,
             accessToken = token,
-            refreshToken = runCatching { o?.get("refreshToken")?.jsonPrimitive?.contentOrNull }.getOrNull(),
+            refreshToken = refresh,
             expiresAtMillis = runCatching { o?.get("expiresAt")?.jsonPrimitive?.longOrNull }.getOrNull() ?: 0,
         )
     }

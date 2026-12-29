@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
@@ -35,8 +37,13 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
     }
 
     private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+    /** Where [prefs] are kept. */
+    private val file = File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")
     private val alias = "$name.aes"
-    private val keyStore: KeyStore by lazy { KeyStore.getInstance(PROVIDER).apply { load(null) } }
+
+    /** The connection to the key service in use; [connect] makes a new one. Only used holding [lock]. */
+    private var keyStore: KeyStore? = null
     private val lock: Any = LOCKS.computeIfAbsent(name) { Any() }
 
     override fun <T> withLock(block: () -> T): T = synchronized(lock) { block() }
@@ -44,14 +51,12 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
     override fun put(name: String, value: ByteArray) = withLock {
         SecureStore.requireValidName(name)
         val sealed = keystore { seal(key(createIfMissing = true), name, value) }
-        if (!prefs.edit().putString(name, Base64.encode(sealed)).commit()) {
-            throw SecureStoreException.Unavailable(STATUS_WRITE_FAILED)
-        }
+        commit { putString(name, Base64.encode(sealed)) }
     }
 
     override fun get(name: String): ByteArray? = withLock {
         SecureStore.requireValidName(name)
-        val stored = prefs.getString(name, null) ?: return@withLock null
+        val stored = entries()[name] as String? ?: return@withLock null
         val sealed = runCatching { Base64.decode(stored) }.getOrElse { throw SecureStoreException.Corrupted(name, it) }
         keystore {
             try {
@@ -64,19 +69,47 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
 
     override fun delete(name: String) = withLock {
         SecureStore.requireValidName(name)
-        if (!prefs.edit().remove(name).commit()) throw SecureStoreException.Unavailable(STATUS_WRITE_FAILED)
+        commit { remove(name) }
     }
 
-    override fun names(): Set<String> = withLock { prefs.all.keys.toSet() }
+    override fun names(): Set<String> = withLock { entries().keys.toSet() }
+
+    /**
+     * What is stored. SharedPreferences shows a file it cannot read as an empty one, so a file that is there and shows no
+     * entry is a store that cannot be used right now, not an empty one. A first write that was cut off leaves one entry
+     * at most, and nothing was stored before it.
+     */
+    private fun entries(): Map<String, *> = prefs.all.also {
+        if (it.isNotEmpty() || !file.exists()) return@also
+        val raw = try {
+            file.readText()
+        } catch (e: IOException) {
+            throw SecureStoreException.Unavailable(STATUS_UNREADABLE, e)
+        }
+        if (raw.split("<string ").size > 2) throw SecureStoreException.Unavailable(STATUS_UNREADABLE)
+    }
 
     /**
      * The ciphertext is what holds the data, so clearing it is the wipe. Deleting the key afterwards is
      * best effort: a key left behind protects nothing (no ciphertext) and is reused by the next write.
      */
     override fun wipe() = withLock {
-        if (!prefs.edit().clear().commit()) throw SecureStoreException.Unavailable(STATUS_WRITE_FAILED)
-        runCatching { if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias) }
+        // clearing what reads as empty writes nothing: a file that could not be read ([entries]) goes itself
+        if (prefs.all.isEmpty()) file.delete()
+        commit { clear() }
+        runCatching { connect().run { if (containsAlias(alias)) deleteEntry(alias) } }
         Unit
+    }
+
+    /**
+     * Writes [change] to the disk, or changes nothing: when the file does not take it, the memory of SharedPreferences,
+     * which keeps a change either way, gets the former entries back.
+     */
+    private fun commit(change: SharedPreferences.Editor.() -> Unit) {
+        val before = entries()
+        if (prefs.edit().apply(change).commit()) return
+        prefs.edit().clear().apply { before.forEach { (name, sealed) -> putString(name, sealed as String) } }.commit()
+        throw SecureStoreException.Unavailable(STATUS_WRITE_FAILED)
     }
 
     /**
@@ -84,21 +117,47 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
      * ciphertext" check and the key creation are one step for every instance in the process.
      * A missing key with ciphertext already on disk means the original key is gone (restore to a new
      * device, Keystore reset): creating a fresh one would silently orphan those values.
+     *
+     * A key counts as missing only when the key service proves that it answers ([askAnsweringService]): up to Android 11
+     * one that cannot be reached reads as "no such key", over a connection made before that also later on. So an earlier
+     * connection only counts when it has the key; else the service is asked again over a new one.
      */
     private fun key(createIfMissing: Boolean): SecretKey {
-        (keyStore.getKey(alias, null) as SecretKey?)?.let { return it }
-        if (!createIfMissing || prefs.all.isNotEmpty()) throw SecureStoreException.KeyInvalidated()
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
-            init(
-                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setKeySize(256)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true)
-                    .build(),
-            )
-            generateKey()
+        // nothing is sealed yet: a key left over, which may not work any more, is replaced without being asked for
+        if (createIfMissing && entries().isEmpty()) return newKey(alias)
+        runCatching { keyStore?.find(alias) }.getOrNull()?.let { return it }
+        connect().find(alias)?.let { return it }
+        return askAnsweringService() ?: throw SecureStoreException.KeyInvalidated()
+    }
+
+    /** Our key; null only from a service that finds a key made just now over the same connection, and not ours. */
+    private fun askAnsweringService(): SecretKey? {
+        val probe = "$alias.probe"
+        newKey(probe)
+        val service = connect()
+        try {
+            val ours = service.find(alias)
+            if (ours == null && service.find(probe) == null) throw SecureStoreException.Unavailable(STATUS_KEYSTORE)
+            return ours
+        } finally {
+            runCatching { service.deleteEntry(probe) }
         }
+    }
+
+    private fun connect(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }.also { keyStore = it }
+
+    private fun KeyStore.find(alias: String): SecretKey? = getKey(alias, null) as SecretKey?
+
+    private fun newKey(alias: String): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
+        init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        generateKey()
     }
 
     /** Maps Keystore failures to typed errors; anything already typed passes through. */
@@ -113,7 +172,8 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
         throw SecureStoreException.Unavailable(STATUS_KEYSTORE, e)
     } catch (e: GeneralSecurityException) {
         throw SecureStoreException.Unavailable(STATUS_KEYSTORE, e)
-    } catch (e: java.security.ProviderException) {
+    } catch (e: RuntimeException) {
+        // ProviderException, and whatever the framework throws when the key service is not there at all
         throw SecureStoreException.Unavailable(STATUS_KEYSTORE, e)
     }
 
@@ -126,6 +186,7 @@ class AndroidKeystoreSecureStore(context: Context, name: String = DEFAULT_NAME) 
         private const val TAG_BITS = 128
         const val STATUS_KEYSTORE = -1
         const val STATUS_WRITE_FAILED = -2
+        const val STATUS_UNREADABLE = -3
 
         /** One lock per store name for the whole process. */
         private val LOCKS = java.util.concurrent.ConcurrentHashMap<String, Any>()

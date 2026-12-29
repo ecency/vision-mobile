@@ -97,7 +97,8 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
 
     /**
      * Runs at the end of every [wipeAll], also after one that failed part way, once the vault is marked migrated
-     * (the app deletes the RN copies of the secrets here). What it throws is ignored.
+     * (the app deletes the RN copies of the secrets here). When it throws, the vault keeps the mark that this is still
+     * to do ([KeyVault.cleaningDue]).
      */
     var afterWipe: () -> Unit = {}
 
@@ -106,13 +107,25 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
     }
 
     /**
+     * A wipe of this run left something behind (the store failed part way), and nobody opened the lock since. Until it is
+     * finished, "no PIN" opens nothing: the next check finishes the wipe. Read and changed under the vault's lock.
+     */
+    private var unfinishedWipe = false
+
+    /**
+     * The attempt that is counted in the store was the right PIN, and the store did not take the count's reset: it is no
+     * failure, whatever the store says. Read and changed under the vault's lock.
+     */
+    private var resetDue = false
+
+    /**
      * True when a PIN is set. The verifier entry alone decides (fails closed): unreadable or reset meta never
      * turns the lock off, and a flag without a PIN never locks anyone out. A verifier entry that exists but is
      * unreadable or undecodable keeps the lock on: no PIN matches it, wrong PINs count as usual, and "forgot
-     * PIN" (a wipe) is the way out, as with an unreadable counter.
+     * PIN" (a wipe) is the way out, as with an unreadable counter. So does a wipe that took only the PIN.
      */
     @Throws(SecureStoreException::class)
-    fun isEnabled(): Boolean = pin() != Pin.Absent
+    fun isEnabled(): Boolean = vault.withLock { unfinishedWipe || pin() != Pin.Absent }
 
     @Throws(SecureStoreException::class)
     fun hasPin(): Boolean = pin() != Pin.Absent
@@ -228,7 +241,7 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
         val stored = vault.biometricBinding()
         val pin = pin()
         when {
-            pin == Pin.Absent -> PinCheck.NoPin
+            pin == Pin.Absent -> withoutPin()
             !vault.biometricUnlockEnabled() -> throw SecureStoreException.InvalidArgument("biometric unlock is off")
             storedFailures() >= MAX_ATTEMPTS -> wipeAll().let { PinCheck.Wiped }
             // a broken verifier never opens the app, by PIN or biometrics
@@ -240,10 +253,7 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
                 revokeBiometric()
                 PinCheck.BiometricChanged
             }
-            else -> {
-                vault.setPinFailures(0)
-                PinCheck.Success
-            }
+            else -> opened()
         }
     }
 
@@ -257,26 +267,57 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
     /**
      * Removes every account, key, credential, the PIN and the counter ("forgot PIN" and the last failed
      * attempt). The vault is marked as migrated again so an RN copy of the data left on disk is never
-     * imported back; [afterWipe] deletes that copy's secrets, and the migration's cleanup on the next run
-     * deletes whatever it could not.
+     * imported back; [afterWipe] deletes that copy's secrets, and the migration's next run does it when that failed
+     * or was cut off.
+     *
+     * Throws only while something is still stored: the caller then keeps the lock up. A wipe that left nothing is
+     * done, also when the store failed on its way (Android: the new device key its mark needs cannot be made).
      */
     @Throws(SecureStoreException::class)
     fun wipeAll() = vault.withLock {
-        runCatching { beforeWipe() }
-        // The mark is written even when the wipe failed part way (prefs cleared, key delete failed): a
-        // later migration must never import the RN accounts, or the RN PIN, again.
-        val failure = runCatching { vault.wipe() }.exceptionOrNull()
-        try {
-            vault.markLegacyImported()
-        } finally {
-            runCatching { afterWipe() }
+        val locked = unfinishedWipe || hasVerifier()
+        val failure = emptyVault()
+        unfinishedWipe = failure != null && locked
+        // The mark is written even when the wipe failed part way: a later migration must never import the RN
+        // accounts, or the RN PIN, again.
+        vault.markImportedByWipe(cleaning = failure == null)
+        runCatching {
+            afterWipe()
+            vault.markCleaned()
         }
         if (failure != null) throw failure
     }
 
+    /**
+     * The store cannot be read any more and the user confirmed to go on without what is in it ([com.ecency.core.app.StorageResetModel]):
+     * every entry goes, the PIN too. Unlike after [wipeAll] the RN copies stay and can be imported: what they still
+     * hold the vault never took, and a store that broke is no reason to lose it. Throws while something is still stored.
+     */
+    @Throws(SecureStoreException::class)
+    fun resetStorage() = vault.withLock {
+        emptyVault()?.let { throw it }
+        unfinishedWipe = false
+    }
+
+    /** Null when nothing is stored any more, else why not. */
+    private fun emptyVault(): Throwable? {
+        runCatching { beforeWipe() }
+        return runCatching { vault.wipe() }.exceptionOrNull()?.takeUnless { vault.isEmpty() }
+    }
+
+    /** A stored verifier, also one that cannot be read now: only an entry that is not there reads as none. */
+    private fun hasVerifier(): Boolean = runCatching { pin() != Pin.Absent }.getOrDefault(true)
+
+    /** The answer to a check when no PIN is stored: none was set, or a wipe took it and has to be finished first. */
+    private fun withoutPin(): PinCheck {
+        if (!unfinishedWipe) return PinCheck.NoPin
+        wipeAll()
+        return PinCheck.Wiped
+    }
+
     private fun check(pin: String): PinCheck {
         val stored = pin()
-        if (stored == Pin.Absent) return PinCheck.NoPin
+        if (stored == Pin.Absent) return withoutPin()
         val verifier = (stored as? Pin.Valid)?.verifier
         val before = storedFailures()
         if (before >= MAX_ATTEMPTS) {
@@ -286,10 +327,8 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
         }
         val failures = before + 1
         vault.setPinFailures(failures) // counted before the check: killing the app now cannot undo it
-        if (verifier != null && isValidPin(pin) && verifier.matches(pin)) {
-            vault.setPinFailures(0)
-            return PinCheck.Success
-        }
+        resetDue = false
+        if (verifier != null && isValidPin(pin) && verifier.matches(pin)) return opened()
         if (failures >= MAX_ATTEMPTS) {
             wipeAll()
             return PinCheck.Wiped
@@ -297,20 +336,35 @@ class PinLock(private val vault: KeyVault, private val iterations: Int = DEFAULT
         return PinCheck.Wrong(failures, MAX_ATTEMPTS - failures)
     }
 
+    /** The right PIN, or the phone's own check: the count starts again, and a wipe that the store refused is over. */
+    private fun opened(): PinCheck {
+        unfinishedWipe = false
+        resetCount()
+        return PinCheck.Success
+    }
+
+    private fun resetCount() {
+        resetDue = true
+        vault.setPinFailures(0)
+        resetDue = false
+    }
+
     /**
      * The counter is written (as 0) before every verifier, so a missing or unreadable counter next to a
      * verifier means it was deleted or tampered with: then only the last attempt is left.
      */
-    private fun storedFailures(): Int = vault.pinFailures() ?: (MAX_ATTEMPTS - 1)
+    private fun storedFailures(): Int = if (resetDue) 0 else vault.pinFailures() ?: (MAX_ATTEMPTS - 1)
 
     private fun writePin(pin: String) {
         val encoded = PinVerifier.create(pin, iterations).encode()
-        vault.setPinFailures(0)
+        resetCount()
         vault.setPinVerifier(encoded)
+        unfinishedWipe = false
     }
 
     private fun clear() {
         vault.setPinVerifier(null) // first: the verifier alone decides whether the lock is on
+        unfinishedWipe = false
         vault.setPinFailures(null)
         vault.setPinLockEnabled(false)
         vault.setBiometricUnlockEnabled(false)

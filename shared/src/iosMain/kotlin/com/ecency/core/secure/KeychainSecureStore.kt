@@ -24,11 +24,13 @@ import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
+import platform.Foundation.NSDate
 import platform.Foundation.NSLock
 import platform.Foundation.NSRecursiveLock
-import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSString
 import platform.Foundation.create
+import platform.Foundation.distantFuture
+import platform.Foundation.timeIntervalSinceReferenceDate
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
@@ -40,6 +42,7 @@ import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccount
+import platform.Security.kSecAttrModificationDate
 import platform.Security.kSecAttrService
 import platform.Security.kSecAttrSynchronizable
 import platform.Security.kSecClass
@@ -75,27 +78,16 @@ class KeychainSecureStore(val service: String) : SecureStore {
     }
 
     /**
-     * Keychain items outlive an uninstall, so a reinstalled app would find the previous install's accounts.
-     * Call once at launch, before reading the vault: wipes this service when [defaults] has no install
-     * mark yet, then sets it. UserDefaults are removed on uninstall and kept across updates (including the
-     * update from the RN app, which never used this service). Returns true when it wiped.
+     * Keychain items outlive an uninstall, so a reinstalled app would find the previous installation's accounts. Call it once
+     * at launch, before the first read. Entries go only when [install] is a new one for certain: no mark of an earlier run,
+     * and all of them older than its folder. Until [protectedDataAvailable] (asked from any thread) says that the phone was
+     * unlocked the check waits and the store refuses every read and write ([SecureStoreException.Unavailable]); the next call,
+     * or [runPendingInstallCheck], runs it. [onFinding] is told what became of entries without a mark, whichever call ran the
+     * check. True when entries were removed.
      */
     @Throws(SecureStoreException::class)
-    fun wipeIfFreshInstall(defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults): Boolean =
-        wipeIfFreshInstall(defaults) { true }
-
-    /**
-     * The launch check where the device may still be locked since a restart. Before the first unlock the
-     * device's protected data is unavailable and UserDefaults can read as empty, so the check cannot run yet:
-     * it stays pending for this service and every [get], [put], [delete] and [names] first runs it once
-     * [protectedDataAvailable] says so, and fails closed ([SecureStoreException.Unavailable]) until then. So
-     * nothing of a previous install is read, and nothing of this one written, before the check ran.
-     * [runPendingInstallCheck] runs it at once (iOS: on `protectedDataDidBecomeAvailableNotification`).
-     * [protectedDataAvailable] is called from any thread. Returns true when it wiped.
-     */
-    @Throws(SecureStoreException::class)
-    fun wipeIfFreshInstall(defaults: NSUserDefaults, protectedDataAvailable: () -> Boolean): Boolean = withLock {
-        setPending(service, InstallCheck(defaults, protectedDataAvailable))
+    fun wipeIfFreshInstall(install: AppInstall, protectedDataAvailable: () -> Boolean, onFinding: (InstallFinding) -> Unit): Boolean = withLock {
+        setPending(service, InstallCheck(install, protectedDataAvailable, onFinding))
         runPendingInstallCheck()
     }
 
@@ -105,12 +97,14 @@ class KeychainSecureStore(val service: String) : SecureStore {
         val check = pendingFor(service) ?: return@withLock false
         if (!check.available()) return@withLock false
         val mark = "$service.installed"
-        val wiped = !check.defaults.boolForKey(mark)
-        if (wiped) wipe()
-        check.defaults.setBool(true, forKey = mark)
+        val lastWrite = if (check.install.isMarked(mark)) null else lastWrite()
+        val finding = lastWrite?.let { if (check.install.isNewerThan(it)) InstallFinding.WIPED else InstallFinding.KEPT_UNMARKED }
+        if (finding == InstallFinding.WIPED) wipe()
+        check.install.mark(mark)
         // only after the wipe and the mark: a failure leaves the check pending and the store closed
         setPending(service, null)
-        wiped
+        finding?.let(check.onFinding)
+        finding == InstallFinding.WIPED
     }
 
     /** True while the launch's install check waits for protected data (the store refuses every access meanwhile). */
@@ -169,22 +163,25 @@ class KeychainSecureStore(val service: String) : SecureStore {
 
     override fun names(): Set<String> = withLock {
         requireInstallChecked()
-        names0()
+        attributes(kSecAttrAccount).mapNotNull { it as? String }.toSet()
     }
 
-    private fun names0(): Set<String> = memScoped {
+    /** When an entry was last written; null without entries. One that does not say counts as written later than anything. */
+    private fun lastWrite(): NSDate? =
+        attributes(kSecAttrModificationDate).map { it as? NSDate ?: NSDate.distantFuture }.maxByOrNull { it.timeIntervalSinceReferenceDate }
+
+    /** The attribute [name] of every entry. */
+    private fun attributes(name: CFTypeRef?): List<Any?> = memScoped {
         val result = alloc<CFTypeRefVar>()
         val status = withQuery(serviceQuery() + listOf(kSecReturnAttributes to kCFBooleanTrue, kSecMatchLimit to kSecMatchLimitAll)) {
             SecItemCopyMatching(it, result.ptr)
         }
         when (status) {
             errSecSuccess -> {
-                val accountKey = CFBridgingRelease(CFRetain(kSecAttrAccount))
-                (CFBridgingRelease(result.value) as List<*>)
-                    .mapNotNull { (it as? Map<*, *>)?.get(accountKey) as? String }
-                    .toSet()
+                val key = CFBridgingRelease(CFRetain(name))
+                (CFBridgingRelease(result.value) as List<*>).map { (it as? Map<*, *>)?.get(key) }
             }
-            errSecItemNotFound -> emptySet()
+            errSecItemNotFound -> emptyList()
             else -> throw SecureStoreException.Unavailable(status)
         }
     }
@@ -241,7 +238,7 @@ private val locksGuard = NSLock()
 private val locks = mutableMapOf<String, NSRecursiveLock>()
 
 /** A fresh install check that could not run yet, per service; read and written under that service's lock. */
-private class InstallCheck(val defaults: NSUserDefaults, val available: () -> Boolean)
+private class InstallCheck(val install: AppInstall, val available: () -> Boolean, val onFinding: (InstallFinding) -> Unit)
 
 private val pendingChecks = mutableMapOf<String, InstallCheck>()
 

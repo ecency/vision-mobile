@@ -75,15 +75,21 @@ sealed class SecureStoreException(message: String, cause: Throwable? = null) : E
         SecureStoreException("device key for secure storage is gone or invalidated", cause)
 
     /**
-     * One entry failed authentication or decoding. Its name is reported, never its value: the failure that caused it is
-     * kept as its type only ([causeType]), never as a cause, because a parser's message quotes the text it read (vault
-     * JSON with keys and tokens) and a cause's message travels with every stack trace.
+     * One entry failed authentication or decoding. The message names its kind, never the account ([name] has it, for the
+     * code) and never its value: the failure that caused it is kept as its type only ([causeType]), never as a cause,
+     * because a parser's message quotes the text it read (vault JSON with keys and tokens) and a cause's message travels
+     * with every stack trace.
      */
     class Corrupted(val name: String, cause: Throwable? = null) :
-        SecureStoreException("secure store entry '$name' is unreadable" + (cause?.let { " (${typeOf(it)})" } ?: "")) {
+        SecureStoreException("secure store entry '${kindOf(name)}' is unreadable" + (cause?.let { " (${typeOf(it)})" } ?: "")) {
         val causeType: String? = cause?.let(::typeOf)
 
         private companion object {
+            /** What the names of the entries begin with that end in an account's name. */
+            val PER_ACCOUNT = listOf(KeyVault.ACCOUNT_PREFIX, com.ecency.core.auth.VaultAccountStore.SESSION_PREFIX)
+
+            fun kindOf(name: String): String = PER_ACCOUNT.firstOrNull(name::startsWith)?.let { "$it*" } ?: name
+
             fun typeOf(t: Throwable): String = t::class.simpleName ?: "Throwable"
         }
     }

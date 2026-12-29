@@ -45,7 +45,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.util.Collections
 
 /**
@@ -63,16 +65,24 @@ class LockFlowsTest {
         val map = Collections.synchronizedMap(linkedMapOf<String, ByteArray>())
         /** The device key is gone while the stored values remain (as the Keystore store reports a restore or a reset). */
         @Volatile var keyLost = false
-        private fun key() { if (keyLost) throw com.ecency.core.secure.SecureStoreException.KeyInvalidated() }
+        /** The device key is there and does not work (a wipe brings a new one). */
+        @Volatile var keyFails = false
+        private fun key() {
+            if (keyLost) throw com.ecency.core.secure.SecureStoreException.KeyInvalidated()
+            if (keyFails) throw com.ecency.core.secure.SecureStoreException.Unavailable(-1)
+        }
         override fun put(name: String, value: ByteArray) { key(); map[name] = value.copyOf() }
         override fun get(name: String): ByteArray? { key(); return map[name]?.copyOf() }
         override fun delete(name: String) { map.remove(name) }
         override fun names(): Set<String> = map.keys.toSet()
-        override fun wipe() { map.clear(); keyLost = false }
+        override fun wipe() { map.clear(); keyLost = false; keyFails = false }
         override fun <T> withLock(block: () -> T): T = synchronized(this) { block() }
     }
 
     private val store = Store()
+
+    /** What the app keeps its accounts in; [store] unless a test takes Android's own. */
+    private var secure: SecureStore = store
     private val key = PrivateKey.fromSeed("ecency-native-spike-lock-test-throwaway")
     @Volatile private var monotonic = 0L
     private var biometricAvailable = false
@@ -93,7 +103,7 @@ class LockFlowsTest {
     private val env by lazy {
         AppEnvironment(
             api = EcencyApi(listOf("https://node-a.example"), withoutBridgeV2(transport)),
-            vault = KeyVaultAsync(KeyVault(store), Dispatchers.IO),
+            vault = KeyVaultAsync(KeyVault(secure), Dispatchers.IO),
             renderer = InterimPostBodyRenderer("https://i.ecency.com"),
             dispatchers = AppDispatchers(Dispatchers.Main, Dispatchers.Default, Dispatchers.IO),
             proxyBase = "https://i.ecency.com",
@@ -135,7 +145,7 @@ class LockFlowsTest {
     fun tearDown() = SingletonImageLoader.reset()
 
     private fun signIn(pin: String? = "1234", biometric: Boolean = false) {
-        val vault = KeyVault(store)
+        val vault = KeyVault(secure)
         vault.save(VaultAccount("tester", AuthType.POSTING_KEY, postingKey = key.toWif()))
         vault.setCurrentUsername("tester")
         val lock = PinLock(vault, ITERATIONS)
@@ -222,7 +232,7 @@ class LockFlowsTest {
         store.keyLost = true
         launch()
         waitFor("storageResetConfirm")
-        compose.onNodeWithTag("storageResetMessage").assertExistsWithText("Secure storage was reset on this device. Sign in again.")
+        compose.onNodeWithTag("storageResetMessage").assertExistsWithText(env.storageReset.current.message)
         // the prompt alone removed nothing
         assertTrue(store.map.keys.any { it.startsWith("account.") })
         assertTrue(store.keyLost)
@@ -234,6 +244,68 @@ class LockFlowsTest {
         assertTrue(store.map.keys.none { it.startsWith("account.") || it.startsWith("pin.") })
         assertFalse(env.session.current.isLoggedIn)
         assertFalse(exists("pinScreen"))
+    }
+
+    /** What is lost and what is needed to come back stands at the end of the prompt: on a small phone with the largest text too. */
+    @Test
+    @Config(qualifiers = "w320dp-h568dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real font metrics
+    fun thePromptToSignInAgainIsReadWholeWithLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        signIn()
+        store.keyLost = true
+        launch()
+        waitFor("storageResetConfirm")
+        assertEquals(emptyList<String>(), compose.clippedTexts())
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real font metrics
+    fun thePromptThatRemovesTheAccountsIsReadWholeWithLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        signIn()
+        store.keyFails = true
+        launch()
+        repeat(2) {
+            waitForText("cannot be used right now")
+            compose.onNodeWithText("Retry").performClick()
+        }
+        waitFor("lockRemove")
+        compose.onNodeWithTag("lockRemove").performClick()
+        waitFor("storageResetConfirm")
+        assertEquals(emptyList<String>(), compose.clippedTexts())
+    }
+
+    @Test
+    fun aStorageThatKeepsFailingCanBeEmptiedFromTheCoverAfterConfirming() {
+        signIn()
+        store.keyFails = true
+        launch()
+        waitForText("cannot be used right now")
+        compose.onNodeWithText("Retry").performClick()
+        waitForText("cannot be used right now")
+        assertFalse("offered too early", exists("lockRemove"))
+        compose.onNodeWithText("Retry").performClick()
+        waitFor("lockRemove")
+        assertFalse(exists("storageResetConfirm"))
+
+        compose.onNodeWithTag("lockRemove").performClick()
+        waitFor("storageResetConfirm")
+        compose.onNodeWithTag("storageResetMessage").assertExistsWithText(env.storageReset.current.message)
+        compose.onNodeWithTag("storageResetCancel").performClick()
+        compose.waitForIdle()
+        assertFalse(exists("storageResetConfirm"))
+        assertTrue(store.map.keys.any { it.startsWith("account.") })
+        assertTrue(exists("lockCover"))
+
+        compose.onNodeWithTag("lockRemove").performClick()
+        waitFor("storageResetConfirm")
+        compose.onNodeWithTag("storageResetConfirm").performClick()
+        waitFor("login")
+        assertFalse(exists("lockCover") || exists("storageResetConfirm") || exists("pinScreen"))
+        assertTrue(store.map.keys.none { it.startsWith("account.") || it.startsWith("pin.") })
+        assertFalse(env.session.current.isLoggedIn)
     }
 
     @Test
@@ -268,6 +340,36 @@ class LockFlowsTest {
             compose.await("compose.onAllNodes(hasTestTag(\"lockNotice\")).fetchSemanticsNodes(); cleared == 1") { compose.onAllNodes(hasTestTag("lockNotice")).fetchSemanticsNodes(); cleared == 1 }
         } finally {
             com.ecency.app.ui.TurnstileBridge.clearProfile = before
+        }
+    }
+
+    /** On Android's own storage: "forgot PIN" that could not be written removed nothing, and the PIN decides as before. */
+    @Test
+    fun aForgottenPinTheStorageRefusedChangesNothing() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        FakeAndroidKeyStore.install()
+        try {
+            secure = com.ecency.core.secure.AndroidKeystoreSecureStore(context, "test.secure.flow")
+            signIn()
+            launch()
+            waitFor("pinForgot")
+            withoutWrites(context) {
+                compose.onNodeWithTag("pinForgot").performClick()
+                compose.onNodeWithTag("pinForgotConfirm").performClick()
+                waitFor("pinError")
+                type("9999")
+                assertTrue(exists("pinScreen"))
+                assertFalse(exists("account"))
+            }
+            type("9999")
+            assertTrue(exists("pinScreen"))
+            type("1234")
+            waitFor("account")
+            assertEquals("tester", env.session.current.username)
+            forgetLoadedPreferences()
+            assertEquals(key.toWif(), KeyVault(com.ecency.core.secure.AndroidKeystoreSecureStore(context, "test.secure.flow")).account("tester")?.postingKey)
+        } finally {
+            FakeAndroidKeyStore.remove()
         }
     }
 

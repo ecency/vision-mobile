@@ -1,8 +1,10 @@
 package com.ecency.core.auth
 
 import com.ecency.core.hive.KeyRole
+import com.ecency.core.hive.PrivateKey
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.SecureStoreException
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +91,11 @@ class AccountManager(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Runs (blocking, on [io]) before accounts are removed; when it throws nothing is removed. The app forgets their RN entries here. */
     private val beforeRemove: (List<String>) -> Unit = {},
+    /**
+     * Runs (blocking, on [io]) once an account no longer holds the owner keys its user saved ([VaultAccount.savedOwnerKeys]);
+     * when it throws they are put back. The app takes them out of the RN app's storage here.
+     */
+    private val forgetOwnerKeys: (VaultAccount) -> Unit = {},
 ) : EcencyCodeProvider {
     private val mutex = Mutex()
 
@@ -185,7 +192,7 @@ class AccountManager(
         }
         val now = nowMillis()
         val session = tokens.exchange(HiveSignerMessages.code(username, result.signingKey(), now), now)
-        val summary = store(
+        val summary = store(session.copy(username = username)) {
             VaultAccount(
                 username = username,
                 authType = result.authType,
@@ -193,15 +200,14 @@ class AccountManager(
                 postingKey = result.keys[KeyRole.POSTING],
                 activeKey = result.keys[KeyRole.ACTIVE],
                 memoKey = result.keys[KeyRole.MEMO],
-            ),
-            session.copy(username = username),
-        )
+            )
+        }
         return KeyLoginOutcome(summary, result.missingSigningRoles)
     }
 
     /**
-     * RN loginWithSC2: a HiveSigner OAuth `code`. With [expectedUsername] (a web `/auth` link), the code must
-     * belong to that account. A stored key account keeps its keys and only takes the new token.
+     * RN loginWithSC2: a HiveSigner OAuth `code`. With [expectedUsername] (the account e-mail's link), the code must
+     * belong to that account. The keys stored for the account stay ([storeHiveSigner]).
      */
     @Throws(Exception::class)
     suspend fun loginWithHiveSignerCode(code: String, expectedUsername: String? = null): AccountSummary {
@@ -215,9 +221,9 @@ class AccountManager(
     }
 
     /**
-     * The ecency.com `/auth?username&code` link (RN login screen `_confirmCodeLogin` then loginWithSC2): the
-     * code must be readable, at most 7 days old, not from the future, signed for the link's account, and
-     * exchange to that account.
+     * The ecency.com `/auth/app?username&code` link of the account e-mail (RN login screen `_confirmCodeLogin` then
+     * loginWithSC2): the code must be readable, at most 7 days old, not from the future, signed for the link's
+     * account, and exchange to that account.
      */
     @Throws(Exception::class)
     suspend fun loginWithWebCode(link: AuthLink.CodeLogin): AccountSummary {
@@ -232,8 +238,8 @@ class AccountManager(
      * RN loginWithAuthTransfer (`ecency://auth-transfer`): tokens handed over from the web app. RN stores
      * them as given; the port first redeems the refresh token at Ecency's token endpoint, which proves the
      * tokens are real and whose account they are, and stores the fresh session only when that account is
-     * the one the link names. A stored key account keeps its keys and only takes the new token; use
-     * [storedAccount] to ask the user before replacing anything.
+     * the one the link names. The keys stored for the account stay ([storeHiveSigner]); use [storedAccount]
+     * to ask the user before replacing its session.
      */
     @Throws(Exception::class)
     suspend fun loginWithAuthTransfer(link: AuthLink.AuthTransfer): AccountSummary {
@@ -243,19 +249,23 @@ class AccountManager(
         return storeHiveSigner(session)
     }
 
-    /** A HiveSigner session: merged into a stored key account, else stored as a HiveSigner account. */
-    private suspend fun storeHiveSigner(session: TokenSession): AccountSummary {
-        val existing = db { account(session.username) }
-        // A key account keeps its keys and only takes the new token. One that holds neither a posting nor an
-        // active key has nothing to keep signing with: the HiveSigner sign-in makes it a HiveSigner account
-        // (its memo key stays), otherwise signing in again would leave it as unable to sign as before.
-        val account = when {
-            existing?.authType?.loginMethod() != LoginMethod.KEY -> VaultAccount(session.username, AuthType.HIVE_SIGNER)
-            existing.isKeyAccountWithoutSigningKey -> VaultAccount(session.username, AuthType.HIVE_SIGNER, memoKey = existing.memoKey)
-            else -> existing
-        }
-        return store(account, session)
+    /**
+     * A HiveSigner session. A stored key account goes on signing with its keys and only takes the new token. One that holds
+     * neither a posting nor an active key has nothing to go on signing with: like every other account it becomes (or stays)
+     * a HiveSigner account.
+     */
+    private suspend fun storeHiveSigner(session: TokenSession): AccountSummary = store(session) { existing ->
+        if (existing?.authType?.loginMethod() == LoginMethod.KEY && !existing.isKeyAccountWithoutSigningKey) existing
+        else signedInWithoutKey(session.username, AuthType.HIVE_SIGNER, existing)
     }
+
+    /**
+     * [username] signed in to with HiveSigner or HiveAuth. The posting, active and memo keys of the entry that is there stay
+     * where they are: the sign-in brings none that could take their place. The account does not sign with them
+     * ([SigningRouter.loginType]). Beyond RN.
+     */
+    private fun signedInWithoutKey(username: String, authType: AuthType, existing: VaultAccount?) =
+        VaultAccount(username, authType, postingKey = existing?.postingKey, activeKey = existing?.activeKey, memoKey = existing?.memoKey)
 
     /** RN loginWithHiveAuth: exchanges the signed challenge, stores the HiveAuth key, token and expiry. */
     @Throws(Exception::class)
@@ -263,26 +273,47 @@ class AccountManager(
         val session = tokens.exchange(login.code, nowMillis())
         if (session.username != login.username) throw AuthException.UnknownAccount(session.username)
         if (chain.authorities(login.username) == null) throw AuthException.UnknownAccount(login.username)
-        return store(
-            VaultAccount(
-                username = login.username,
-                authType = AuthType.HIVE_AUTH,
-                hiveAuthKey = login.authKey,
-                hiveAuthToken = login.token,
-                hiveAuthExpiry = login.expiresAtMillis,
-            ),
-            session,
-        )
-    }
-
-    private suspend fun store(account: VaultAccount, session: TokenSession): AccountSummary = mutex.withLock {
-        db {
-            save(account.copy(accessToken = session.accessToken))
-            saveSession(session.copy(username = account.username))
-            setCurrentUsername(account.username)
-            AccountSummary.of(account(account.username)!!, account.username)
+        return store(session) { existing ->
+            signedInWithoutKey(login.username, AuthType.HIVE_AUTH, existing)
+                .copy(hiveAuthKey = login.authKey, hiveAuthToken = login.token, hiveAuthExpiry = login.expiresAtMillis)
         }
     }
+
+    /**
+     * Stores the account [session] signs in as [signedIn] makes it of the entry that is there (null: none, or one that
+     * cannot be read), and selects it. Private keys of that entry it no longer uses stay in [VaultAccount.keysToCheck], in
+     * the same write, until they were checked.
+     */
+    private suspend fun store(session: TokenSession, signedIn: (VaultAccount?) -> VaultAccount): AccountSummary {
+        val username = session.username
+        val (before, stored) = mutex.withLock {
+            db {
+                val existing = try {
+                    account(username)
+                } catch (_: SecureStoreException.Corrupted) {
+                    null
+                }
+                save(
+                    signedIn(existing).copy(accessToken = session.accessToken, savedOwnerKeys = existing?.savedOwnerKeys.orEmpty())
+                        .keeping(existing?.privateKeys.orEmpty(), existing?.keptByRn == true),
+                )
+                saveSession(session)
+                setCurrentUsername(username)
+                existing to account(username)!!
+            }
+        }
+        if (before != null) {
+            val signsInAnotherWay = before.keysInUse.isNotEmpty() && before.authType?.loginMethod() != stored.authType?.loginMethod()
+            if (signsInAnotherWay || before.keysToCheck.isNotEmpty() || stored.keysToCheck.isNotEmpty()) onKeysToCheck(username)
+        }
+        return AccountSummary.of(stored, username)
+    }
+
+    /**
+     * Called with an account that was just stored, when it has or had [VaultAccount.keysToCheck], or when a sign-in changed
+     * whether it signs with its keys. Set by the app ([com.ecency.core.app.OwnerKeysModel]).
+     */
+    var onKeysToCheck: (String) -> Unit = {}
 
     /** Persists a refreshed HiveAuth session (RN updateHiveAuthSession). */
     @Throws(Exception::class)
@@ -300,7 +331,7 @@ class AccountManager(
      * against the account's authorities on chain. A master password adds the posting, active and memo keys it
      * derives and that passed the check; the password itself and the owner key are never stored. A private key
      * is stored for every one of those three roles it matches; an owner key is refused. Keys already stored
-     * for other roles stay.
+     * for other roles stay, and one that is replaced stays out of use until it was checked ([VaultAccount.keysToCheck]).
      * The account's auth type says how it signed in and does not change with an imported key: a posting-key
      * account that adds its active key is still a posting-key account that now also holds an active key (RN
      * switches the type to the imported key's, which changes what the account may do elsewhere). Only a master
@@ -316,11 +347,13 @@ class AccountManager(
     suspend fun importKeys(username: String, secret: String): VaultAccount {
         val authorities = chain.authorities(username) ?: throw AuthException.UnknownAccount(username)
         val imported = KeyLogin.matchForImport(username, secret, authorities)
-        return mutex.withLock {
+        var waited = false
+        val updated = mutex.withLock {
             db {
                 val current = currentUsername() ?: throw AuthException.NotSignedIn()
                 if (current != username) throw AuthException.AccountMismatch(username, current)
                 val stored = account(username) ?: throw AuthException.UnknownStoredAccount(username)
+                waited = stored.keysToCheck.isNotEmpty()
                 val keepsMethod = stored.authType == AuthType.HIVE_SIGNER || stored.authType == AuthType.HIVE_AUTH
                 // a master password that gave both signing keys: the account now holds what a master sign-in holds
                 val bringsFullSignIn = imported.isMasterPassword && KeyRole.POSTING in imported.keys && KeyRole.ACTIVE in imported.keys
@@ -329,33 +362,47 @@ class AccountManager(
                     postingKey = imported.keys[KeyRole.POSTING] ?: stored.postingKey,
                     activeKey = imported.keys[KeyRole.ACTIVE] ?: stored.activeKey,
                     memoKey = imported.keys[KeyRole.MEMO] ?: stored.memoKey,
-                )
+                ).keeping(stored.privateKeys)
                 save(next)
                 next
             }
         }
+        if (waited || updated.keysToCheck.isNotEmpty()) onKeysToCheck(username)
+        return updated
     }
 
     /**
-     * Removes from [username]'s stored keys every posting, active or memo key that is on the owner authority of
-     * [authorities] (read from the chain): the app never keeps a key that controls the owner role. Returns the roles
-     * removed, empty when there were none or the account is not stored.
+     * [owner] are [username]'s owner keys, as two nodes agree on them: of the keys that only wait to be checked
+     * ([VaultAccount.keysToCheck]) those that are none of them go. Returns the account as it is stored then, null when it is not.
      */
     @Throws(Exception::class)
-    suspend fun dropKeysOnOwner(username: String, authorities: ChainAuthorities): Set<KeyRole> = mutex.withLock {
+    internal suspend fun dropChecked(username: String, owner: List<String>): VaultAccount? = mutex.withLock {
         db {
-            val stored = account(username)
-            val roles = stored?.rolesOnOwner(authorities.owner).orEmpty()
-            if (stored != null && roles.isNotEmpty()) {
-                save(
-                    stored.copy(
-                        postingKey = stored.postingKey.takeUnless { KeyRole.POSTING in roles },
-                        activeKey = stored.activeKey.takeUnless { KeyRole.ACTIVE in roles },
-                        memoKey = stored.memoKey.takeUnless { KeyRole.MEMO in roles },
-                    ),
-                )
+            val stored = account(username) ?: return@db null
+            stored.copy(keysToCheck = stored.keysToCheck.filter { PrivateKey.publicKeyOf(it) in owner }).also { if (it != stored) save(it) }
+        }
+    }
+
+    /**
+     * [username]'s user saved the private key of the owner key [publicKey]: it goes from wherever it is stored now, in one
+     * write, which also says so for what [forgetOwnerKeys] has to do: the next start finishes that when the app ends here.
+     * Returns the roles that lost it, empty when it was in no use, or not there. Throws when it was not removed.
+     */
+    @Throws(Exception::class)
+    internal suspend fun removeKey(username: String, publicKey: String): Set<KeyRole> = mutex.withLock {
+        db {
+            val stored = account(username) ?: return@db emptySet()
+            val keys = stored.privateKeys.filter { PrivateKey.publicKeyOf(it) == publicKey }.ifEmpty { return@db emptySet() }
+            val next = keys.fold(stored, VaultAccount::without).copy(savedOwnerKeys = (stored.savedOwnerKeys + publicKey).distinct())
+            save(next)
+            try {
+                forgetOwnerKeys(next)
+            } catch (e: Exception) {
+                // refused as well, the next start goes on with the removal: its user has the key and said yes
+                runCatching { save(stored) }
+                throw e
             }
-            roles
+            AccountSummary.of(stored, null).storedKeys - AccountSummary.of(next, null).storedKeys
         }
     }
 
@@ -561,7 +608,7 @@ class AccountManager(
     override suspend fun refusalUnconfirmed(username: String, rejected: String): Boolean {
         val a = db { account(username) } ?: return false
         if (a.authType?.loginMethod() != LoginMethod.KEY) return false
-        val posting = a.postingKey?.let { runCatching { com.ecency.core.hive.PrivateKey.fromWif(it).publicKey().toString() }.getOrNull() } ?: return false
+        val posting = a.postingKey?.let(PrivateKey::publicKeyOf) ?: return false
         val holds = try {
             chain.authorities(username)?.canSignAlone(com.ecency.core.hive.KeyRole.POSTING, posting) == true
         } catch (e: CancellationException) {
@@ -639,7 +686,7 @@ class AccountManager(
             // "session expired"; the old token stays and the next refused call renews (as [renewRejected] does)
             if (!isRefusal(e) || (signFailure != null && !isRefusal(signFailure))) {
                 com.ecency.core.app.ErrorReports.quiet(SessionRenewalFailed("start refresh " + failure(e)), "auth.renewToken")
-                return existing.accessToken
+                return existing.accessToken.ifEmpty { null }
             }
             throw AuthException.SessionExpired(e)
         }

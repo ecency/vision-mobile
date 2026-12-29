@@ -10,6 +10,7 @@ import com.ecency.core.hive.GoldenVectors
 import com.ecency.core.l10n.L10n
 import com.ecency.core.l10n.LanguageSync
 import com.ecency.core.l10n.SystemLanguage
+import com.ecency.core.editor.RewardType
 import com.ecency.core.legacy.MapLegacyStorage
 import com.ecency.core.render.ImageProxy
 import com.ecency.core.secure.AuthType
@@ -50,7 +51,8 @@ class SettingsModelTest {
         }
         val gates = ArrayDeque<CompletableDeferred<Unit>>()
         val fetchGates = ArrayDeque<CompletableDeferred<Unit>>()
-        val app = TestApp(scope, legacy = legacy?.let { LegacyMigrationSource(it, "pin-key", null) }) { req ->
+        lateinit var io: HoldingDispatcher
+        val app = TestApp(scope, legacy = legacy?.let { LegacyMigrationSource(it, "pin-key", null) }, ioWrap = { HoldingDispatcher(it).also { h -> io = h } }) { req ->
             when (req.method) {
                 "condenser_api.get_dynamic_global_properties" ->
                     if (nodeDown) awaitCancellation() else FakeTransport.result(req, """{"time":"${ChainTime.fromEpochSeconds(TestApp.NOW / 1000 - chainLag)}","head_block_number":5}""")
@@ -576,6 +578,25 @@ class SettingsModelTest {
         assertNull(prefs.getString(SettingsModel.KEY_LANGUAGE))
     }
 
+    /** The import waits for the old app's storage: a wallet opened before it was read in the default currency. */
+    @Test
+    fun anImportedCurrencyReachesAWalletAlreadyRead() = runTest {
+        val w = World(this, legacy = rnStorage(rnApplication))
+        val asked = mutableListOf<String>()
+        w.app.authBackend.rest = { r ->
+            if ("/wallet-api/portfolio-v2" in r.url) {
+                asked += Json.parseToJsonElement(r.body!!).jsonObject["currency"]!!.jsonPrimitive.content
+                HttpResult(200, WalletWorld.PORTFOLIO)
+            } else null
+        }
+        w.app.env.wallet.start()
+        w.idle()
+        w.settings.start("en")
+        w.idle()
+        assertEquals(listOf("usd", w.settings.current.currency), asked)
+        assertTrue(asked.last() != "usd")
+    }
+
     @Test
     fun valuesChosenInThisAppWin() = runTest {
         val w = World(this, legacy = rnStorage(rnApplication))
@@ -640,6 +661,95 @@ class SettingsModelTest {
         w.settings.start("en")
         w.idle()
         assertEquals("1", w.app.env.prefs.getString(SettingsModel.KEY_IMPORTED), "bad data does not retry forever")
+    }
+
+    // ---- RN's default reward (post options, "Set Default") ----
+
+    private fun rnWithReward(reward: String) = MapLegacyStorage(
+        mapOf(
+            "persist:root" to buildJsonObject {
+                put("application", """{"currency":{"currency":"eur"}}""")
+                put("editor", """{"beneficiariesMap":{},"pollDraftsMap":{},"allowSpkPublishing":false,"defaultRewardType":$reward}""")
+            }.toString(),
+        ),
+    )
+
+    private fun World.newPost() = app.env.editorModel(EditorArgs(EditorKind.NEW_POST)).also { it.start() }
+
+    private fun World.savedReward() = app.env.prefs.getString(EditorModel.PREF_DEFAULT_REWARD)
+
+    @Test
+    fun theRnDefaultRewardComesAlongAndAnEditorOpenedMeanwhileStartsWithIt() = runTest {
+        val w = World(this, legacy = rnWithReward("\"dp\""))
+        // the old storage is still being read when the editor opens (something shared into the app at its first start)
+        w.io.hold = true
+        w.settings.start("en")
+        val editor = w.newPost()
+        w.idle()
+        assertTrue(editor.current.loading)
+        w.io.hold = false
+        while (w.io.heldCount > 0) w.io.releaseOne()
+        w.idle()
+        assertFalse(editor.current.loading)
+        assertEquals(RewardType.DECLINE, editor.current.reward)
+        assertTrue(editor.current.isDefaultReward)
+        assertEquals("eur", w.settings.current.currency)
+    }
+
+    @Test
+    fun aPhoneUpdatedEarlierGetsTheRnDefaultRewardOnceAndNothingElse() = runTest {
+        val w = World(this, legacy = rnWithReward("\"sp\""))
+        w.app.env.prefs.putString(SettingsModel.KEY_IMPORTED, "1")
+        w.settings.start("en")
+        assertTrue(w.settings.current.languageSettled, "the first frame does not wait for it")
+        val editor = w.newPost()
+        w.idle()
+        assertEquals(RewardType.POWER_UP, editor.current.reward)
+        assertTrue(editor.current.isDefaultReward)
+        assertEquals("usd", w.settings.current.currency, "the other settings were settled before")
+        // turned off in this app: no later start brings it back
+        editor.setDefaultReward(false)
+        SettingsModel(w.app.env).start("en")
+        w.idle()
+        assertNull(w.savedReward())
+    }
+
+    @Test
+    fun aDefaultRewardChosenInThisAppStays() = runTest {
+        for (imported in listOf(null, "1")) {
+            val w = World(this, legacy = rnWithReward("\"dp\""))
+            w.app.env.prefs.putString(SettingsModel.KEY_IMPORTED, imported)
+            w.app.env.prefs.putString(EditorModel.PREF_DEFAULT_REWARD, "default")
+            w.settings.start("en")
+            w.idle()
+            assertEquals("default", w.savedReward(), "imported before: $imported")
+        }
+    }
+
+    @Test
+    fun anRnRewardThatIsNoChoiceSetsNoDefault() = runTest {
+        for (reward in listOf("null", "\"default\"", "\"xx\"", "5")) {
+            val w = World(this, legacy = rnWithReward(reward))
+            w.settings.start("en")
+            w.idle()
+            assertNull(w.savedReward(), reward)
+        }
+    }
+
+    @Test
+    fun anRnDefaultRewardThatCannotBeReadNowComesAtTheNextStart() = runTest {
+        val storage = rnWithReward("\"dp\"").also { it.unreadable = true }
+        val w = World(this, legacy = storage)
+        w.app.env.prefs.putString(SettingsModel.KEY_IMPORTED, "1")
+        w.settings.start("en")
+        val editor = w.newPost()
+        w.idle()
+        assertFalse(editor.current.loading, "the editor opens all the same")
+        assertEquals(RewardType.DEFAULT, editor.current.reward)
+        storage.unreadable = false
+        SettingsModel(w.app.env).start("en")
+        w.idle()
+        assertEquals("dp", w.savedReward())
     }
 
     // ---- guards the review asked to pin ----

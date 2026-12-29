@@ -1,7 +1,9 @@
 package com.ecency.core.secure
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -30,11 +32,12 @@ enum class AuthType(val id: String) {
  * One signed-in account and every credential the app holds for it. Keys are WIF strings. Never prints its
  * secrets.
  *
- * The most the app stores is the active key, with the posting and memo keys. It never stores the owner key
- * and never stores the master password: this type has no field for either, so no code path can write one.
- * A master password is only ever an input: its posting, active and memo keys are derived, checked and kept,
- * the password and the owner key it derives are let go ([com.ecency.core.auth.KeyLogin]). Entries written by
- * earlier builds that hold one are cleaned by [KeyVault.dropRetiredSecrets].
+ * The most the app takes in is the active key, with the posting and memo keys, never the owner key and never the master
+ * password: this type has no field for either. A master password is only ever an input: its posting, active and memo keys
+ * are derived, checked and kept, the password and the owner key it derives are let go ([com.ecency.core.auth.KeyLogin]).
+ * A stored entry that holds one is cleaned by [KeyVault.dropRetiredSecrets]. Two owner keys stay until
+ * their user saved them ([com.ecency.core.app.OwnerKeysModel]): a key stored for another role that turns out to be the owner
+ * key too, and the one the RN app kept of an account that signed in with its master password ([keptByRn]).
  */
 data class VaultAccount(
     val username: String,
@@ -48,7 +51,26 @@ data class VaultAccount(
     val hiveAuthToken: String? = null,
     /** HiveAuth session expiry, epoch milliseconds; 0 when there is no session. */
     val hiveAuthExpiry: Long = 0,
+    /**
+     * Private keys no role uses: a sign-in or an import put other keys in their place, or the RN app kept the owner key.
+     * They sign nothing. They stay until the chain says that they are no owner key, or until their user saved them
+     * ([com.ecency.core.app.OwnerKeysModel]).
+     */
+    val keysToCheck: List<String> = emptyList(),
+    /** The RN app kept the owner key that is among [keysToCheck]: its user is asked in other words. */
+    val keptByRn: Boolean = false,
+    /**
+     * The public keys of the owner keys its user saved and removed here. The RN app's storage lets go of them too, and never
+     * brings one back ([com.ecency.core.legacy.LegacyMigration.forgetKeys]).
+     */
+    val savedOwnerKeys: List<String> = emptyList(),
 ) {
+    /** For Swift, which has no default arguments: without what only the shared code fills. */
+    constructor(
+        username: String, authType: AuthType?, postingKey: String?, activeKey: String?, memoKey: String?, accessToken: String?,
+        hiveAuthKey: String?, hiveAuthToken: String?, hiveAuthExpiry: Long,
+    ) : this(username, authType, postingKey, activeKey, memoKey, accessToken, hiveAuthKey, hiveAuthToken, hiveAuthExpiry, emptyList())
+
     /** Constructing never throws; [KeyVault.save] rejects an invalid [username] with a typed error. */
     val hasValidUsername: Boolean get() = KeyVault.isValidUsername(username)
 
@@ -77,17 +99,24 @@ data class VaultAccount(
         )
     }
 
-    /**
-     * The roles (posting, active, memo) whose stored key is one of [owner], the chain's owner authority keys: a key
-     * the app does not keep, whatever role it was stored under.
-     */
-    internal fun rolesOnOwner(owner: Collection<String>): Set<com.ecency.core.hive.KeyRole> = buildSet {
-        fun on(wif: String?) = !wif.isNullOrEmpty() &&
-            runCatching { com.ecency.core.hive.PrivateKey.fromWif(wif).publicKey().toString() }.getOrNull()?.let { it in owner } == true
-        if (on(postingKey)) add(com.ecency.core.hive.KeyRole.POSTING)
-        if (on(activeKey)) add(com.ecency.core.hive.KeyRole.ACTIVE)
-        if (on(memoKey)) add(com.ecency.core.hive.KeyRole.MEMO)
+    internal val keysInUse: List<String> get() = listOfNotNull(postingKey, activeKey, memoKey).filter { it.isNotEmpty() }
+
+    /** Every private key stored for this account, in use or to check. */
+    internal val privateKeys: List<String> get() = keysInUse + keysToCheck
+
+    /** This account with [keys] among its [keysToCheck], but for those it uses; [fromRn] as [keptByRn]. */
+    internal fun keeping(keys: List<String>, fromRn: Boolean = false): VaultAccount {
+        val waiting = (keysToCheck + keys).distinct() - keysInUse.toSet()
+        return copy(keysToCheck = waiting, keptByRn = waiting.isNotEmpty() && (keptByRn || fromRn))
     }
+
+    /** This account without [key], whatever it is stored for. */
+    internal fun without(key: String): VaultAccount = copy(
+        postingKey = postingKey.takeUnless { it == key },
+        activeKey = activeKey.takeUnless { it == key },
+        memoKey = memoKey.takeUnless { it == key },
+        keysToCheck = keysToCheck - key,
+    )
 
     /** A key account (not HiveSigner, not HiveAuth) that holds neither a posting nor an active key: it can sign nothing. */
     val isKeyAccountWithoutSigningKey: Boolean
@@ -271,6 +300,55 @@ class KeyVault(store: SecureStore) {
     @Throws(SecureStoreException::class)
     fun markLegacyImported() = store.withLock { writeMeta(meta().copy(legacyImported = true)) }
 
+    /** A wipe of this run whose marks may not be stored yet ([markImportedByWipe]), and whether its cleaning is due. */
+    @kotlin.concurrent.Volatile
+    private var importedByWipe = false
+    @kotlin.concurrent.Volatile
+    private var cleaningDue = false
+
+    /**
+     * [markLegacyImported] after a wipe ([PinLock.wipeAll]), and with [cleaning] that the RN app's copies have to go too
+     * ([cleaningDue]), in one write. A store that takes no write right now (Android: no new device key yet) does not undo
+     * the wipe: both count in this run and go in with the next write of the meta.
+     */
+    internal fun markImportedByWipe(cleaning: Boolean) {
+        importedByWipe = true
+        // a wipe that was refused does not end what an earlier one left to do
+        if (cleaning) cleaningDue = true
+        runCatching { markLegacyImported() }
+    }
+
+    /** A wipe emptied this vault, and the RN app's copies were not cleaned since: all of them go, none is kept or imported. */
+    @Throws(SecureStoreException::class)
+    internal fun cleaningDue(): Boolean = meta().cleaningDue
+
+    @Throws(SecureStoreException::class)
+    internal fun markCleaned() = store.withLock {
+        cleaningDue = false
+        if (storedMeta().cleaningDue) writeMeta(meta().copy(cleaningDue = false))
+    }
+
+    /**
+     * Whether the stored entries can be read, asked of the entries themselves: false when their key is gone, or when
+     * every one of them is damaged. Throws while the store cannot tell, which is neither.
+     */
+    @Throws(SecureStoreException::class)
+    internal fun isReadable(): Boolean = store.withLock {
+        store.names().any { name ->
+            try {
+                store.get(name)
+                true
+            } catch (_: SecureStoreException.Corrupted) {
+                false
+            } catch (_: SecureStoreException.KeyInvalidated) {
+                return@withLock false
+            }
+        }
+    }
+
+    /** Nothing at all is stored; false when the store cannot tell. */
+    internal fun isEmpty(): Boolean = runCatching { store.names().isEmpty() }.getOrDefault(false)
+
     /** Removes every account and all vault state. Only on the user's explicit choice. */
     @Throws(SecureStoreException::class)
     fun wipe() = store.wipe()
@@ -280,6 +358,7 @@ class KeyVault(store: SecureStore) {
         val pinLock: Boolean = false,
         val legacyImported: Boolean = false,
         val biometric: Boolean = false,
+        val cleaningDue: Boolean = false,
     )
 
     /**
@@ -288,7 +367,11 @@ class KeyVault(store: SecureStore) {
      * a verifier is stored. A repeated RN migration after that is harmless: accounts
      * already in the vault win, and the RN secrets are deleted after the first successful run.
      */
-    private fun meta(): Meta {
+    private fun meta(): Meta = storedMeta().let {
+        it.copy(legacyImported = it.legacyImported || importedByWipe, cleaningDue = it.cleaningDue || cleaningDue)
+    }
+
+    private fun storedMeta(): Meta {
         val raw = try {
             store.getString(META)
         } catch (_: SecureStoreException.Corrupted) {
@@ -300,6 +383,7 @@ class KeyVault(store: SecureStore) {
             pinLock = obj.boolean("pinLock"),
             legacyImported = obj.boolean("legacyImported"),
             biometric = obj.boolean("biometric"),
+            cleaningDue = obj.boolean("cleaningDue"),
         )
     }
 
@@ -311,12 +395,13 @@ class KeyVault(store: SecureStore) {
             put("pinLock", next.pinLock)
             put("legacyImported", next.legacyImported)
             put("biometric", next.biometric)
+            if (next.cleaningDue) put("cleaningDue", true)
         }.toString(),
     )
 
     companion object {
         private const val FORMAT = 1
-        private const val ACCOUNT_PREFIX = "account."
+        internal const val ACCOUNT_PREFIX = "account."
         private const val META = "vault.meta"
         private const val PIN_VERIFIER = "pin.verifier"
 
@@ -333,6 +418,9 @@ class KeyVault(store: SecureStore) {
         internal const val RETIRED_MASTER_PASSWORD = "masterPassword"
         internal const val RETIRED_OWNER_KEY = "ownerKey"
         internal val RETIRED_FIELDS = listOf(RETIRED_MASTER_PASSWORD, RETIRED_OWNER_KEY)
+        private const val KEYS_TO_CHECK = "keysToCheck"
+        private const val KEPT_BY_RN = "keptByRn"
+        private const val SAVED_OWNER_KEYS = "savedOwnerKeys"
 
         private fun encode(a: VaultAccount) = buildJsonObject {
             put("v", FORMAT)
@@ -346,6 +434,11 @@ class KeyVault(store: SecureStore) {
             put("hiveAuthKey", a.hiveAuthKey)
             put("hiveAuthToken", a.hiveAuthToken)
             put("hiveAuthExpiry", a.hiveAuthExpiry)
+            if (a.keysToCheck.isNotEmpty()) {
+                put(KEYS_TO_CHECK, JsonArray(a.keysToCheck.map(::JsonPrimitive)))
+                if (a.keptByRn) put(KEPT_BY_RN, true)
+            }
+            if (a.savedOwnerKeys.isNotEmpty()) put(SAVED_OWNER_KEYS, JsonArray(a.savedOwnerKeys.map(::JsonPrimitive)))
         }
 
         private fun decode(o: JsonObject) = VaultAccount(
@@ -358,6 +451,9 @@ class KeyVault(store: SecureStore) {
             hiveAuthKey = o.string("hiveAuthKey"),
             hiveAuthToken = o.string("hiveAuthToken"),
             hiveAuthExpiry = o["hiveAuthExpiry"]?.jsonPrimitive?.longOrNull ?: 0,
+            keysToCheck = o.strings(KEYS_TO_CHECK),
+            keptByRn = o.boolean(KEPT_BY_RN),
+            savedOwnerKeys = o.strings(SAVED_OWNER_KEYS),
         ).also { require(it.hasValidUsername) }
             // An entry of an earlier build may hold a master password ("masterPassword") and an owner key
             // ("ownerKey"). Neither is ever handed out: the owner key is ignored, and the password is only
@@ -367,6 +463,8 @@ class KeyVault(store: SecureStore) {
 
         private fun JsonObject.string(field: String): String? =
             runCatching { get(field)?.jsonPrimitive?.contentOrNull }.getOrNull()
+
+        private fun JsonObject.strings(field: String): List<String> = (get(field) as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
 
         private fun JsonObject.boolean(field: String): Boolean =
             runCatching { get(field)?.jsonPrimitive?.booleanOrNull }.getOrNull() ?: false

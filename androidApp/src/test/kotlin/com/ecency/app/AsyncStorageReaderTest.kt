@@ -18,16 +18,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [27, 35])
 class AsyncStorageReaderTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val database = context.getDatabasePath("RKStorage")
 
     /** Same schema as react-native-async-storage's ReactDatabaseSupplier. */
     private fun seed(values: Map<String, String>) {
-        val file = context.getDatabasePath("RKStorage").apply { parentFile?.mkdirs() }
-        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+        database.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(database, null).use { db ->
             db.execSQL("CREATE TABLE catalystLocalStorage (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             values.forEach { (k, v) ->
                 db.insert("catalystLocalStorage", null, ContentValues().apply { put("key", k); put("value", v) })
@@ -76,16 +78,21 @@ class AsyncStorageReaderTest {
     }
 
     /**
-     * What an RN 3.5.11 install leaves: the database the RN module itself creates (Android 9+ opens it with write-ahead
-     * logging, and the RN process may die before a checkpoint, so rows can still sit in RKStorage-wal), RN's keys
-     * ("persist:root" as redux-persist's JSON of JSON strings, "user", the query cache well over a cursor row of
+     * What an RN 3.5.11 install leaves: the database the RN module itself creates, in the system's own journal mode, RN's
+     * keys ("persist:root" as redux-persist's JSON of JSON strings, "user", the query cache well over a cursor row of
      * small values). The RN app's database stays open while the native reader reads and scrubs it.
      */
     @Test
-    fun readsAndScrubsTheDatabaseTheRnModuleWrites() {
+    fun readsAndScrubsTheDatabaseTheRnModuleWrites() = readsAndScrubs(writeAheadLogging = false)
+
+    /** A system whose default is write-ahead logging: rows can still sit in RKStorage-wal. */
+    @Test
+    fun readsAndScrubsADatabaseWithWriteAheadLogging() = readsAndScrubs(writeAheadLogging = true)
+
+    private fun readsAndScrubs(writeAheadLogging: Boolean) {
         val rn = RnDatabaseSupplier(context)
         val db = rn.writableDatabase
-        db.enableWriteAheadLogging()
+        if (writeAheadLogging) db.enableWriteAheadLogging()
         val root = "{\"application\":\"{\\\"pin\\\":\\\"c2VjcmV0\\\",\\\"encUnlockPin\\\":\\\"c2VjcmV0\\\",\\\"language\\\":\\\"en-US\\\"}\"," +
             "\"account\":\"{\\\"currentAccount\\\":{\\\"name\\\":\\\"alice\\\",\\\"local\\\":{\\\"postingKey\\\":\\\"enc\\\"}}," +
             "\\\"otherAccounts\\\":[{\\\"name\\\":\\\"bob\\\",\\\"local\\\":{\\\"postingKey\\\":\\\"enc\\\"}}]}\"," +
@@ -112,10 +119,52 @@ class AsyncStorageReaderTest {
         rn.close()
     }
 
+    /** What the old app's last save changed is taken back, as it was at the old app's own next start; everything before it is read. */
+    @Test
+    fun aSaveTheOldAppDidNotFinishIsRolledBack() {
+        val rn = RnDatabaseSupplier(context)
+        val db = rn.writableDatabase
+        fun save(root: String) = db.execSQL("INSERT OR REPLACE INTO catalystLocalStorage VALUES ('persist:root', ?)", arrayOf(root))
+        db.execSQL("INSERT INTO catalystLocalStorage VALUES ('user', '[1]')")
+        save("a".repeat(300_000))
+        // Android's own default journal, and a save that reaches the file before it is finished
+        db.rawQuery("PRAGMA journal_mode = TRUNCATE", null).use { it.moveToFirst() }
+        db.execSQL("PRAGMA cache_size = 1")
+        db.beginTransaction()
+        save("b".repeat(300_000))
+        val files = listOf(database, File(database.path + "-journal"))
+        val unfinished = files.map { it.readBytes() }
+        db.endTransaction()
+        rn.close()
+        files.zip(unfinished).forEach { (file, bytes) -> file.writeBytes(bytes) }
+
+        val storage = AsyncStorageReader(context)
+        assertEquals("[1]", runCatching { storage.read("user") }.getOrElse { "$it" })
+        assertEquals("a".repeat(300_000), storage.read("persist:root"))
+        assertEquals("[1]", AsyncStorageReader(context).read("user"))
+    }
+
+    /** A damaged database is unreadable, and stays where it is: the next start does not find "no RN data". */
+    @Test
+    fun aDamagedDatabaseIsNotDeleted() {
+        seed(mapOf("user" to "[]", "persist:root" to "x".repeat(50_000)))
+        val damaged = database.readBytes().also { it.fill(0, 2 * 4096) }
+        database.writeBytes(damaged)
+        val vault = KeyVault(MapStore())
+        repeat(2) {
+            val storage = AsyncStorageReader(context)
+            assertThrows(LegacyImportError.StorageUnreadable::class.java) { storage.read("user") }
+            val run = runCatching { LegacyMigration.run(vault, storage, "dummy-pin-key", "0000") }.exceptionOrNull()
+            assertTrue("$run", run is LegacyImportError.StorageUnreadable)
+        }
+        assertFalse(vault.legacyImported())
+        assertTrue(damaged.contentEquals(database.readBytes()))
+    }
+
     /** A database that exists but cannot be read is not "no RN data". */
     @Test
     fun anUnreadableDatabaseIsTypedAndNeverMarkedDone() {
-        context.getDatabasePath("RKStorage").apply { parentFile?.mkdirs() }.writeText("not a sqlite database")
+        database.apply { parentFile?.mkdirs() }.writeText("not a sqlite database")
         val storage = AsyncStorageReader(context)
         assertThrows(LegacyImportError.StorageUnreadable::class.java) { storage.read("user") }
         val vault = KeyVault(MapStore())
@@ -123,6 +172,7 @@ class AsyncStorageReaderTest {
             LegacyMigration.run(vault, storage, "dummy-pin-key", "0000")
         }
         assertFalse(vault.legacyImported())
+        assertEquals("not a sqlite database", database.readText())
     }
 
     /** Minimal in-memory SecureStore: Robolectric has no AndroidKeyStore. */

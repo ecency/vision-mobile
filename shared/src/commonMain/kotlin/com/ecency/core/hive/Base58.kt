@@ -46,7 +46,14 @@ internal object Base58 {
         return "1".repeat(zeros) + digits.concatToString().trimStart('1')
     }
 
+    /**
+     * A longer text is no key, memo or address and is refused unread. A key has about 50 characters, the longest memo the
+     * chain takes 2,047, the longest proxied address 2,800.
+     */
+    const val MAX_LENGTH = 4_096
+
     fun decode(input: String): ByteArray {
+        require(input.length <= MAX_LENGTH) { "too long for base58" }
         val zeros = input.indexOfFirst { it != '1' }.let { if (it < 0) input.length else it }
         // the number so far in base 2^32, lowest first
         val limbs = LongArray((input.length - zeros) / DIGITS + 1)

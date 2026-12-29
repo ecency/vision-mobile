@@ -5,6 +5,7 @@ import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.InMemorySecureStore
 import com.ecency.core.secure.KeyVault
+import com.ecency.core.secure.SecureStoreException
 import com.ecency.core.secure.VaultAccount
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -17,6 +18,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -464,6 +467,38 @@ class AccountManagerTest {
         assertEquals("access-2", rig.vault.account("spike-signer")!!.accessToken)
     }
 
+    /** RN's refresh token can come along without an access token (LegacyMigration): the start's renewal buys one with it. */
+    @Test
+    fun aMigratedAccountWithOnlyARefreshTokenRenewsWithIt() = runTest {
+        val rig = Rig(this)
+        rig.vault.save(VaultAccount("spike-user", AuthType.MEMO_KEY, memoKey = TestKeys.wif(KeyRole.MEMO)))
+        VaultAccountStore.putSession(rig.secure, "spike-user", "dummy-rn-refresh", rig.now + 100_000)
+        assertNull(rig.manager.code("spike-user"))
+        // no answer: nothing to hand out yet, and nothing changes
+        rig.http = { HttpResult(500, "") }
+        assertNull(rig.manager.refreshSession("spike-user"))
+        assertEquals("dummy-rn-refresh", rig.store.session("spike-user")?.refreshToken)
+        // refused: the account can sign no session itself, so the user is asked to sign in again
+        rig.http = { HttpResult(401, "") }
+        assertFailsWith<AuthException.SessionExpired> { rig.manager.refreshSession("spike-user") }
+        rig.http = { FakeAuthHttp.tokens(access = "access-2", refresh = "refresh-2") }
+        assertEquals("access-2", rig.manager.refreshSession("spike-user"))
+        assertEquals("dummy-rn-refresh", rig.sentCode())
+        assertEquals("access-2", rig.manager.code("spike-user"))
+        assertEquals("refresh-2", rig.store.session("spike-user")?.refreshToken)
+    }
+
+    @Test
+    fun aMigratedKeyAccountWhoseRefreshTokenIsRefusedSignsAFreshSession() = runTest {
+        val rig = Rig(this)
+        rig.vault.save(VaultAccount("spike-user", AuthType.POSTING_KEY, postingKey = TestKeys.wif(KeyRole.POSTING)))
+        VaultAccountStore.putSession(rig.secure, "spike-user", "dummy-rn-refresh", rig.now + 100_000)
+        rig.http = { if ("dummy-rn-refresh" in it.body.orEmpty()) HttpResult(401, "") else FakeAuthHttp.tokens() }
+        assertEquals("access-1", rig.manager.refreshSession("spike-user"))
+        assertEquals("code", HiveSignerMessages.decode(rig.sentCode()).type)
+        assertEquals("access-1", rig.manager.code("spike-user"))
+    }
+
     @Test
     fun aMigratedKeyAccountWithoutRefreshTokenSignsAFreshSession() = runTest {
         val rig = Rig(this)
@@ -745,6 +780,131 @@ class AccountManagerTest {
         val stored = rig.vault.account("spike-user")!!
         assertEquals(AuthType.HIVE_SIGNER, stored.authType, "a full master import does not turn it into a key account")
         assertEquals("hs-token", stored.accessToken)
+    }
+
+    /** A key that is replaced may be the account's owner key: it stays in the entry, out of use, until somebody looked. */
+    @Test
+    fun keysASignInOrAnImportReplacesStayInTheEntryOutOfUse() = runTest {
+        val old = VaultAccount("spike-user", AuthType.MASTER_PASSWORD, postingKey = "old-posting", activeKey = TestKeys.wif(KeyRole.ACTIVE), memoKey = "old-memo", accessToken = "t")
+        val fromRn = old.copy(keysToCheck = listOf("old-owner"), keptByRn = true)
+        suspend fun after(stored: VaultAccount = old, act: suspend AccountManager.() -> Unit): VaultAccount {
+            val rig = Rig(this@runTest)
+            rig.vault.save(stored)
+            rig.vault.setCurrentUsername("spike-user")
+            val told = mutableListOf<String>()
+            rig.manager.onKeysToCheck = { told += it }
+            rig.secure.afterPut = { name ->
+                if (name == "account.spike-user") assertTrue("old-posting" in rig.raw("spike-user"), "no write leaves the entry without a key it had")
+            }
+            rig.manager.act()
+            return rig.vault.account("spike-user")!!.also {
+                assertEquals(if (it.keysToCheck.isEmpty()) emptyList() else listOf("spike-user"), told.distinct(), "told when there is something to check")
+            }
+        }
+        val signedIn = after { loginWithKey("spike-user", TestKeys.wif(KeyRole.ACTIVE)) }
+        assertEquals(listOf(null, TestKeys.wif(KeyRole.ACTIVE), null), signedIn.run { listOf(postingKey, activeKey, memoKey) })
+        assertEquals(setOf("old-posting", "old-memo"), signedIn.keysToCheck.toSet(), "the key it signs in with is no replaced one")
+
+        val login = HiveAuthLogin("spike-user", "code", "auth-key", "has-token", 5_000_000)
+        val imported = after { importKeys("spike-user", AuthGoldenVectors.PASSWORD) }
+        assertEquals(TestKeys.wif(KeyRole.POSTING), imported.postingKey)
+        assertEquals(setOf("old-posting", "old-memo"), imported.keysToCheck.toSet())
+
+        val again = after { loginWithHiveAuth(login); loginWithHiveAuth(login); loginWithKey("spike-user", TestKeys.wif(KeyRole.ACTIVE)) }
+        assertEquals(listOf("old-memo", "old-posting"), again.keysToCheck.sorted(), "each once, and one that is in use again is out of the list")
+        assertFalse(again.keptByRn)
+
+        // an owner key the RN app kept stays, and stays known as that
+        val ways = listOf<suspend AccountManager.() -> Unit>(
+            { loginWithKey("spike-user", TestKeys.wif(KeyRole.ACTIVE)) }, { loginWithHiveAuth(login) }, { loginWithHiveSignerCode("oauth-code") }, { importKeys("spike-user", AuthGoldenVectors.PASSWORD) },
+        )
+        for ((n, way) in ways.withIndex()) {
+            val kept = after(fromRn, way)
+            assertTrue("old-owner" in kept.keysToCheck && kept.keptByRn, "sign-in $n")
+        }
+    }
+
+    /** However an account is signed in to with HiveSigner or HiveAuth: the keys its user added stay where they are. */
+    @Test
+    fun aHiveSignerOrHiveAuthSignInKeepsTheKeysOfTheAccount() = runTest {
+        val v = AuthGoldenVectors.messages.first { it.type == "code" }
+        val signIns = listOf<Triple<String, AuthType, suspend AccountManager.() -> Unit>>(
+            Triple("HiveSigner", AuthType.HIVE_SIGNER) { loginWithHiveSignerCode("oauth-code") },
+            Triple("the e-mail's link", AuthType.HIVE_SIGNER) { loginWithWebCode(AuthLink.CodeLogin("spike-user", v.code)) },
+            Triple("a QR code", AuthType.HIVE_SIGNER) { loginWithAuthTransfer(transferLink()) },
+            Triple("HiveAuth", AuthType.HIVE_AUTH) { loginWithHiveAuth(HiveAuthLogin("spike-user", "code", "auth-key", "has-token", 5_000_000)) },
+        )
+        val keys = listOf(listOf("posting", "active", "memo"), listOf("posting", null, null), listOf(null, "active", null), listOf(null, null, "memo"))
+        for ((name, type, signIn) in signIns) for (before in AuthType.entries) for ((posting, active, memo) in keys) {
+            val what = "$name over $before with $posting, $active, $memo"
+            val rig = Rig(this)
+            rig.now = v.millis
+            val stored = VaultAccount("spike-user", before, postingKey = posting, activeKey = active, memoKey = memo, accessToken = "old", keysToCheck = listOf("waits"), keptByRn = true)
+            rig.vault.save(stored)
+            rig.secure.afterPut = { if (it == "account.spike-user") assertEquals(stored.privateKeys, rig.vault.account("spike-user")!!.privateKeys, what) }
+            rig.manager.signIn()
+            val after = rig.vault.account("spike-user")!!
+            assertEquals(listOf(posting, active, memo), after.run { listOf(postingKey, activeKey, memoKey) }, what)
+            assertEquals(listOf("waits") to true, after.keysToCheck to after.keptByRn, what)
+            assertNotEquals("old", after.accessToken, what)
+            // a key account that can sign goes on doing so, with the new session of a HiveSigner sign-in
+            val staysOne = type == AuthType.HIVE_SIGNER && before.loginMethod() == LoginMethod.KEY && (posting ?: active) != null
+            assertEquals(if (staysOne) before else type, after.authType, what)
+        }
+    }
+
+    @Test
+    fun theLastKeyThatWaitedIsToldWhenItComesIntoUseAgain() = runTest {
+        val active = TestKeys.wif(KeyRole.ACTIVE)
+        val ways = listOf<suspend AccountManager.() -> Unit>({ loginWithKey("spike-user", active) }, { importKeys("spike-user", active) })
+        for (way in ways) {
+            val rig = Rig(this)
+            rig.vault.save(VaultAccount("spike-user", AuthType.POSTING_KEY, keysToCheck = listOf(active)))
+            rig.vault.setCurrentUsername("spike-user")
+            val told = mutableListOf<String>()
+            rig.manager.onKeysToCheck = { told += it }
+            rig.manager.way()
+            assertEquals(active to emptyList(), rig.vault.account("spike-user")!!.run { activeKey to keysToCheck })
+            assertEquals(listOf("spike-user"), told, "what was said of it is over")
+            rig.manager.way()
+            assertEquals(1, told.size, "nothing waits and nothing did")
+        }
+    }
+
+    @Test
+    fun aSignInReplacesAnEntryThatIsDamagedButNoneThatCannotBeReadRightNow() = runTest {
+        val signIns = listOf<suspend AccountManager.() -> Unit>(
+            { loginWithKey("spike-user", TestKeys.wif(KeyRole.POSTING)) },
+            { loginWithHiveAuth(HiveAuthLogin("spike-user", "code", "auth-key", "has-token", 5_000_000)) },
+            { loginWithHiveSignerCode("oauth-code") },
+        )
+        for (signIn in signIns) {
+            val rig = Rig(this)
+            rig.secure.putString("account.spike-user", "damaged")
+            rig.secure.failingReads["account.spike-user"] = SecureStoreException.Unavailable(-1)
+            assertFailsWith<SecureStoreException.Unavailable> { rig.manager.signIn() }
+            assertEquals("damaged", rig.raw("spike-user"))
+            rig.secure.failingReads.clear()
+            rig.manager.signIn()
+            assertNotNull(rig.vault.account("spike-user")!!.accessToken)
+        }
+    }
+
+    @Test
+    fun aSavedKeyGoesFromWhereverItIsStoredAndNothingElseGoes() = runTest {
+        val rig = Rig(this)
+        val key = TestKeys.wif(KeyRole.OWNER)
+        val account = VaultAccount(
+            "spike-user", AuthType.MASTER_PASSWORD, postingKey = key, activeKey = TestKeys.wif(KeyRole.ACTIVE), memoKey = key, accessToken = "t",
+            keysToCheck = listOf(TestKeys.stranger.toWif(), key),
+        )
+        rig.vault.save(account)
+        assertEquals(emptySet(), rig.manager.removeKey("spike-user", TestKeys.pub(KeyRole.POSTING)))
+        assertEquals(account, rig.vault.account("spike-user"))
+        assertEquals(setOf(KeyRole.POSTING, KeyRole.MEMO), rig.manager.removeKey("spike-user", TestKeys.pub(KeyRole.OWNER)))
+        val left = account.copy(postingKey = null, memoKey = null, keysToCheck = listOf(TestKeys.stranger.toWif()), savedOwnerKeys = listOf(TestKeys.pub(KeyRole.OWNER)))
+        assertEquals(left, rig.vault.account("spike-user"))
+        assertEquals(emptySet(), rig.manager.removeKey("nobody-here", TestKeys.pub(KeyRole.OWNER)))
     }
 
     @Test

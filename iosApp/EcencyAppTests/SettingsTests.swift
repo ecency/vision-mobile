@@ -52,6 +52,24 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(StoreListing.shared.iosReview(page: "https://evil.example/x"))
     }
 
+    /// A flush hands every change to the system before it returns: the app may end right after it.
+    func testAFlushHandsThePrefsToTheSystem() throws {
+        final class Defaults: UserDefaults {
+            var handedOver = 0
+            override func synchronize() -> Bool {
+                handedOver += 1
+                return super.synchronize()
+            }
+        }
+        let defaults = try XCTUnwrap(Defaults(suiteName: "app.esteem.mobile.ios.tests.settings.flush"))
+        let prefs: Prefs = UserDefaultsPrefs(defaults: defaults)
+        prefs.putString(key: "first", value: "one")
+        prefs.flush()
+        XCTAssertEqual(defaults.handedOver, 1)
+        XCTAssertEqual(prefs.getString(key: "first"), "one")
+        defaults.removePersistentDomain(forName: "app.esteem.mobile.ios.tests.settings.flush")
+    }
+
     func testSettingsSaveIntoThePrefsAndTheThemeMovesOnce() throws {
         let env = try makeEnv()
         let defaults = UserDefaults(suiteName: "app.esteem.mobile.ios.tests.settings.prefs")!

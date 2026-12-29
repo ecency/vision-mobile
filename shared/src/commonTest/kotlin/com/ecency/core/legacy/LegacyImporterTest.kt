@@ -1,11 +1,34 @@
 package com.ecency.core.legacy
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** What RN stored as the access token of an account it had none for: `encryptKey(undefined, DEFAULT_PIN)` of its src/utils/crypto.ts. */
+internal const val RN_EMPTY_FIELD =
+    "VTJGc2RHVmtYMStjMjdEK3l6aVNvNHgyWFQwWTNyN0d1NUJzNFRwdlhBY2tLTTRpRW45anE5dXlUMHV3WlRVbk5mTXc4V1NlQW9HVGNsb0RXSUR5NnJ5dHhOd0lsRVFXNENuWjY4OFFKbFU9"
+
+/** The fixture's [name] as RN left an account it had no access token for. */
+internal fun rnUserWithoutToken(name: String): JsonObject =
+    Json.parseToJsonElement(LegacyFixtures.USERS).jsonArray.map { it.jsonObject }
+        .single { it["username"]?.jsonPrimitive?.content == name }
+        .let { JsonObject(it + ("accessToken" to JsonPrimitive(RN_EMPTY_FIELD))) }
+
+/** RN's settings with nobody signed in: no current account, and an empty list. */
+internal fun rnSignedOutRoot(root: String = LegacyFixtures.PERSIST_ROOT): String {
+    val account = JsonObject(mapOf("currentAccount" to JsonObject(emptyMap()), "otherAccounts" to JsonArray(emptyList())))
+    return JsonObject(Json.parseToJsonElement(root).jsonObject + ("account" to JsonPrimitive(account.toString()))).toString()
+}
 
 class LegacyImporterTest {
     private val storage = mapOf("persist:root" to LegacyFixtures.PERSIST_ROOT, "user" to LegacyFixtures.USERS)
@@ -73,6 +96,19 @@ class LegacyImporterTest {
     }
 
     @Test
+    fun aFieldRnStoredWithoutAValueIsEmptyNotUnreadable() {
+        val a = import(data = storage + ("user" to "[${rnUserWithoutToken("spike-default")}]")).account("spike-default")
+        assertEquals(LegacyFixtures.DEFAULT_POSTING, a.postingKey)
+        assertNull(a.accessToken)
+        assertEquals(emptyList(), a.unreadable)
+        // nothing is missing, so an app PIN that does not open stops nothing either
+        val other = import(data = mapOf("persist:root" to rootWithBrokenAppPin, "user" to "[${rnUserWithoutToken("spike-default")}]"))
+        assertEquals(LegacyFixtures.DEFAULT_POSTING, other.account("spike-default").postingKey)
+        // with the wrong PIN the same field is unreadable, as any other
+        assertNull(LegacyImporter.decryptStamped(RN_EMPTY_FIELD, "0000"))
+    }
+
+    @Test
     fun currentAccountAndPinLockCarryOver() {
         val result = import()
         assertEquals("spike-posting", result.currentUsername)
@@ -133,7 +169,7 @@ class LegacyImporterTest {
     fun anAppPinThatDoesNotDecryptStillLetsTheOtherPinsTry() {
         assertTrue(rootWithBrokenAppPin != LegacyFixtures.PERSIST_ROOT)
         // these two accounts are under DEFAULT_PIN and the old unlock PIN, not the app PIN
-        val result = import(data = mapOf("persist:root" to rootWithBrokenAppPin, "user" to usersNamed("spike-default", "spike-owner")))
+        val result = import(data = mapOf("persist:root" to rnSignedOutRoot(rootWithBrokenAppPin), "user" to usersNamed("spike-default", "spike-owner")))
         assertEquals(LegacyFixtures.DEFAULT_POSTING, result.account("spike-default").postingKey)
         assertEquals(LegacyFixtures.OWNER_ONLY, result.account("spike-owner").ownerKey)
         assertTrue(result.accounts.all { it.unreadable.isEmpty() })

@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +65,7 @@ import com.ecency.core.app.AppLockModel
 import com.ecency.core.app.AppLockState
 import com.ecency.core.app.PinPrompt
 import com.ecency.core.app.PostCard
+import com.ecency.core.app.StorageResetModel
 import com.ecency.core.secure.PinLock
 import com.ecency.core.app.AccountCopy
 import com.ecency.core.app.AuthUiCopy
@@ -80,10 +83,11 @@ class PinPadActions(
 /**
  * The RN PIN screen (src/screens/pinCode/children/pinCodeView.tsx, pinCodeStyles.ts and the
  * NumericKeyboard / PinAnimatedInput components): close button, avatar, @username in blue, the
- * information text, four dots, the circular keypad and "Oh, I forgot it...".
+ * information text, four dots, the circular keypad and "Oh, I forgot it...". A [message] that names keys
+ * ([AppLockModel.padMessage]) takes the avatar's place and scrolls, so the keypad stays where it is.
  */
 @Composable
-fun PinScreen(state: AppLockState, prompt: PinPrompt, avatarUrl: String?, actions: PinPadActions) {
+fun PinScreen(state: AppLockState, prompt: PinPrompt, message: String, forgotMessage: String, avatarUrl: String?, actions: PinPadActions) {
     val colors = LocalEcencyColors.current
     var confirmForgot by remember { mutableStateOf(false) }
     // a wrong PIN (or a confirmation that did not match) shakes the dots, with the error haptic (Motion.kt)
@@ -102,6 +106,7 @@ fun PinScreen(state: AppLockState, prompt: PinPrompt, avatarUrl: String?, action
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).testTag("pinScreen")) {
         val key = maxWidth / 7 // RN: '$deviceWidth / 7'
+        val names = message != prompt.message
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = maxHeight / 15),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -113,17 +118,22 @@ fun PinScreen(state: AppLockState, prompt: PinPrompt, avatarUrl: String?, action
                     }
                 }
             }
-            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
-                if (avatarUrl != null) Avatar(avatarUrl, 64.dp)
+            if (!names) {
+                Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
+                    if (avatarUrl != null) Avatar(avatarUrl, 64.dp)
+                }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 state.username?.let {
                     Text("@$it", color = colors.blueText, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("pinUsername"))
                 }
             }
-            Column(Modifier.weight(1.4f).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(if (names) 3.4f else 1.4f).padding(horizontal = 24.dp).then(if (names) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
-                    prompt.message, color = colors.text, textAlign = TextAlign.Center, fontSize = 14.sp,
+                    message, color = colors.text, textAlign = TextAlign.Center, fontSize = 14.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("pinMessage"),
                 )
                 state.promptError?.let {
@@ -152,13 +162,13 @@ fun PinScreen(state: AppLockState, prompt: PinPrompt, avatarUrl: String?, action
         AlertDialog(
             onDismissRequest = { confirmForgot = false },
             title = { Text(AccountCopy.WARNING) },
-            text = { Text(AuthUiCopy.CLEAR_USER_DATA_CONFIRM) },
+            text = { Text(forgotMessage, modifier = Modifier.verticalScroll(rememberScrollState()).testTag("pinForgotMessage")) },
             confirmButton = {
                 TextButton(destructive = true, onClick = { confirmForgot = false; actions.onForgot() }, modifier = Modifier.testTag("pinForgotConfirm")) {
                     Text(UiCopy.CLEAR)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmForgot = false }) { Text(UiCopy.CANCEL) } },
+            dismissButton = { TextButton(onClick = { confirmForgot = false }, modifier = Modifier.testTag("pinForgotCancel")) { Text(UiCopy.CANCEL) } },
         )
     }
 }
@@ -249,15 +259,19 @@ private fun KeypadButton(label: String, size: Dp, enabled: Boolean, onClick: () 
 fun lockAvatar(username: String?, proxyBase: String): String? =
     username?.let { PostCard.avatarUrl(it, proxyBase, "medium").ifEmpty { null } }
 
-/** Covers the app while the lock state loads or after a storage error, without showing anything private. */
+/**
+ * Covers the app while the lock state loads or after a storage error, without showing anything private. [onRemove]: Retry
+ * did not help, so going on without what is stored is offered too (it asks before it does anything).
+ */
 @Composable
-fun LockCover(error: String?, onRetry: () -> Unit) {
+fun LockCover(error: String?, onRetry: () -> Unit, onRemove: (() -> Unit)? = null) {
     val colors = LocalEcencyColors.current
     Box(Modifier.fillMaxSize().background(colors.background).testTag("lockCover"), contentAlignment = Alignment.Center) {
         if (error != null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                 Text(error, color = colors.text, textAlign = TextAlign.Center)
                 TextButton(onClick = onRetry) { Text(UiCopy.RETRY) }
+                if (onRemove != null) TextButton(onClick = onRemove, modifier = Modifier.testTag("lockRemove")) { Text(StorageResetModel.REMOVE, textAlign = TextAlign.Center) }
             }
         }
     }

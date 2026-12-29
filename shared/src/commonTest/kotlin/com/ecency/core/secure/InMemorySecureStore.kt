@@ -7,6 +7,13 @@ class InMemorySecureStore : SecureStore {
     /** When set, every call fails as a store whose device key is gone. */
     var keyLost = false
 
+    /**
+     * When set, the store's key is there and does not work: every write and every read of a stored entry fails with it.
+     * Names still list. As on Android, the first write into an empty store makes a new key, which works unless [newKeyFails].
+     */
+    var keyFails: SecureStoreException? = null
+    var newKeyFails = false
+
     /** When set, listing entry names fails (the store is unavailable for that call only). */
     var namesUnavailable = false
 
@@ -30,6 +37,8 @@ class InMemorySecureStore : SecureStore {
     override fun put(name: String, value: ByteArray) {
         SecureStore.requireValidName(name)
         checkKey()
+        if (entries.isEmpty() && !newKeyFails) keyFails = null
+        keyFails?.let { throw it }
         failingWrites[name]?.let { throw it }
         entries[name] = value.copyOf()
         writes++
@@ -44,6 +53,7 @@ class InMemorySecureStore : SecureStore {
         beforeGet?.invoke(name)
         checkKey()
         failingReads[name]?.let { throw it }
+        if (name in entries) keyFails?.let { throw it }
         return entries[name]?.copyOf()
     }
 
@@ -62,8 +72,15 @@ class InMemorySecureStore : SecureStore {
     /** When set, [wipe] fails and removes nothing (the store refuses the write). */
     var wipeUnavailable = false
 
+    /** When set, [wipe] fails after it removed every entry but these (none left: the store failed on its last step). */
+    var wipeLeaves: Set<String>? = null
+
     override fun wipe() {
         if (wipeUnavailable) throw SecureStoreException.Unavailable(-2)
+        wipeLeaves?.let { left ->
+            entries.keys.retainAll(left)
+            throw SecureStoreException.Unavailable(-1)
+        }
         entries.clear()
         keyLost = false
     }
