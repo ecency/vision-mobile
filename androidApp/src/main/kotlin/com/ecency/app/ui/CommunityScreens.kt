@@ -596,8 +596,13 @@ fun CommunityMembersScreen(model: CommunityMembersModel, env: AppEnvironment, en
                     }
                 }
             }
-            if (state.loadingMore) item { LoadingBlock() }
-            state.footerNote?.let { note -> item { MessageBlock(note) } }
+            val failed = state.failed
+            when {
+                state.loadingMore -> item { LoadingBlock() }
+                failed == null -> {}
+                state.members.isEmpty() -> item { ErrorBlock(failed, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry) }
+                else -> item { ErrorBlock(failed, onRetry = model::retry) }
+            }
         }
     }
     editing?.let { member ->

@@ -216,8 +216,6 @@ class CopyCatalogTest {
         "CommunityCopy.USERNAME_PLACEHOLDER" to { CommunityCopy.USERNAME_PLACEHOLDER },
         "CommunityCopy.INVALID_USERNAME" to { CommunityCopy.INVALID_USERNAME },
         "CommunityCopy.NO_MEMBERS" to { CommunityCopy.NO_MEMBERS },
-        "CommunityCopy.MEMBERS_INCOMPLETE" to { CommunityCopy.MEMBERS_INCOMPLETE },
-        "CommunityCopy.MEMBERS_LOAD_FAILED" to { CommunityCopy.MEMBERS_LOAD_FAILED },
         "CommunityCopy.NO_ACTIVITIES" to { CommunityCopy.NO_ACTIVITIES },
         "CommunityCopy.CANCEL" to { CommunityCopy.CANCEL },
         "CommunityCopy.FAIL" to { CommunityCopy.FAIL },

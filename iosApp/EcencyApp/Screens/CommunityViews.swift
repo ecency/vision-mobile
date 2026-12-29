@@ -487,8 +487,15 @@ struct CommunityMembersScreen: View {
                 .accessibilityIdentifier("member-\(member.account)")
                 .onAppear { if index >= state.members.count - 3 { members.loadMore() } }
             }
-            if state.loadingMore { ListLoadingRow(topPadding: 0) }
-            if let note = state.footerNote { Text(note).scaledFont(13).foregroundStyle(theme.secondary).listStateRow() }
+            if state.loadingMore {
+                ListLoadingRow(topPadding: 0)
+            } else if let failed = state.failed {
+                if state.members.isEmpty {
+                    ErrorStateView(error: failed, sticky: true) { members.retry() }
+                } else {
+                    InlineErrorRow(error: failed) { members.retry() }.listRowInsets(EdgeInsets()).listStateRow()
+                }
+            }
         }
         .listStyle(.plain)
         .themedList()

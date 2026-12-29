@@ -444,7 +444,7 @@ class CommunityModelsTest {
     }
 
     @Test
-    fun aFullSubscriberPageLoadsMoreAndAFailureSaysTheRosterIsIncomplete() = runTest {
+    fun aFullSubscriberPageLoadsMoreAndAFailedRefreshKeepsTheRoster() = runTest {
         val node = CommunityNode().apply { subscribers = (1..100).joinToString(",", "[", "]") { """["user${it.toString().padStart(3, '0')}","guest",null,""]""" } }
         val app = TestApp(this, handler = node.handler())
         signedIn(app)
@@ -463,7 +463,52 @@ class CommunityModelsTest {
         model.refresh()
         testScheduler.advanceUntilIdle()
         assertNotNull(model.current.error)
-        assertEquals(CommunityCopy.MEMBERS_INCOMPLETE, model.current.footerNote)
+        assertTrue(model.current.members.any { it.account == "user100" }, "the rows stay")
+        model.close()
+    }
+
+    @Test
+    fun membersThatDidNotLoadCanBeAskedForAgain() = runTest {
+        val node = CommunityNode()
+        val answers = node.handler()
+        var down = true
+        val app = TestApp(this) { req -> if (down && req.method.startsWith("bridge.")) HttpResult(503, "") else answers(req) }
+        signedIn(app)
+        val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+        fun pages() = app.transport.sent.count { it.method == "bridge.list_subscribers" }
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(ErrorKind.NETWORK, model.current.error?.kind)
+        assertNull(model.current.emptyText, "a failed list is no empty one")
+        node.subscribers = (1..100).joinToString(",", "[", "]") { """["user${it.toString().padStart(3, '0')}","guest",null,""]""" }
+        down = false
+        model.retry()
+        assertTrue(model.current.loading)
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.error)
+        assertTrue(model.current.members.any { it.account == "user100" })
+        assertTrue(model.current.members.any { it.account == "spike-owner" }, "the team")
+
+        // only the next page fails: only that is asked for again, and only by Retry
+        down = true
+        model.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals(ErrorKind.NETWORK, model.current.moreError?.kind)
+        assertNull(model.current.error)
+        val rows = model.current.members
+        var asked = pages()
+        repeat(3) { model.loadMore() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, pages())
+        down = false
+        node.subscribers = """[["user101","guest",null,""]]"""
+        asked = pages()
+        model.retry()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked + 1, pages())
+        assertNull(model.current.moreError)
+        assertEquals(rows.size + 1, model.current.members.size)
+        assertTrue(model.current.endReached)
         model.close()
     }
 
