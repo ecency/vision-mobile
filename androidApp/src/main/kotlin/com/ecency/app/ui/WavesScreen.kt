@@ -814,7 +814,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
                     onClick = model::send,
                     // off also over an empty composer, and it shows: the grey of iOS's disabled PUBLISH, not a faded blue
                     enabled = state.publishEnabled,
-                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue, disabledContainerColor = colors.icon),
+                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                     modifier = Modifier.testTag("wavePublish"),
                 ) { SendContent(phase, Color.White, 18.dp) { Text(ReadingUiCopy.PUBLISH, color = Color.White, fontWeight = FontWeight.Bold) } }
             }

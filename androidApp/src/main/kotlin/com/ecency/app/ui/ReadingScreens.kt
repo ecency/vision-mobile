@@ -487,8 +487,7 @@ fun PollCard(model: PollModel, onVoters: (List<String>) -> Unit) {
             if (s.canVote) {
                 Button(
                     onClick = model::vote, enabled = s.selection.isNotEmpty() && !s.isVoting,
-                    // off until an answer is tapped, in the grey of the other buttons that are off: white on Material's own could not be read
-                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue, disabledContainerColor = colors.icon),
+                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                     modifier = Modifier.testTag("pollVote"),
                 ) { Text(ReadingUiCopy.VOTE, color = Color.White) }
             }

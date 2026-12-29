@@ -524,7 +524,7 @@ private fun SheetButton(text: String, enabled: Boolean, busy: Boolean, tag: Stri
     val colors = LocalEcencyColors.current
     Box(
         Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
-            .background(if (enabled) colors.blue else colors.blue.copy(alpha = 0.4f)).clickable(enabled = enabled, onClick = onClick, role = Role.Button).testTag(tag),
+            .background(if (enabled) colors.blue else colors.icon).clickable(enabled = enabled, onClick = onClick, role = Role.Button).testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
         if (busy) Spinner(size = 20.dp, color = Color.White)
@@ -1155,9 +1155,9 @@ private fun Composer(env: AppEnvironment, model: ChatThreadModel, s: com.ecency.
                 }
             }
             val enabled = s.canSend
-            // enabled fades in, the arrow turns into progress, then a tick while the next message can already be typed
-            val sendBlue = if (enabled || s.sending) 1f else 0.4f
-            val fill by androidx.compose.animation.animateColorAsState(colors.blue.copy(alpha = sendBlue), LocalMotion.current.fade(), label = "sendFill") // fill
+            // enabled fades in from the grey of a button that is off, the arrow turns into progress, then a tick while the
+            // next message can already be typed
+            val fill by androidx.compose.animation.animateColorAsState(if (enabled || s.sending) colors.blue else colors.icon, LocalMotion.current.fade(), label = "sendFill") // fill
             val phase = rememberSendPhase(s.sending, sent = s.sentVersion)
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(fill)

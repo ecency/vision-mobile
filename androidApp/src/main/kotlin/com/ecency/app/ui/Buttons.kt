@@ -47,18 +47,19 @@ fun Button(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = ButtonDefaults.shape,
-    /** Null keeps Material's own colours (as the Material button with no colours named). */
-    colors: ButtonColors? = null,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
-) = if (colors == null) {
-    androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content)
-} else {
-    androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
-}
+) = androidx.compose.material3.Button(onClick, modifier.heightIn(min = ButtonMinHeight), enabled, shape, colors.readableWhenOff(), elevation, border, contentPadding, interactionSource, content)
+
+/** A filled button that is off: white on the icons' grey. Material's own pale grey hardly shows a white label. */
+@Composable
+private fun ButtonColors.readableWhenOff(): ButtonColors =
+    if (disabledContainerColor != ButtonDefaults.buttonColors().disabledContainerColor) this
+    else copy(disabledContainerColor = LocalEcencyColors.current.icon, disabledContentColor = Color.White)
 
 @Composable
 fun OutlinedButton(
@@ -99,7 +100,7 @@ fun TextButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = if (!confirm) colors.lightBackground else if (destructive) colors.red else colors.blue,
             contentColor = if (confirm) Color.White else colors.text,
-        ),
+        ).let { if (confirm) it.readableWhenOff() else it },
         elevation = null,
         contentPadding = PaddingValues(horizontal = 20.dp),
         content = content,
