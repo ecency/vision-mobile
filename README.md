@@ -1477,7 +1477,7 @@ Listen in the background with lock screen controls, dictation that goes on in th
 Three widgets, both platforms:
 - **Notifications**: the unread count; opens `ecency://notifications` (the Notifications tab).
 - **Quest streak**: the daily quest streak as Perks last read it, kept for each account over a restart of the app (`widget.streak.<user>` in the preferences, gone when the account leaves the device); opens `ecency://perks`.
-- **Write**: quick New wave (`ecency://compose/wave`, the Waves tab with an empty composer) and Write (`ecency://compose/post`, the editor); shows no data.
+- **Write**: quick New wave (`ecency://compose/wave`, the Waves tab with an empty composer) and Write (`ecency://compose/post`, the editor); shows no data. On iPhone a tap beside its two buttons is a new wave.
 
 iOS: a WidgetKit extension `EcencyWidgets` (`app.esteem.mobile.ios.widgets`, App Group `group.com.ecency.eshare`), families `accessoryCircular`, `accessoryRectangular`, `accessoryInline` (Lock Screen) and `systemSmall` (Home Screen); counts are also `privacySensitive`. Android: Glance home screen widgets (`NotificationsWidget`, `StreakWidget`, `ComposeWidget`). Android phones have no lock screen widgets; the provider info lists `keyguard`, which only tablets and hub mode on recent releases use.
 
