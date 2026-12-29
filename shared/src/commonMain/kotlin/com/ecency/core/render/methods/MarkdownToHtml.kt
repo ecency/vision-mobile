@@ -225,10 +225,10 @@ internal object EntityProtection {
     }
 
     /**
-     * Each match of `/<delimiter>(0|[1-9]\d*)<delimiter>/g` in [text], as a global regex finds them: [found] gets its
-     * start, its end and the entity it stands for (null when the index is not one of ours).
+     * Each match of `/<delimiter>(0|[1-9]\d*)<delimiter>/` in [text] whose index is one of ours, from left to right:
+     * [found] gets its start, its end and the entity it stands for. The closing delimiter of another one may open ours.
      */
-    private inline fun forEachPlaceholder(text: String, entities: List<String>, delimiter: String, found: (Int, Int, String?) -> Unit) {
+    private inline fun forEachPlaceholder(text: String, entities: List<String>, delimiter: String, found: (Int, Int, String) -> Unit) {
         val d = delimiter.length
         var i = text.indexOf(delimiter)
         while (i >= 0) {
@@ -242,14 +242,13 @@ internal object EntityProtection {
             } else {
                 false
             }
-            if (!ok || !text.startsWith(delimiter, j)) {
+            val entity = if (ok && j - i - d <= 9 && text.startsWith(delimiter, j)) entities.getOrNull(text.substring(i + d, j).toInt()) else null
+            if (entity == null) {
                 i = text.indexOf(delimiter, i + 1)
                 continue
             }
-            val digits = text.substring(i + d, j)
-            val end = j + d
-            found(i, end, if (digits.length > 9) null else entities.getOrNull(digits.toInt()))
-            i = text.indexOf(delimiter, end)
+            found(i, j + d, entity)
+            i = text.indexOf(delimiter, j + d)
         }
     }
 
@@ -259,7 +258,7 @@ internal object EntityProtection {
         val sb = StringBuilder(output.length)
         var last = 0
         forEachPlaceholder(output, entities, delimiter) { start, end, entity ->
-            sb.append(output, last, start).append(entity ?: output.substring(start, end))
+            sb.append(output, last, start).append(entity)
             last = end
         }
         sb.append(output, last, output.length)
@@ -275,7 +274,6 @@ internal object EntityProtection {
         val spans = ArrayList<IntArray>()
         var last = 0
         forEachPlaceholder(source, entities, delimiter) { start, end, entity ->
-            if (entity == null) return@forEachPlaceholder
             for (i in last until start) {
                 at.add(i)
                 spanOf.add(-1)

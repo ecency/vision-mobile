@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * Byte-for-byte parity with @ecency/render-helper 2.5.42 (xmldom, htmlparser2, dom-serializer,
+ * Byte-for-byte parity with @ecency/render-helper (xmldom, htmlparser2, dom-serializer,
  * xss, entities). Fixtures: tools/render/generate-dom-fixtures.mjs.
  */
 class DomGoldenTest {
@@ -177,9 +177,8 @@ class DomGoldenTest {
             val actual = listOf(parsed.path.name.lowercase(), serialized.length, fnv(serialized), final.length, fnv(final))
             val expected = listOf(c.path, c.serializedLength, c.serializedHash, c.finalLength, c.finalHash)
             if (actual != expected) failures.add("${c.name}: expected $expected, got $actual")
-            // Same shape scaled to at least 200 KB must stay linear (several of these are quadratic
-            // in the JS packages themselves, which is why the golden copy is small). Checked by
-            // growth from a quarter of that size, so load on the machine does not fail it.
+            // Same shape scaled to at least 200 KB must stay linear. Checked by growth from a
+            // quarter of that size, so load on the machine does not fail it.
             // The golden count itself can be special (deep_closed's 5,000 opening tags exactly match its closing ones
             // and take the faster XMLDOM path), so the small size is one unit past it and both sizes must take the
             // same path: a ratio between two different paths says nothing about growth.
@@ -198,9 +197,8 @@ class DomGoldenTest {
     }
 
     /**
-     * Allowed deviation (robustness, not security): nesting past what the JS stack allows. In
-     * Node, dom-serializer overflows the stack in the repair step (around 2,500 to 5,000 levels)
-     * and render-helper falls back to sanitize-only output, recorded here as [DeepNestingCase.jsPath].
+     * Allowed deviation (robustness, not security): nesting past what the JS stack allows, where
+     * render-helper gives sanitize-only output, recorded here as [DeepNestingCase.jsPath].
      * The Kotlin repair is iterative, so the body takes the repaired path with every tag closed.
      */
     @Test

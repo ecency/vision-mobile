@@ -765,7 +765,13 @@ fun CommunityActivitiesScreen(model: CommunityActivitiesModel, env: AppEnvironme
             if (state.loading) item { LoadingBlock(Modifier.padding(top = 48.dp)) }
             state.emptyText?.let { text -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, text, Modifier.padding(top = 48.dp)) } }
             itemsIndexed(state.items, key = { _, r -> r.id }) { _, row -> ActivityRowView(row, env.proxyBase, now, nav) }
-            if (state.loadingMore) item { LoadingBlock() }
+            val error = state.error
+            when {
+                state.loadingMore -> item { LoadingBlock() }
+                error == null -> {}
+                state.items.isEmpty() -> item { ErrorBlock(error, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry) }
+                else -> item { ErrorBlock(error, onRetry = model::retry) }
+            }
         }
     }
 }

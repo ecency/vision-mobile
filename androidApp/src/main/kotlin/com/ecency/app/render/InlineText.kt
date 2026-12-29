@@ -150,8 +150,8 @@ internal fun rememberInlineText(inlines: List<Inline>, actions: PostActions): In
             }
         }
 
-        // past the cap, mentions and tags draw as links: thousands of chips hung the layout (ChipCap.kt)
-        val drawn = com.ecency.core.render.blocks.chipsCapped(inlines)
+        // within the limits for chips and styled pieces (ChipCap.kt)
+        val drawn = com.ecency.core.render.blocks.drawnInlines(inlines)
         fun countLinks(list: List<Inline>): Int = list.sumOf { if (it is Inline.Link) 1 + countLinks(it.children) else 0 }
         val links = if (countLinks(drawn) > MAX_PARAGRAPH_LINKS) mutableListOf<LinkTarget>() else null
         val text = buildAnnotatedString {

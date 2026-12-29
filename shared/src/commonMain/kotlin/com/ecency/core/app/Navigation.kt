@@ -905,20 +905,12 @@ object ContentLinks {
     fun legacyScheme(url: String): String =
         if (url.startsWith("esteem://", ignoreCase = true)) "ecency://" + url.substring("esteem://".length) else url
 
-    private val REPLY_FRAGMENT = Regex("^@([a-z0-9.-]+)/([a-z0-9-]+)$")
-
     /**
-     * A link tapped in content (a chat message, a link card): [entry], with a reply its fragment names
-     * (`/@alice/post#@bob/re-post`, RN postUrlParser) opened instead of the post above it. An entry that changes
-     * tabs (the Waves composer) is null, so the page opens in the browser and the conversation stays where it is.
+     * A link tapped in content (a chat message, a link card): [entry]. An entry that changes tabs (the Waves composer)
+     * is null, so the page opens in the browser and the conversation stays where it is.
      */
     fun contentEntry(url: String): NavEntry? {
         val page = entry(url) ?: return null
-        val reply = REPLY_FRAGMENT.matchEntire(url.substringAfter('#', "").lowercase())
-        if (reply != null) {
-            com.ecency.core.render.blocks.SafeTarget.post(reply.groupValues[1], reply.groupValues[2])
-                ?.let { NavEntry.from(LinkRouter.route(it)) }?.let { return it }
-        }
         // a conversation goes on top of the open tab, as a post does
         if (page.tab == AppTab.CHATS) return page.screens.takeIf { it.isNotEmpty() }?.let { NavEntry(null, it) }
         return page.takeIf { it.tab == null }
@@ -940,7 +932,16 @@ object ContentLinks {
             ?.let { AppScreen.Profile(it, if (parts.size == 3) "recap/${parts[2]}" else "recap") }
     }
 
+    /**
+     * The screen [url] stands for, or null. A reply its fragment names (`/@alice/post#@bob/re-post`, RN postUrlParser)
+     * opens instead of the post above it.
+     */
     fun entry(url: String): NavEntry? {
+        val page = page(url) ?: return null
+        return com.ecency.core.render.blocks.SafeTarget.comment(url)?.let { NavEntry.from(LinkRouter.route(it)) } ?: page
+    }
+
+    private fun page(url: String): NavEntry? {
         recapScreen(url)?.let { return NavEntry.screen(it) }
         val safe = com.ecency.core.render.blocks.SafeTarget.httpUrl(url) ?: return null
         val rest = safe.substringAfter("://", "")

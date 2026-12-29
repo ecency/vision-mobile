@@ -45,6 +45,16 @@ abstract class Node internal constructor(ownerDocument: Document?) {
 
     internal var kids: ArrayList<Node>? = null
 
+    /** Where [indexOf] found the last child: a walk changes one child after the other, so the next one is close to it. */
+    private var near = 0
+
+    /** The index of [child], one of the children. */
+    private fun indexOf(child: Node): Int {
+        val list = kids!!
+        for (i in near until list.size) if (list[i] === child) return i.also { near = i }
+        return list.indexOf(child).also { near = it }
+    }
+
     /** Live, read-only view of the children. */
     val childNodes: List<Node> get() = kids ?: EMPTY
 
@@ -78,9 +88,9 @@ abstract class Node internal constructor(ownerDocument: Document?) {
 
     fun removeChild(oldChild: Node): Node = detachFrom(this, oldChild)
 
+    /** In place: the children after [oldChild] are not moved, so a walk can replace each of a long paragraph's lines. */
     fun replaceChild(newChild: Node, oldChild: Node): Node {
         insertNode(this, newChild, oldChild, replacing = true)
-        removeChild(oldChild)
         if (this is Document && newChild is Element) documentElement = newChild
         return oldChild
     }
@@ -160,14 +170,17 @@ abstract class Node internal constructor(ownerDocument: Document?) {
             val next = child.nextSibling
             prev?.nextSibling = next
             next?.previousSibling = prev
-            val index = if (next == null) list.size - 1 else list.indexOf(child)
+            val index = if (next == null) list.size - 1 else parent.indexOf(child)
             list.removeAt(index)
+            parent.doc?.touch()
+            return child.also { unlink(it, parent) }
+        }
+
+        private fun unlink(child: Node, parent: Node) {
             child.parentNode = null
             child.previousSibling = null
             child.nextSibling = null
-            parent.doc?.touch()
             if (parent is Document && parent.documentElement === child) parent.documentElement = null
-            return child
         }
 
         internal fun detachFrom(parent: Node, child: Node): Node = detach(child, parent)
@@ -204,11 +217,19 @@ abstract class Node internal constructor(ownerDocument: Document?) {
             node.parentNode?.let { detach(node, it) }
             val list = parent.kids ?: ArrayList<Node>().also { parent.kids = it }
             val prev = if (child != null) child.previousSibling else (if (list.isEmpty()) null else list[list.size - 1])
+            val next = if (replacing) child?.nextSibling else child
             node.previousSibling = prev
-            node.nextSibling = child
+            node.nextSibling = next
             prev?.nextSibling = node
-            child?.previousSibling = node
-            if (child == null) list.add(node) else list.add(list.indexOf(child), node)
+            next?.previousSibling = node
+            when {
+                child == null -> list.add(node)
+                replacing -> {
+                    list[parent.indexOf(child)] = node
+                    unlink(child, parent)
+                }
+                else -> list.add(parent.indexOf(child), node)
+            }
             node.parentNode = parent
             if (parent is Document) {
                 node.ownerDocument = parent

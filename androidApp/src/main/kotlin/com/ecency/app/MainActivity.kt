@@ -498,6 +498,8 @@ class MainActivity : FragmentActivity() {
         // debug demo runs never load the hosted signup challenge
         if (BuildConfig.DEBUG && EcencyGraph.demoAuth) {
             env.captchaStandIn = "demo-captcha"
+            // `--es demoNetwork retry`: the leaderboard and the pages after a list's first wait for their Retry
+            com.ecency.core.app.DemoRetry.on = intent.getStringExtra("demoNetwork") == "retry"
             // `--ez demoAnnouncement true` / `--ez demoUpdate true`: the prompts, from synthetic answers
             com.ecency.core.app.DemoAuthServices.demoAnnouncements =
                 if (intent.getBooleanExtra("demoAnnouncement", false)) com.ecency.core.app.DemoAuthServices.SAMPLE_ANNOUNCEMENT else "[]"

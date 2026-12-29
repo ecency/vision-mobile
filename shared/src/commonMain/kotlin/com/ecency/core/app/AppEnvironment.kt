@@ -11,6 +11,7 @@ import com.ecency.core.api.repository.MemoryCache
 import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.RenderHelper
 import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.blocks.BlockParts
 import com.ecency.core.auth.AccountManager
 import com.ecency.core.auth.ChainAccounts
 import com.ecency.core.auth.EcencyTokenApi
@@ -176,7 +177,9 @@ class AppEnvironment(
 
     /** The wallet's reads (portfolio, history, pending requests, delegations, market, points, engine). */
     val walletApi: com.ecency.core.api.wallet.WalletApi by lazy {
-        com.ecency.core.api.wallet.WalletApi(api.client, rest, auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost)
+        com.ecency.core.api.wallet.WalletApi(
+            api.client, rest, auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost, parseOn = dispatchers.render,
+        )
     }
 
     /** The signed-in account's portfolio and reward claims (the Wallet tab). One per app. */
@@ -312,12 +315,15 @@ class AppEnvironment(
 
     private data class BodyKey(val key: PostKey, val updated: String, val proxy: String, val wave: Boolean)
 
-    /** Blocks for [post]: from the cache, else rendered on [AppDispatchers.render]; [wave]: as a wave ([PostBodyRenderer.waveBlocks]). */
+    /**
+     * Blocks for [post] as the screens draw them ([BlockParts]): from the cache, else rendered on [AppDispatchers.render];
+     * [wave]: as a wave ([PostBodyRenderer.waveBlocks]).
+     */
     internal suspend fun renderBody(post: Post, wave: Boolean = false): List<Block> {
         val r = renderer
         val key = BodyKey(post.key, post.updated, proxyBase, wave)
         bodies.get(key)?.let { return it }
-        val blocks = withContext(dispatchers.render) { if (wave) r.waveBlocks(post) else r.blocks(post) }
+        val blocks = withContext(dispatchers.render) { BlockParts.of(if (wave) r.waveBlocks(post) else r.blocks(post)) }
         bodies.put(key, blocks)
         return blocks
     }
@@ -353,7 +359,9 @@ class AppEnvironment(
 
     /** Signup, referrals, announcements, the deletion request and the release lookup. */
     val onboardingApi: com.ecency.core.api.ecency.OnboardingApi by lazy {
-        com.ecency.core.api.ecency.OnboardingApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost)
+        com.ecency.core.api.ecency.OnboardingApi(
+            auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost, parseOn = dispatchers.render,
+        )
     }
 
     /** RN's welcome screen decision and the stored terms acceptance. */
@@ -463,6 +471,7 @@ class AppEnvironment(
     init {
         // handled and quiet failures (ErrorReports) go to this environment's reporter, read when each one is sent
         ErrorReports.install({ crashReporter }, nowMillis)
+        api.client.parseOn = dispatchers.render
         // a private call refused with a session no renewal fixes: ask to sign in again (SessionModel.expiredSession)
         accounts.onSessionRefused = { session.sessionRefused(it) }
     }
@@ -519,7 +528,9 @@ class AppEnvironment(
 
     /** The notification list, unread count, mark as read, device registration and leaderboard calls. */
     val notificationsApi: com.ecency.core.api.ecency.NotificationsApi by lazy {
-        com.ecency.core.api.ecency.NotificationsApi(com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.http, auth.tokenHost)
+        com.ecency.core.api.ecency.NotificationsApi(
+            com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.http, auth.tokenHost, parseOn = dispatchers.render,
+        )
     }
 
     /** The signed-in account's notifications and unread count. One per app. */
@@ -559,7 +570,7 @@ class AppEnvironment(
     val communityApi: com.ecency.core.api.community.CommunityApi by lazy { com.ecency.core.api.community.CommunityApi(api.client) }
 
     /** Ecency's search API over the same HTTP client as the token endpoint. */
-    val searchApi: com.ecency.core.api.search.SearchApi by lazy { com.ecency.core.api.search.SearchApi(auth.http, auth.tokenHost) }
+    val searchApi: com.ecency.core.api.search.SearchApi by lazy { com.ecency.core.api.search.SearchApi(auth.http, auth.tokenHost, parseOn = dispatchers.render) }
 
     /** Subscriptions and community operations. One per app. */
     val communities: CommunityService by lazy { CommunityService(this) }
@@ -705,7 +716,7 @@ class AppEnvironment(
 
     /** Ecency's reading services (promoted and similar entries, edit history, bots, translation, polls). */
     val rest: com.ecency.core.api.EcencyRestApi by lazy {
-        com.ecency.core.api.EcencyRestApi(auth.http, auth.tokenHost)
+        com.ecency.core.api.EcencyRestApi(auth.http, auth.tokenHost, parseOn = dispatchers.render)
     }
 
     private var bots: Set<String>? = null
@@ -743,7 +754,7 @@ class AppEnvironment(
     /** Bookmarks, favourites, followed tags, report and the Pro list (Ecency API, with the account's code). */
     val accountApi: com.ecency.core.api.ecency.EcencyAccountApi by lazy {
         com.ecency.core.api.ecency.EcencyAccountApi(
-            com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.http, auth.tokenHost, nowMillis,
+            com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.http, auth.tokenHost, nowMillis, parseOn = dispatchers.render,
         )
     }
 
@@ -881,7 +892,7 @@ class AppEnvironment(
 
     /** Drafts, schedules, the image gallery, snippets and support settings (Ecency API, with the account's code). */
     val editorApi: com.ecency.core.api.ecency.EditorApi by lazy {
-        com.ecency.core.api.ecency.EditorApi(com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost))
+        com.ecency.core.api.ecency.EditorApi(com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), parseOn = dispatchers.render)
     }
 
     /** Where local drafts are kept; each platform sets its file store at start. */
@@ -977,7 +988,7 @@ class AppEnvironment(
 
     /** Ecency's DMCA post list, read once per process (recaps leave listed posts out). */
     val dmcaPosts: com.ecency.core.api.ecency.DmcaPosts by lazy {
-        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http, com.ecency.core.api.ecency.DmcaPostList.URL, security.monotonicMillis)
+        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http, com.ecency.core.api.ecency.DmcaPostList.URL, dispatchers.render, security.monotonicMillis)
         com.ecency.core.api.ecency.DmcaPosts {
             try {
                 list.posts()
@@ -992,7 +1003,10 @@ class AppEnvironment(
 
     /** The year recap routes of the private API (#3811). */
     val recapApi: com.ecency.core.api.ecency.RecapApi by lazy {
-        com.ecency.core.api.ecency.RecapApi(auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost, dmcaPosts)
+        com.ecency.core.api.ecency.RecapApi(
+            auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost,
+            parseOn = dispatchers.render, dmca = dmcaPosts,
+        )
     }
 
     /** [account]'s recap, opened on [year] (the latest when it is not a recap year). */

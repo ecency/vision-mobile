@@ -5,14 +5,17 @@ import com.ecency.core.api.chat.ChatPost
 import com.ecency.core.api.chat.ChatReaction
 import com.ecency.core.api.chat.ChatUser
 import com.ecency.core.api.chat.firstText
+import com.ecency.core.editor.EditorMeta
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
+import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.markdown.ChatBlocks
 import com.ecency.core.render.markdown.ChatInline
+import com.ecency.core.render.markdown.Env
 import com.ecency.core.render.markdown.InlineRun
 import com.ecency.core.render.markdown.MdBlock
-import com.ecency.core.render.methods.JsRegex
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -210,7 +213,8 @@ data class ChatListItem(val ordered: Boolean, val number: Long, val depth: Int, 
         get() = if (ordered) LocaleFormat.integer(number) + "." else BULLETS[minOf(depth, BULLETS.size - 1)]
 
     private companion object {
-        val BULLETS = listOf("•", "◦", "▪")
+        // the square asks to be drawn as text (U+FE0E): without it the iPhone shows an emoji
+        val BULLETS = listOf("•", "◦", "\u25AA\uFE0E")
     }
 }
 
@@ -225,19 +229,24 @@ data class ChatMessageContent(val text: String, val images: List<String>)
 
 /** RN src/screens/chats/utils/messageFormatters.tsx and chatLinkify.ts. */
 object ChatText {
-    private val IMAGE_REGEX = Regex("""https?://.*\.(?:png|jpg|jpeg|gif|heic|webp)""", RegexOption.IGNORE_CASE)
     private const val URL_BODY = "+&@#/%?=~_|!:,.;-"
     private const val URL_END = "-+&@#/%=~_|"
     private val PROFILE_LINK = Regex("""/@([a-zA-Z0-9\-.]+)""")
     private val MENTION_WORD = Regex("""^@([a-zA-Z0-9\-.]+)""")
     private val ECENCY_PROFILE = Regex("""^https://ecency\.com/@([a-zA-Z0-9\-.]+)/?$""")
 
+    /** How a picture file's name ends, one of the endings [EditorMeta.isImageUrl] finds anywhere in an address. */
+    private val PICTURE_ENDINGS = listOf(".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp")
+
     /**
      * RN extractUrls (utils/editor.ts): `/(\b(https?|ftp):\/\/[A-Z0-9+&@#/%?=~_|!:,.;-]*[-A-Z0-9+&@#/%=~_|])/gim`, as
      * a scanner (an ASCII word boundary before the scheme, the longest run that ends on an end character).
      */
-    fun extractUrls(body: String): List<String> {
-        val out = mutableListOf<String>()
+    fun extractUrls(body: String): List<String> = urlRanges(body).map { body.substring(it) }
+
+    /** Where [extractUrls] finds its urls, from left to right. */
+    private fun urlRanges(body: String): List<IntRange> {
+        val out = mutableListOf<IntRange>()
         var i = 0
         while (i < body.length) {
             val scheme = listOf("https://", "http://", "ftp://").firstOrNull { Js.startsWithCi(body, it, i) }
@@ -252,7 +261,7 @@ object ChatText {
                 j++
             }
             if (lastEnd >= 0) {
-                out += body.substring(i, lastEnd + 1)
+                out += i..lastEnd
                 i = lastEnd + 1
             } else {
                 i++
@@ -263,37 +272,69 @@ object ChatText {
 
     private fun Char.isAsciiAlnum() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
 
-    /** RN extractImageUrls: the urls with an image extension anywhere after the scheme. */
-    fun extractImageUrls(body: String): List<String> = extractUrls(body).filter { IMAGE_REGEX.containsMatchIn(it) }
+    /** RN extractImageUrls: the urls with an image extension; one the image proxy does not take stays a link. */
+    fun extractImageUrls(body: String): List<String> = extractUrls(body).filter(::isImage)
+
+    private fun isImage(url: String): Boolean = EditorMeta.isImageUrl(url) && ImageProxy.takes(url)
+
+    /** The address of the picture itself: its path ends as a picture file does. One that only names a picture is a page's. */
+    private fun isPictureFile(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#')
+        return PICTURE_ENDINGS.any { path.endsWith(it, ignoreCase = true) }
+    }
+
+    /** The first url of [body], as [content] shows it, that is no image: the one a link card shows (RN chatThreadContainer). */
+    fun firstLink(body: String): String? = extractUrls(Bidi.withoutControls(body)).firstOrNull { !isImage(it) }
 
     /**
-     * RN parseMessageContent: images leave the text (markdown image, markdown link and bare forms; the url is used as
-     * a pattern, as RN does), `@name` words become profile links unless the text has profile links already, then the
-     * text is trimmed and `:emoji:` names are replaced.
+     * RN parseMessageContent: the images show below the text, which their own addresses leave ([withoutImages]); a page
+     * that names a picture stays a link beside it. `@name` words become profile links unless the text has profile links
+     * already, then the text is trimmed and `:emoji:` names are replaced. Read in its own order ([Bidi.withoutControls]).
      */
     fun content(raw: String, parseMentionUrl: Boolean = true): ChatMessageContent {
-        val images = extractImageUrls(raw)
-        var text = raw
-        for (url in images) text = removeImage(text, url)
+        val body = Bidi.withoutControls(raw)
+        val images = urlRanges(body).filter { isImage(body.substring(it)) }
+        var text = withoutImages(body, images.filter { isPictureFile(body.substring(it)) })
         if (parseMentionUrl && !PROFILE_LINK.containsMatchIn(text)) {
             text = text.split(' ').joinToString(" ") { word ->
                 if (word.startsWith("http://") || word.startsWith("https://")) word
                 else MENTION_WORD.find(word)?.let { "https://ecency.com/@${it.groupValues[1]}" + word.substring(it.range.last + 1) } ?: word
             }
         }
-        return ChatMessageContent(ChatEmoji.emojify(Js.trim(text)), images)
+        return ChatMessageContent(ChatEmoji.emojify(Js.trim(text)), images.map { body.substring(it) })
     }
 
-    private fun removeImage(text: String, url: String): String {
-        val patterns = listOf("!\\[.*?\\]\\($url\\)", "\\[.*?\\]\\($url\\)", url)
-        var out = text
-        for (p in patterns) {
-            // RN builds these from the url without escaping it; where JS would throw (an unbalanced bracket), RN's
-            // render crashes: here the url is removed literally instead
-            val regex = runCatching { JsRegex.compile(p) }.getOrNull()
-            out = regex?.let { runCatching { it.replace(out, "") }.getOrNull() } ?: if (p == url) out.replace(url, "") else out
+    /**
+     * [raw] without the addresses at [images] and the markdown each stands in: `![alt](url)`, `[text](url)` or the
+     * bare url. One pass from left to right, by position. A deliberate difference from RN's parseMessageContent: an
+     * address with a query leaves the text too, and the words before the image's own `[` stay.
+     */
+    private fun withoutImages(raw: String, images: List<IntRange>): String {
+        if (images.isEmpty()) return raw
+        val out = StringBuilder(raw.length)
+        // how long [out] was at each `[` (or `![`) still open on this line, and at the one the last `]` closed
+        val open = ArrayDeque<Int>()
+        var closed: Int? = null
+        var next = 0
+        var i = 0
+        while (i < raw.length) {
+            if (next < images.size && images[next].first == i) {
+                val end = images[next++].last + 1
+                val label = closed?.takeIf { raw.startsWith("](", i - 2) && raw.getOrNull(end) == ')' }
+                if (label != null) out.setLength(label)
+                i = if (label != null) end + 1 else end
+                continue
+            }
+            val c = raw[i]
+            when {
+                c == '[' -> open.addLast(if (raw.getOrNull(i - 1) == '!') out.length - 1 else out.length)
+                c == ']' -> closed = open.removeLastOrNull()
+                Js.isLineTerminator(c) -> open.clear()
+            }
+            out.append(c)
+            i++
         }
-        return out
+        return out.toString()
     }
 
     /** RN setLinkText: an Ecency profile url shows as "@name". */
@@ -324,26 +365,28 @@ object ChatText {
                 i++
                 continue
             }
-            var end = i + scheme.length
+            val start = i + scheme.length
+            var end = start
             if (hive) {
                 while (end < text.length && !Js.isSpace(text[end]) && text[end] !in "<>\"") end++
-                if (end > i + scheme.length) out += Link(i, end, text.substring(i, end))
+                if (end > start) out += Link(i, end, text.substring(i, end))
                 i = maxOf(end, i + 1)
                 continue
             }
             // the host (and port, user info) first: a character it cannot hold ends the link there
             while (end < text.length && (text[end].isLetterOrDigit() || text[end] in "-._~:@%")) end++
+            val host = text.substring(start, end)
+            if (host.none { it.isLetterOrDigit() } || host.startsWith(".") || host.startsWith("-")) {
+                // no link: one can still begin in what follows
+                i = start
+                continue
+            }
             if (end < text.length && text[end] in "/?#") {
                 while (end < text.length && !Js.isSpace(text[end]) && text[end] !in "<>\"") end++
             }
-            end = trimUrlEnd(text, i + scheme.length, end)
-            val host = text.substring(i + scheme.length, end).takeWhile { it !in "/?#" }
-            if (host.isNotEmpty() && host.any { it.isLetterOrDigit() } && !host.startsWith(".") && !host.startsWith("-")) {
-                out += Link(i, end, text.substring(i, end))
-                i = end
-            } else {
-                i += scheme.length
-            }
+            end = trimUrlEnd(text, start, end)
+            out += Link(i, end, text.substring(i, end))
+            i = end
         }
         return out
     }
@@ -354,17 +397,17 @@ object ChatText {
 
     /** linkify-it's tail rules: trailing `.,:;!?'"` go, and a closing bracket only stays when it closes one in the url. */
     private fun trimUrlEnd(text: String, from: Int, to: Int): Int {
+        // for each kind of bracket that ends the url, how many more it closes there than it opens
+        val unopened = mutableMapOf<Char, Int>()
         var end = to
         while (end > from) {
             val c = text[end - 1]
-            val drop = when (c) {
-                '.', ',', ':', ';', '!', '?', '\'', '"' -> true
-                ')' -> count(text, from, end, '(') < count(text, from, end, ')')
-                ']' -> count(text, from, end, '[') < count(text, from, end, ']')
-                '}' -> count(text, from, end, '{') < count(text, from, end, '}')
-                else -> false
+            if (c !in ".,:;!?'\"") {
+                val open = "([{".getOrNull(")]}".indexOf(c)) ?: break
+                val more = unopened.getOrPut(c) { count(text, from, end, c) - count(text, from, end, open) }
+                if (more <= 0) break
+                unopened[c] = more - 1
             }
-            if (!drop) break
             end--
         }
         return end
@@ -382,21 +425,25 @@ object ChatText {
     /** The longest message whose inline marks are read; longer ones show as typed (links and mentions still work). */
     const val MAX_MARKDOWN = 8_000
 
+    /** Quotes and lists inside one another in a message: a readable column of text is left in the bubble. */
+    const val MAX_NESTING = 8
+
     /**
      * Web reads the marks before it finds links, so `**see https://x.com**` ends its link before the `**`. Here links
      * come first: the longest run of marker characters ending a link leaves it only when it closes a mark opened
-     * before the link (the text so far with the link as one unit, read as markdown, consumes it); otherwise it is part
-     * of the URL, as web keeps `a_` in `a _b_ c https://x.com/a_`.
+     * before the link (the paragraph so far with the link as one unit, read as markdown, consumes it); otherwise it is
+     * part of the URL, as web keeps `a_` in `a _b_ c https://x.com/a_`. What is read again is paid out of [env], one
+     * for the message; past it a link keeps its marks.
      */
-    private fun trimClosingMarkers(text: String, link: Link): Link {
+    private fun trimClosingMarkers(text: String, link: Link, env: Env): Link {
         var end = link.end
         while (end > link.start && text[end - 1] in MARKERS) end--
         if (end == link.end || end <= link.start + link.url.indexOf("://") + 3) return link
-        val before = buildString { for (k in 0 until link.start) append(if (text[k] == ATOM) '\uFFFD' else text[k]) }
+        val before = text.substring(ChatInline.paragraphStart(text, link.start), link.start).replace(ATOM, '\uFFFD')
         for (cut in end until link.end) {
-            val closer = text.substring(cut, link.end)
-            val read = ChatInline.runs(before + ATOM + closer).joinToString("") { it.text }
-            if (read.endsWith(ATOM)) return Link(link.start, cut, text.substring(link.start, cut))
+            val read = before + ATOM + text.substring(cut, link.end)
+            if (!env.spend(read.length)) break
+            if (ChatInline.paragraph(read, env).lastOrNull()?.text?.endsWith(ATOM) == true) return Link(link.start, cut, text.substring(link.start, cut))
         }
         return link
     }
@@ -424,25 +471,33 @@ object ChatText {
         if (text.isEmpty()) return emptyList()
         val atoms = atomize(text)
         if (!atoms.markdown) return listOf(ChatParagraphBlock(spansOf(listOf(InlineRun(atoms.src)), atoms)))
-        return blocksOf(ChatBlocks.parse(atoms.src), atoms, 0)
+        return blocksOf(ChatBlocks.parse(atoms.src), atoms, 0, 0)
     }
 
-    private fun blocksOf(blocks: List<MdBlock>, atoms: Atoms, depth: Int): List<ChatBlock> = blocks.map { b ->
-        when (b) {
-            is MdBlock.Paragraph -> ChatParagraphBlock(spansOf(b.runs, atoms))
-            is MdBlock.Heading -> ChatHeadingBlock(b.level, spansOf(b.runs, atoms))
-            is MdBlock.Quote -> ChatQuoteBlock(blocksOf(b.blocks, atoms, depth))
-            is MdBlock.ListBlock -> ChatListBlock(
-                b.ordered, depth,
-                b.items.mapIndexed { i, item -> ChatListItem(b.ordered, i + 1L, depth, blocksOf(item, atoms, depth + 1)) },
-            )
-            is MdBlock.Code -> {
-                // a fence's info string is not shown: the links and mentions in it are skipped
-                atoms.next += b.info.count { it == ATOM }
-                ChatCodeBlock(spansOf(listOf(InlineRun(b.text, code = true)), atoms).joinToString("") { it.text })
-            }
-            MdBlock.Rule -> ChatRuleBlock
+    /** [depth] counts the lists around [blocks], [level] the lists and the quotes. */
+    private fun blocksOf(blocks: List<MdBlock>, atoms: Atoms, depth: Int, level: Int): List<ChatBlock> = blocks.flatMap { b ->
+        when {
+            // deeper than [MAX_NESTING]: its blocks stand in the last level
+            level == MAX_NESTING && b is MdBlock.Quote -> blocksOf(b.blocks, atoms, depth, level)
+            level == MAX_NESTING && b is MdBlock.ListBlock -> b.items.flatMap { blocksOf(it, atoms, depth, level) }
+            else -> listOf(blockOf(b, atoms, depth, level))
         }
+    }
+
+    private fun blockOf(b: MdBlock, atoms: Atoms, depth: Int, level: Int): ChatBlock = when (b) {
+        is MdBlock.Paragraph -> ChatParagraphBlock(spansOf(b.runs, atoms))
+        is MdBlock.Heading -> ChatHeadingBlock(b.level, spansOf(b.runs, atoms))
+        is MdBlock.Quote -> ChatQuoteBlock(blocksOf(b.blocks, atoms, depth, level + 1))
+        is MdBlock.ListBlock -> ChatListBlock(
+            b.ordered, depth,
+            b.items.mapIndexed { i, item -> ChatListItem(b.ordered, i + 1L, depth, blocksOf(item, atoms, depth + 1, level + 1)) },
+        )
+        is MdBlock.Code -> {
+            // a fence's info string is not shown: the links and mentions in it are skipped
+            atoms.next += b.info.count { it == ATOM }
+            ChatCodeBlock(spansOf(listOf(InlineRun(b.text, code = true)), atoms).joinToString("") { it.text })
+        }
+        MdBlock.Rule -> ChatRuleBlock
     }
 
     /**
@@ -486,21 +541,22 @@ object ChatText {
     }
 
     private fun atomize(text: String): Atoms {
-        // the rebuild runs on the main thread: a message longer than this shows its marks as typed (Mattermost allows
+        // a live message is read on the main thread: one longer than this shows its marks as typed (Mattermost allows
         // 16383 characters; real chat lines are far shorter)
         val markdown = text.length <= MAX_MARKDOWN
-        val links = links(text).map { if (markdown) trimClosingMarkers(text, it) else it }
+        val env = Env(text.length, least = 0)
+        val links = links(text).map { if (markdown) trimClosingMarkers(text, it, env) else it }
         val atoms = mutableListOf<Atom>()
         links.forEach { atoms += Atom(it.start, it.end, it) }
         var i = 0
         while (i < text.length) {
-            // `(^|\s)@name`: the start, or a white space character followed by "@"
+            // `(^|\s)@name`: the start, or a white space character followed by "@" (so never inside a link, which has none)
             val atIndex = if (i == 0 && text[0] == '@') 0 else if (Js.isSpace(text[i])) i + 1 else -1
             if (atIndex >= 0 && atIndex < text.length && text[atIndex] == '@') {
                 var e = atIndex + 1
                 while (e < text.length && (text[e].let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '.' })) e++
                 if (e > atIndex + 1) {
-                    if (links.none { atIndex >= it.start && e <= it.end }) atoms += Atom(atIndex, e, null)
+                    atoms += Atom(atIndex, e, null)
                     i = e
                     continue
                 }
@@ -575,8 +631,8 @@ object ChatText {
         return post.body
     }
 
-    /** RN ReplyPreview: at most 100 characters, then "...". */
-    fun quote(text: String): String = if (text.length > 100) text.substring(0, 100) + "..." else text
+    /** RN ReplyPreview: at most 100 characters, then "...". In its own reading order, as [content]. */
+    fun quote(text: String): String = Bidi.withoutControls(text).let { if (it.length > 100) it.substring(0, 100) + "..." else it }
 
     /** RN TypingIndicator's sentence; null when nobody types. */
     fun typing(names: List<String>): String? = when (names.size) {

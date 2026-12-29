@@ -86,6 +86,27 @@ class SpeakThumbnailModelTest {
         second.close()
     }
 
+    /** A body full of videos asks for a few at a time, and no more for those the reader has scrolled past. */
+    @Test
+    fun aFewThumbnailsAreAskedForAtOnceAndNoneForAVideoThatLeft() = runTest {
+        val app = TestApp(this) { HttpResult(500, "") }
+        val fake = Fake().apply { gate = CompletableDeferred() }
+        app.env.waves.api = WavesApi(fake)
+        // the video of the sixth block is also the seventh's
+        val models = listOf(0, 1, 2, 3, 4, 5, 5, 7, 8, 9).map { app.env.speakThumbnailModel("https://play.3speak.tv/watch?v=spike/v$it").also { m -> m.start() } }
+        testScheduler.runCurrent()
+        assertEquals(SpeakThumbnails.MAX_REQUESTS, fake.asked.size)
+        // the first asked goes on without its block, the last three never start
+        (listOf(models.first()) + models.takeLast(3)).forEach { it.close() }
+        testScheduler.runCurrent()
+        assertEquals(SpeakThumbnails.MAX_REQUESTS, fake.asked.size, "a request still running keeps its place")
+        fake.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals((0..5).map { "https://play.3speak.tv/api/watch?v=spike%2Fv$it&info=true" }, fake.asked)
+        assertTrue(models.subList(1, 7).all { it.current.thumbnail != null })
+        models.forEach { it.close() }
+    }
+
     @Test
     fun aFailedOrUnusableAnswerShowsNothingAndIsAskedAgainLater() = runTest {
         val app = TestApp(this) { HttpResult(500, "") }

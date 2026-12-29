@@ -63,7 +63,6 @@ object CommunityCopy {
     val MEMBERS_INCOMPLETE: String get() = L.community.membersIncomplete
     val MEMBERS_LOAD_FAILED: String get() = L.community.membersLoadFailed
     val NO_ACTIVITIES: String get() = L.community.noActivities
-    val ACTIVITIES_LOAD_FAILED: String get() = L.community.activitiesLoadFailed
     val CANCEL: String get() = L.alert.cancel
     val FAIL: String get() = L.alert.fail
     val SUCCESSFUL: String get() = L.alert.successful
@@ -660,11 +659,9 @@ data class CommunityActivitiesState(
     val error: AppError? = null,
 ) {
     val headerTitle: String get() = CommunityCopy.activitiesTitle(title.ifEmpty { name })
-    val emptyText: String? get() = when {
-        loading || items.isNotEmpty() -> null
-        error != null -> CommunityCopy.ACTIVITIES_LOAD_FAILED
-        else -> CommunityCopy.NO_ACTIVITIES
-    }
+
+    /** A log without activities, once that is known: one that did not load shows its [error] with Retry. */
+    val emptyText: String? get() = if (loading || refreshing || error != null || items.isNotEmpty()) null else CommunityCopy.NO_ACTIVITIES
 }
 
 /** RN communityActivitiesScreen: `bridge.account_notifications` of the community, 50 a page, mentions tappable. */
@@ -685,12 +682,17 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
         load(reset = false, refreshing = false)
     }
 
-    fun retry() = load(reset = current.items.isEmpty(), refreshing = false)
+    /** Asks again for what failed: the next page, or the log from its start (a refresh drops the place of the next page). */
+    fun retry() {
+        if (job?.isActive == true) return
+        load(reset = cursor == null, refreshing = cursor == null && current.items.isNotEmpty())
+    }
 
     private fun load(reset: Boolean, refreshing: Boolean) {
         job?.cancel()
         setState { it.copy(loading = reset && !refreshing && it.items.isEmpty(), refreshing = refreshing, loadingMore = !reset, error = null) }
-        val from = if (reset) null else cursor
+        if (reset) cursor = null
+        val from = cursor
         job = scope.launch {
             try {
                 val page = env.communityApi.activities(name, com.ecency.core.api.community.CommunityApi.ACTIVITY_PAGE_SIZE, from)

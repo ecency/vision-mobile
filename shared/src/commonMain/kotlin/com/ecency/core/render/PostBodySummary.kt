@@ -1,14 +1,18 @@
 package com.ecency.core.render
 
-import com.ecency.core.app.ErrorReports
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.methods.CleanReply
+import com.ecency.core.render.methods.EntityProtection
 import com.ecency.core.render.methods.Helper
 import com.ecency.core.render.methods.Scanners
+import com.ecency.core.render.methods.orFallback
 import com.ecency.core.render.markdown.Markdown
 
 /** render-helper `post-body-summary.ts` (without its memo cache). */
 internal object PostBodySummary {
+    /** Around the number an entity is replaced with while the markdown is read. */
+    private const val DELIMITER = "\u200B"
+
     private fun joint(arr: List<String>, limit: Int): String {
         var result = ""
         for (part in arr) {
@@ -23,24 +27,20 @@ internal object PostBodySummary {
         if (entryBody.isEmpty()) return ""
         var body = CleanReply.cleanReply(entryBody)
         val web = platform == RenderHelper.Platform.WEB
-        val placeholders = ArrayList<String>()
+        val placeholders = LinkedHashMap<String, Int>()
         if (!web) {
-            val entities = Scanners.entityMatches(body)
-            for ((index, entity) in LinkedHashSet(entities).withIndex()) {
-                placeholders.add(entity)
-                body = Js.replaceAll(body, entity, "​$index​")
+            val sb = StringBuilder(body.length)
+            var last = 0
+            for (entity in Scanners.entityMatches(body)) {
+                val at = body.indexOf(entity, last)
+                sb.append(body, last, at).append(DELIMITER).append(placeholders.getOrPut(entity) { placeholders.size }).append(DELIMITER)
+                last = at + entity.length
             }
+            body = sb.append(body, last, body.length).toString()
         }
-        var text = try {
-            // 2.5.58 (#2182): a lone surrogate reads as U+FFFD, as the body render reads it, instead of throwing
-            Markdown.renderSummary(Helper.withoutLoneSurrogates(body))
-        } catch (e: Exception) {
-            ErrorReports.quiet(e, "render.summary")
-            ""
-        }
-        if (!web && placeholders.isNotEmpty()) {
-            placeholders.forEachIndexed { index, entity -> text = Js.replaceAll(text, "​$index​", entity) }
-        }
+        // 2.5.58 (#2182): a lone surrogate reads as U+FFFD, as the body render reads it, instead of throwing
+        var text = orFallback("", "render.summary") { Markdown.renderSummary(Helper.withoutLoneSurrogates(body)) }
+        if (placeholders.isNotEmpty()) text = EntityProtection.restore(text, placeholders.keys.toList(), DELIMITER)
         text = Helper.stripHtmlTags(text)
         text = newlinesToSpaces(text)
         text = removeUrls(text)

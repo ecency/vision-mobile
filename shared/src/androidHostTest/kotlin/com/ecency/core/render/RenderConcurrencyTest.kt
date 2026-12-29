@@ -13,7 +13,7 @@ class RenderConcurrencyTest {
     fun sharedInstanceIsThreadSafe() {
         val helper = RenderHelper(RenderCases.PROXY_BASE)
         val cases = RenderCases.cases.filter {
-            it.opts.authorReputation == null && !it.opts.embedVideosDirectly && it.name !in TransformDeviations.security
+            it.opts.authorReputation == null && !it.opts.embedVideosDirectly && it.name !in TransformDeviations.reasons
         }
         val pool = Executors.newFixedThreadPool(8)
         val futures = (0 until 4).flatMap { round ->

@@ -57,14 +57,8 @@ internal object AMethod {
         s = s.substring(k)
         s = s.substringBefore('?')
         // .replace(/#@.*$/i, ""): the first "#@" whose tail has no line terminator
-        var h = s.indexOf("#@")
-        while (h >= 0) {
-            if ((h + 2 until s.length).none { Js.isLineTerminator(s[it]) }) {
-                s = s.substring(0, h)
-                break
-            }
-            h = s.indexOf("#@", h + 1)
-        }
+        val h = s.indexOf("#@", s.indexOfLast(Js::isLineTerminator) + 1)
+        if (h >= 0) s = s.substring(0, h)
         return Js.toLowerCase(Helper.trimTrailingSlash(s))
     }
 
@@ -132,7 +126,7 @@ internal object AMethod {
     fun a(el: Element, ctx: RenderContext) {
         if (el.parentNode == null) return
         val forApp = ctx.forApp
-        var href = el.getAttribute("href")
+        val href = el.getAttribute("href")
         if (href.isNullOrEmpty()) return
 
         val trimmed = Js.toLowerCase(stripControls(Js.trim(href)))
@@ -189,6 +183,8 @@ internal object AMethod {
             el.appendChild(img)
             return
         }
+
+        if (!Helper.isAddress(href)) return externalLink(el, href, ctx)
 
         // A hive post
         val postMatch = Consts.POST_REGEX.find(href)
@@ -474,10 +470,9 @@ internal object AMethod {
         }
 
         // Spotify playlist
-        if (textTrim() == href) {
-            val m = Consts.SPOTIFY_REGEX.find(href)
-            val id = m?.g(1)
-            if (!id.isNullOrEmpty()) {
+        Consts.SPOTIFY_REGEX.find(href)?.let { m ->
+            val id = m.g(1)
+            if (!id.isNullOrEmpty() && textTrim() == href) {
                 el.setAttribute("class", "markdown-audio-link markdown-audio-link-spotify")
                 el.removeAttribute("href")
                 el.textContent = ""
@@ -494,38 +489,6 @@ internal object AMethod {
                 el.removeAttribute("href")
                 el.textContent = ""
                 appendFrame(el, "https://www.loom.com/embed/$id", fullscreen = true, sandbox = true)
-                return
-            }
-        }
-
-        // DTube (only d.tube links carry an image)
-        val imgEls = el.getElementsByTagName("img")
-        if (imgEls.size == 1 || textTrim() == href) {
-            val m = Consts.D_TUBE_REGEX.find(href)
-            if (m != null && !m.g(2).isNullOrEmpty() && !m.g(3).isNullOrEmpty()) {
-                el.setAttribute("class", "markdown-video-link markdown-video-link-dtube")
-                el.removeAttribute("href")
-                el.setAttribute("data-embed-src", "https://emb.d.tube/#!/${m.g(2)}/${m.g(3)}")
-                if (imgEls.size == 1) {
-                    moveThumbnail(el, imgEls, ctx)
-                } else {
-                    el.textContent = ""
-                }
-                val play = doc.createElement("span")
-                play.setAttribute("class", "markdown-video-play")
-                el.appendChild(play)
-                return
-            }
-        }
-        Consts.D_TUBE_REGEX2.find(href)?.let { m ->
-            if (!m.g(2).isNullOrEmpty() && !m.g(3).isNullOrEmpty()) {
-                el.setAttribute("class", "markdown-video-link markdown-video-link-dtube")
-                el.removeAttribute("href")
-                el.textContent = ""
-                el.setAttribute("data-embed-src", "https://emb.d.tube/#!/${m.g(2)}/${m.g(3)}")
-                val play = doc.createElement("span")
-                play.setAttribute("class", "markdown-video-play")
-                el.appendChild(play)
                 return
             }
         }
@@ -635,10 +598,13 @@ internal object AMethod {
             }
         }
 
-        // External link
+        externalLink(el, href, ctx)
+    }
+
+    private fun externalLink(el: Element, written: String, ctx: RenderContext) {
         el.setAttribute("class", "markdown-external-link")
-        if (!Consts.EXTERNAL_SCHEME.containsMatchIn(href)) href = "https://$href"
-        if (forApp) {
+        val href = if (Consts.EXTERNAL_SCHEME.containsMatchIn(written)) written else "https://$written"
+        if (ctx.forApp) {
             // the app opens external links itself from data-href: no author rel or target
             el.removeAttribute("rel")
             el.removeAttribute("target")

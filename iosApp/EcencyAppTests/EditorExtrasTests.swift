@@ -62,6 +62,73 @@ final class EditorExtrasTests: XCTestCase {
         }
     }
 
+    /// Stands in for the system's audio session.
+    private final class FakeAudio: AudioSystem {
+        private(set) var category = AVAudioSession.Category.soloAmbient
+        private(set) var mode = AVAudioSession.Mode.default
+        private(set) var categoryOptions: AVAudioSession.CategoryOptions = []
+        private(set) var active = false
+        private(set) var switchedOff = 0
+
+        func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws {
+            (self.category, self.mode, categoryOptions) = (category, mode, options)
+        }
+
+        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+            self.active = active
+            if !active { switchedOff += 1 }
+        }
+    }
+
+    private func fakeAudio() -> FakeAudio {
+        let audio = FakeAudio()
+        PlaybackAudioSession.system = audio
+        addTeardownBlock { PlaybackAudioSession.system = AVAudioSession.sharedInstance() }
+        return audio
+    }
+
+    /// A clip that ended meanwhile switched the session off, and the words after it were not recorded.
+    func testARecordingStopsWhatPlaysAndHasTheAudioToItsEnd() throws {
+        let audio = fakeAudio()
+        let clip = SpeakPlayerController(block: BlockSpeakAudio(streamUrl: "https://audio.invalid/demo/a.mp3", durationMs: 65_000, peaks: []), engine: AVSpeakEngine())
+        clip.togglePlay()
+        XCTAssertTrue(clip.hasStream)
+        try PlaybackAudioSession.startRecording()
+        XCTAssertFalse(clip.hasStream, "it would be in the recording")
+        XCTAssertFalse(clip.state.active, "and shows that it does not play")
+        PlaybackAudioSession.acquire()
+        XCTAssertEqual(audio.category, .playAndRecord, "nothing changes when a player starts")
+        PlaybackAudioSession.release()
+        XCTAssertEqual(audio.switchedOff, 0, "nor when a player ends")
+        XCTAssertEqual(audio.category, .playAndRecord)
+        PlaybackAudioSession.stopRecording()
+        XCTAssertFalse(audio.active)
+        XCTAssertEqual(audio.category, .playback, "as it was before")
+        clip.togglePlay()
+        XCTAssertTrue(audio.active, "the next play has it again")
+        clip.togglePlay()
+        XCTAssertFalse(audio.active)
+    }
+
+    func testAfterARecordingAPlayerThatPlaysGoesOnAndOtherAppsGetTheAudioOtherwise() throws {
+        let audio = fakeAudio()
+        try PlaybackAudioSession.startRecording()
+        // the lock screen's play for a waiting Listen
+        let listen = SpeakPlayback.Token {}
+        SpeakPlayback.shared.activate(token: listen)
+        PlaybackAudioSession.acquire()
+        PlaybackAudioSession.stopRecording()
+        XCTAssertTrue(audio.active)
+        XCTAssertEqual(audio.category, .playback)
+        // paused, it still holds the session for its next play
+        SpeakPlayback.shared.deactivate(token: listen)
+        try PlaybackAudioSession.startRecording()
+        PlaybackAudioSession.stopRecording()
+        XCTAssertFalse(audio.active)
+        XCTAssertEqual(audio.category, .playback)
+        PlaybackAudioSession.release()
+    }
+
     func testAVideoFileIsReadPieceByPiece() throws {
         let dir = try temp()
         let url = dir.appendingPathComponent("clip.mp4")

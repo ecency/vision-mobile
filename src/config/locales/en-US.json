@@ -2229,7 +2229,6 @@
         "new_wave": "New wave",
         "replies_open_thread": "{count, plural, one {# reply, open thread} other {# replies, open thread}}",
         "characters": "{count} of {max} characters",
-        "retry": "{message}\nTry again",
         "playing": "Playing {permlink}",
         "video_attached_remove": "Video attached, remove",
         "image_attached_remove": "Attached image, remove"
@@ -2370,6 +2369,8 @@
       "go_to_quoted_message": "Go to the quoted message",
         "copied_to_clipboard": "Copied to clipboard",
         "edited_at": "Edited {time}",
+        "more_images": "+{count}",
+        "more_images_label": "{count, plural, one {# more image} other {# more images}}",
         "group_options": "Group options",
         "pinned_messages": "Pinned messages",
         "remove_user": "Remove @{username}",
@@ -2728,6 +2729,10 @@
       "members_online": "{members, plural, one {# member} other {# members}} • {online} online",
       "failed_to_load_pinned": "Failed to load pinned messages",
       "you": "You",
+      "join_required": "You need to join this channel to view messages.",
+      "join_no_access": "You don't have access to this conversation.",
+      "hive_post": "HIVE POST",
+      "link": "LINK",
       "title": "Reactions"
     },
     "tip": {

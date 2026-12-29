@@ -10,6 +10,12 @@ internal object Renderer {
     private const val LANG_PREFIX = "language-"
 
     /**
+     * The longest page one text may give. The longest post the chain takes stays under it; past it the render fails and the
+     * text shows as typed.
+     */
+    private const val MAX_HTML = 2_000_000
+
+    /**
      * [rawFences]: render-helper's highlight returns the code unchanged (true); without a
      * highlight function (remarkable's default preset) fenced code is escaped (false).
      */
@@ -26,14 +32,15 @@ internal object Renderer {
         for (i in tokens.indices) rule(tokens, i, sb, rawFences)
     }
 
+    /** The next token that prints: empty tight paragraphs are passed over. */
     private fun nextToken(tokens: List<Token>, idxIn: Int): Int {
-        val idx = idxIn + 1
-        if (idx >= tokens.size - 2) return idx
-        if (tokens[idx].type == "paragraph_open" && tokens[idx].tight &&
+        var idx = idxIn + 1
+        while (idx < tokens.size - 2 &&
+            tokens[idx].type == "paragraph_open" && tokens[idx].tight &&
             tokens[idx + 1].type == "inline" && tokens[idx + 1].content.isEmpty() &&
             tokens[idx + 2].type == "paragraph_close" && tokens[idx + 2].tight
         ) {
-            return nextToken(tokens, idx + 2)
+            idx += 3
         }
         return idx
     }
@@ -56,6 +63,7 @@ internal object Renderer {
 
     private fun rule(tokens: List<Token>, idx: Int, sb: StringBuilder, rawFences: Boolean) {
         val t = tokens[idx]
+        check(sb.length <= MAX_HTML) { "page too long" }
         when (t.type) {
             "blockquote_open" -> sb.append("<blockquote>\n")
             "blockquote_close" -> sb.append("</blockquote>").append(getBreak(tokens, idx))

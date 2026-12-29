@@ -4,6 +4,7 @@ import com.ecency.core.hive.Base58
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.url.FormUrlEncoded
 import com.ecency.core.render.url.WebUrl
+import kotlin.concurrent.Volatile
 
 /**
  * Image proxy URLs, ported from render-helper's `proxify-image-src.ts`. The base58 hash of the source
@@ -49,9 +50,7 @@ class ImageProxy(val base: String = DEFAULT_BASE) {
         blur: Boolean = false,
         forceProxy: Boolean = false,
     ): String {
-        if (url.isNullOrEmpty() || !WebUrl.canParse(url)) return ""
-        // base58 is quadratic in the input length; post bodies are user-authored.
-        if (url.length > MAX_PROXIED_URL_LENGTH) return ""
+        if (url == null || !takes(url)) return ""
 
         val routeThroughProxy = width > 0 || height > 0 || blur || forceProxy
 
@@ -76,29 +75,43 @@ class ImageProxy(val base: String = DEFAULT_BASE) {
         }
 
         if (pHash != null) return "$base/p/$pHash?$qs"
-        return "$base/p/${Base58.encode(Js.utf8(realUrl))}?$qs"
+        return "$base/p/${hash(realUrl)}?$qs"
     }
 
-    /** `buildPictureSources(rawUrl)`: the avif and webp `<source>` srcsets, or null when ineligible. */
+    /**
+     * The hashes made last: one picture needs its address in several sizes, and a body may show it more than once.
+     * Renders on other threads share the proxy; one that overwrites another's entry only costs hashing it again.
+     */
+    @Volatile
+    internal var hashes: Map<String, String> = emptyMap()
+        private set
+
+    private fun hash(url: String): String = hashes[url] ?: Base58.encode(Js.utf8(url)).also {
+        hashes = (if (hashes.size < MAX_HASHES) hashes else emptyMap()) + (url to it)
+    }
+
+    /**
+     * `buildPictureSources(rawUrl)`: the avif and webp `<source>` srcsets, or null when ineligible. The avif one is
+     * format=match (2.6.1): who picks it names AVIF in Accept ([ImageAccept]), and the proxy may answer with WebP for a
+     * size it has not stored yet instead of making the first reader wait for the AVIF. The pinned webp one is the check
+     * that every candidate is on the proxy.
+     */
     fun pictureSources(rawUrl: String?): Pair<String, String>? {
         if (!isPictureEligibleRawUrl(rawUrl)) return null
-        val avif = srcSetForFormat(rawUrl, "avif")
+        val avif = srcSetForFormat(rawUrl, "match")
         val webp = srcSetForFormat(rawUrl, "webp")
         if (avif.isEmpty() || webp.isEmpty()) return null
         return avif to webp
     }
 
     /**
-     * The srcset web loads a body image from. [src] is render-helper's `<img src>`: when it is the proxified form
-     * of a raw URL web wraps in `<picture>` (the hash decodes back to that URL), the avif or webp source;
-     * otherwise the `<img>` srcset (format=match), as render-helper builds for gifs and already proxied URLs.
+     * Whether web wraps a body image in `<picture>`. [src] is render-helper's `<img src>`: it is the proxified form of a
+     * raw URL web wraps when its hash decodes back to that URL; gifs and already proxied URLs are not.
      */
-    fun bodySrcSet(src: String, avif: Boolean): String {
-        if (!src.startsWith("$base/p/")) return ""
-        val hash = extractPHash(src)?.takeIf { it.length <= MAX_HASH_LENGTH }
-        val raw = hash?.let { runCatching { Base58.decode(it).decodeToString() }.getOrNull() }
-        val sources = raw?.takeIf { proxify(it, forceProxy = true) == src }?.let(::pictureSources) ?: return srcSet(src)
-        return if (avif) sources.first else sources.second
+    private fun hasPictureSources(src: String): Boolean {
+        val hash = extractPHash(src)?.takeIf { it.length <= MAX_HASH_LENGTH } ?: return false
+        val raw = runCatching { Base58.decode(hash).decodeToString() }.getOrNull() ?: return false
+        return proxify(raw, forceProxy = true) == src && pictureSources(raw) != null
     }
 
     /** Whether avif/webp renditions are safe for a raw image URL (static raster, not already proxied). */
@@ -129,24 +142,25 @@ class ImageProxy(val base: String = DEFAULT_BASE) {
         /**
          * The URL to load a body image [src] (render-helper's `<img src>`) drawn [widthPx] device pixels wide: the
          * srcset entry a phone browser picks on web (smallest width that covers it, else 1280), so the CDN has it
-         * warm. AVIF, or WebP when [avif] is false, where web wraps the image in `<picture>`; format=match for
-         * the rest (gifs, files without a raster extension), as web. Other hosts and routes come back unchanged.
+         * warm. Where web wraps the image in `<picture>`: format=match for who decodes AVIF (the request's Accept,
+         * [ImageAccept], says so), format=webp when [avif] is false; format=match for the rest (gifs, files without a
+         * raster extension), as web. The one URL is on [src]'s own server. Other hosts
+         * and routes come back unchanged.
          */
         fun bodyVariant(src: String, widthPx: Int, avif: Boolean): String {
-            val base = SIZED_BASES.firstOrNull { src.startsWith("$it/p/") } ?: return src
-            return pickWidth(ImageProxy(base).bodySrcSet(src, avif), widthPx) ?: src
+            val proxy = ImageProxy(SIZED_BASES.firstOrNull { src.startsWith("$it/p/") } ?: return src)
+            val format = if (!avif && proxy.hasPictureSources(src)) "webp" else "match"
+            val width = SRCSET_WIDTHS.firstOrNull { it >= widthPx } ?: SRCSET_WIDTHS.last()
+            return "${proxy.base}/p/${proxy.extractPHash(src)}?format=$format&mode=fit&width=$width"
         }
 
-        private fun pickWidth(srcSet: String, widthPx: Int): String? {
-            val candidates = srcSet.split(", ").mapNotNull { c ->
-                val w = c.substringAfterLast(' ').removeSuffix("w").toIntOrNull() ?: return@mapNotNull null
-                w to c.substringBeforeLast(' ')
-            }
-            return (candidates.filter { it.first >= widthPx }.minByOrNull { it.first } ?: candidates.maxByOrNull { it.first })?.second
-        }
+        /** Whether [proxify] has a URL for [url]: a web address of at most [MAX_PROXIED_URL_LENGTH] characters. */
+        fun takes(url: String): Boolean = url.isNotEmpty() && url.length <= MAX_PROXIED_URL_LENGTH && WebUrl.canParse(url)
 
         private const val LEGACY_BASE = "https://images.ecency.com"
         internal const val MAX_PROXIED_URL_LENGTH = 2048
+        /** As many of the longest addresses as the longest body holds; a few hundred KB at most. */
+        internal const val MAX_HASHES = 64
         // about base58 of MAX_PROXIED_URL_LENGTH bytes: a longer hash is not decoded and keeps the match srcset.
         private const val MAX_HASH_LENGTH = 2800
         private val SRCSET_WIDTHS = listOf(320, 600, 800, 1024, 1280)

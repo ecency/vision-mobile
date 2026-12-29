@@ -8,8 +8,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.ecency.app.render.LocalSpeakEngine
 import com.ecency.app.render.PostActions
 import com.ecency.app.render.PostBody
+import com.ecency.app.render.PostTheme
 import com.ecency.app.render.SpeakEngine
 import com.ecency.app.render.SpeakStream
 import com.ecency.app.render.bodyDirection
@@ -43,6 +47,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The RTL pass (README "Localization", RTL): what keeps its own direction inside a right to left UI (post bodies by
@@ -96,6 +101,20 @@ class RtlLayoutTest {
         // the quote is padded 5 from the start and 30 from the end: in a right to left body the wider gap is on the left
         val b = bounds("quote")
         assertTrue("start padding on the right: $b", b.left > 20f)
+    }
+
+    /** A table's row draws the boxes of its cells: in a right to left body the first one is on the right too. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aTableCellsBoxIsWhereTheCellIs() {
+        val cells = listOf("خ" to true, "الاستثمارات والمشروعات" to false)
+        val row = Block.Table.Row(cells.map { (text, header) -> Block.Table.Cell(header, listOf(Block.Paragraph(listOf(Inline.Text(text))))) })
+        compose.setContent { Box(Modifier.width(360.dp).testTag("body")) { PostBody(listOf(Block.Table(listOf(row))), 360.dp, PostActions()) } }
+        val image = compose.onNodeWithTag("body").captureToImage().asAndroidBitmap()
+        // above a cell's text, in the padding
+        fun box(text: String) = textBounds(text).let { Color(image.getPixel(it.center.x.toInt(), it.top.toInt() - 4)) }
+        assertTrue("the first cell is on the right", textBounds(cells[0].first).left > textBounds(cells[1].first).left)
+        assertEquals(cells.map { (_, header) -> if (header) PostTheme.Light.muted else PostTheme.Light.tableRow }, cells.map { box(it.first) })
     }
 
     @Test

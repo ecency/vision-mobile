@@ -35,6 +35,17 @@ internal class StateInline(
     /** Last index of '>' in [src]; `src.indexOf('>', pos) < 0` is `pos > lastGt` without a scan. */
     val lastGt: Int by lazy { scans?.lastGt ?: src.lastIndexOf('>') }
 
+    private val backticks: Map<Int, Int> by lazy { (scans ?: SourceScans(src)).backticks }
+
+    /**
+     * Whether a code mark of [length] backticks has an end from [from] on, as in remarkable: a run of as many, and for a
+     * single one also any backtick after the part of [src] that is read (up to [posMax], where another mark closes).
+     */
+    fun codeEnds(length: Int, from: Int): Boolean {
+        fun last(n: Int) = backticks[n] ?: -1
+        return last(length) >= from || (length == 1 && last(0) >= posMax)
+    }
+
     /** render-helper `PairState`'s paired source of [src], from the shared scans when there are some. */
     fun pairedSource(): String? = if (scans != null) scans.paired else AmpPairing.pairedSource(src)
 
@@ -106,6 +117,7 @@ internal class InlineParser private constructor(
     }
 
     fun skipToken(state: StateInline) {
+        state.env.steps++
         val pos = state.pos
         val cachedPos = state.cacheGet(pos)
         if (cachedPos > 0) {
@@ -141,6 +153,15 @@ internal class InlineParser private constructor(
 
     fun parse(str: String, env: Env, outTokens: MutableList<Token>) {
         tokenize(StateInline(str, this, env, outTokens))
+    }
+
+    /** [parseLinkLabel] for a link or a definition, paid out of [Env.spend]; an inline note's counts in `InlineRules.bounded`. */
+    fun paidLinkLabel(state: StateInline, start: Int): Int {
+        if (!state.env.spend(0)) return -1
+        val before = state.env.steps
+        val end = parseLinkLabel(state, start)
+        state.env.spend(state.env.steps - before)
+        return end
     }
 
     /** Link label scanner shared by links, footnotes, references and abbreviations. */
@@ -187,4 +208,18 @@ internal class InlineParser private constructor(
 internal class SourceScans(private val src: String) {
     val lastGt: Int by lazy { src.lastIndexOf('>') }
     val paired: String? by lazy { AmpPairing.pairedSource(src) }
+
+    /** Where the last run of backticks of each length starts; under 0 the last run of any length. */
+    val backticks: Map<Int, Int> by lazy {
+        val last = HashMap<Int, Int>()
+        var at = src.indexOf('`')
+        while (at >= 0) {
+            var end = at + 1
+            while (end < src.length && src[end] == '`') end++
+            last[end - at] = at
+            last[0] = at
+            at = src.indexOf('`', end)
+        }
+        last
+    }
 }

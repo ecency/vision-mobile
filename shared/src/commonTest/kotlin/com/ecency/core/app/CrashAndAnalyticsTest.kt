@@ -29,6 +29,12 @@ class CrashAndAnalyticsTest {
         assertEquals(CrashScrubber.MAX_TEXT, CrashScrubber.scrub("x".repeat(100_000))!!.length)
     }
 
+    @Test
+    fun theScrubberRedactsATokenWithSpacesBeforeIt() {
+        assertEquals("token  = <redacted>", CrashScrubber.scrub("token  = abcdefghijklmnop"))
+        assertEquals("token  <redacted>", CrashScrubber.scrub("token  =abcdefghijklmno"))
+    }
+
     /** #3722: older installs post to `/hs/<token>`; a tag route `/hs/@author/permlink` is no secret. */
     @Test
     fun theScrubberRedactsAnUploadTokenInTheImageHostsPath() {

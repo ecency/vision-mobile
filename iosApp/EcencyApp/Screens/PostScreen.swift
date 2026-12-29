@@ -580,9 +580,11 @@ struct CommentRow: View {
         return a
     }
     var body: some View {
-        let indent = Self.indent(level: item.level)
-        // Body and actions line up with the name, as in the RN comment list (`bodyInset`).
-        let bodyWidth = width - 32 - indent - Self.bodyInset
+        // Body and actions line up with the name, as in the RN comment list (`bodyInset`). In a narrow window a reply is
+        // moved in less, so its text stays readable.
+        let room = width - 32 - Self.bodyInset
+        let indent = CGFloat(BodyRoom.shared.indent(wanted: Double(Self.indent(level: item.level)), room: Double(room)))
+        let bodyWidth = room - indent
         let card = item.card
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {

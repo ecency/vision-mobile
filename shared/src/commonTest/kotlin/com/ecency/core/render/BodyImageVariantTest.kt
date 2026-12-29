@@ -25,7 +25,8 @@ class BodyImageVariantTest {
             assertEquals(webp.getValue(w), ImageProxy.bodyVariant(src(raw), px, avif = false), "webp at $px px")
         }
         val hash = src(raw).substringAfter("/p/").substringBefore('?')
-        assertEquals("https://i.ecency.com/p/$hash?format=avif&mode=fit&width=800", ImageProxy.bodyVariant(src(raw), 799, avif = true))
+        // the AVIF source names no format: the proxy answers by the Accept header (render-helper 2.6.1)
+        assertEquals("https://i.ecency.com/p/$hash?format=match&mode=fit&width=800", ImageProxy.bodyVariant(src(raw), 799, avif = true))
         assertEquals("https://i.ecency.com/p/$hash?format=webp&mode=fit&width=1280", ImageProxy.bodyVariant(src(raw), 1300, avif = false))
     }
 
@@ -50,6 +51,9 @@ class BodyImageVariantTest {
             "https://i.ecency.com/p/2bP4pJr4wVimqCWjYimXJe2cnCgnM7aPAGpC7PAdBqT?format=match&mode=fit&width=600",
             ImageProxy.bodyVariant(pasted, 500, avif = true),
         )
+        // of a picture web would wrap had the post named the picture itself: still no WebP source
+        val photo = src("https://files.peakd.com/file/peakd-hive/alice/photo.jpg")
+        assertEquals(photo + "&width=600", ImageProxy.bodyVariant("$photo&width=200", 500, avif = false))
     }
 
     @Test

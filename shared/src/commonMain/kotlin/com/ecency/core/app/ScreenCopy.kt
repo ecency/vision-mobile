@@ -314,6 +314,9 @@ object ChatUiCopy {
     val SORT_BY_NAME: String get() = L.native.ui.chat.sortByName
     val UNPIN: String get() = L.chats.unpin
     fun editedAt(time: String): String = L.native.ui.chat.editedAt(time = time)
+    /** On the last picture a bubble draws: how many more the gallery has; a screen reader reads [moreImagesLabel]. */
+    fun moreImages(count: Int): String = L.native.ui.chat.moreImages(count = LocaleFormat.integer(count.toLong()))
+    fun moreImagesLabel(count: Int): String = L.native.ui.chat.moreImagesLabel(count = count)
     fun removeUser(username: String): String = L.native.ui.chat.removeUser(username = username)
     fun reactionLabel(emoji: String, count: Int): String = L.native.ui.chat.reactionLabel(emoji = emoji, count = LocaleFormat.integer(count.toLong()))
 }

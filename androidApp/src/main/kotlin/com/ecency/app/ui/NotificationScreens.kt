@@ -224,24 +224,29 @@ private fun NotificationList(
         ) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("notificationRows")) {
                 when {
-                    !mine || (items.isEmpty() && (state.isLoading || !state.loaded)) -> item(key = "loading") { RowsSkeleton(8, tag = "skeleton:notifications") }
-                    items.isEmpty() && state.error != null -> item(key = "error") {
-                        // RN QueryErrorRetry
-                        EsieMessageBlock(com.ecency.core.esie.EsiePlacement.ERROR, ReadingUiCopy.LOAD_FAILED_RETRY, Modifier.padding(top = 48.dp), UiCopy.TRY_AGAIN_QUESTION, model::retry)
-                    }
-                    items.isEmpty() -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, state.emptyText, Modifier.padding(top = 48.dp)) }
+                    !mine || state.isWaiting -> item(key = "loading") { RowsSkeleton(8, tag = "skeleton:notifications") }
+                    state.hasFailed -> item(key = "error") { LoadFailed(model::retry) }
+                    state.isEmpty -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, state.emptyText, Modifier.padding(top = 48.dp)) }
                 }
                 items(items, key = { it.id }) { row ->
                     SwipeToRead(row, onRead = { model.markRead(row.id) }) {
                         NotificationLine(env, row, now, state.showImages, onTap = { model.open(row.id)?.let(onOpen) }, onAvatar = { onProfile(row.source) }, onRead = { model.markRead(row.id) })
                     }
                 }
-                if (state.isLoadingMore) item(key = "more") { LoadingBlock() }
+                if (items.isNotEmpty()) {
+                    val error = state.moreError
+                    if (state.isLoadingMore) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error, onRetry = model::retry) }
+                }
                 item(key = "bottom") { Spacer(Modifier.height(60.dp)) }
             }
         }
     }
 }
+
+/** RN QueryErrorRetry: in place of a list that did not load. */
+@Composable
+private fun LoadFailed(onRetry: () -> Unit) =
+    EsieMessageBlock(com.ecency.core.esie.EsiePlacement.ERROR, ReadingUiCopy.LOAD_FAILED_RETRY, Modifier.padding(top = 48.dp), UiCopy.TRY_AGAIN_QUESTION, onRetry)
 
 /**
  * A quick filter next to the menu: Unread (on and off, with any filter), Replies and Mentions (tapped again they go
@@ -380,8 +385,9 @@ private fun Leaderboard(model: LeaderboardModel, env: AppEnvironment, onProfile:
         PullToRefreshBox(isRefreshing = state.isLoading && state.users.isNotEmpty(), onRefresh = model::refresh, modifier = Modifier.fillMaxSize().testTag("leaderboard")) {
             LazyColumn(Modifier.fillMaxSize()) {
                 when {
+                    state.error != null -> item(key = "error") { LoadFailed(model::retry) }
                     state.users.isEmpty() && (state.isLoading || !state.loaded) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 48.dp)) }
-                    state.users.isEmpty() -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 48.dp)) }
+                    state.isEmpty -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 48.dp)) }
                 }
                 itemsIndexed(state.users, key = { _, user -> user.username }) { index, user ->
                     LeaderboardRow(env, user, index, state.showsQuestCheck, onProfile, model::showEarnHint)

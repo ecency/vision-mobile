@@ -2,6 +2,8 @@ package com.ecency.core.render.url
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebUrlTest {
@@ -27,6 +29,18 @@ class WebUrlTest {
             for ((k, v) in FormUrlEncoded.parse(c.query)) u.appendSearchParam(k, v)
             assertEquals(c.href, u.href, c.base + " + " + c.query)
         }
+    }
+
+    /** No name in the DNS has more than 253 characters. */
+    @Test
+    fun aHostLongerThanAnyNameIsRefused() {
+        fun host(host: String) = WebUrl.parse("https://$host/x")?.hostname
+        val longest = ("a".repeat(49) + ".").repeat(5) + "com"
+        assertEquals(longest, host(longest))
+        assertNull(host("a$longest"))
+        // escapes count as the characters they stand for
+        assertNotNull(host("\u00E9".repeat(60) + ".example"))
+        assertEquals(host("\u00E9".repeat(60) + ".example"), host("%C3%A9".repeat(60) + ".example"))
     }
 
     private fun String.debug() = buildString {

@@ -6,6 +6,7 @@ import com.ecency.core.api.model.PostMetadata
 import com.ecency.core.render.blocks.Block
 import com.ecency.core.render.blocks.LinkCard
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -71,7 +72,7 @@ class PostLinkCardsTest {
         }
     }
 
-    private fun app(scope: TestScope, chain: Chain) = TestApp(scope) { req ->
+    private fun app(scope: TestScope, chain: Chain, renderer: PostBodyRenderer = InterimPostBodyRenderer(TestApp.PROXY)) = TestApp(scope, bodyRenderer = renderer) { req ->
         if (req.method == "bridge.get_post") {
             chain.gets++
             chain.running++
@@ -188,6 +189,87 @@ class PostLinkCardsTest {
         assertEquals(PostLinkCards.MAX_READS, chain.most)
         assertEquals(8, chain.gets)
         (1..8).forEach { assertNotNull(cards.card("spike-author", "p$it")) }
+    }
+
+    @Test
+    fun theNextReadWaitsUntilACardIsBuilt() = runTest {
+        val chain = Chain()
+        val plain = InterimPostBodyRenderer(TestApp.PROXY)
+        val readsWhenBuilt = mutableListOf<Int>()
+        val app = app(this, chain, object : PostBodyRenderer by plain {
+            override fun summary(post: Post): String = plain.summary(post).also { readsWhenBuilt += chain.gets }
+        })
+        (1..8).forEach { app.env.postLinkCards.shown("spike-author", "p$it") }
+        testScheduler.advanceUntilIdle()
+        assertEquals(PostLinkCards.MAX_READS, readsWhenBuilt.first(), "reading and building share the limit")
+        assertEquals(8, app.env.postLinkCards.current.cards.size)
+    }
+
+    @Test
+    fun aMutedAuthorsPostIsReadOnlyOnceUnmuted() = runTest {
+        val chain = Chain()
+        val app = app(this, chain)
+        val cards = app.env.postLinkCards
+        app.env.setAuthorMuted("spike-author", true)
+        cards.shown("spike-author", "first")
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, chain.gets, "the reader wants nothing of them")
+        assertTrue(cards.isPlain("spike-author", "first"))
+        // the card is still on screen: it fills without being shown again
+        app.env.setAuthorMuted("spike-author", false)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Title of first", cards.card("spike-author", "first")?.title)
+        // muted while its read waits for its turn: not read either
+        chain.gate = CompletableDeferred()
+        (1..3).forEach { cards.shown("spike-other", "p$it") }
+        cards.shown("spike-author", "second")
+        testScheduler.runCurrent()
+        app.env.setAuthorMuted("spike-author", true)
+        chain.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertNull(chain.getsOf["second"])
+        app.env.setAuthorMuted("spike-author", false)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Title of second", cards.card("spike-author", "second")?.title)
+    }
+
+    @Test
+    fun aCardIsToldOfItsOwnPostOnly() = runTest {
+        val app = app(this, Chain())
+        val cards = app.env.postLinkCards
+        val seen = mutableListOf<String?>()
+        val own = Block.PostPreview("spike-author", "p1", null, LinkCard("The linking post's words", "", null))
+        backgroundScope.launch { cards.cardUpdates(own).collect { seen += it?.title } }
+        testScheduler.runCurrent()
+        (1..5).forEach {
+            cards.shown("spike-author", "p$it")
+            testScheduler.advanceTimeBy(1_000)
+        }
+        assertEquals(5, cards.current.cards.size)
+        for (muted in listOf("spike-other", "spike-author")) {
+            app.env.setAuthorMuted(muted, true)
+            testScheduler.advanceTimeBy(1_000)
+        }
+        assertEquals(listOf("The linking post's words", "Title of p1", null), seen)
+    }
+
+    @Test
+    fun aCardThatCannotBeBuiltIsReadAgainLater() = runTest {
+        val chain = Chain()
+        val plain = InterimPostBodyRenderer(TestApp.PROXY)
+        var broken = true
+        val app = app(this, chain, object : PostBodyRenderer by plain {
+            override fun summary(post: Post): String = if (broken) throw NotImplementedError("too much for it") else plain.summary(post)
+        })
+        val cards = app.env.postLinkCards
+        cards.shown("spike-author", "first")
+        testScheduler.advanceUntilIdle()
+        assertNull(cards.card("spike-author", "first"))
+        assertFalse(cards.isPlain("spike-author", "first"))
+        broken = false
+        cards.shown("spike-author", "first")
+        testScheduler.advanceUntilIdle()
+        assertEquals("Title of first", cards.card("spike-author", "first")?.title)
     }
 
     @Test

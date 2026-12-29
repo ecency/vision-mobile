@@ -1,4 +1,5 @@
 import EcencyCore
+import SwiftUI
 import XCTest
 @testable import EcencyApp
 
@@ -50,11 +51,110 @@ final class WavesTests: XCTestCase {
         XCTAssertFalse(WavesPaging.shouldLoadMore(appearing: PostKey(author: "a", permlink: "b"), in: idle))
     }
 
+    /// The reels on screen, with [server] in place of Ecency's. None plays and no picture loads, so nothing reaches the network.
+    private func showReels(_ server: ReelPages) throws -> ShortsModel {
+        let store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.waves")
+        try store.wipe()
+        let env = AppEnvironment(
+            api: try EcencyApi(nodes: ["https://fake-hive.invalid"], transport: FakeHiveTransport()),
+            vault: KeyVaultAsync(vault: KeyVault(store: store)),
+            renderer: PostBodyRendererCompanion.shared.`default`(proxyBase: ImageProxy.companion.DEFAULT_BASE),
+            dispatchers: AppDispatchers.companion.platform(),
+            proxyBase: ImageProxy.companion.DEFAULT_BASE,
+            debugKeyImport: true,
+            nowMillis: { KotlinLong(value: Int64(Date().timeIntervalSince1970 * 1000)) },
+            security: SecurityConfig(pinIterations: 16, lockTimeoutMillis: 60_000, monotonicMillis: { KotlinLong(value: 0) }),
+            legacy: nil,
+            auth: AuthServices(http: server, sockets: AuthServices.companion.offline().sockets)
+        )
+        var options = LaunchOptions()
+        options.fakeData = true
+        let app = AppContainer(env: env, options: options)
+        let waves = WavesStore(env: env)
+        ImageLoader.shared.setFetch { _ in nil }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = UIHostingController(rootView: ShortsReelsView(shorts: waves.shorts())
+            .environment(\.scenePhase, .inactive).environmentObject(app).environmentObject(app.session).environmentObject(app.votes))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            ImageLoader.shared.setFetch(ImageLoader.networkFetch)
+            AppContainer.forgetSavedNavigation()
+            withExtendedLifetime(waves) {} // it owns the model
+        }
+        return waves.model.shorts()
+    }
+
+    /// Runs until [done], and on for what must not follow.
+    private func wait(until done: () -> Bool) {
+        let end = Date() + 10
+        while !done(), Date() < end { RunLoop.main.run(until: Date() + 0.02) }
+        RunLoop.main.run(until: Date() + 0.3)
+    }
+
+    /// Why reels did not load is said, and again when a Retry failed too.
+    func testReelsThatDidNotLoadSaySo() throws {
+        AnnouncementLog.seen = [:]
+        var said: [String] = []
+        let saved = Announce.sink
+        Announce.sink = { said.append($0) }
+        defer { Announce.sink = saved }
+        let model = try showReels(ReelPages())
+        wait { !said.isEmpty }
+        XCTAssertEqual(said, ["Network error. Please check your connection and try again."])
+        model.retry()
+        wait { said.count > 1 }
+        XCTAssertEqual(said.count, 2)
+    }
+
+    /// From the last reel but one on the next page is asked for, also after one that has none to show and after a refresh.
+    func testTheNextReelsFollowAPageWithoutAnyAndARefresh() throws {
+        let server = ReelPages()
+        server.pages = ["": ReelPages.page(["one", "two"], next: "a"), "a": ReelPages.page([], next: "b")]
+        let model = try showReels(server)
+        wait { server.asked.count == 3 }
+        XCTAssertEqual(server.asked, ["", "a", "b"], "the third page did not load")
+        server.pages["b"] = "[\(ReelPages.row("three", reel: true, cursor: "c"))]"
+        model.refresh()
+        wait { server.asked.count == 6 }
+        XCTAssertEqual(server.asked, ["", "a", "b", "", "a", "b"], "nothing is asked for past the end")
+    }
+
     func testReelCaptionAndPlaybackBridge() {
         XCTAssertEqual(ShortCaption.shared.of(title: "", body: "Clip ▶️ https://play.3speak.tv/embed?v=a/b"), "Clip")
         let state = ShortsState(items: [], isLoading: false, isRefreshing: false, isLoadingMore: false, endReached: false, error: nil, loaded: true, pages: 1,
                                 activeKey: PostKey(author: "a", permlink: "b"), focused: false, playback: [:], muted: false)
         XCTAssertNil(state.playingKey, "nothing plays while the tab is not focused")
         XCTAssertTrue(state.playbackOf(key: PostKey(author: "a", permlink: "b")) is ShortPlaybackLoading)
+    }
+}
+
+/// Ecency's answers for the reels, by the cursor a page is asked for with (the first one: ""); any other call and a page
+/// that is not there fail.
+private final class ReelPages: NSObject, AuthHttp {
+    var pages: [String: String] = [:]
+    private(set) var asked: [String] = []
+
+    func send(request: AuthHttpRequest, completionHandler: @escaping (HttpResult?, Error?) -> Void) {
+        DispatchQueue.main.async { [self] in
+            var page: String?
+            if request.url.contains("/waves/shorts") {
+                let cursor = URLComponents(string: request.url)?.queryItems?.first { $0.name == "cursor" }?.value ?? ""
+                asked.append(cursor)
+                page = pages[cursor]
+            }
+            completionHandler(HttpResult(status: page == nil ? 503 : 200, body: page ?? ""), nil)
+        }
+    }
+
+    /// A full page of 20 rows, [reels] and others: another page follows, asked for with [next].
+    static func page(_ reels: [String], next: String) -> String {
+        let rows = (reels.count..<20).map { row("no-reel-\(next)-\($0)", reel: false, cursor: next) }
+        return "[" + (reels.map { row($0, reel: true, cursor: next) } + rows).joined(separator: ",") + "]"
+    }
+
+    static func row(_ permlink: String, reel: Bool, cursor: String) -> String {
+        let video = #","video":{"platform":"3speak","author":"spike-carol","permlink":"\#(permlink)","embed_url":"https://play.3speak.tv/embed?v=spike-carol/\#(permlink)"}"#
+        return #"{"id":1,"author":"spike-carol","permlink":"\#(permlink)","title":"","body":"","json_metadata":{},"timestamp":"2026-10-06T11:00:00+00:00","host":"ecency.waves","_cursor":"\#(cursor)"\#(reel ? video : "")}"#
     }
 }

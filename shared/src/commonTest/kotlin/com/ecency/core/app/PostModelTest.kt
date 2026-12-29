@@ -78,6 +78,21 @@ class PostModelTest {
         model.close()
     }
 
+    @Test
+    fun aReplyThatCannotBeMadeNeverHidesTheOthers() = runTest {
+        val reply = PostKey("carol", "c-pinned")
+        val renderer = object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun blocks(post: com.ecency.core.api.model.Post): List<Block> = if (post.key == reply) error("no body") else emptyList()
+        }
+        val app = TestApp(this, bodyRenderer = renderer, handler = handler())
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.comments.any { it.key.permlink == "c-top" }, "${model.current.commentsError}")
+        assertFalse(model.current.comments.any { it.key == reply })
+        model.close()
+    }
+
     /** Review of the delete filter: the same for a bot's reply, which the screen lists apart. */
     @Test
     fun aBotReplyDeletedWhileTheCommentsAreBuiltIsNotShown() = runTest {

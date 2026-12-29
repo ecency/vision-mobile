@@ -351,11 +351,10 @@ class TranslationSheetModel internal constructor(
 object Speech {
     /** RN extractPlainTextForTTS: the regex chain in RN's order (it reads the raw body, not the title). */
     fun plainText(body: String): String {
-        var t = body
-        t = t.replace(Regex("<!--[\\s\\S]*?-->"), "")
-        t = t.replace(Regex("!\\[.*?\\]\\(.*?\\)"), "")
-        t = t.replace(Regex("\\[([^\\]]+)\\]\\([^)]+\\)"), "$1")
-        t = t.replace(Regex("<[^>]*>"), " ")
+        var t = MarkupScan.spans(body, "<!--", "-->", "")
+        t = MarkupScan.withoutPictures(t)
+        t = MarkupScan.links(t, min = 1) { it }
+        t = MarkupScan.spans(t, "<", ">", " ")
         t = t.replace(Regex("^#{1,6}\\s+", RegexOption.MULTILINE), "")
         t = t.replace(Regex("```[\\s\\S]*?```"), "")
         t = t.replace(Regex("`([^`]+)`"), "$1")

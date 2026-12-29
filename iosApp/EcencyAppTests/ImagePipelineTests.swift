@@ -267,8 +267,65 @@ final class ImagePipelineTests: XCTestCase {
         config.protocolClasses = [RecordingProtocol.self]
         RecordingProtocol.accepts = []
         let fetch = ImageLoader.fetch(over: URLSession(configuration: config))
-        _ = await fetch(try XCTUnwrap(URL(string: "https://i.ecency.com/p/abc?format=match&mode=fit")))
+        let answer = await fetch(try XCTUnwrap(URL(string: "https://i.ecency.com/p/abc?format=match&mode=fit")))
         XCTAssertEqual(RecordingProtocol.accepts, ["image/avif,image/webp,*/*"])
+        XCTAssertNil(answer, "a 404 is no picture")
+    }
+
+    /// Whatever address a text names, in whatever spelling, its pictures are asked from an image server.
+    func testThePicturesOfATextAreAskedFromTheImageServer() async throws {
+        let server = ImageProxy.companion.DEFAULT_BASE
+        let other = "https://author.example/t.png"
+        let addresses = [
+            other, "\(server)/p/abc, \(other)", "\(server)/p/abc,&#32;\(other)", "\(server)/p/abc 1x, \(other)", "\(server)/p/abc?a=1, \(other)", "\(server)/p/abc#a, \(other)",
+            "\(server)/p/abc\\\(other)", "\(server)/p/../\(other)", "\(server)/u/alice/avatar, \(other)", "\(server)@author.example/t.png", "\(server)\\@author.example/t.png",
+            "\(server)#@author.example/t.png", "\(server)?@author.example/t.png", "\(server)%2f@author.example/t.png", "\(server):443@author.example/t.png", "\(server).author.example/t.png",
+            "\(server)\u{3002}author.example/t.png", "https://author.example#\(server)/p/abc", "https:/\\author.example/t.png", "https:author.example/t.png", "//author.example/t.png",
+            "HTTPS://AUTHOR.EXAMPLE/T.PNG", "https://author\u{3002}example/t.png", "http://0x7f.1:8080/t.png", "http://[::1]/t.png",
+        ]
+        let body = addresses.map { "<img src=\"\($0)\">\n\n![picture](\($0))\n\n![picture](<\($0)>)" }.joined(separator: "\n\n")
+        let options = RenderOptions(embedVideosDirectly: false, inertAuthorAndTagChips: false, externalProfileBase: nil, preserveImageDimensions: false)
+        let html = RenderHelper(proxyBase: server).renderPostBodySafe(body: body, forApp: true, parentDomain: "ecency.com", seoContext: nil, options: options)
+        let blocks = BlockBuilder.shared.build(html: html, options: BuildOptions(waves: false, metadataImages: [], proxyBase: server, linkCards: [:]))
+        let pictures = Set(blocks.compactMap { ($0 as? BlockImage)?.src })
+        XCTAssertGreaterThan(pictures.count, 25)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RecordingProtocol.self]
+        RecordingProtocol.hosts = []
+        let loader = ImageLoader(fetch: ImageLoader.fetch(over: URLSession(configuration: config)))
+        for src in pictures {
+            // as a body draws it, its fallback, and the whole file in the gallery
+            for url in [bodyImageURL(src, points: 320, scale: 3), bodyImageURL(src, points: 320, scale: 3, avif: false), src] {
+                _ = await loader.load(url, maxPixel: 320)
+            }
+        }
+        XCTAssertGreaterThan(RecordingProtocol.hosts.count, 25)
+        XCTAssertEqual(Set(RecordingProtocol.hosts), ["i.ecency.com"])
+    }
+
+    /// A picture's answer is read up to a size, whether it announces its length or not; the rest is not asked for.
+    func testAPicturesAnswerIsReadUpToASize() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PiecesProtocol.self]
+        let fetch = ImageLoader.fetch(over: URLSession(configuration: config), max: 100_000)
+        let url = try XCTUnwrap(URL(string: "https://i.ecency.com/p/abc"))
+        for announced in [true, false] {
+            PiecesProtocol.pieces = 10
+            PiecesProtocol.length = announced ? 100_000 : nil
+            let whole = await fetch(url)
+            XCTAssertEqual(whole?.count, 100_000, "announced: \(announced)")
+            PiecesProtocol.pieces = 2_000
+            PiecesProtocol.length = announced ? 20_000_000 : nil
+            let longer = await fetch(url)
+            XCTAssertNil(longer, "announced: \(announced)")
+            XCTAssertLessThan(PiecesProtocol.sent, 1_000, "announced: \(announced)")
+        }
+        // a longer one is known by its head: none of its bytes are waited for
+        PiecesProtocol.pieces = 1
+        PiecesProtocol.length = 100_001
+        let refused = await fetch(url)
+        XCTAssertNil(refused)
     }
 
     func testAnimatedFramesAreCappedByDecodedBytes() throws {
@@ -345,7 +402,7 @@ final class ImagePipelineTests: XCTestCase {
 
     func testBodyImageRequestsWebsAvifSizeForItsWidthInPixels() throws {
         _ = host(PostBodyView(blocks: [BlockImage(src: src, alt: nil, link: nil)], contentWidth: 320, actions: PostActions()))
-        let expected = sized(src, "avif", pick(320 * scale))
+        let expected = sized(src, "match", pick(320 * scale))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
         XCTAssertEqual(counter.all, [expected])
     }
@@ -355,7 +412,7 @@ final class ImagePipelineTests: XCTestCase {
         let grid = BlockImageGrid(images: [BlockImage(src: src, alt: nil, link: nil), BlockImage(src: src, alt: nil, link: nil)])
         _ = host(PostBodyView(blocks: [grid], contentWidth: 320, actions: PostActions()))
         for _ in 0..<30 where counter.all.isEmpty { spin(0.1) }
-        XCTAssertEqual(Set(counter.all), [sized(src, "avif", pick(320 * scale))])
+        XCTAssertEqual(Set(counter.all), [sized(src, "match", pick(320 * scale))])
     }
 
     func testAnimatedSourceKeepsWebsMatchSize() throws {
@@ -369,13 +426,13 @@ final class ImagePipelineTests: XCTestCase {
         let png = counter.png
         let failAvif: ImageLoader.Fetch = { [counter] url in
             _ = await counter.fetch(url)
-            return url.absoluteString.contains("format=avif") ? nil : png
+            return url.absoluteString.contains("format=match") ? nil : png
         }
         ImageLoader.shared.setFetch(failAvif)
         let page = host(PostBodyView(blocks: [BlockImage(src: src, alt: nil, link: nil)], contentWidth: 320, actions: PostActions()))
         let width = pick(320 * scale)
         for _ in 0..<30 where counter.all.count < 2 { spin(0.1) }
-        XCTAssertEqual(counter.all, [sized(src, "avif", width), sized(src, "webp", width)])
+        XCTAssertEqual(counter.all, [sized(src, "match", width), sized(src, "webp", width)])
         for _ in 0..<30 where find(UIImageView.self, in: page.view)?.image == nil { spin(0.1) }
         XCTAssertNotNil(find(UIImageView.self, in: page.view)?.image, "the WebP is shown")
     }
@@ -407,17 +464,44 @@ final class ImagePipelineTests: XCTestCase {
     }
 }
 
+/// Answers with `pieces` pieces of 10,000 bytes, one after the other until the request is stopped, and announces `length`.
+private final class PiecesProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var pieces = 0
+    nonisolated(unsafe) static var length: Int?
+    nonisolated(unsafe) static var sent = 0
+    private var stopped = false
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.sent = 0
+        let headers = Self.length.map { ["Content-Length": String($0)] } ?? [:]
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        Thread.detachNewThread { [self] in
+            for _ in 0..<Self.pieces where !stopped {
+                client?.urlProtocol(self, didLoad: Data(count: 10_000))
+                Self.sent += 1
+                usleep(500)
+            }
+            if !stopped { client?.urlProtocolDidFinishLoading(self) }
+        }
+    }
+    override func stopLoading() { stopped = true }
+}
+
 private extension Sequence where Element: Hashable {
     var uniqueCount: Int { Set(self).count }
 }
 
-/// Answers every request with a 404 and keeps its Accept header.
+/// Answers every request with a 404 and keeps its host and its Accept header.
 private final class RecordingProtocol: URLProtocol {
     nonisolated(unsafe) static var accepts: [String?] = []
+    nonisolated(unsafe) static var hosts: [String?] = []
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.accepts.append(request.value(forHTTPHeaderField: "Accept"))
+        Self.hosts.append(request.url?.host)
         let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

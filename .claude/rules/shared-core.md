@@ -14,7 +14,8 @@ paths:
   signing and every model factory (`env.feedModel(...)`...). Models extend `StateModel<S>`: immutable state in a
   `StateFlow`, changed only on `AppDispatchers.main`; actions return at once and failures land in state as `AppError`.
 - `render/`: a Kotlin port of `@ecency/render-helper` plus `render/blocks/BlockBuilder.kt` (post HTML to the native
-  block model). Renders run on `AppDispatchers.render`, never main.
+  block model). Renders, and the parsing of the posts and lists the servers answer with, run on
+  `AppDispatchers.render`, never main.
 - `secure/`: the key vault over `SecureStore` (Android Keystore, iOS Keychain).
 
 ## Broadcasts
@@ -31,6 +32,8 @@ action; never rebuild operations or a reply draft to retry. Procedure: the `add-
   builds get explicit overloads (see `AppScreen.Profile(author)`).
 - No `combine` of 5 or more flows (`NativeCompilerGuardTest`): it crashes the arm64 Apple compiler. Combine two at a
   time, and run the arm64 link tasks from CLAUDE.md.
+- On text of any length write a repeated group as a possessive one (`(?:..)*+`), a single character class or a loop:
+  Kotlin/Native's engine needs memory for each repeat of another group.
 - Copy members never use Objective-C reserved words or method-family names (`ObjcNamesTest` holds the list): the
   framework header breaks.
 

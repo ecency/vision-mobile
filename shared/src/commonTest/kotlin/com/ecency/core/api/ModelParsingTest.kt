@@ -1,6 +1,7 @@
 package com.ecency.core.api
 
 import com.ecency.core.api.model.Account
+import com.ecency.core.api.model.Moderation
 import com.ecency.core.api.model.ModerationReason
 import com.ecency.core.api.model.ObserverVote
 import com.ecency.core.api.model.Post
@@ -217,6 +218,13 @@ class ModelParsingTest {
         assertNull(post(""""body":"https://shop.example"""").moderationReason, "unknown reputation is not low trust")
         assertNull(post(""""author_reputation":70,"body":"https://shop.example"""").moderationReason)
         assertFalse(post(""""author_reputation":70""").isMuted)
+    }
+
+    @Test
+    fun theLinkCheckLeavesOutThePunctuationAfterAnAddress() {
+        // the punctuation after an address is not part of it: this one is a picture
+        assertFalse(Moderation.hasExternalLink("""see https://img.example/a.png!?.""""))
+        assertTrue(Moderation.hasExternalLink("see https://shop.example/a!?.b"))
     }
 
     @Test

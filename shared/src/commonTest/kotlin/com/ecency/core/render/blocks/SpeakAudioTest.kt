@@ -44,6 +44,16 @@ class SpeakAudioTest {
         assertEquals(emptyList(), SpeakAudio.bars(listOf(1.0), 0.0, 0.5))
     }
 
+    /** A duration, a peak and the like are short numbers: a longer text is no number. */
+    @Test
+    fun aNumberLongerThanAnyRealOneIsNotRead() {
+        fun speak(fields: String) = PostMetadata.parse(Json.parseToJsonElement("""{"speak":{"audio_url":"u",$fields}}""")).speak!!
+        assertEquals(9000, speak(""""duration_ms":"9000.${"0".repeat(27)}"""").durationMs)
+        assertEquals(0, speak(""""duration_ms":"9000.${"0".repeat(28)}"""").durationMs)
+        assertEquals(0, speak(""""duration_ms":9000.${"0".repeat(28)}""").durationMs)
+        assertEquals(listOf(1.0), speak(""""waveform_peaks":[1,0.${"5".repeat(40)}]""").waveformPeaks)
+    }
+
     @Test
     fun metadataParse() {
         fun parse(json: String) = PostMetadata.parse(Json.parseToJsonElement(json)).speak
@@ -173,5 +183,17 @@ class SpeakAudioTest {
         SpeakPlayback.activate(b)
         assertEquals(listOf("a", "b"), stopped)
         SpeakPlayback.deactivate(b)
+    }
+
+    @Test
+    fun aRecordingStopsThePlayer() {
+        var stopped = 0
+        SpeakPlayback.stop()
+        SpeakPlayback.activate(SpeakPlayback.Token { stopped++ })
+        SpeakPlayback.stop()
+        assertEquals(1, stopped)
+        assertFalse(SpeakPlayback.hasActive)
+        SpeakPlayback.stop()
+        assertEquals(1, stopped)
     }
 }

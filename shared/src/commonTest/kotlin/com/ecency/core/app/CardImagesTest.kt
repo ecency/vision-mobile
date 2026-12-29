@@ -2,6 +2,7 @@ package com.ecency.core.app
 
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostMetadata
+import com.ecency.core.render.RenderHelper
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +58,14 @@ class CardImagesTest {
         // a body image alone: one image, no carousel
         val bodyOnly = card("""{}""", body = "![x](https://i.example/body.jpg)")
         assertEquals(listOfNotNull(bodyOnly.image), bodyOnly.images)
+    }
+
+    @Test
+    fun aCardReadsAsMuchOfABodyAsThePostScreen() {
+        val image = "![x](https://i.example/body.jpg)"
+        val blank = "\n".repeat(RenderHelper.MAX_BODY)
+        assertTrue(card("""{}""", body = blank.drop(100) + image).image != null)
+        assertEquals(null, card("""{}""", body = blank + image).image, "what follows a very long text shows as typed")
     }
 
     /** Review (#3787): the card image is read entity-decoded; the same address written with `&amp;` is no second image. */

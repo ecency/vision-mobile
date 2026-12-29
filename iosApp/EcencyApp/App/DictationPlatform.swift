@@ -30,9 +30,6 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
         try? folder.setResourceValues(values)
     }
 
-    /// What the audio session was before a recording, put back afterwards.
-    private var previous: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
-
     func hasPermission() -> Bool {
         AVAudioApplication.shared.recordPermission == .granted
     }
@@ -49,11 +46,7 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
         guard hasPermission(), DictationClips.shared.isTag(text: ownerTag) else { return false }
         do {
             try prepareDirectory()
-            let session = AVAudioSession.sharedInstance()
-            if previous == nil { previous = (session.category, session.mode, session.categoryOptions) }
-            // iOS records nothing unless the session allows it
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-            try session.setActive(true)
+            try PlaybackAudioSession.startRecording()
             let target = directory.appendingPathComponent(ownerTag + "_" + UUID().uuidString + ".m4a")
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC), AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
@@ -62,7 +55,7 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
             let r = try AVAudioRecorder(url: target, settings: settings)
             guard r.record() else {
                 r.deleteRecording()
-                releaseSession()
+                PlaybackAudioSession.stopRecording()
                 return false
             }
             recorder = r
@@ -71,6 +64,7 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
         } catch {
             Reports.quiet(error, where: "dictation.start")
             cancel()
+            PlaybackAudioSession.stopRecording()
             return false
         }
     }
@@ -80,7 +74,7 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
         recorder = nil
         file = nil
         r.stop()
-        releaseSession()
+        PlaybackAudioSession.stopRecording()
         let size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int) ?? 0
         guard size > 0 else {
             try? FileManager.default.removeItem(at: target)
@@ -93,19 +87,11 @@ final class IosDictationRecorder: NSObject, DictationRecorder {
         if let r = recorder {
             r.stop()
             r.deleteRecording()
-            releaseSession()
+            PlaybackAudioSession.stopRecording()
         }
         if let target = file { try? FileManager.default.removeItem(at: target) }
         recorder = nil
         file = nil
-    }
-
-    private func releaseSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
-        // the app's audio (players) gets the session back as it was, not left in the recording category
-        if let before = previous { try? session.setCategory(before.category, mode: before.mode, options: before.options) }
-        previous = nil
     }
 
     /// Only files of this recorder's own folder are ever touched, whatever `path` says.

@@ -4,16 +4,17 @@ import com.ecency.core.api.EcencyException
 import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.failure
 import com.ecency.core.api.model.arr
-import com.ecency.core.api.model.bool
 import com.ecency.core.api.model.double
 import com.ecency.core.api.model.int
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.api.model.stringList
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthException
 import com.ecency.core.auth.EcencyPrivateApi
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -21,6 +22,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** A draft on Ecency's servers (`/private-api/drafts`). [metaJson] is its `meta` object as JSON text ("{}" when none). */
@@ -80,7 +83,11 @@ data class SupportSettings(val beneficiaryPercent: Double, val curationPercent: 
  * The Ecency private API calls of the editor, as @ecency/sdk makes them for the RN app: drafts, schedules, the
  * image gallery, snippets ("fragments") and the support settings. Every call carries the account's `code`.
  */
-class EditorApi(private val private: EcencyPrivateApi) {
+class EditorApi(
+    private val private: EcencyPrivateApi,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+) {
     // ---- drafts ----
 
     @Throws(EcencyException::class, CancellationException::class)
@@ -89,12 +96,13 @@ class EditorApi(private val private: EcencyPrivateApi) {
 
     /** Every draft, unpaged (RN getDraftsQueryOptions: opening a draft by id, the "DRAFT" button). */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun allDrafts(username: String): List<RemoteDraft> = list(call(username, "drafts")).mapNotNull(::draft)
+    suspend fun allDrafts(username: String): List<RemoteDraft> =
+        call(username, "drafts").let { it.arr() ?: it.obj()?.get("data") }.rowsOrThrow { it.obj()?.let(::draft) }
 
     /**
-     * Whether the account still has the draft [id], from the unpaged list. Strict where [allDrafts] is lenient: only a
-     * readable list whose every row has a string `_id` answers; anything else throws, since an empty list read from a
-     * broken answer would say "gone" (the editor replaces a draft only on a confirmed "gone").
+     * Whether the account still has the draft [id], from the unpaged list. Stricter than [allDrafts], which leaves out a
+     * row it cannot read: only a readable list whose every row has a string `_id` answers; anything else throws, since a
+     * draft missing from a broken answer would be "gone" (the editor replaces a draft only on a confirmed "gone").
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun hasDraft(username: String, id: String): Boolean {
@@ -250,9 +258,6 @@ class EditorApi(private val private: EcencyPrivateApi) {
         )
     }
 
-    private fun list(result: JsonElement?): List<JsonObject> =
-        (result.arr() ?: result.obj()?.get("data").arr()).orEmpty().mapNotNull { it.obj() }
-
     private suspend fun call(username: String, path: String, fields: JsonObject = JsonObject(emptyMap())): JsonElement? {
         val response: HttpResult = try {
             private.post(path, username, fields)
@@ -266,19 +271,7 @@ class EditorApi(private val private: EcencyPrivateApi) {
             throw EcencyHttpException.ofSendFailure(e)
         }
         if (response.status !in 200..299) throw response.failure()
-        return runCatching { Json.parseToJsonElement(response.body) }.getOrNull()
-    }
-
-    /** SDK normalizeToWrappedResponse: a wrapped page, or an old-style plain array (then there is no next page). */
-    private fun <T> wrapped(result: JsonElement?, limit: Int, item: (JsonObject) -> T?): WrappedPage<T> {
-        val o = result as? JsonObject
-        val data = o?.get("data")
-        if (o != null && data is JsonArray && o.containsKey("pagination")) {
-            val p = o["pagination"].obj()
-            val next = if (p?.bool("has_next") == true) (p.int("offset") ?: 0) + (p.int("limit") ?: limit) else null
-            return WrappedPage(data.mapNotNull { it.obj()?.let(item) }, next)
-        }
-        return WrappedPage(result.arr().orEmpty().mapNotNull { it.obj()?.let(item) }, null)
+        return withContext(parseOn) { runCatching { Json.parseToJsonElement(response.body) }.getOrNull() }
     }
 
     companion object {

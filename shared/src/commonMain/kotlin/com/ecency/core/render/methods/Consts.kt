@@ -4,7 +4,8 @@ package com.ecency.core.render.methods
  * render-helper `consts/`: the frontend whitelist, profile sections and the per-element regexes.
  * Sources are the JS literals verbatim, compiled through [JsRegex] (flags noted per pattern). The
  * hot patterns (linkify, IMG_REGEX, ENTITY_REGEX, YOUTUBE_REGEX) and the backtracking ones (VIMEO_REGEX,
- * TWITTER_REGEX) are scanners in [Scanners].
+ * TWITTER_REGEX, GONE_PLAYER_REGEX) are scanners in [Scanners]. The patterns for addresses are asked only about what
+ * [Helper.isAddress] accepts.
  * Every regex is compiled once and is immutable, so it is safe to share across threads.
  */
 internal object Consts {
@@ -37,12 +38,7 @@ internal object Consts {
     val YOUTUBE_EMBED_REGEX by lazy { i("""^(https?:)?\/\/(?:www\.|m\.)?youtube\.com\/(embed|shorts)\/.*""") }
     val VIMEO_EMBED_REGEX by lazy { cs("""https:\/\/player\.vimeo\.com\/video\/([0-9]+)(?:$|[?#])""") }
     val BITCHUTE_REGEX by lazy { i("""^(?:https?:\/\/)?(?:www\.)?bitchute\.com\/(?:video|embed)\/([a-z0-9_-]+)""") }
-    val D_TUBE_REGEX by lazy { cs("""(https?:\/\/d\.tube\/#!\/v\/)(\w+)\/(\w+)""") }
-    val D_TUBE_REGEX2 by lazy { cs("""(https?:\/\/d\.tube\/v\/)(\w+)\/(\w+)""") }
-    val D_TUBE_EMBED_REGEX by lazy { i("""^https:\/\/emb\.d\.tube\/#!\/[^/?#]+\/[^/?#]+(?:$|[?#])""") }
     val TWITCH_REGEX by lazy { i("""https?:\/\/(?:www\.)?twitch\.tv\/(?:(videos)\/)?([a-zA-Z0-9][\w]{3,24})""") }
-    // 2.5.53 (#2155): any `<label>.` chain before dapplr.in, as the embed allow list accepts it, never an empty label
-    val DAPPLR_REGEX by lazy { i("""^(https?:)?\/\/(?:[a-z\d-]+\.)+dapplr\.in\/file\/dapplr-videos\/.*""") }
     val TRUVVL_REGEX by lazy { i("""^https?:\/\/embed\.truvvl\.com\/(@[\w.\d-]+)\/(.*)""") }
     val LBRY_REGEX by lazy { i("""^(https?:)?\/\/lbry\.tv\/\$\/embed\/[^?#]+(?:$|[?#])""") }
     val ODYSEE_REGEX by lazy { i("""^(https?:)?\/\/odysee\.com\/(?:\$|%24)\/embed\/[^?#]+(?:$|[?#])""") }
@@ -66,7 +62,6 @@ internal object Consts {
     val SPOTIFY_REGEX by lazy { i("""^https:\/\/open\.spotify\.com\/playlist\/(.*)?$""") }
     val RUMBLE_REGEX by lazy { cs("""^https:\/\/rumble\.com\/embed\/([a-zA-Z0-9-]+)\/\?pub=\w+""") }
     val BRIGHTEON_REGEX by lazy { i("""^https?:\/\/(www\.)?brighteon\.com\/(?:embed\/)?(.*[0-9].*)""") }
-    val VIMM_EMBED_REGEX by lazy { i("""^https:\/\/www\.vimm\.tv\/[^?#]+(?:$|[?#])""") }
     val SPOTIFY_EMBED_REGEX by lazy {
         i("""^https:\/\/open\.spotify\.com\/(embed|embed-podcast)\/(playlist|show|episode|track|album)\/([^/?#]+)(?:$|[?#])""")
     }

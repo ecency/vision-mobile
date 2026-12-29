@@ -49,7 +49,6 @@ internal object Autolinker {
     private val alnumMarks: BooleanArray by lazy { decodeRanges(AutolinkerData.ALPHA_NUMERIC_AND_MARKS) }
     private val plainTable: CharArray by lazy { decodeTable(AutolinkerData.PLAIN_TABLE) }
     private val tlds: Set<String> by lazy { AutolinkerData.TLDS.split('|').toHashSet() }
-    private val wordCharAfterProtocolRegex: Regex by lazy { Regex(AutolinkerData.WORD_CHAR_AFTER_PROTOCOL_PATTERN) }
     private val invalidCharAfterTldRegex: Regex by lazy { Regex(AutolinkerData.INVALID_CHAR_AFTER_TLD_PATTERN) }
 
     // mostPhoneNumbers|japanesePhoneRe. `\d` is spelled [0-9] and the trailing `([,;]+[0-9]+#?)*` group
@@ -472,7 +471,18 @@ internal object Autolinker {
 
     private fun urlMatchDoesNotHaveAtLeastOneWordChar(urlMatch: String, protocolUrlMatch: String?): Boolean {
         if (urlMatch.isNotEmpty() && !protocolUrlMatch.isNullOrEmpty()) {
-            return !hasFullProtocol(protocolUrlMatch) && !wordCharAfterProtocolRegex.containsMatchIn(mapThrough(urlMatch, plainTable))
+            return !hasFullProtocol(protocolUrlMatch) && !hasWordCharAfterProtocol(urlMatch)
+        }
+        return false
+    }
+
+    /** [AutolinkerData.WORD_CHAR_AFTER_PROTOCOL_PATTERN] in one pass. */
+    internal fun hasWordCharAfterProtocol(urlMatch: String): Boolean {
+        var afterColon = false
+        for (c in urlMatch) when (plainTable[c.code]) {
+            ':' -> afterColon = true
+            'A' -> if (afterColon) return true
+            '\t', '\n' -> afterColon = false
         }
         return false
     }

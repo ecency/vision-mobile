@@ -8,6 +8,7 @@ import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +19,8 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** An Ecency HTTP endpoint answered with [status] (0: the request never got an answer). */
@@ -58,13 +61,23 @@ class SessionRefusedException(message: String = "Ecency API error 401") : Ecency
 fun HttpResult.failure(message: String = "Ecency API error $status"): EcencyHttpException =
     if (sessionRefused && status == 401) SessionRefusedException(message) else EcencyHttpException(status, message)
 
+/**
+ * The rows of a list answer as [read] reads them; a row it cannot read is left out. Only a list without rows is an
+ * empty page: an answer that is no list, and one of which no row can be read, says nothing about the list, so it throws
+ * as a failed request does. The rows on screen then stay, and a list with none says that loading failed.
+ */
+internal fun <T : Any> JsonElement?.rowsOrThrow(read: (JsonElement) -> T?): List<T> {
+    val rows = arr() ?: throw EcencyHttpException(200, "unexpected response")
+    return rows.mapNotNull(read).also { if (it.isEmpty() && rows.isNotEmpty()) throw EcencyHttpException(200, "unexpected response") }
+}
+
 /** No answer within the caller's bound (status 0, message "timeout"). The request may still have reached the server. */
 class EcencyTimeoutException : EcencyHttpException(0, "timeout")
 
 /** One version of a post from `/private-api/comment-history`, its body already rebuilt from patches. */
 data class HistoryVersion(val version: Int, val title: String, val body: String, val tags: List<String>, val timestamp: String)
 
-/** One "Read next" entry. */
+/** One "Read next" entry. [imageUrl] is whatever the author's post names; [com.ecency.core.app.SimilarEntriesModel] routes it through the image proxy. */
 data class SimilarEntry(val author: String, val permlink: String, val title: String, val imageUrl: String?, val created: String)
 
 /** LibreTranslate's answer: the text and, for "auto", the language it detected. */
@@ -81,13 +94,15 @@ class EcencyRestApi(
     val host: String = "https://ecency.com",
     val translateHost: String = "https://translate.ecency.com",
     val pollsHost: String = "https://poll.ecency.com",
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     // ---- public ----
 
     /** SDK getBotsQueryOptions: `GET /private-api/public/bots`, account names. */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun bots(): Set<String> = get("$host/private-api/public/bots").arr().orEmpty()
-        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+    suspend fun bots(): Set<String> =
+        get("$host/private-api/public/bots").rowsOrThrow { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.toSet()
 
     /**
      * SDK getPromotedPostsQuery("feed"): `GET /private-api/promoted-entries`, bridge-shaped entries with a voter list.
@@ -95,8 +110,10 @@ class EcencyRestApi(
      * so the list answers for the signed-in account as it did before bridge v2).
      */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun promotedEntries(observer: String = ""): List<com.ecency.core.api.model.Post> =
-        get("$host/private-api/promoted-entries").arr().orEmpty().mapNotNull { com.ecency.core.api.model.Post.fromJson(it, observer) }
+    suspend fun promotedEntries(observer: String = ""): List<com.ecency.core.api.model.Post> {
+        val answer = get("$host/private-api/promoted-entries")
+        return withContext(parseOn) { answer.rowsOrThrow { com.ecency.core.api.model.Post.fromJson(it, observer) } }
+    }
 
     /**
      * SDK getSimilarEntriesQueryOptions: `POST /search-api/similar`, entries filtered as the SDK does (not the post
@@ -206,13 +223,13 @@ class EcencyRestApi(
         } catch (e: Exception) {
             throw EcencyHttpException.ofSendFailure(e)
         }
-        return parse(result.status, result.body)
+        return withContext(parseOn) { parse(result.status, result.body) }
     }
 
     private fun parse(status: Int, body: String): JsonElement? {
         if (status !in 200..299) throw EcencyHttpException(status, "HTTP $status")
         if (body.isBlank()) return null
-        return SafeJson.parseOrNull(body)
+        return SafeJson.parseReplyOrNull(body)
     }
 
     companion object {

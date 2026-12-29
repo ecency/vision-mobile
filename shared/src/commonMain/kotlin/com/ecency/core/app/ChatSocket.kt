@@ -41,10 +41,11 @@ sealed interface ChatEvent {
  * Opens [url] (the chat token is in the query, as RN sends it), sends `authentication_challenge`, and after the
  * server's `hello` pings every 30 s; no pong within 10 s, or none for 40 s, drops the connection. A dropped
  * connection comes back after 1, 2, 4 ... 30 s, for at most an hour of being disconnected; only a connection that got
- * the server's `hello` counts as up (one that opens and closes before it is a failed attempt, so the backoff grows and
- * the hour runs). A connection that does not open within 15 s, a handshake refused with 401, 403, 404 or 426, a close
- * with one of those codes or 1002 or 1003 (RN's doNotReconnectCodes) and a FAIL answer to the authentication
- * challenge end it for good. `posted` and `post_edited` events are delivered once each (the last 1000 are remembered).
+ * the server's `hello` counts as up (one that opens and closes before it, or does not get it within a minute, is a
+ * failed attempt, so the backoff grows and the hour runs). A connection that does not open within 15 s, a handshake
+ * refused with 401, 403, 404 or 426, a close with one of those codes or 1002 or 1003 (RN's doNotReconnectCodes) and a
+ * FAIL answer to the authentication challenge end it for good. A `posted` event and each edit (`post_edited`) are
+ * delivered once (the last 1000 are remembered).
  *
  * [onConnected] tells whether a connection is up. Everything runs in [scope] (the screen model's main scope).
  */
@@ -65,7 +66,7 @@ class ChatSocket internal constructor(
     var connects = 0
         private set
 
-    /** True while a connection is up and authenticated or authenticating. */
+    /** True while a connection is up: from the server's `hello` on, before that no event is told. */
     var connected = false
         private set(value) {
             if (field != value) {
@@ -134,7 +135,6 @@ class ChatSocket internal constructor(
             if (opened != null) {
                 connects++
                 socket = opened
-                connected = true
                 lastPong = nowMillis()
                 try {
                     outcome.authSeq = seq + 1
@@ -167,10 +167,14 @@ class ChatSocket internal constructor(
         }
     }
 
-    /** Reads until the connection drops; pings once the server said hello. */
+    /** Reads until the connection drops; pings once the server said hello, and closes one where it does not in [HELLO_TIMEOUT_MILLIS]. */
     private suspend fun session(s: HasSocket, incoming: ReceiveChannel<String>, outcome: Outcome) {
         var heartbeat: Job? = null
         var pongTimeout: Job? = null
+        val noHello = scope.launch {
+            delay(HELLO_TIMEOUT_MILLIS)
+            runCatching { s.close() }
+        }
         try {
             for (text in incoming) {
                 val o = SafeJson.parseOrNull(text).obj() ?: continue
@@ -186,7 +190,11 @@ class ChatSocket internal constructor(
                     return
                 }
                 if (event == "hello") {
+                    noHello.cancel()
+                    // heard now, however long the hello took: the first ping has its full time
+                    lastPong = nowMillis()
                     outcome.hello = true
+                    connected = true
                     heartbeat?.cancel()
                     heartbeat = scope.launch {
                         while (true) {
@@ -208,6 +216,7 @@ class ChatSocket internal constructor(
                 parse(o, event)?.let(onEvent)
             }
         } finally {
+            noHello.cancel()
             heartbeat?.cancel()
             pongTimeout?.cancel()
         }
@@ -219,7 +228,8 @@ class ChatSocket internal constructor(
         return when (event) {
             "posted", "post_edited" -> {
                 val post = ChatPost.parse(data["post"].obj()) ?: return null
-                val key = "$event-${post.id}"
+                // a message can be edited more than once: each edit counts (RN tells only the first of a conversation)
+                val key = if (event == "posted") "$event-${post.id}" else "$event-${post.id}-${post.editAt}-${post.updateAt}"
                 if (!seen.add(key)) return null
                 if (seen.size > SEEN_LIMIT) seen.remove(seen.first())
                 val channel = channelId.ifEmpty { post.channelId }
@@ -246,6 +256,9 @@ class ChatSocket internal constructor(
 
     companion object {
         const val CONNECT_TIMEOUT_MILLIS = com.ecency.core.auth.KtorHasSocketFactory.CONNECT_TIMEOUT_MILLIS
+
+        /** Longer than a server that is up takes to say hello, also a slow one. */
+        const val HELLO_TIMEOUT_MILLIS = 60_000L
         const val PING_INTERVAL_MILLIS = 30_000L
         const val PONG_TIMEOUT_MILLIS = 10_000L
         const val RECONNECT_BASE_MILLIS = 1_000L

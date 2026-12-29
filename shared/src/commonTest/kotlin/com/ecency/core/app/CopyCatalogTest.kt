@@ -199,7 +199,6 @@ class CopyCatalogTest {
         "CommunityCopy.MEMBERS_INCOMPLETE" to { CommunityCopy.MEMBERS_INCOMPLETE },
         "CommunityCopy.MEMBERS_LOAD_FAILED" to { CommunityCopy.MEMBERS_LOAD_FAILED },
         "CommunityCopy.NO_ACTIVITIES" to { CommunityCopy.NO_ACTIVITIES },
-        "CommunityCopy.ACTIVITIES_LOAD_FAILED" to { CommunityCopy.ACTIVITIES_LOAD_FAILED },
         "CommunityCopy.CANCEL" to { CommunityCopy.CANCEL },
         "CommunityCopy.FAIL" to { CommunityCopy.FAIL },
         "CommunityCopy.SUCCESSFUL" to { CommunityCopy.SUCCESSFUL },

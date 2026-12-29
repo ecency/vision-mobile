@@ -526,6 +526,95 @@ class NotificationsTest {
         assertEquals(3, s.items.size)
         assertNull(s.error)
         assertFalse(s.isLoadingMore)
+        assertNotNull(s.moreError, "said below the rows")
+        val asked = f.backend.of("notifications").size
+        f.model.loadMore(); f.idle()
+        assertEquals(asked, f.backend.of("notifications").size, "waits for Retry")
+        f.backend.listStatus = 200
+        f.model.retry(); f.idle()
+        assertEquals("n3", f.backend.of("notifications").drop(asked).single().text("since"), "Retry asks for that page, once")
+        assertEquals(5, f.model.current.items.size)
+        assertNull(f.model.current.moreError)
+    }
+
+    /** Pull to refresh over rows: they stay, and so does what is said below them; the failure is only reported. */
+    @Test
+    fun aFailedRefreshLeavesTheRowsAndTheNextPageAsTheyWere() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..5).map { FakeNotificationsBackend.vote("n$it") }
+        f.start()
+        f.model.show(); f.idle()
+        val reporter = RecordingReporter()
+        f.env.crashReporter = reporter
+        f.backend.listStatus = 400
+        f.model.refresh(); f.idle()
+        assertEquals(3, f.model.current.items.size)
+        assertNull(f.model.current.error)
+        assertNull(f.model.current.moreError)
+        val report = reporter.reports.single { it.tags["where"] == "notifications.load" }
+        assertEquals("true", report.tags["quiet"])
+
+        f.model.loadMore(); f.idle()
+        assertNotNull(f.model.current.moreError)
+        f.model.refresh(); f.idle()
+        assertNotNull(f.model.current.moreError)
+        f.backend.listStatus = 200
+        val asked = f.backend.of("notifications").size
+        f.model.refresh()
+        f.model.retry()
+        f.idle()
+        assertEquals(listOf(""), f.backend.of("notifications").drop(asked).map { it.text("since") }, "the list starts over, a Retry meanwhile asks for nothing")
+        assertNull(f.model.current.moreError)
+        f.model.loadMore(); f.idle()
+        assertEquals(5, f.model.current.items.size)
+    }
+
+    /** With the Unread chip nothing may be on screen though rows are in memory: then a failure is said in their place. */
+    @Test
+    fun theUnreadViewSaysThatAPageDidNotLoad() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..3).map { FakeNotificationsBackend.vote("r$it", read = 1) } + FakeNotificationsBackend.vote("u1")
+        f.backend.unread[alice] = 1
+        f.start()
+        f.model.show(); f.idle()
+        f.backend.listStatus = 500
+        fun says() = f.model.current.let { listOf(it.isWaiting, it.hasFailed, it.isEmpty) }
+        val waiting = listOf(true, false, false)
+        val failed = listOf(false, true, false)
+        f.model.toggleUnreadOnly()
+        assertEquals(waiting, says())
+        f.idle()
+        assertTrue(f.model.current.shown.isEmpty())
+        assertEquals(failed, says(), "the count says one is unread")
+        val once = f.backend.of("notifications").size
+        repeat(2) { f.model.toggleUnreadOnly(); f.idle() }
+        assertEquals(once, f.backend.of("notifications").size, "waits for Retry")
+        // a refresh that fails there too: Retry starts over, then pages on to the unread row
+        f.model.refresh(); f.idle()
+        assertEquals(failed, says())
+        f.backend.listStatus = 200
+        val asked = f.backend.of("notifications").size
+        f.model.retry()
+        assertEquals(waiting, says())
+        f.idle()
+        assertEquals(listOf("", "r3"), f.backend.of("notifications").drop(asked).map { it.text("since") })
+        assertEquals(listOf("u1"), f.model.current.shown.map { it.id })
+        assertEquals(listOf(false, false, false), says())
+    }
+
+    /** The count says that none is unread: the Unread view is empty, whatever page did not load. */
+    @Test
+    fun theUnreadViewIsEmptyWhenTheCountSaysSo() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..5).map { FakeNotificationsBackend.vote("r$it", read = 1) }
+        f.start()
+        f.model.show(); f.idle()
+        f.backend.listStatus = 500
+        f.model.loadMore(); f.idle()
+        assertNotNull(f.model.current.moreError)
+        f.model.toggleUnreadOnly(); f.idle()
+        assertFalse(f.model.current.hasFailed)
+        assertTrue(f.model.current.isEmpty)
     }
 
     @Test
@@ -1101,16 +1190,36 @@ class NotificationsTest {
         board.close()
     }
 
+    /** The first read failed: the error in place of the board, until Retry (or the daily tick) reads it. */
     @Test
-    fun leaderboardFailureIsAToast() = runTest {
+    fun aLeaderboardThatDidNotLoadSaysSoAndIsAskedForAgain() = runTest {
         val f = NotificationFixture(this, users = emptyList())
         f.start()
+        val served = f.app.authBackend.privateApi
         f.app.authBackend.privateApi = { HttpResult(500, "") }
         val board = f.env.leaderboardModel()
         board.start(); f.idle()
         assertTrue(board.current.users.isEmpty())
         assertFalse(board.current.isLoading)
-        // #3660: a server error is the connection, said once
+        // #3660: a server error is the connection
+        assertEquals(AppError.NETWORK_MESSAGE, board.current.error?.message)
+        assertNull(f.env.ui.current.toast, "said once")
+        f.app.now += LeaderboardModel.RETRY_MILLIS
+        board.tick(); f.idle()
+        assertNotNull(board.current.error, "the tick's read failed too")
+        f.app.authBackend.privateApi = served
+        board.retry()
+        board.retry()
+        f.idle()
+        assertEquals(listOf("leaderboard/day"), f.backend.paths(), "once per tap")
+        assertNull(board.current.error)
+        assertEquals(2, board.current.users.size)
+        // over a board that is there a failure is a toast, as in RN
+        f.app.authBackend.privateApi = { HttpResult(500, "") }
+        board.refresh(); f.idle()
         assertEquals(AppError.NETWORK_MESSAGE, f.env.ui.current.toast!!.text)
+        assertNull(board.current.error)
+        assertEquals(2, board.current.users.size)
+        board.close()
     }
 }

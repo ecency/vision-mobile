@@ -2,12 +2,12 @@ package com.ecency.core.api.ecency
 
 import com.ecency.core.api.EcencyException
 import com.ecency.core.api.InvalidInputException
-import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.bool
 import com.ecency.core.api.model.double
 import com.ecency.core.api.model.int
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
+import com.ecency.core.api.rowsOrThrow
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthException
 import com.ecency.core.render.js.Js
@@ -16,6 +16,7 @@ import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.failure
@@ -24,6 +25,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /** A post the user bookmarked (`/private-api/bookmarks`). */
@@ -39,6 +42,17 @@ data class FavoriteTag(val tag: String, val id: String = "", val timestamp: Doub
 data class WrappedPage<T>(val items: List<T>, val nextOffset: Int?)
 
 /**
+ * SDK normalizeToWrappedResponse: a wrapped page, or an old-style plain array (then there is no next page). Anything
+ * else is a failed read, not an empty page ([rowsOrThrow]).
+ */
+internal fun <T : Any> wrapped(result: JsonElement?, limit: Int, item: (JsonObject) -> T?): WrappedPage<T> {
+    val o = result as? JsonObject
+    val p = o?.get("pagination").obj()
+    val next = if (p?.bool("has_next") == true) (p.int("offset") ?: 0) + (p.int("limit") ?: limit) else null
+    return WrappedPage((o?.get("data") ?: result).rowsOrThrow { it.obj()?.let(item) }, next)
+}
+
+/**
  * The Ecency private API calls of the profile area, as @ecency/sdk makes them for the RN app: bookmarks,
  * favourite accounts, followed tags (paged with `format=wrapped`), report and the Pro member list. Calls for
  * an account carry its `code` ([EcencyPrivateApi]); the Pro list is public.
@@ -48,6 +62,8 @@ class EcencyAccountApi(
     private val http: AuthHttp,
     private val host: String = private.host,
     private val nowMillis: () -> Long,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
 ) {
     // ---- bookmarks ----
 
@@ -162,8 +178,8 @@ class EcencyAccountApi(
     suspend fun proMembers(fresh: Boolean = false): Set<String> = proLock.withLock {
         if (!fresh) pro?.takeIf { nowMillis() - it.first < PRO_TTL_MILLIS }?.let { return@withLock it.second }
         val response = send(AuthHttpRequest("GET", "$host/private-api/pro-members", mapOf("Content-Type" to "application/json")))
-        val members = parse(response).obj()?.get("members").arr().orEmpty()
-            .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.lowercase() }.toSet()
+        val members = parse(response).obj()?.get("members")
+            .rowsOrThrow { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.lowercase() }.toSet()
         pro = nowMillis() to members
         members
     }
@@ -193,21 +209,9 @@ class EcencyAccountApi(
         throw EcencyHttpException.ofSendFailure(e)
     }
 
-    private fun parse(response: HttpResult): JsonElement? {
+    private suspend fun parse(response: HttpResult): JsonElement? {
         if (response.status !in 200..299) throw response.failure()
-        return runCatching { Json.parseToJsonElement(response.body) }.getOrNull()
-    }
-
-    /** SDK normalizeToWrappedResponse: a wrapped page, or an old-style plain array (then there is no next page). */
-    private fun <T> wrapped(result: JsonElement?, limit: Int, item: (JsonObject) -> T?): WrappedPage<T> {
-        val o = result as? JsonObject
-        val data = o?.get("data")
-        if (o != null && data is kotlinx.serialization.json.JsonArray && o.containsKey("pagination")) {
-            val p = o["pagination"].obj()
-            val next = if (p?.bool("has_next") == true) (p.int("offset") ?: 0) + (p.int("limit") ?: limit) else null
-            return WrappedPage(data.mapNotNull { it.obj()?.let(item) }, next)
-        }
-        return WrappedPage(result.arr().orEmpty().mapNotNull { it.obj()?.let(item) }, null)
+        return withContext(parseOn) { runCatching { Json.parseToJsonElement(response.body) }.getOrNull() }
     }
 
     companion object {

@@ -4,6 +4,9 @@ import com.ecency.core.api.EcencyApi
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.AccountPostsSort
+import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.blocks.Inline
+import com.ecency.core.render.blocks.LinkTarget
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -80,6 +83,24 @@ class DemoHiveTransportTest {
             assertEquals(body, assertNotNull(api.hive.post(author, permlink, "spike-alice")).body, key)
             assertEquals(listOf(key), assertNotNull(api.hive.discussion(author, permlink, "spike-alice")).map { "${it.author}/${it.permlink}" }, key)
         }
+    }
+
+    /** The post for screenshots of videos that no longer play: each is a link, the picture stays, and only the video that plays has a player. */
+    @Test
+    fun thePostWithGonePlayersHasLinksAndOnePlayer() = runTest {
+        val post = assertNotNull(api.hive.post("spike-alice", "fake-post-gone-players", "spike-alice"))
+        val blocks = RenderHelperPostBodyRenderer().blocks(post)
+        val external = blocks.filterIsInstance<Block.Paragraph>().flatMap { it.inlines }.filterIsInstance<Inline.Link>().map { it.target }
+        assertEquals(
+            listOf(
+                "https://d.tube/v/spike-bob/abc12345", "https://emb.d.tube/#!/spike-bob/abc12345", "https://www.vimm.tv/spike-bob/embed",
+                "https://cdn.dapplr.in/file/dapplr-videos/spike-bob/abc12345.mp4",
+            ).map { LinkTarget.External(it) },
+            external,
+        )
+        assertEquals(LinkTarget.External("https://d.tube/#!/v/spike-bob/abc12345"), blocks.filterIsInstance<Block.Image>().single().link)
+        assertEquals("spike-bob" to "fake-post-2", blocks.filterIsInstance<Block.PostPreview>().single().let { it.author to it.permlink })
+        assertEquals("aaaaaaaaaaa", blocks.filterIsInstance<Block.Video>().single().youtubeId)
     }
 
     /** Opening a listed comment reads it again (get_post, get_discussion): the same comment, not a made-up root post. */

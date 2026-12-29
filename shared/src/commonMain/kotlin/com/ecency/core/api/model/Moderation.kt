@@ -50,7 +50,7 @@ object Moderation {
     )
     private val IMAGE_EXT = Regex("""\.(jpe?g|png|gif|webp|svg|bmp|avif)(\?|#|$)""", RegexOption.IGNORE_CASE)
     private val URL = Regex("""(?:https?:)?//[^\s)<>"'\]]+""", RegexOption.IGNORE_CASE)
-    private val TRAILING_PUNCT = Regex("""[.,;:!?'"]+$""")
+    private const val TRAILING_PUNCT = ".,;:!?'\""
     private val HOST = Regex("""^(?:https?:)?//([^/?#]+)""", RegexOption.IGNORE_CASE)
 
     /**
@@ -69,7 +69,7 @@ object Moderation {
     fun hasExternalLink(body: String): Boolean = URL.findAll(body).any { isExternalPromoLink(it.value) }
 
     private fun isExternalPromoLink(raw: String): Boolean {
-        val url = raw.replace(TRAILING_PUNCT, "")
+        val url = raw.trimEnd { it in TRAILING_PUNCT }
         if (IMAGE_EXT.containsMatchIn(url)) return false
         val host = HOST.find(url)?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: return false
         if ('.' !in host) return false

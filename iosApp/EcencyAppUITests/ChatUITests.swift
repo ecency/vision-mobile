@@ -172,6 +172,31 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(any(signedOut, prefix: "chat-message-").waitForExistence(timeout: 10), "its messages load")
     }
 
+    /// Opened by its id alone, as a link opens it: the reader is asked, and only their tap joins.
+    func testAChannelTheReaderIsNotInAsksBeforeItJoins() {
+        let app = launch(["-openScreen", "chat:ch-public"])
+        let notice = app.staticTexts["chat-join-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 20), "the question")
+        XCTAssertEqual(notice.label, "You need to join this channel to view messages.")
+        XCTAssertFalse(element(app, "chat-composer").exists, "nothing to write to")
+        XCTAssertFalse(app.buttons["chat-members"].exists, "nobody to list")
+        app.buttons["chat-join"].tap()
+        XCTAssertTrue(any(app, prefix: "chat-message-").waitForExistence(timeout: 10), "its messages load")
+        XCTAssertTrue(element(app, "chat-composer").waitForExistence(timeout: 5))
+        let named = expectation(for: NSPredicate(format: "label == %@", "Hive Devs"), evaluatedWith: app.staticTexts["chat-title"])
+        wait(for: [named], timeout: 10)
+        XCTAssertFalse(notice.exists)
+    }
+
+    /// A group opened by its id, as a restored one is, that the reader is not in any more: it says so, and nobody joins a group.
+    func testAGroupTheReaderIsNotInOffersNothing() {
+        let app = launch(["-openScreen", "chat:ch-public:G"])
+        let notice = app.staticTexts["chat-join-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 20), "it says so")
+        XCTAssertEqual(notice.label, "You don't have access to this conversation.")
+        for button in ["chat-join", "chat-members", "chat-pinned", "chat-group-options"] { XCTAssertFalse(app.buttons[button].exists, button) }
+    }
+
     /// The same link signed out, its login closed: a sign-in later (the Chats tab's prompt) opens the list only.
     func testAChatLinkWhoseLoginWasClosedOpensNothingLater() {
         continueAfterFailure = false
@@ -558,6 +583,18 @@ final class ChatUITests: XCTestCase {
         XCTAssertLessThan(composerQuote.frame.height, 90, "the quote is as tall as its two lines")
     }
 
+    /// Share in a message's options opens the system share sheet over the conversation, on an iPad too (a popover there).
+    func testShareOnAMessageOpensTheShareSheet() {
+        let app = launch(["-openScreen", "chat:ch-ecency"])
+        let msg = message(app, containing: "Has anyone tried")
+        XCTAssertTrue(msg.waitForExistence(timeout: 20))
+        msg.press(forDuration: 0.8)
+        let share = app.buttons["chat-option-SHARE"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 10), "the system share sheet is up")
+    }
+
     /// #3468: the demo notes message shows web's blocks; VoiceOver reads it as one message, each item after its marker
     /// and no markdown left in it.
     func testAMessageWithBlocksReadsItsItemsInOrder() {
@@ -581,6 +618,7 @@ final class ChatUITests: XCTestCase {
         let card = element(app, "chat-link-card")
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         for _ in 0..<4 where !card.isHittable { app.swipeDown() }
+        XCTAssertTrue(card.label.hasPrefix("ECENCY.COM"), "the card starts with its site: \(card.label)")
         card.tap()
         // the post screen of the app, never the in-app browser (SFSafariViewController's Done button)
         XCTAssertTrue(element(app, "post-views").waitForExistence(timeout: 15), app.debugDescription)

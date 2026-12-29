@@ -95,11 +95,12 @@ object CrashScrubber {
     // a query or form parameter, also at the start of a text or after a space (a URL cut short, a form body)
     private val QUERY_SECRET = Regex("(?i)((?:^|[?&;\\s])(?:$SECRET_NAMES)=)[^&#\\s]*")
 
-    // a JSON field; its closing quote may be missing (a parser's excerpt of the text it read stops mid-value)
-    private val JSON_SECRET = Regex("(?i)(\"(?:$SECRET_NAMES)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"?")
+    // a JSON field; its closing quote may be missing (a parser's excerpt of the text it read stops mid-value).
+    // Possessive (`*+`): a long text needs no more memory than a short one
+    private val JSON_SECRET = Regex("(?i)(\"(?:$SECRET_NAMES)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*+\"?")
 
     // a long token (HiveSigner's base64url codes, any opaque token) right after one of the names, in free text
-    private val NAMED_TOKEN = Regex("(?i)\\b((?:$SECRET_NAMES)\\b\\s*[:=]?\\s*)[\"']?[A-Za-z0-9_~+/=.-]{16,}[\"']?")
+    private val NAMED_TOKEN = Regex("(?i)\\b((?:$SECRET_NAMES)\\b\\s*+[:=]?\\s*+)[\"']?[A-Za-z0-9_~+/=.-]{16,}[\"']?")
     private val EMAIL = Regex("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\\.[A-Za-z]{2,24}")
 
     // an image upload token in the path, `/hs/<token>` (installs from before #3722); `/hs/@author/permlink` is a tag

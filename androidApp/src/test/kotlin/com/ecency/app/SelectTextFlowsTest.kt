@@ -99,6 +99,20 @@ class SelectTextFlowsTest {
         assertEquals(0, built!!.text.spanStyles.count { it.item == androidx.compose.ui.text.SpanStyle() })
     }
 
+    /** The text layout runs on the main thread: a paragraph has a limited number of styles, and all of its text. */
+    @Test
+    fun aParagraphDrawsALimitedNumberOfStyles() {
+        val pieces = com.ecency.core.render.blocks.MAX_PARAGRAPH_STYLES + 1
+        val many = (1..pieces).flatMap { listOf(Inline.Text("a", setOf(Inline.Mark.Code)), Inline.Text(" ")) }
+        var built: com.ecency.app.render.InlineText? = null
+        compose.setContent {
+            EcencyTheme(dark = false) { built = rememberInlineText(many, PostActions()) }
+        }
+        compose.waitForIdle()
+        assertEquals("a ".repeat(pieces), built!!.text.text)
+        assertEquals(pieces - 1, built!!.text.spanStyles.size)
+    }
+
     @Test
     fun aMenuItemGetsTheSelectedTextWithTheChipAsItsName() {
         val state = SelectionState()

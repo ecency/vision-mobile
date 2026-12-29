@@ -84,6 +84,9 @@ internal object FormUrlEncoded {
 
 /** Host parsing: IPv6, IPv4 (including the legacy numeric forms browsers accept), domains and opaque hosts. */
 internal object Host {
+    /** The longest name the DNS holds. */
+    private const val MAX_HOST = 253
+
     private const val FORBIDDEN_HOST = "\u0000\t\n\r #/:<>?@[\\]^|"
 
     fun parse(input: String, special: Boolean): String? {
@@ -96,6 +99,7 @@ internal object Host {
             return PercentEncode.encode(input, PercentEncode.C0_CONTROL)
         }
         val domain = PercentEncode.decodeToBytes(input).decodeToString()
+        if (domain.length > MAX_HOST) return null
         val ascii = Idna.toAscii(domain) ?: return null
         if (ascii.isEmpty()) return null
         if (ascii.any { it in FORBIDDEN_HOST || it < ' ' || it == '%' || it == '\u007F' }) return null

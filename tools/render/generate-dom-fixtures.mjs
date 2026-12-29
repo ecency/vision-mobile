@@ -1,5 +1,5 @@
 // Golden fixtures for the native DOM layer (xmldom parse + serialize, the htmlparser2 repair
-// path) and the sanitizer, produced by the exact JS that @ecency/render-helper 2.5.42 runs.
+// path) and the sanitizer, produced by the exact JS that @ecency/render-helper runs.
 // All inputs are synthetic. JS never runs in the app.
 //
 //   cd tools/render && npm ci
@@ -347,7 +347,7 @@ const urls = [
   'https://brandnewtube.com/embed/x', 'https://embed.truvvl.com/x', 'https://aureal-embed.web.app/1',
   // Host parsing edge cases: userinfo and backslash tricks, percent-encoded and full-width
   // hosts, ignored code points, ports, dot segments, and IDNA validity (Punycode labels,
-  // joiners, leading combining marks, bidi labels) under the .dapplr.in suffix.
+  // joiners, leading combining marks, bidi labels) under dapplr.in, whose hosts are refused (2.6.5).
   'https://www.youtube.com\\@evil.com/embed/x', 'https://evil.com\\@www.youtube.com/embed/x',
   'https://www.youtube.com.:443/embed/x', 'https://www.youtube.com:/embed/x', 'https://WWW.YOUTUBE.COM./embed/x',
   'https://www.youtube.com%2eevil.com/embed/x', 'https://www.yout%75be.com/embed/x',
@@ -392,7 +392,7 @@ const urls = [
   'https://\u03A3.dapplr.in/', 'https://\uFB01.dapplr.in/', 'https://a\u3000.dapplr.in/',
   'https://xn--ls8h.dapplr.in/', 'https://XN--LS8H.dapplr.in/', 'https://xn--zz-.dapplr.in/',
   'https://a.xn--.dapplr.in/', 'https://\u0661\u0662.dapplr.in/',
-  // 2.5.53 (#2155): the allow list takes a Dapplr src only as iframe() frames it (DAPPLR_REGEX)
+  // addresses of a player GONE_PLAYER_REGEX names (2.6.5, #2316)
   'https://player.eu.dapplr.in/file/dapplr-videos/x.mp4', 'https://cdn.dapplr.in/file/dapplr-videos/x.mp4',
   'https://.dapplr.in/file/dapplr-videos/x.mp4', 'https://a..dapplr.in/file/dapplr-videos/x.mp4',
   'https://a_b.dapplr.in/file/dapplr-videos/x.mp4', 'https://a.dapplr.in:8443/file/dapplr-videos/x.mp4',
@@ -603,7 +603,8 @@ const untransformedInputs = {
   nested_three: `${YT_IFRAME}${YT_IFRAME}${YT_IFRAME}</iframe> bad<p>rest</p></iframe> bad<p>rest2</p>`,
   nested_pair_then_kept: `${YT_IFRAME}${YT_IFRAME}</iframe>${VIMEO_IFRAME}</iframe></iframe>REST`,
   refused_then_refused: `${EVIL_IFRAME}a${EVIL_IFRAME}b</iframe>c</iframe>d`,
-  dapplr_kept: '<iframe src="https://cdn.dapplr.in/file/dapplr-videos/x.mp4"></iframe>x',
+  // 2.6.5 (#2316): the frame of a player GONE_PLAYER_REGEX names
+  gone_player: '<iframe src="https://cdn.dapplr.in/file/dapplr-videos/x.mp4"></iframe>x',
   dapplr_refused: '<iframe src="https://a_b.dapplr.in/file/dapplr-videos/x.mp4">fb</iframe>x',
   // 2.5.55 (#2170): a refused iframe nested only in iframes and text goes whole
   nested_whole: '<iframe>a<iframe>b</iframe>c</iframe>d',
@@ -613,6 +614,21 @@ const untransformedInputs = {
   nested_unbalanced: '<iframe>a<iframe>b</iframe>c',
   nested_extra_close: '<iframe>a</iframe>b</iframe>c',
   nested_deep: '<iframe>'.repeat(6) + 'x' + '</iframe>'.repeat(6) + 'y',
+  // 2.6.2: a media file on the author's host waits for the reader's tap; the files of render-helper's own players do not
+  media_video: '<video src="https://media.example/a.mp4">fb</video>',
+  media_video_self_closed: '<video src="https://media.example/a.mp4" controls/>after',
+  media_video_auto: '<VIDEO PRELOAD="AUTO" CONTROLS POSTER="https://media.example/p.jpg" SRC="HTTPS://MEDIA.EXAMPLE/A.MP4" autoplay>',
+  media_video_preload_none: '<video controls="x" preload="None" src="https://media.example/a.mp4"></video>',
+  media_audio_metadata: '<audio preload="metadata" src="https&#58;//media.example/a.mp3?x=1&amp;y=2" controls></audio>',
+  media_audio_title: '<a title="<audio src=\'https://media.example/a.mp3\'>">t</a>',
+  media_spaced_src: '<video controls src="https://media.example/a preload controls.mp4" poster="https://media.example/p.jpg" preload="none"></video>',
+  media_no_src: '<video preload="none" controls></video><audio preload="metadata"></audio>',
+  media_refused_src: '<audio src="javascript:x" preload="metadata"></audio>',
+  media_look_alikes: '<audio src="https://cdn.liketu.com.media.example/a.mp3"></audio><audio src="http://cdn.liketu.com/a.mp3"></audio>' +
+    '<video src="https://ipfs.skatehive.app@media.example/a.mp4"></video><video src="https://images.ecency.com.media.example/a.mp4"></video>',
+  media_own: '<audio src="https://cdn.liketu.com/a/b.webm" preload="metadata" controls></audio><video src="https://ipfs.skatehive.app/ipfs/x" preload="auto"></video>' +
+    '<video src="https://images.ecency.com/a.mp4" preload="none"></video>',
+  media_own_entity: '<audio src="https&#58;//cdn&#46;liketu.com/a/b.webm" preload="metadata"></audio>',
 }
 const untransformedCases = Object.entries(untransformedInputs).map(([name, html]) => ({
   name: `untransformed_${name}`, input: html, expected: rh.__sanitizeHtml(html, { untransformed: true }),
@@ -715,9 +731,8 @@ const pathological = [
 })
 console.log('pathological JS ms', pathological.map((p) => `${p.name}=${p.ms}`).join(' '))
 
-// Nesting deeper than the JS stack allows: dom-serializer overflows in the repair step (around
-// 2,500 to 5,000 levels in Node) and render-helper drops to sanitize-only output. The Kotlin
-// port repairs iteratively instead, a documented deviation; the JS result is kept for reference.
+// Very deep nesting: render-helper gives sanitize-only output there, the Kotlin port the repaired body
+// (README "Deliberate deviations from the oracle"); the JS result is kept for reference.
 const deepNesting = [['deep_unclosed_6000', '', '<div>', 6000, 'x']].map(([name, prefix, unit, count, suffix]) => {
   const r = step(expand(prefix, unit, count, suffix))
   return { name, prefix, unit, count, suffix, jsPath: r.path }
@@ -747,7 +762,7 @@ function parts(items, render, size = 25) {
 }
 
 mkdirSync(outDir, { recursive: true })
-const header = '// GENERATED by tools/render/generate-dom-fixtures.mjs from @ecency/render-helper 2.5.42. Do not edit by hand.\n'
+const header = '// GENERATED by tools/render/generate-dom-fixtures.mjs from @ecency/render-helper. Do not edit by hand.\n'
 
 const dp = parts(domCases, (c) => `DomCase(${k(c.name)}, ${k(c.html)}, ${c.dims}, ${k(c.path)}, ${k(c.repaired)}, ${k(c.serialized)}, ${k(c.final)})`)
 writeFileSync(join(outDir, 'DomFixtures.kt'), `${header}package com.ecency.core.render.dom

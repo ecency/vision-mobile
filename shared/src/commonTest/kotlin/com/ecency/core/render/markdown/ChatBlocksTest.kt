@@ -25,6 +25,16 @@ class ChatBlocksTest {
         assertTrue(ChatBlockFixtures.cases.size > 400)
     }
 
+    /** The quotes of a render share how far they look ahead (render-helper 2.6.4), those of a message too; after that each is one line. */
+    @Test
+    fun theQuotesOfAMessageAreOneRender() {
+        // the line after the title is not the quote's
+        val quotes = listOf(0, 500_000).map { ahead ->
+            ChatBlocks.parse("> # title\non\n\n> a\n> b", Env(0).also { it.linesAhead = ahead }).count { it is MdBlock.Quote }
+        }
+        assertEquals(listOf(2, 3), quotes)
+    }
+
     // the generator's serialized form: p(runs) h2(runs) quote[...] ul[li[...]] ol3[...] code("text") hr
     private fun tree(blocks: List<MdBlock>): String = blocks.joinToString(",") { b ->
         when (b) {

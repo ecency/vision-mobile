@@ -231,6 +231,43 @@ class PostBodyTest {
         assertTrue("long word column $long, short column $short", long > short + 5f)
     }
 
+    private fun table(vararg rows: List<Block>) = Block.Table(rows.map { row -> Block.Table.Row(row.map { Block.Table.Cell(false, listOf(it)) }) })
+    private fun text(value: String) = Block.Paragraph(listOf(Inline.Text(value)))
+
+    /** Its height at the full width of the cell is not what it takes: a picture is never drawn larger than it is. */
+    @Test
+    fun aTableRowIsNoTallerThanItsPicture() {
+        val icon = android.graphics.Bitmap.createBitmap(20, 20, android.graphics.Bitmap.Config.ARGB_8888)
+        val loader = object : Interceptor {
+            override suspend fun intercept(chain: Interceptor.Chain): ImageResult = SuccessResult(image = icon.asImage(), request = chain.request)
+        }
+        SingletonImageLoader.setUnsafe { ctx -> ImageLoader.Builder(ctx).components { add(loader) }.build() }
+        compose.setContent { PostBody(listOf(table(listOf(Block.Image("https://example.com/icon.png", null), text("one")), listOf(text("below"), text("two")))), 360.dp, actions) }
+        compose.await("the picture at its size") { compose.onNodeWithTag("image").fetchSemanticsNode().size.height == with(compose.density) { 20.dp.roundToPx() } }
+        val top = with(compose.density) { compose.onNodeWithText("below").fetchSemanticsNode().boundsInRoot.top.toDp() }
+        // 6 above the table, the first row (the picture, 4 around it, 10 of padding) and the second row's own padding
+        assertTrue("the second row's text starts at $top", top < (6 + 48 + 10 + 10).dp)
+    }
+
+    @Test
+    fun aTableRowIsAsTallAsItsTallestCell() {
+        val lines = Block.Paragraph(listOf(Inline.Text("first"), Inline.LineBreak, Inline.Text("second"), Inline.LineBreak, Inline.Text("third")))
+        compose.setContent { PostBody(listOf(table(listOf(text("beside"), lines), listOf(text("below"), text("last")))), 360.dp, actions) }
+        fun bounds(text: String) = compose.onNodeWithText(text, substring = true).fetchSemanticsNode().boundsInRoot
+        // the padding below the lines, and the one of the next row
+        assertEquals(bounds("third").bottom + with(compose.density) { 20.dp.toPx() }, bounds("below").top, 1f)
+    }
+
+    /** A short row's last cell spans the columns it lacks, which can be many screens of them. */
+    @Test
+    fun aPictureInACellOverManyColumnsIsNoWiderThanTheBody() {
+        val names = Block.Table.Row((1..8).map { Block.Table.Cell(true, listOf(Block.Paragraph(listOf(Inline.Text("column $it"))))) })
+        val picture = Block.Table.Row(listOf(Block.Table.Cell(false, listOf(Block.Image("https://example.com/a.png", null)))))
+        compose.setContent { PostBody(listOf(Block.Table(listOf(names, picture))), 360.dp, PostActions(showImages = false)) }
+        val width = with(compose.density) { compose.onNodeWithTag("image-hidden").fetchSemanticsNode().size.width.toDp() }
+        assertEquals(340.dp, width)
+    }
+
     @Test
     fun showImagesOffDoesNotFetchVideoThumbnailsButKeepsThePlayButton() {
         val blocks = listOf(Block.Video("https://www.youtube.com/embed/abc", "https://img.youtube.com/vi/abc/0.jpg", youtubeId = "abc"))
@@ -387,6 +424,10 @@ class PostBodyTest {
     private val hash = src.substringAfter("/p/").substringBefore('?')
     private fun sized(format: String, width: Int) = "https://i.ecency.com/p/$hash?format=$format&mode=fit&width=$width"
 
+    /** Neither a URL that names AVIF nor the one the proxy may answer in it (format=match) was asked for. */
+    private fun assertNoAvifAsked() =
+        assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it || "format=match" in it })
+
     @Test
     @Config(qualifiers = "xxhdpi")
     fun bodyImagesRequestWebsAvifSizeForTheirWidthInPixels() {
@@ -394,8 +435,8 @@ class PostBodyTest {
         val grid = Block.ImageGrid(listOf(Block.Image(tile, null), Block.Image(tile, null)))
         compose.setContent { PostBody(listOf(Block.Image(src, null), grid), 360.dp, actions) }
         // 360dp at 3x is 1080 px: the 1280 entry; a wave's image set is as wide as the body (#3787), so the 1280 entry too
-        waitForRequest(sized("avif", 1280))
-        waitForRequest(tile.replace("?format=match&mode=fit", "?format=avif&mode=fit&width=1280"))
+        waitForRequest(sized("match", 1280))
+        waitForRequest(tile.replace("?format=match&mode=fit", "?format=match&mode=fit&width=1280"))
         assertTrue("full size requested: $requested", requested.none { it == src || it == tile })
     }
 
@@ -413,7 +454,7 @@ class PostBodyTest {
         try {
             compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
             waitForRequest(sized("webp", 600))
-            assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+            assertNoAvifAsked()
         } finally {
             AvifProbe.override(null)
         }
@@ -432,7 +473,7 @@ class PostBodyTest {
         avifPrefs().edit().putString(AvifProbe.KEY_BUILD, android.os.Build.FINGERPRINT).putString(AvifProbe.KEY_STATE, AvifProbe.STATE_PROBING).commit()
         compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
         waitForRequest(sized("webp", 600))
-        assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+        assertNoAvifAsked()
     }
 
     /** Before the probe has ever answered on this system build, a body image asks for WebP: AVIF only once it is known. */
@@ -441,7 +482,7 @@ class PostBodyTest {
         AvifProbe.override(null)
         compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
         waitForRequest(sized("webp", 600))
-        assertTrue("no AVIF asked for: $requested", requested.none { "format=avif" in it })
+        assertNoAvifAsked()
     }
 
     /** A cold start on a device the probe found decoding AVIF asks for AVIF from the saved answer. */
@@ -450,7 +491,7 @@ class PostBodyTest {
         AvifProbe.override(null)
         avifPrefs().edit().putString(AvifProbe.KEY_BUILD, android.os.Build.FINGERPRINT).putString(AvifProbe.KEY_STATE, AvifProbe.STATE_YES).commit()
         compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
-        waitForRequest(sized("avif", 600))
+        waitForRequest(sized("match", 600))
     }
 
     @Test
@@ -466,13 +507,13 @@ class PostBodyTest {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                 val url = chain.request.data.toString()
                 requested += url
-                if ("format=avif" in url) return coil3.request.ErrorResult(null, chain.request, IllegalStateException("no avif"))
+                if ("format=match" in url) return coil3.request.ErrorResult(null, chain.request, IllegalStateException("no avif"))
                 return SuccessResult(image = ColorDrawable(0xFF336699.toInt()).asImage(), request = chain.request)
             }
         }
         SingletonImageLoader.setUnsafe { ctx -> ImageLoader.Builder(ctx).components { add(failAvif) }.build() }
         compose.setContent { PostBody(listOf(Block.Image(src, null)), 360.dp, actions) }
-        waitForRequest(sized("avif", 600))
+        waitForRequest(sized("match", 600))
         waitForRequest(sized("webp", 600))
     }
 

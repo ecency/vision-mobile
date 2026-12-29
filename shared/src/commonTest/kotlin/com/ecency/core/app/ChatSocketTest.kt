@@ -120,6 +120,91 @@ class ChatSocketTest {
         }
     }
 
+    private fun edited(message: String, editAt: Long, updateAt: Long = editAt) =
+        """{"event":"post_edited","data":{"post":${Json.encodeToString(kotlinx.serialization.json.JsonPrimitive.serializer(), kotlinx.serialization.json.JsonPrimitive("""{"id":"p1","channel_id":"c1","user_id":"u2","message":"$message","create_at":5,"update_at":$updateAt,"edit_at":$editAt}"""))}},"broadcast":{"channel_id":"c1"},"seq":1}"""
+
+    @Test
+    fun everyEditOfAMessageIsToldOnce() = runTest {
+        val r = Rig(this)
+        try {
+            r.socket.connect("wss://ecency.com/api/mattermost/websocket?token=t", "t")
+            r.run()
+            r.sockets.push(edited("meet at 9", 100))
+            r.sockets.push(edited("meet at 9", 100))
+            r.sockets.push(edited("meet at 10", 200))
+            r.sockets.push(edited("meet at 10", 200))
+            // announced again for a change of its own (a pin): the same edit, updated later
+            r.sockets.push(edited("meet at 10", 200, updateAt = 300))
+            r.run()
+            assertEquals(listOf("meet at 9" to 100L, "meet at 10" to 200L, "meet at 10" to 300L), r.events.map { (it as ChatEvent.Edited).post }.map { it.message to it.updateAt })
+        } finally {
+            r.close()
+        }
+    }
+
+    @Test
+    fun aConnectionIsUpFromTheServersHelloOn() = runTest {
+        val r = Rig(this)
+        try {
+            r.sockets.hello = false
+            r.socket.connect("wss://ecency.com/api/mattermost/websocket?token=t", "t")
+            r.run()
+            assertEquals(1, r.sockets.opened.size)
+            assertFalse(r.up, "open, but nothing is told before the hello")
+            r.socket.sendTyping("c1")
+            r.run()
+            assertEquals(listOf("authentication_challenge"), r.sockets.actions())
+            r.sockets.push("""{"event":"hello","data":{},"broadcast":{}}""")
+            r.run()
+            assertTrue(r.up)
+            r.sockets.drop()
+            r.run()
+            assertFalse(r.up)
+        } finally {
+            r.close()
+        }
+    }
+
+    /** A connection that opens and says nothing is not up: after a minute it is tried again, later each time, as any other that failed. */
+    @Test
+    fun aConnectionWithoutAHelloIsTriedAgain() = runTest {
+        val r = Rig(this)
+        try {
+            r.sockets.hello = false
+            r.socket.connect("wss://ecency.com/api/mattermost/websocket?token=t", "t")
+            r.run(ChatSocket.HELLO_TIMEOUT_MILLIS)
+            assertEquals(1, r.sockets.opened.size)
+            r.run(ChatSocket.RECONNECT_BASE_MILLIS)
+            assertEquals(2, r.sockets.opened.size)
+            r.run(ChatSocket.HELLO_TIMEOUT_MILLIS + ChatSocket.RECONNECT_BASE_MILLIS)
+            assertEquals(2, r.sockets.opened.size, "the second failed attempt waits longer")
+            r.run(ChatSocket.RECONNECT_BASE_MILLIS)
+            assertEquals(3, r.sockets.opened.size)
+            assertFalse(r.up)
+        } finally {
+            r.close()
+        }
+    }
+
+    /** However late the hello came within that minute, the connection is up and stays. */
+    @Test
+    fun aConnectionThatSaidHelloStays() = runTest {
+        val r = Rig(this)
+        try {
+            r.sockets.hello = false
+            r.socket.connect("wss://ecency.com/api/mattermost/websocket?token=t", "t")
+            r.run(59_000)
+            r.sockets.push("""{"event":"hello","data":{},"broadcast":{}}""")
+            r.run()
+            assertTrue(r.up)
+            r.run(10 * ChatSocket.HELLO_TIMEOUT_MILLIS)
+            assertTrue(r.up)
+            assertEquals(1, r.sockets.opened.size)
+        } finally {
+            r.close()
+        }
+    }
+
     @Test
     fun aMissingPongDropsTheConnectionAndItComesBackWithBackoff() = runTest {
         val r = Rig(this)

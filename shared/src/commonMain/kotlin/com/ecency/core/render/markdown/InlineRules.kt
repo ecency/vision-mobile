@@ -88,8 +88,9 @@ internal object InlineRules {
         val max = state.posMax
         while (pos < max && Js.cc(state.src, pos) == 0x60) pos++
         val markerLen = pos - start
+        val ends = state.codeEnds(markerLen, pos)
         var matchEnd = pos
-        while (true) {
+        while (ends) {
             val matchStart = state.src.indexOf('`', matchEnd)
             if (matchStart == -1) break
             matchEnd = matchStart + 1
@@ -123,6 +124,26 @@ internal object InlineRules {
             }
         }
         return sb.toString()
+    }
+
+    /** render-helper's budgets for one render: the parser's steps on marks that stay open, and inline notes. */
+    private const val MAX_WASTED_STEPS = 2_000_000
+    private const val MAX_INLINE_NOTES = 1_000
+
+    /**
+     * render-helper 2.6.3 `boundedMarks`: past the budgets marks and notes stay as typed. Counted as there (the counts are
+     * read before [rule] runs), so it is the same mark as on the website that stays first.
+     */
+    private inline fun bounded(state: StateInline, silent: Boolean, note: Boolean = false, rule: () -> Boolean): Boolean {
+        val env = state.env
+        val spent = env.wastedSteps
+        val noted = env.inlineNotes
+        if (spent > MAX_WASTED_STEPS || (note && noted >= MAX_INLINE_NOTES)) return false
+        val before = env.steps
+        val found = rule()
+        if (!found && env.steps != before) env.wastedSteps = spent + env.steps - before
+        if (found && note && !silent) env.inlineNotes = noted + 1
+        return found
     }
 
     /**
@@ -187,9 +208,9 @@ internal object InlineRules {
     }
 
     // del: `pos > start + 3` is literal; ins and mark: `pos !== start + 2`.
-    fun del(state: StateInline, silent: Boolean) = pair(state, silent, 0x7E, "del_open", "del_close", 4)
-    fun ins(state: StateInline, silent: Boolean) = pair(state, silent, 0x2B, "ins_open", "ins_close", 3)
-    fun mark(state: StateInline, silent: Boolean) = pair(state, silent, 0x3D, "mark_open", "mark_close", 3)
+    fun del(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x7E, "del_open", "del_close", 4) }
+    fun ins(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x2B, "ins_open", "ins_close", 3) }
+    fun mark(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x3D, "mark_open", "mark_close", 3) }
 
     private fun isAlphaNum(code: Int) = (code in 0x30..0x39) || (code in 0x41..0x5A) || (code in 0x61..0x7A)
 
@@ -221,7 +242,9 @@ internal object InlineRules {
         return Delims(canOpen, canClose, count)
     }
 
-    fun emphasis(state: StateInline, silent: Boolean): Boolean {
+    fun emphasis(state: StateInline, silent: Boolean) = bounded(state, silent) { emphasised(state, silent) }
+
+    private fun emphasised(state: StateInline, silent: Boolean): Boolean {
         val max = state.posMax
         val start = state.pos
         val marker = Js.cc(state.src, start)
@@ -341,21 +364,16 @@ internal object InlineRules {
             pos++
             while (pos < max) {
                 val code = Js.cc(state.src, pos)
-                if (code == 0x0A) return false
-                if (code == 0x3E) {
-                    val link = Utils.normalizeLink(Utils.unescapeMd(Js.slice(state.src, start + 1, pos)))
-                    if (!Utils.validateLink(link)) return false
-                    state.pos = pos + 1
-                    state.linkContent = link
-                    return true
-                }
-                if (code == 0x5C && pos + 1 < max) {
-                    pos += 2
-                    continue
-                }
-                pos++
+                if (code == 0x0A || code == 0x3E) break
+                pos += if (code == 0x5C && pos + 1 < max) 2 else 1
             }
-            return false
+            state.env.spend(pos - start) // read, and perhaps refused
+            if (pos >= max || Js.cc(state.src, pos) != 0x3E) return false
+            val link = Utils.normalizeLink(Utils.unescapeMd(Js.slice(state.src, start + 1, pos)))
+            if (!Utils.validateLink(link)) return false
+            state.pos = pos + 1
+            state.linkContent = link
+            return true
         }
         var level = 0
         while (pos < max) {
@@ -394,18 +412,14 @@ internal object InlineRules {
         if (marker == 0x28) marker = 0x29
         while (pos < max) {
             val code = Js.cc(state.src, pos)
-            if (code == marker) {
-                state.pos = pos + 1
-                state.linkContent = Utils.unescapeMd(Js.slice(state.src, start + 1, pos))
-                return true
-            }
-            if (code == 0x5C && pos + 1 < max) {
-                pos += 2
-                continue
-            }
-            pos++
+            if (code == marker) break
+            pos += if (code == 0x5C && pos + 1 < max) 2 else 1
         }
-        return false
+        state.env.spend(pos - start)
+        if (pos >= max) return false
+        state.pos = pos + 1
+        state.linkContent = Utils.unescapeMd(Js.slice(state.src, start + 1, pos))
+        return true
     }
 
     private fun isSpaceOrNewline(code: Int) = code == 0x20 || code == 0x0A
@@ -458,7 +472,7 @@ internal object InlineRules {
         if (marker != 0x5B) return false
         if (state.level >= MAX_NESTING) return false
         val labelStart = start + 1
-        val labelEnd = state.parser.parseLinkLabel(state, start)
+        val labelEnd = state.parser.paidLinkLabel(state, start)
         if (labelEnd < 0) return false
 
         var pos = labelEnd + 1
@@ -497,7 +511,7 @@ internal object InlineRules {
             var label: String? = null
             if (pos < max && Js.cc(state.src, pos) == 0x5B) {
                 start = pos + 1
-                pos = state.parser.parseLinkLabel(state, pos)
+                pos = state.parser.paidLinkLabel(state, pos)
                 if (pos >= 0) {
                     label = Js.slice(state.src, start, pos++)
                 } else {
@@ -508,7 +522,7 @@ internal object InlineRules {
                 if (label == null) pos = labelEnd + 1
                 label = Js.slice(state.src, labelStart, labelEnd)
             }
-            val ref = state.env.references[Utils.normalizeReference(label)]
+            val ref = state.env.reference(label)
             if (ref == null) {
                 state.pos = oldPos
                 return false
@@ -543,13 +557,16 @@ internal object InlineRules {
         return true
     }
 
-    fun footnoteInline(state: StateInline, silent: Boolean): Boolean {
+    fun footnoteInline(state: StateInline, silent: Boolean) = bounded(state, silent, note = true) { inlineNote(state, silent) }
+
+    private fun inlineNote(state: StateInline, silent: Boolean): Boolean {
         val max = state.posMax
         val start = state.pos
         if (start + 2 >= max) return false
         if (Js.cc(state.src, start) != 0x5E) return false
         if (Js.cc(state.src, start + 1) != 0x5B) return false
-        if (state.level >= MAX_NESTING) return false
+        // a note raises linkLevel only: checked too, so notes inside notes end at the level other marks end at
+        if (state.level >= MAX_NESTING || state.linkLevel >= MAX_NESTING) return false
         val labelStart = start + 2
         val labelEnd = state.parser.parseLinkLabel(state, start + 1)
         if (labelEnd < 0) return false
@@ -585,15 +602,12 @@ internal object InlineRules {
         if (Js.cc(state.src, start + 1) != 0x5E) return false
         if (state.level >= MAX_NESTING) return false
         var pos = start + 2
-        while (pos < max) {
+        while (pos < max && state.env.spend()) {
             val c = Js.cc(state.src, pos)
-            if (c == 0x20) return false
-            if (c == 0x0A) return false
-            if (c == 0x5D) break
+            if (c == 0x20 || c == 0x0A || c == 0x5D) break
             pos++
         }
-        if (pos == start + 2) return false
-        if (pos >= max) return false
+        if (pos == start + 2 || pos >= max || Js.cc(state.src, pos) != 0x5D) return false
         pos++
         val label = Js.slice(state.src, start + 2, pos - 1)
         val refs = state.env.footnoteRefs!!
@@ -727,8 +741,12 @@ internal object InlineRules {
         if (Js.cc(state.src, pos) != 0x3C || pos + 2 >= max) return false
         val ch = Js.cc(state.src, pos + 1)
         if (ch != 0x21 && ch != 0x3F && ch != 0x2F && !isLetter(ch)) return false
+        if (!state.env.spend()) return false
         val end = HtmlTag.match(state.src, pos)
-        if (end < 0) return false
+        if (end < 0) {
+            state.env.spend(-end - pos)
+            return false
+        }
         if (!silent) state.push(Token("htmltag", state.level, state.src.substring(pos, end)))
         state.pos = end
         return true

@@ -4,6 +4,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** The longest number read from metadata: the longest JSON writers print have about 25 characters. */
+private const val MAX_NUMBER_CHARS = 32
+
+private fun String.shortDoubleOrNull(): Double? = if (length > MAX_NUMBER_CHARS) null else toDoubleOrNull()
+
 /**
  * The useful parts of a post's json_metadata.
  *
@@ -40,7 +45,8 @@ data class PostMetadata(
                 images = o["image"].stringList(Regex("\\s+")).filter { it.startsWith("http") },
                 app = parseApp(o["app"]),
                 format = o.str("format")?.takeIf { it.isNotBlank() },
-                description = o.str("description")?.takeIf { it.isNotBlank() },
+                // text only (RN `typeof declared === 'string'`): a number there says nothing about the post
+                description = (o["description"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() },
                 links = o["links"].stringList(Regex("\\s+")),
                 users = o["users"].stringList(),
                 pinnedReply = PostKey.parse(o.str("pinned_reply")),
@@ -55,7 +61,7 @@ data class PostMetadata(
         /** JS truthiness of a JSON value. */
         private fun truthy(e: JsonElement?): Boolean = when (e) {
             null, is kotlinx.serialization.json.JsonNull -> false
-            is JsonPrimitive -> if (e.isString) e.content.isNotEmpty() else e.content != "false" && e.content.toDoubleOrNull()?.let { it != 0.0 && !it.isNaN() } != false
+            is JsonPrimitive -> if (e.isString) e.content.isNotEmpty() else e.content != "false" && e.content.shortDoubleOrNull()?.let { it != 0.0 && !it.isNaN() } != false
             else -> true
         }
 
@@ -96,7 +102,7 @@ data class SpeakMeta(
             val url = o["audio_url"]?.takeIf { truthy(it) } ?: return null
             val duration = (o["duration_ms"] as? JsonPrimitive)?.let { number(it) }
             val peaks = (o["waveform_peaks"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
-                (e as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                (e as? JsonPrimitive)?.takeIf { !it.isString }?.content?.shortDoubleOrNull()?.takeIf { it.isFinite() }
             }
             return SpeakMeta(
                 audioUrl = (url as? JsonPrimitive)?.takeIf { it.isString }?.content ?: url.toString(),
@@ -112,7 +118,7 @@ data class SpeakMeta(
                 e.isString -> e.content.isNotEmpty()
                 e.content == "true" -> true
                 e.content == "false" -> false
-                else -> e.content.toDoubleOrNull()?.let { it != 0.0 && !it.isNaN() } ?: true
+                else -> e.content.shortDoubleOrNull()?.let { it != 0.0 && !it.isNaN() } ?: true
             }
             else -> true
         }
@@ -126,7 +132,7 @@ data class SpeakMeta(
         private fun jsDecimal(raw: String): Double? {
             val t = com.ecency.core.render.js.Js.trim(raw)
             if (t.isEmpty()) return 0.0
-            return if (DECIMAL.matches(t)) t.toDoubleOrNull() else null
+            return if (t.length <= MAX_NUMBER_CHARS && DECIMAL.matches(t)) t.toDoubleOrNull() else null
         }
 
         /** `x > 0` / `x / 1000` operand: numbers, and decimal strings as JS `Number()` reads them. */
@@ -135,7 +141,7 @@ data class SpeakMeta(
             p.isString -> jsDecimal(p.content)
             p.content == "true" -> 1.0
             p.content == "false" -> 0.0
-            else -> p.content.toDoubleOrNull()
+            else -> p.content.shortDoubleOrNull()
         }
     }
 }

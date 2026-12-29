@@ -9,6 +9,7 @@ import com.ecency.core.api.ecency.RecapMeta
 import com.ecency.core.api.ecency.RecapRewards
 import com.ecency.core.api.ecency.RecapUnavailableReason
 import com.ecency.core.l10n.LocaleFormatter
+import com.ecency.core.render.blocks.SafeTarget
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
@@ -214,7 +215,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
                     if (current.year != year || !owns(account)) return@launch
                     setState {
                         when (r) {
-                            is OwnerRecapResult.Ok -> r.recap.let { o -> it.copy(isOwner = true, isLoading = false, meta = o.meta, recap = o.recap, rewards = o.rewards, hidden = o.hidden, unavailable = null) }
+                            is OwnerRecapResult.Ok -> r.recap.let { o -> it.copy(isOwner = true, isLoading = false, meta = o.meta, recap = shown(o.recap), rewards = o.rewards, hidden = o.hidden, unavailable = null) }
                             // a year with no recap of the owner's (not found, not eligible: no post, comment or wave that year): no Retry, no report
                             is OwnerRecapResult.Unavailable -> it.copy(isOwner = true, isLoading = false, meta = null, recap = null, rewards = null, hidden = false, unavailable = r.reason)
                         }
@@ -224,7 +225,7 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
                     if (current.year != year || owns(account)) return@launch
                     setState {
                         when (r) {
-                            is AccountRecapResult.Ok -> it.copy(isOwner = false, isLoading = false, meta = r.meta, recap = r.recap, rewards = null, hidden = false, unavailable = null)
+                            is AccountRecapResult.Ok -> it.copy(isOwner = false, isLoading = false, meta = r.meta, recap = shown(r.recap), rewards = null, hidden = false, unavailable = null)
                             is AccountRecapResult.Unavailable -> it.copy(isOwner = false, isLoading = false, meta = null, recap = null, rewards = null, hidden = false, unavailable = r.reason)
                         }
                     }
@@ -240,6 +241,8 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
         }
     }
 
+    private fun shown(recap: AccountRecap) = recap.copy(topPosts = recap.topPosts.map { it.copy(image = env.recapPicture(it.image)) })
+
     private companion object {
         fun initial(env: AppEnvironment, account: String, year: Int): YearRecapState {
             val years = RecapSeason.years(env.nowMillis())
@@ -248,6 +251,9 @@ class YearRecapModel internal constructor(private val env: AppEnvironment, accou
         }
     }
 }
+
+/** A post's picture in a recap, which has the address its author wrote: from the image server, at the size of the post's card. */
+private fun AppEnvironment.recapPicture(address: String?): String? = SafeTarget.proxify(address, proxyBase, 600, 500)
 
 /** A creation date, or "" when it cannot be read (every year then shows). */
 private suspend fun readCreated(read: suspend () -> String): String = try {
@@ -323,7 +329,10 @@ class CommunityRecapModel internal constructor(private val env: AppEnvironment, 
                 if (current.year != year) return@launch
                 setState {
                     when (r) {
-                        is CommunityRecapResult.Ok -> it.copy(isLoading = false, view = CommunityRecapView.of(r.recap), unavailable = null, posts = null)
+                        is CommunityRecapResult.Ok -> {
+                            val shown = r.recap.copy(topPosts = r.recap.topPosts.map { p -> p.copy(image = env.recapPicture(p.image)) })
+                            it.copy(isLoading = false, view = CommunityRecapView.of(shown), unavailable = null, posts = null)
+                        }
                         is CommunityRecapResult.Unavailable -> it.copy(isLoading = false, view = null, unavailable = r.reason, posts = r.posts)
                     }
                 }

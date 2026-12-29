@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.render.methods.orFallback
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * Where the app layer runs its work. [main] owns every state change (the UI thread on both
@@ -26,6 +29,17 @@ class AppDispatchers(
     companion object {
         /** Main thread, Default for rendering, IO for the vault. */
         fun platform(): AppDispatchers = AppDispatchers(Dispatchers.Main, Dispatchers.Default, Dispatchers.IO)
+    }
+}
+
+/**
+ * What [build] makes of [items] for a list, each on its own on the render threads: one that cannot be made is left out
+ * and reported as [where], never the whole list, and between two a cancelled load stops and other work gets its turn.
+ */
+internal suspend fun <T, R : Any> AppDispatchers.rows(items: List<T>, where: String, build: suspend (T) -> R?): List<R> = withContext(render) {
+    items.mapNotNull {
+        yield()
+        orFallback(null, where) { build(it) }
     }
 }
 

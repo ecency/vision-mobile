@@ -1,5 +1,9 @@
 package com.ecency.core.render.blocks
 
+import com.ecency.core.api.model.Post
+import com.ecency.core.app.LinkRouter
+import com.ecency.core.app.RenderHelperPostBodyRenderer
+import com.ecency.core.app.Route
 import com.ecency.core.render.sanitize.EmbedSrc
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,8 +19,6 @@ class EmbedPathsTest {
         val players = listOf(
             "https://audio.3speak.tv/play?a=someone/abc&iframe=1&mode=compact",
             "https://w.soundcloud.com/player/?url=https://api.soundcloud.com/tracks/1",
-            "https://www.vimm.tv/someone/embed?autoplay=0",
-            "https://www.vimm.tv/someone",
             "https://brandnewtube.com/embed/abc123",
             "https://lbry.tv/\$/embed/some-video/abc",
             "https://ipfs.skatehive.app/ipfs/QmSomething",
@@ -25,7 +27,6 @@ class EmbedPathsTest {
             "https://embed.truvvl.com/@someone/abc",
             "https://aureal-embed.web.app/123",
             "https://www.aureal-embed.web.app/123",
-            "https://player.dapplr.in/file/dapplr-videos/someone/v.mp4",
             "https://archive.org/embed/some-item",
             "https://3speak.tv/embed?v=someone/abc",
         )
@@ -33,8 +34,6 @@ class EmbedPathsTest {
         val pages = listOf(
             "https://audio.3speak.tv/login",
             "https://w.soundcloud.com/login",
-            // a single segment is a channel page for Vimm (render-helper embeds it), so only deeper paths are refused
-            "https://www.vimm.tv/someone/settings/profile",
             "https://brandnewtube.com/login",
             "https://lbry.tv/login",
             "https://ipfs.skatehive.app/login",
@@ -43,7 +42,6 @@ class EmbedPathsTest {
             "https://embed.truvvl.com/login",
             "https://aureal-embed.web.app/login",
             "https://www.aureal-embed.web.app/login",
-            "https://player.dapplr.in/login",
             "https://archive.org/account/login",
             "https://3speak.tv/upload",
         )
@@ -135,9 +133,54 @@ class EmbedPathsTest {
         assertTrue(SafeTarget.playerAllowsScript("https://www.youtube.com/embed/dQw4w9WgXcQ"))
     }
 
+    private val renderer = RenderHelperPostBodyRenderer()
+    private fun blocks(body: String) = renderer.blocks(Post(author = "alice", permlink = "p", body = body))
+    private fun link(url: String, text: String = url) = Block.Paragraph(listOf(Inline.Link(LinkTarget.External(url), listOf(Inline.Text(text)))))
+
+    /** Frames of the players `GONE_PLAYER_REGEX` names are links to their address, which opens in the browser. */
+    @Test
+    fun aFrameThatNoLongerPlaysIsALinkToItsAddress() {
+        for (url in listOf(
+            "https://emb.d.tube/#!/someone/abc",
+            "https://www.vimm.tv/someone",
+            "https://www.vimm.tv/someone/embed?autoplay=0",
+            "https://player.dapplr.in/file/dapplr-videos/someone/v.mp4",
+            "https://player.eu.DAPPLR.in/file/dapplr-videos/someone/v.mp4",
+        )) {
+            assertNull(SafeTarget.embed(url), url)
+            assertEquals(listOf(link(url)), blocks("<iframe src=\"$url\"></iframe>"), url)
+            assertEquals(Route.ExternalBrowser(url), LinkRouter.route(LinkTarget.External(url)), url)
+        }
+        assertEquals(listOf(link("https://www.vimm.tv/someone")), blocks("<iframe src=\"//www.vimm.tv/someone\"></iframe>"))
+        val inText = Block.Paragraph(listOf(Inline.Text("See "), link("https://www.vimm.tv/someone").inlines.single(), Inline.Text(" now")))
+        assertEquals(listOf(inText), blocks("See <iframe src=\"https://www.vimm.tv/someone\"></iframe> now"))
+    }
+
+    @Test
+    fun aLinkToADTubeVideoIsALinkWithThePictureItHas() {
+        for (url in listOf("https://d.tube/#!/v/someone/abc", "https://d.tube/v/someone/abc")) {
+            assertEquals(listOf(link(url)), blocks(url))
+            assertEquals(listOf(link(url, "watch it")), blocks("[watch it]($url)"))
+            val picture = blocks("[![thumb](https://example.com/t.png)]($url)").single() as Block.Image
+            assertEquals(LinkTarget.External(url), picture.link)
+            assertEquals(Route.ExternalBrowser(url), LinkRouter.route(LinkTarget.External(url)))
+        }
+    }
+
+    /** A Hive post opens in the app also from a page of Dapplr. */
+    @Test
+    fun aLinkToAPostOnDapplrOpensThePost() {
+        val url = "https://dapplr.in/hive-125125/@alice/my-post"
+        val post = LinkTarget.Post("alice", "my-post")
+        assertEquals(listOf(Block.Paragraph(listOf(Inline.Link(post, listOf(Inline.Text("read")))))), blocks("[read]($url)"))
+        assertEquals(Route.Post("alice", "my-post"), LinkRouter.route(post))
+        val preview = blocks(url).single() as Block.PostPreview
+        assertEquals("alice" to "my-post", preview.author to preview.permlink)
+    }
+
     @Test
     fun everyAllowlistedHostHasAPlayerRule() {
-        val missing = (EmbedSrc.ALLOWED_HOSTS + EmbedSrc.ALLOWED_SUFFIXES).filterNot { SafeTarget.hasPlayerRule(it) }
+        val missing = EmbedSrc.ALLOWED_HOSTS.filterNot { EmbedSrc.hasPathPattern(it) }
         assertEquals(emptyList(), missing, "a host the allow list accepts needs a player path rule")
     }
 

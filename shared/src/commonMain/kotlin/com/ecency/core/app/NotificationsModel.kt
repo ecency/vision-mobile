@@ -23,7 +23,7 @@ data class NotificationsState(
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val loaded: Boolean = false,
-    /** Set only when there is nothing to show: a failed "load more" keeps the rows. */
+    /** The list did not load and has nothing to show: a refresh that fails over rows keeps them and says nothing. */
     val error: AppError? = null,
     val endReached: Boolean = false,
     val pages: Int = 0,
@@ -32,12 +32,20 @@ data class NotificationsState(
     val showImages: Boolean = true,
     /** The Unread chip: only unread rows are shown, whatever the menu filter. */
     val unreadOnly: Boolean = false,
+    /** The next page did not load: said below the rows, and it waits for Retry. */
+    val moreError: AppError? = null,
 ) {
     /** The rows to draw: every row, or with the Unread chip the unread ones (a row marked read leaves at once). */
     val shown: List<NotificationRow> get() = if (unreadOnly) items.filter { !it.read } else items
 
+    /** Nothing to show yet: the list, or with the Unread chip a further page, is on its way. */
+    val isWaiting: Boolean get() = shown.isEmpty() && (!loaded || isLoading || isRefreshing || isLoadingMore)
+
+    /** Nothing to show, and what holds some did not load: the list, or a further page while the count says that rows are unread. */
+    val hasFailed: Boolean get() = shown.isEmpty() && !isWaiting && (error != null || moreError != null && unread > 0)
+
     /** RN "No recent activity" (with the Unread chip: no unread row). */
-    val isEmpty: Boolean get() = loaded && shown.isEmpty() && error == null && !isLoading
+    val isEmpty: Boolean get() = shown.isEmpty() && !isWaiting && !hasFailed
 
     /** What an empty list says: RN's "No recent activity", or "No unread notifications" with the Unread chip. */
     val emptyText: String get() = if (unreadOnly) ReadingUiCopy.NO_UNREAD_NOTIFICATIONS else ReadingUiCopy.NO_RECENT_ACTIVITY
@@ -199,7 +207,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
      */
     private fun fillUnread() {
         val s = current
-        if (!s.unreadOnly || !active || listJob?.isActive == true || !s.loaded || s.error != null || s.endReached || s.items.isEmpty()) return
+        if (!s.unreadOnly || !active || listJob?.isActive == true || !s.loaded || s.error != null || s.moreError != null || s.endReached || s.items.isEmpty()) return
         if (s.pages >= WINDOW_PAGES || s.shown.size >= s.unread) return
         load(reset = false)
     }
@@ -219,12 +227,18 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         state.first { !it.isLoading && !it.isRefreshing }
     }
 
-    fun retry() = refresh()
+    /** Asks again for what failed: the list from its start, or its next page. */
+    fun retry() {
+        sync()
+        val s = current
+        if (!active) return
+        if (s.error != null) refresh() else if (s.moreError != null && !s.isRefreshing) load(reset = false)
+    }
 
     fun loadMore() {
         sync()
         val s = current
-        if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.items.isEmpty()) return
+        if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.moreError != null || s.items.isEmpty()) return
         load(reset = false)
     }
 
@@ -235,7 +249,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val since = if (reset) "" else current.items.lastOrNull()?.id ?: return
         listJob?.cancel()
         if (reset) readAt = env.freshness.stamp()
-        setState { it.copy(isLoading = reset && it.items.isEmpty(), isRefreshing = reset && it.items.isNotEmpty(), isLoadingMore = !reset, error = null) }
+        setState {
+            it.copy(
+                isLoading = reset && it.items.isEmpty(), isRefreshing = reset && it.items.isNotEmpty(), isLoadingMore = !reset,
+                error = null, moreError = if (reset) it.moreError else null,
+            )
+        }
         listJob = scope.launch {
             try {
                 val page = env.notificationsApi.notifications(user, filter.apiValue, since)
@@ -255,7 +274,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 setState { s ->
                     s.copy(
                         items = if (reset) fresh else (s.items + fresh).drop(dropCount),
-                        isLoading = false, isRefreshing = false, isLoadingMore = false, loaded = true, error = null,
+                        isLoading = false, isRefreshing = false, isLoadingMore = false, loaded = true, error = null, moreError = null,
                         // only an empty page, or one of rows already seen, is the end (RN asks for the first page again there)
                         endReached = fresh.isEmpty(),
                         pages = if (reset) 1 else s.pages + 1,
@@ -267,10 +286,13 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 throw e
             } catch (e: Exception) {
                 if (gen != generation || filter != current.filter) return@launch
+                val quiet = reset && current.shown.isNotEmpty()
+                if (quiet) ErrorReports.quiet(e, "notifications.load")
+                val error = if (quiet) null else AppError.from(e, "notifications.load")
                 setState { s ->
                     s.copy(
                         isLoading = false, isRefreshing = false, isLoadingMore = false, loaded = true,
-                        error = if (s.items.isEmpty()) AppError.from(e, "notifications.load") else null,
+                        error = error.takeIf { reset }, moreError = if (reset) s.moreError else error,
                     )
                 }
             }
@@ -368,7 +390,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 seenIds.clear()
                 seenIds.addAll(seen)
                 readAt = stamp
-                setState { it.copy(items = rows, endReached = end, pages = pages, loaded = true, error = null) }
+                setState { it.copy(items = rows, endReached = end, pages = pages, loaded = true, error = null, moreError = null) }
                 // the Unread chip: no unread row left in the pages read again, so the next ones follow (once this job ended)
                 if (current.unreadOnly && current.shown.isEmpty()) scope.launch { if (gen == generation) fillUnread() }
             } catch (e: CancellationException) {
@@ -499,7 +521,12 @@ data class LeaderboardState(
     val users: List<LeaderboardEntry> = emptyList(),
     val isLoading: Boolean = false,
     val loaded: Boolean = false,
+    /** The read of a board with nothing to show failed. */
+    val error: AppError? = null,
 ) {
+    /** The board was read and nobody is on it. */
+    val isEmpty: Boolean get() = loaded && !isLoading && users.isEmpty() && error == null
+
     /** The daily board shows a check for users who finished their quests instead of the rank. */
     val showsQuestCheck: Boolean get() = duration == LeaderboardDuration.DAY
 
@@ -528,6 +555,11 @@ class LeaderboardModel internal constructor(private val env: AppEnvironment) : S
     }
 
     fun refresh() = load()
+
+    /** Asks again after [LeaderboardState.error]. */
+    fun retry() {
+        if (current.error != null) load()
+    }
 
     /**
      * The daily line's minute tick while the board is shown (each UI calls it from its reset line): once the 00:00 UTC
@@ -558,7 +590,7 @@ class LeaderboardModel internal constructor(private val env: AppEnvironment) : S
         val duration = current.duration
         val day = env.nowMillis().floorDiv(DailyReset.DAY_MILLIS)
         job?.cancel()
-        setState { it.copy(isLoading = true) }
+        setState { it.copy(isLoading = true, error = if (quiet) it.error else null) }
         job = scope.launch {
             try {
                 val users = env.notificationsApi.leaderboard(duration.apiValue)
@@ -566,13 +598,18 @@ class LeaderboardModel internal constructor(private val env: AppEnvironment) : S
                 val ordered = if (duration == LeaderboardDuration.DAY) users.filter { it.questsDone } + users.filter { !it.questsDone } else users
                 if (duration == LeaderboardDuration.DAY) loadedDay = day
                 failedAt = Long.MIN_VALUE
-                setState { it.copy(users = ordered, isLoading = false, loaded = true) }
+                setState { it.copy(users = ordered, isLoading = false, loaded = true, error = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failedAt = env.nowMillis()
+                if (quiet) {
+                    ErrorReports.quiet(e, "leaderboard.refresh")
+                } else {
+                    val error = AppError.from(e, "leaderboard.load")
+                    if (current.users.isEmpty()) setState { it.copy(error = error) } else env.ui.toast(error)
+                }
                 setState { it.copy(isLoading = false, loaded = true) }
-                if (quiet) ErrorReports.quiet(e, "leaderboard.refresh") else env.ui.toast(AppError.from(e, "leaderboard.load"))
             }
         }
     }

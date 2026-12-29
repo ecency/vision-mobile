@@ -16,6 +16,7 @@ import com.ecency.core.api.waves.WavesFeedParams
 import com.ecency.core.api.waves.WavesPager
 import com.ecency.core.hive.ChainTime
 import com.ecency.core.l10n.L
+import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -190,7 +191,7 @@ class WavePickerOffer internal constructor(private val picked: (PickedImage?) ->
  */
 class WavesService internal constructor(private val env: AppEnvironment) {
     /** Replaceable in tests (a delayed or failing fake). */
-    var api: WavesApi = WavesApi(env.auth.http, env.auth.tokenHost)
+    var api: WavesApi = WavesApi(env.auth.http, env.auth.tokenHost, env.dispatchers.render)
 
     /** Set by the platform once image upload exists; null hides the attach buttons' effect (a notice instead). */
     var attacher: WaveImageAttacher? = null
@@ -934,20 +935,20 @@ data class ShortsState(
     val playingKey: PostKey? get() = activeKey.takeIf { focused }
 
     fun playbackOf(key: PostKey): ShortPlayback = playback[key] ?: ShortPlayback.Loading
+
+    /** A page follows the last reel: the next ones are on their way, or did not load. */
+    val hasMorePage: Boolean get() = items.isNotEmpty() && (isLoadingMore || error != null)
 }
 
 /** RN wavesReelItem sanitizeCaptionText / buildReelCaption (golden against the RN source). */
 object ShortCaption {
-    private val IMAGE = Regex("""!\[[^\]]*\]\([^)]*\)""")
-    private val SPEAK_LINK = Regex("""\[[^\]]*\]\((?:[hH][tT][tT][pP][sS]?://)?(?:[pP][lL][aA][yY]\.)?3[sS][pP][eE][aA][kK][^)]*\)""")
-    private val LINK = Regex("""\[([^\]]*)\]\([^)]*\)""")
-    private val TAG = Regex("""<[^>]+>""")
+    private val SPEAK = Regex("""(?:[hH][tT][tT][pP][sS]?://)?(?:[pP][lL][aA][yY]\.)?3[sS][pP][eE][aA][kK]""")
 
     fun sanitize(value: String): String {
-        var s = IMAGE.replace(value, " ")
-        s = SPEAK_LINK.replace(s, " ")
-        s = LINK.replace(s) { it.groupValues[1] }
-        s = TAG.replace(s, " ")
+        var s = MarkupScan.links(value, "![") { " " }
+        s = MarkupScan.links(s, address = SPEAK) { " " }
+        s = MarkupScan.links(s) { it }
+        s = MarkupScan.spans(s, "<", ">", " ", min = 1)
         s = stripUrls(s)
         s = s.replace("▶️", " ").replace("▶", " ")
         return Js.trim(collapse(s))
@@ -1146,16 +1147,15 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
-    private suspend fun build(entries: List<WaveEntry>, user: String?): List<ShortItem> = withContext(dispatchers.render) {
-        entries.distinctBy { it.post.key }.mapNotNull { e ->
-            val video = e.video ?: return@mapNotNull null
+    private suspend fun build(entries: List<WaveEntry>, user: String?): List<ShortItem> = dispatchers.rows(entries.distinctBy { it.post.key }, "shorts.item") { e ->
+        e.video?.let { video ->
             val post = WaveItems.post(e)
             ShortItem(
                 post = post,
                 card = Cards.of(post, env.renderer, user, env.localVotes.get(post.key), env.proxyBase),
                 video = video,
                 caption = ShortCaption.of(post.title, post.body),
-                thumbnailUrl = video.thumbnailUrl?.let { com.ecency.core.render.blocks.SafeTarget.httpUrl(it) }?.takeIf { it.startsWith("https://") },
+                thumbnailUrl = SafeTarget.proxify(video.thumbnailUrl, env.proxyBase),
             )
         }
     }
@@ -1165,7 +1165,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         val user = env.session.current.username
         val startedIn = generation
         val fresh = try {
-            build(visible(env.waves.api.shorts(WavesFeedParams(observer = user))), user)
+            build(visible(env.waves.api.shorts(WavesFeedParams(observer = user)).entries), user)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1187,7 +1187,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         val user = env.session.current.username
         val params = WavesFeedParams(observer = user)
         if (reset) pager = null
-        val activePager = pager ?: WavesPager(params.limit) { cursor -> env.waves.api.shorts(params, cursor) }.also { pager = it }
+        val activePager = pager ?: WavesPager { cursor -> env.waves.api.shorts(params, cursor) }.also { pager = it }
         setState {
             it.copy(
                 isLoading = reset && !refreshing, isRefreshing = refreshing, isLoadingMore = !reset, error = null,

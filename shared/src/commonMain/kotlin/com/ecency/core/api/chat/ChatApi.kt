@@ -8,12 +8,15 @@ import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.ClientIdentity
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -64,7 +67,12 @@ class ChatApiException(
  * and the account's access token only ever go to a first-party https host ([ClientIdentity.isFirstPartyHost]);
  * with any other [base] nothing is sent at all.
  */
-class ChatApi(private val http: AuthHttp, base: String) {
+class ChatApi(
+    private val http: AuthHttp,
+    base: String,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+) {
     val base: String = canonicalBase(base) ?: base.trimEnd('/')
 
     /** Whether [base] may receive credentials; false makes every call fail before anything is sent. */
@@ -100,7 +108,7 @@ class ChatApi(private val http: AuthHttp, base: String) {
 
     /** `GET /channels` (RN fetchMattermostChannels + normalizeMattermostChannels). */
     @Throws(Exception::class)
-    suspend fun channels(token: String): List<ChatChannel> = ChatChannel.parseList(send("GET", "/api/mattermost/channels", token))
+    suspend fun channels(token: String): List<ChatChannel> = send("GET", "/api/mattermost/channels", token, read = ChatChannel::parseList)
 
     /** RN searchMattermostChannels: fewer than 2 characters asks nothing; 405 retries as GET, 400 is no result. */
     @Throws(Exception::class)
@@ -113,10 +121,10 @@ class ChatApi(private val http: AuthHttp, base: String) {
             put("include_private", true)
         }
         return try {
-            ChatChannel.parseList(unwrap(send("POST", "/api/mattermost/channels/search", token, body), "channels"))
+            send("POST", "/api/mattermost/channels/search", token, body) { ChatChannel.parseList(unwrap(it, "channels")) }
         } catch (e: ChatApiException) {
             when (e.status) {
-                405 -> ChatChannel.parseList(unwrap(send("GET", "/api/mattermost/channels/search?term=${EcencyRestApi.encode(term)}", token), "channels"))
+                405 -> send("GET", "/api/mattermost/channels/search?term=${EcencyRestApi.encode(term)}", token) { ChatChannel.parseList(unwrap(it, "channels")) }
                 400 -> emptyList()
                 else -> throw e
             }
@@ -129,10 +137,10 @@ class ChatApi(private val http: AuthHttp, base: String) {
         val term = query.trim()
         if (term.length < 2) return emptyList()
         return try {
-            ChatUser.parseList(send("GET", "/api/mattermost/users/search?q=${EcencyRestApi.encode(term)}", token))
+            send("GET", "/api/mattermost/users/search?q=${EcencyRestApi.encode(term)}", token, read = ChatUser::parseList)
         } catch (e: ChatApiException) {
             if (e.status != 405) throw e
-            ChatUser.parseList(send("POST", "/api/mattermost/users/search", token, buildJsonObject { put("q", term) }))
+            send("POST", "/api/mattermost/users/search", token, buildJsonObject { put("q", term) }, ChatUser::parseList)
         }
     }
 
@@ -165,13 +173,13 @@ class ChatApi(private val http: AuthHttp, base: String) {
     }
 
     @Throws(Exception::class)
-    suspend fun members(token: String, channelId: String): List<ChatMember> = ChatMember.parseList(send("GET", "${channel(channelId)}/members", token))
+    suspend fun members(token: String, channelId: String): List<ChatMember> = send("GET", "${channel(channelId)}/members", token, read = ChatMember::parseList)
 
     /** `POST /users/ids {ids}`; nothing is asked for an empty list. */
     @Throws(Exception::class)
     suspend fun usersByIds(token: String, ids: List<String>): List<ChatUser> {
         if (ids.isEmpty()) return emptyList()
-        return ChatUser.parseList(send("POST", "/api/mattermost/users/ids", token, buildJsonObject { put("ids", JsonArray(ids.map { JsonPrimitive(it) })) }))
+        return send("POST", "/api/mattermost/users/ids", token, buildJsonObject { put("ids", JsonArray(ids.map { JsonPrimitive(it) })) }, ChatUser::parseList)
     }
 
     /**
@@ -205,7 +213,7 @@ class ChatApi(private val http: AuthHttp, base: String) {
     @Throws(Exception::class)
     suspend fun posts(token: String, channelId: String, before: String?, viewerId: String?): ChatPostsPage {
         val query = before?.let { "?before=${EcencyRestApi.encode(it)}" }.orEmpty()
-        return ChatPostsPage.parse(send("GET", "${channel(channelId)}/posts$query", token), viewerId)
+        return send("GET", "${channel(channelId)}/posts$query", token) { ChatPostsPage.parse(it, viewerId) }
     }
 
     @Throws(Exception::class)
@@ -248,7 +256,7 @@ class ChatApi(private val http: AuthHttp, base: String) {
     /** RN fetchMattermostPinnedPosts plus the modal's reading: `order` with `posts`, a list, or a map; newest first. */
     @Throws(Exception::class)
     suspend fun pinned(token: String, channelId: String): List<ChatPost> =
-        ChatPost.sortNewestFirst(ChatPost.parseList(send("GET", "${channel(channelId)}/pinned", token)))
+        send("GET", "${channel(channelId)}/pinned", token) { ChatPost.sortNewestFirst(ChatPost.parseList(it)) }
 
     // ---- privacy ----
 
@@ -274,7 +282,10 @@ class ChatApi(private val http: AuthHttp, base: String) {
     /** RN `data.channels || data`. */
     private fun unwrap(e: JsonElement?, key: String): JsonElement? = (e as? JsonObject)?.get(key) ?: e
 
-    private suspend fun send(method: String, path: String, token: String?, body: JsonObject? = null): JsonElement? {
+    private suspend fun send(method: String, path: String, token: String?, body: JsonObject? = null): JsonElement? = send(method, path, token, body) { it }
+
+    /** [send], and [read] of its answer where answers are parsed: a list is as long as its text. */
+    private suspend fun <T> send(method: String, path: String, token: String?, body: JsonObject? = null, read: (JsonElement?) -> T): T {
         if (!trusted) throw ChatApiException(0, "Chat is not available in this build.")
         val headers = buildMap {
             put("Content-Type", "application/json")
@@ -288,8 +299,8 @@ class ChatApi(private val http: AuthHttp, base: String) {
             throw EcencyHttpException.ofSendFailure(e)
         }
         if (result.status !in 200..299) throw ChatApiException.of(result.status, result.body)
-        if (result.body.isBlank()) return null
-        return SafeJson.parseOrNull(result.body)
+        if (result.body.isBlank()) return read(null)
+        return withContext(parseOn) { read(SafeJson.parseReplyOrNull(result.body)) }
     }
 
     companion object {

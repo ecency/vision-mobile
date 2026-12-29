@@ -324,7 +324,7 @@ final class AVListenStream: ListenStream {
         guard !released else { return }
         if holdsSession {
             // an interruption may have taken it away: active again for this play
-            try? AVAudioSession.sharedInstance().setActive(true)
+            try? PlaybackAudioSession.system.setActive(true, options: [])
         } else {
             holdsSession = true
             PlaybackAudioSession.acquire()

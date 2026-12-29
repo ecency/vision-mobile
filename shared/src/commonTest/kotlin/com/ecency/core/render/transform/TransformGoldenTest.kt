@@ -13,11 +13,11 @@ import kotlin.test.Test
 import kotlin.test.fail
 
 /**
- * Byte-for-byte parity with @ecency/render-helper 2.5.42 for the whole post pipeline.
+ * Byte-for-byte parity with @ecency/render-helper for the whole post pipeline.
  * Fixtures: tools/render/generate-transform-fixtures.mjs (synthetic inputs only).
  */
 class TransformGoldenTest {
-    private val allowedDeviations = TransformDeviations.security
+    private val allowedDeviations = TransformDeviations.reasons
     private val deviationsSeen = HashSet<String>()
 
     private val helper = RenderHelper(RenderCases.PROXY_BASE)
@@ -38,7 +38,7 @@ class TransformGoldenTest {
         deviationsSeen.addAll(mismatches.map { it.name }.filter { it in allowedDeviations })
         val real = mismatches.filter { it.name !in allowedDeviations }
         val deviations = mismatches.size - real.size
-        println("$kind: ${total - mismatches.size}/$total exact" + if (deviations > 0) " + $deviations security deviations" else "")
+        println("$kind: ${total - mismatches.size}/$total exact" + if (deviations > 0) " + $deviations deliberate deviations" else "")
         if (real.isEmpty()) return
         val details = real.take(10).joinToString("\n\n") { m ->
             "[${m.name}] input=${m.input.take(300).replace("\n", "\\n")}\n${diff(m.expected, m.actual)}"
@@ -93,7 +93,7 @@ class TransformGoldenTest {
         runCatching { renderPostBodyMatchesRenderHelper() }
         runCatching { seededRandomBodiesMatchRenderHelper() }
         val stale = allowedDeviations.keys - deviationsSeen
-        if (stale.isNotEmpty()) fail("listed as security deviations but now match the oracle: $stale")
+        if (stale.isNotEmpty()) fail("listed as deviations but now match the oracle: $stale")
     }
 
     @Test
@@ -201,11 +201,9 @@ class TransformGoldenTest {
     }
 }
 
-/**
- * Cases that differ from render-helper only through a deliberate security deviation (README "Deliberate deviations
- * from the oracle"). render-helper 2.5.45 (#1919) enforces the embed allow list on every path and frames only the
- * sources the list accepts, the rules the native port kept as deviations until 2.5.42: none left.
- */
+/** Cases that differ from render-helper only through a deliberate deviation (README "Deliberate deviations from the oracle"). */
 internal object TransformDeviations {
-    val security: Map<String, String> = emptyMap()
+    private const val VIDEO = "a video address in a text ends at the next space, the text after it stays"
+    private const val START = "a video address in a text starts where it says, also with words around it"
+    val reasons: Map<String, String> = mapOf("random_24" to VIDEO, "random_85" to VIDEO, "random_168" to START, "random_343" to START)
 }

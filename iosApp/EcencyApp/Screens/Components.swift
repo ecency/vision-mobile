@@ -249,7 +249,10 @@ struct InlineErrorRow: View {
             Text(error.text).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.secondary)
                 .announces(error.text, attempt: ObjectAttempt(error), sticky: true)
             Spacer(minLength: 0)
-            if error.retryable { Button(UiCopy.shared.RETRY, action: retry).frame(minHeight: minTapTarget).accessibilityIdentifier("retry") }
+            // the colour on the text itself: a List draws a button's text in black or white, and the tint is the fills' blue in the tabs
+            if error.retryable {
+                Button(action: retry) { Text(UiCopy.shared.RETRY).foregroundStyle(theme.accentText) }.frame(minHeight: minTapTarget).accessibilityIdentifier("retry")
+            }
         }
         .padding(16)
     }

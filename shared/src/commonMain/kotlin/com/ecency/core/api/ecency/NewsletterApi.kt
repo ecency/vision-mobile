@@ -7,12 +7,15 @@ import com.ecency.core.api.model.str
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.EcencyPrivateApi
 import com.ecency.core.render.js.Js
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** One email digest subscription of an account (SDK DigestSubscription). */
 data class DigestSubscription(
@@ -36,15 +39,20 @@ enum class DigestSubscribeStatus { ACTIVE, PENDING_CONFIRMATION, REFUSED }
  * Every call goes through [EcencyPrivateApi.relay], so it is bounded at 30 s and carries the owner's own code.
  * A status outside 2xx and an answer that is not a JSON object are errors with that status, as in the SDK.
  */
-class NewsletterApi(private val api: EcencyPrivateApi) {
-    private fun read(response: HttpResult): JsonObject {
+class NewsletterApi(
+    private val api: EcencyPrivateApi,
+    /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
+    private val parseOn: CoroutineContext = EmptyCoroutineContext,
+) {
+    private suspend fun read(response: HttpResult): JsonObject {
         val status = response.status
-        val body = response.body
-        val json = try {
-            Json.parseToJsonElement(body)
-        } catch (e: Exception) {
-            // not reported: a body that is not JSON is the error below
-            null
+        val json = withContext(parseOn) {
+            try {
+                Json.parseToJsonElement(response.body)
+            } catch (e: Exception) {
+                // not reported: a body that is not JSON is the error below
+                null
+            }
         }
         if (status !in 200..299) throw response.failure(json.obj()?.str("error")?.take(200) ?: "Request failed ($status)")
         return json.obj() ?: throw EcencyHttpException(status, "Unexpected response ($status)")

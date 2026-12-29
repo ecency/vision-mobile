@@ -1114,7 +1114,7 @@ private struct SnippetsSheet: View {
         let state = snippets.state
         NavigationStack {
             List {
-                if state.loaded, state.snippets.isEmpty { Text(EditorUiCopy.shared.NO_SNIPPETS_FOUND).foregroundStyle(theme.secondary).listStateRow().accessibilityIdentifier("snippets-empty") }
+                if state.showsEmpty { Text(EditorUiCopy.shared.NO_SNIPPETS_FOUND).foregroundStyle(theme.secondary).listStateRow().accessibilityIdentifier("snippets-empty") }
                 ForEach(state.snippets, id: \.id) { snippet in
                     Button { onPick(snippet.body) } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1131,7 +1131,8 @@ private struct SnippetsSheet: View {
                         }
                     }
                 }
-                if !state.endReached, state.loaded { Button(UiCopy.shared.LOAD_MORE) { model.loadMore() }.themedCardRow() }
+                if state.showsError, let error = state.error { InlineErrorRow(error: error) { model.refresh() }.listStateRow() }
+                if state.showsLoadMore { Button(UiCopy.shared.LOAD_MORE) { model.loadMore() }.themedCardRow() }
             }
             .themedList()
             .overlay { if !state.loaded { ProgressView() } }
@@ -1320,7 +1321,7 @@ private struct OptionsSheet: View {
                                 ForEach(images, id: \.self) { url in
                                     let selected = url == state.thumbUrl || (!images.contains(state.thumbUrl) && url == images.first)
                                     Button { model.setThumb(url: url) } label: {
-                                        LoadedImageView(src: url, maxWidth: 72, contentMode: .scaleAspectFill) { _ in }
+                                        LoadedImageView(src: state.thumbPicture(address: url, proxyBase: env.proxyBase) ?? "", maxWidth: 72, contentMode: .scaleAspectFill) { _ in }
                                             .frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 8))
                                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? theme.accent : .clear, lineWidth: 3))
                                     }
@@ -1577,7 +1578,7 @@ struct DraftsScreen: View {
                                 .buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.DELETE).accessibilityIdentifier("delete-\(d.title)")
                         }
                     }
-                    if state.loaded, !state.loadingDrafts, state.drafts.isEmpty, state.localDraft == nil { empty(UiCopy.shared.NOTHING_HERE) }
+                    if state.showsEmpty { empty(UiCopy.shared.NOTHING_HERE) }
                 case 1:
                     ForEach(state.schedules, id: \.id) { s in
                         card(id: s.id, title: s.title, body: s.body, tag: s.tags.first, date: s.schedule, selected: state.selectedSchedules.contains(s.id)) {
@@ -1589,7 +1590,7 @@ struct DraftsScreen: View {
                                 .buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.DELETE).accessibilityIdentifier("delete-\(s.title)")
                         }
                     }
-                    if state.loaded, !state.loadingSchedules, state.schedules.isEmpty { empty(UiCopy.shared.NOTHING_HERE) }
+                    if state.showsEmpty { empty(UiCopy.shared.NOTHING_HERE) }
                 default:
                     ForEach(state.templates, id: \.id) { d in
                         card(id: d.id, title: d.templateName.isEmpty ? EditorUiCopy.shared.UNTITLED_TEMPLATE : d.templateName, body: d.body, tag: d.tags.first, date: d.modified, selected: state.selectedDrafts.contains(d.id)) {
@@ -1599,7 +1600,7 @@ struct DraftsScreen: View {
                                 .buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.DELETE).accessibilityIdentifier("delete-\(d.templateName)")
                         }
                     }
-                    if state.loaded, !state.loadingDrafts, state.templates.isEmpty { empty(EditorUiCopy.shared.TEMPLATES_EMPTY) }
+                    if state.showsEmpty { empty(EditorUiCopy.shared.TEMPLATES_EMPTY) }
                 }
                 let end = state.tab == 1 ? state.schedulesEnd : state.draftsEnd
                 if !end, state.loaded, !state.loadFailed {

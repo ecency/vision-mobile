@@ -1,5 +1,6 @@
 package com.ecency.core.hive
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -25,6 +26,37 @@ class PrimitivesTest {
         assertEquals("112", Base58.encode(byteArrayOf(0, 0, 1)))
         assertContentEquals(byteArrayOf(0, 0, 1), Base58.decode("112"))
         assertFailsWith<IllegalArgumentException> { Base58.decode("0OIl") }
+    }
+
+    /** The step by step division Base58 is defined by, against the one the app uses, for every length up to a few keys and one long input. */
+    @Test
+    fun base58MatchesDivisionDigitByDigit() {
+        val alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        fun plain(input: ByteArray): String {
+            val digits = ArrayList<Int>()
+            for (byte in input) {
+                var carry = byte.toInt() and 0xff
+                for (i in digits.indices) {
+                    carry += digits[i] shl 8
+                    digits[i] = carry % 58
+                    carry /= 58
+                }
+                while (carry > 0) {
+                    digits += carry % 58
+                    carry /= 58
+                }
+            }
+            return "1".repeat(input.takeWhile { it.toInt() == 0 }.size) + digits.reversed().joinToString("") { alphabet[it].toString() }
+        }
+        val random = Random(58)
+        for (length in (0..100) + 1500) {
+            val cases = listOf(random.nextBytes(length), ByteArray(length) { 0xff.toByte() }, ByteArray(length), ByteArray(length / 2) + random.nextBytes(length - length / 2))
+            for (input in cases) {
+                val expected = plain(input)
+                assertEquals(expected, Base58.encode(input), input.toHex())
+                assertContentEquals(input, Base58.decode(expected), expected)
+            }
+        }
     }
 
     @Test

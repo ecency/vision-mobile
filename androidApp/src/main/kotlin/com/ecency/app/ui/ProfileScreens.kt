@@ -1077,12 +1077,9 @@ fun BookmarksScreen(
                 }
                 BookmarksTab.TAGS -> items(state.tags.items, key = { "t:${it.tag}" }) { t -> TagRow(t, onClick = { onTag(t.tag) }, onLongClick = { remove = t }) }
             }
-            val list = when (tab) {
-                BookmarksTab.BOOKMARKS -> state.bookmarks
-                BookmarksTab.FAVORITES -> state.favorites
-                BookmarksTab.TAGS -> state.tags
+            if (count > 0) {
+                if (state.isLoadingMore(tab)) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error) { model.retry(tab) } }
             }
-            if (list.isLoadingMore) item(key = "more") { LoadingBlock() }
         }
     }
     remove?.let { item ->

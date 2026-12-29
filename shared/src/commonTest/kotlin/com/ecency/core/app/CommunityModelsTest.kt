@@ -707,8 +707,43 @@ class CommunityModelsTest {
         val m2 = CommunityActivitiesModel(failing.env, "hive-100001", "")
         m2.start()
         testScheduler.advanceUntilIdle()
-        assertEquals(CommunityCopy.ACTIVITIES_LOAD_FAILED, m2.current.emptyText)
+        assertEquals(ErrorKind.NETWORK, m2.current.error?.kind)
+        assertNull(m2.current.emptyText, "a log that did not load is not an empty one")
+        m2.refresh()
+        assertNull(m2.current.emptyText, "nor while it is asked for again")
+        testScheduler.advanceUntilIdle()
         m2.close()
+    }
+
+    /** A failure keeps the rows. Retry asks once, for what failed: the next page, or after a refresh the log from its start. */
+    @Test
+    fun retryAsksForTheActivitiesThatFailed() = runTest {
+        var down = false
+        val app = TestApp(this) { req ->
+            val last = req.params.jsonObject["last_id"]?.jsonPrimitive?.content
+            val rows = (1..50).joinToString(",", "[", "]") { """{"id":"${(last?.toInt() ?: 1000) - it}","msg":"@user$it subscribed","url":"","date":"2026-10-06T11:00:00","type":"subscribe","score":1}""" }
+            if (down) HttpResult(500, "") else FakeTransport.result(req, rows)
+        }
+        val model = CommunityActivitiesModel(app.env, "hive-100001", "")
+        fun asked() = app.transport.sent.filter { it.method == "bridge.account_notifications" }.map { it.params.jsonObject["last_id"]?.jsonPrimitive?.content }
+        fun answers(ok: Boolean, ask: () -> Unit): List<String?> {
+            val before = asked().size
+            down = !ok
+            ask()
+            testScheduler.advanceUntilIdle()
+            assertEquals(ok, model.current.error == null)
+            return asked().drop(before).distinct()
+        }
+        assertEquals(listOf<String?>(null), answers(ok = true) { model.start() })
+        assertEquals(listOf<String?>("950"), answers(ok = false) { model.loadMore() })
+        assertEquals(50, model.current.items.size)
+        assertEquals(listOf<String?>("950"), answers(ok = true) { model.retry() })
+        assertEquals(100, model.current.items.size)
+        assertEquals(listOf<String?>(null), answers(ok = false) { model.refresh() })
+        assertEquals(100, model.current.items.size)
+        assertEquals(listOf<String?>(null), answers(ok = true) { model.retry() })
+        assertEquals(50, model.current.items.size)
+        model.close()
     }
 
     @Test

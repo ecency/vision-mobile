@@ -7,6 +7,7 @@ import com.ecency.core.api.repository.CommentSort
 import com.ecency.core.api.repository.Discussion
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.methods.orFallback
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.drop
@@ -449,22 +450,23 @@ class PostModel internal constructor(
         // votes made while the items render are applied again before the final list replaces the state
         val votesAtBuild = env.localVotes.state.value
         val nodes = flatten(d)
-        suspend fun item(node: Triple<Post, Int, Boolean>): CommentItem {
+        // each reply on its own: one that cannot be made is left out, never the whole discussion
+        suspend fun item(node: Triple<Post, Int, Boolean>): CommentItem? = orFallback(null, "post.comment") {
             val (post, level, hidden) = node
-            return CommentItem(post, level, hidden, post.key in localKeys, covered(card(post, withSummary = false), coverNames), env.renderBody(post), isSending = post.key in d.sending)
+            CommentItem(post, level, hidden, post.key in localKeys, covered(card(post, withSummary = false), coverNames), env.renderBody(post), isSending = post.key in d.sending)
         }
         // every list is covered again as it is shown: mutes and names that landed while it rendered
-        val bots = d.botThreads.map { item(Triple(it.comment, 1, false)) }
+        val bots = d.botThreads.mapNotNull { item(Triple(it.comment, 1, false)) }
         setState { it.copy(botComments = notDeleted(coveredNow(bots))) }
         // A long discussion shows its first screens at once and the rest when rendered. Only on a
         // first load: a reload keeps the list the reader may be scrolled into until the new one is complete.
         if (current.comments.isEmpty() && nodes.size > FIRST_COMMENTS) {
-            val first = nodes.subList(0, FIRST_COMMENTS).map { item(it) }
+            val first = nodes.subList(0, FIRST_COMMENTS).mapNotNull { item(it) }
             setState { it.copy(comments = notDeleted(coveredNow(first))) }
-            val rest = nodes.subList(FIRST_COMMENTS, nodes.size).map { item(it) }
+            val rest = nodes.subList(FIRST_COMMENTS, nodes.size).mapNotNull { item(it) }
             setState { it.copy(comments = notDeleted(coveredNow(withVotesSince(first + rest, votesAtBuild))), commentsLoading = false) }
         } else {
-            val items = nodes.map { item(it) }
+            val items = nodes.mapNotNull { item(it) }
             setState { it.copy(comments = notDeleted(coveredNow(withVotesSince(items, votesAtBuild))), commentsLoading = false) }
         }
         // the split shown (a show cancelled before this never counts as shown)

@@ -146,7 +146,8 @@ object DigestCopy {
  */
 class DigestModel internal constructor(private val env: AppEnvironment) : StateModel<DigestState>(DigestState(), env.dispatchers) {
     /** Replaceable in tests. */
-    var api: NewsletterApi = NewsletterApi(com.ecency.core.auth.EcencyPrivateApi(env.auth.http, env.accounts, env.auth.tokenHost))
+    var api: NewsletterApi =
+        NewsletterApi(com.ecency.core.auth.EcencyPrivateApi(env.auth.http, env.accounts, env.auth.tokenHost), parseOn = env.dispatchers.render)
 
     private var generation = 0
     private var job: Job? = null

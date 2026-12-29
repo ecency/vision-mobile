@@ -454,8 +454,7 @@ struct ChatsTabView: View {
             Spacer(minLength: 0)
             Button(action: onAction) {
                 if let action {
-                    Text(action).scaledFont(13, weight: .bold).foregroundStyle(theme.accentText)
-                        .padding(.horizontal, 14).padding(.vertical, 6).overlay(Capsule().stroke(theme.accent)).tapTarget()
+                    ChatPillLabel(text: action)
                 } else {
                     Image(appIcon: .chat, filled: true).foregroundStyle(theme.accentText).frame(width: 32, height: 32).tapTarget()
                 }
@@ -478,6 +477,17 @@ struct ChatsTabView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
         .accessibilityIdentifier("chats-offline")
+    }
+}
+
+/// The button that joins a channel: in the search results and in place of a conversation the reader is not in.
+private struct ChatPillLabel: View {
+    @Environment(\.appTheme) private var theme
+    let text: String
+
+    var body: some View {
+        Text(text).scaledFont(13, weight: .bold).foregroundStyle(theme.accentText)
+            .padding(.horizontal, 14).padding(.vertical, 6).overlay(Capsule().stroke(theme.accent)).tapTarget()
     }
 }
 
@@ -690,7 +700,7 @@ struct ChatThreadView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).accessibilityIdentifier("chat-typing")
             }
             if let ban = s.banText { notice("⏳", ban).accessibilityIdentifier("chat-ban") }
-            ChatComposer(observed: model) { attachChoice = true }
+            if s.join == nil { ChatComposer(observed: model) { attachChoice = true } }
         }
         .mediaSourceChooser(isPresented: $attachChoice, options: MediaSourceMenus.shared.attachment(),
                             identifier: { $0 == .files ? "chat-attach-files" : "chat-attach-library" }) { source in
@@ -721,6 +731,15 @@ struct ChatThreadView: View {
         }
         .onChange(of: scenePhase) { _, phase in thread.setActive(on: onScreen && phase == .active && isPaneTop) }
         .onChange(of: isPaneTop) { _, top in thread.setActive(on: onScreen && scenePhase == .active && top) }
+        .onChange(of: s.join) { _, join in
+            guard join != nil else { return }
+            // the reader is not in the conversation any more: what is open over it offers nothing now
+            sheet = nil
+            removeTarget = nil
+            groupOptions = false
+            attachChoice = false
+            files = nil
+        }
         .themedSheet(item: $sheet) { sheet in sheetView(sheet, s) }
         .alert(ChatThreadModel.companion.REMOVE_TITLE, isPresented: Binding(get: { removeTarget != nil }, set: { if !$0 { removeTarget = nil } }), presenting: removeTarget) { item in
             Button(UiCopy.shared.CANCEL, role: .cancel) {}
@@ -747,11 +766,13 @@ struct ChatThreadView: View {
         }
     }
 
-    /// Members, pinned messages and a group's options.
+    /// Members, pinned messages and a group's options; none of them beside the question to join.
     @ViewBuilder private func chips(_ s: ChatThreadState) -> some View {
-        chip(.members, s.memberCount > 0 ? "\(s.memberCount)" : nil, label: ChatUiCopy.shared.MEMBERS, id: "chat-members") { sheet = .members }
-        if s.pinnedCount > 0 { chip(.pin, "\(s.pinnedCount)", label: ChatUiCopy.shared.PINNED_MESSAGES, id: "chat-pinned") { sheet = .pinned } }
-        if s.isGroup { chip(.more, nil, label: ChatUiCopy.shared.GROUP_OPTIONS, id: "chat-group-options") { groupOptions = true } }
+        if s.join == nil {
+            chip(.members, s.memberCount > 0 ? "\(s.memberCount)" : nil, label: ChatUiCopy.shared.MEMBERS, id: "chat-members") { sheet = .members }
+            if s.pinnedCount > 0 { chip(.pin, "\(s.pinnedCount)", label: ChatUiCopy.shared.PINNED_MESSAGES, id: "chat-pinned") { sheet = .pinned } }
+            if s.isGroup { chip(.more, nil, label: ChatUiCopy.shared.GROUP_OPTIONS, id: "chat-group-options") { groupOptions = true } }
+        }
     }
 
     private func header(_ s: ChatThreadState) -> some View {
@@ -861,6 +882,7 @@ struct ChatThreadView: View {
                     Text(s.error ?? ChatThreadModel.companion.EMPTY).scaledFont(14).foregroundStyle(s.error != nil ? theme.dangerText : theme.secondary)
                         .multilineTextAlignment(.center).padding(32).announces(s.error).accessibilityIdentifier("chat-empty")
                 }
+                if let notice = s.joinNotice { joinPrompt(notice, s) }
             }
             .onChange(of: s.scrollTo) { _, id in
                 guard let id else { return }
@@ -870,6 +892,21 @@ struct ChatThreadView: View {
             .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-messages")
         }
+    }
+
+    /// In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work.
+    private func joinPrompt(_ notice: String, _ s: ChatThreadState) -> some View {
+        VStack(spacing: 16) {
+            Text(notice).scaledFont(14).foregroundStyle(theme.secondary).announces(notice).accessibilityIdentifier("chat-join-notice")
+            if s.join == .ask {
+                Button { thread.join() } label: { ChatPillLabel(text: ChatUiCopy.shared.JOIN) }.accessibilityIdentifier("chat-join")
+            }
+            if s.join == .joining { ProgressView() }
+            if let error = s.error {
+                Text(error).scaledFont(14).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier("chat-join-error")
+            }
+        }
+        .multilineTextAlignment(.center).padding(32)
     }
 
     private var unreadMarker: some View {
@@ -980,7 +1017,8 @@ struct ChatThreadView: View {
             _ = app.env.ui.toast(text: ChatUiCopy.shared.COPIED_TO_CLIPBOARD)
         case .share:
             let text = thread.messageText(item: item)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { ChatShare.present(text) }
+            // the options sheet has to begin to close first; the helper waits for the rest of it
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { SystemShare.present(text) }
         case .translate: DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { sheet = .translate(item) }
         case .edit: thread.startEdit(item: item)
         case .pin: thread.setPinned(postId: item.post.id, pinned: true, onDone: nil)
@@ -988,16 +1026,6 @@ struct ChatThreadView: View {
         case .remove: removeTarget = item
         default: break
         }
-    }
-}
-
-/// The system share sheet from the top view controller (RN Share.share).
-enum ChatShare {
-    @MainActor static func present(_ text: String) {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }),
-              var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-        while let next = top.presentedViewController { top = next }
-        top.present(UIActivityViewController(activityItems: [text], applicationActivities: nil), animated: true)
     }
 }
 
@@ -1141,12 +1169,22 @@ struct ChatMessageBubble: View {
                 }
                 Button(ChatUiCopy.shared.MESSAGE_OPTIONS, action: onLongPress)
             }
-            ForEach(item.images, id: \.self) { url in
-                Button { app.sheet = .gallery(item.images, item.images.firstIndex(of: url) ?? 0) } label: {
+            ForEach(Array(item.shownImages.enumerated()), id: \.offset) { index, url in
+                // the last one drawn says how many more the gallery has
+                let more = index == item.shownImages.count - 1 ? item.moreImages : 0
+                Button { app.sheet = .gallery(item.images, index) } label: {
                     LoadedImageView(src: url, maxWidth: 220) { _ in }
-                        .frame(width: 220, height: 160).clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 220, height: 160)
+                        .overlay {
+                            if more > 0 {
+                                Color.black.opacity(0.5)
+                                    .overlay { Text(ChatUiCopy.shared.moreImages(count: more)).scaledFont(24, weight: .bold).foregroundStyle(.white) }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .accessibilityLabel(UiCopy.shared.IMAGE)
+                .accessibilityValue(more > 0 ? ChatUiCopy.shared.moreImagesLabel(count: more) : "")
             }
             if let card = item.card { ChatLinkCardView(card: card, own: own) { app.openChatLink(card.openUrl) } }
             HStack(spacing: 6) {
@@ -1269,6 +1307,8 @@ struct ChatLinkCardView: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
+                    // whole, however long: a site is told by its end
+                    Text(card.site).scaledFont(11).foregroundStyle(own ? Color.white.opacity(0.85) : theme.secondary)
                     Text(card.title).scaledFont(13, weight: .bold).foregroundStyle(own ? .white : theme.text).lineLimit(2)
                     if !card.summary.isEmpty { Text(card.summary).scaledFont(12).foregroundStyle(own ? Color.white.opacity(0.85) : theme.secondary).lineLimit(2) }
                 }

@@ -1,5 +1,6 @@
 package com.ecency.app.render
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 
@@ -12,6 +13,7 @@ import android.graphics.drawable.Animatable
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.PathEffect
@@ -31,10 +33,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,7 +60,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,25 +75,33 @@ import com.ecency.core.render.blocks.isRtlContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import android.os.Build
+import kotlin.math.ceil
 import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.blocks.Block
+import com.ecency.core.render.blocks.BlockParts
 import com.ecency.core.render.blocks.BlockStyle
+import com.ecency.core.render.blocks.BodyRoom
 import com.ecency.core.render.blocks.LinkTarget
 import com.ecency.core.app.PostLinkCards
 import com.ecency.core.app.UiCopy
@@ -237,15 +248,31 @@ fun LazyListScope.postBody(blocks: List<Block>, contentWidth: Dp, actions: PostA
     }
 }
 
-/** Non-lazy variant for short bodies such as comments. */
+/**
+ * Non-lazy variant for a body in one row of a list: a comment or a wave. With [onMore] a very long one shows its start
+ * ([BlockParts.portion]) and a "More" that calls it (its own page draws it as it is scrolled); without, all of it.
+ */
 @Composable
-fun PostBody(blocks: List<Block>, contentWidth: Dp, actions: PostActions, modifier: Modifier = Modifier) {
+fun PostBody(blocks: List<Block>, contentWidth: Dp, actions: PostActions, modifier: Modifier = Modifier, onMore: (() -> Unit)? = null) {
     val images = remember(blocks) { lazy(LazyThreadSafetyMode.NONE) { blocks.imageUrls() } }
     val direction = remember(blocks) { bodyDirection(blocks) }
+    val shown = remember(blocks, onMore == null) { if (onMore == null) blocks.size else BlockParts.portion(blocks, 0) }
     CompositionLocalProvider(LocalLayoutDirection provides direction) {
-        Column(modifier.width(contentWidth)) {
-            blocks.forEach { BlockView(it, contentWidth, actions, images) }
-        }
+        Column(modifier.width(contentWidth)) { Portion(blocks, shown, contentWidth, actions, images, room = contentWidth, onMore ?: {}) }
+    }
+}
+
+/** The first [shown] of [parts], and "More" when others follow. */
+@Composable
+private fun Portion(parts: List<Block>, shown: Int, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>, room: Dp, onMore: () -> Unit) {
+    val theme = LocalPostTheme.current
+    parts.take(shown).forEach { BlockView(it, maxWidth, actions, images, room) }
+    if (shown < parts.size) {
+        BasicText(
+            UiCopy.LOAD_MORE,
+            Modifier.clickable(role = Role.Button, onClick = onMore).padding(vertical = 12.dp).testTag("body-more"),
+            style = TextStyle(color = theme.link, fontSize = theme.bodySize, fontWeight = FontWeight.Bold, textDirection = TextDirection.Content),
+        )
     }
 }
 
@@ -255,8 +282,12 @@ fun PostBody(blocks: List<Block>, contentWidth: Dp, actions: PostActions, modifi
  */
 internal fun bodyDirection(blocks: List<Block>): LayoutDirection = if (blocks.isRtlContent()) LayoutDirection.Rtl else LayoutDirection.Ltr
 
+/**
+ * [maxWidth] is what the block gets, [room] what a quote or list goes by to be drawn as one ([BodyRoom]): the same, but in
+ * a table, whose columns get as wide as what is in them needs.
+ */
 @Composable
-internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
+internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>, room: Dp = maxWidth) {
     val theme = LocalPostTheme.current
     when (block) {
         is Block.Paragraph -> ParagraphView(block.inlines, block.style, actions, theme.bodySize, theme.bodyWeight, theme.paragraphSpacing)
@@ -268,9 +299,10 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
         is Block.Image -> ImageView(block, maxWidth, actions, images)
         is Block.ImageGrid -> ImageGridView(block, maxWidth, actions, images)
         // RN: 5 margin, 5 border in $darkIconColor, 5 padding; the user agent adds 1em top and bottom and 30 on the right.
-        is Block.Quote -> Column(
+        is Block.Quote -> if (fits(QUOTE, room)) Column(
             Modifier
-                .padding(start = 5.dp, top = 16.dp, bottom = 16.dp, end = 30.dp)
+                .padding(start = 5.dp, end = 30.dp)
+                .edges(block.cut, 16.dp)
                 .drawBehind {
                     // the bar on the start side: the left of a left to right body, the right of a right to left one
                     val bar = 5.dp.toPx()
@@ -280,9 +312,11 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
                 .padding(start = 10.dp)
                 .testTag("quote"),
         ) {
-            block.blocks.forEach { BlockView(it, maxWidth - 45.dp, actions, images) }
+            block.blocks.forEach { BlockView(it, maxWidth - QUOTE, actions, images, room - QUOTE) }
+        } else {
+            block.blocks.forEach { BlockView(it, maxWidth, actions, images, room) }
         }
-        is Block.ListBlock -> ListView(block, maxWidth, actions, images, depth = 0, trimTop = false, trimBottom = false)
+        is Block.ListBlock -> ListView(block, maxWidth, actions, images, room, depth = 0, trimTop = false, trimBottom = false)
         // code reads left to right in any body
         is Block.Code -> CodeBlockView(block, actions)
         Block.Rule -> Box(
@@ -309,14 +343,22 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
             Modifier.fillMaxWidth(),
             horizontalAlignment = block.style.horizontal(),
         ) {
-            block.blocks.forEach { BlockView(it.withStyle(block.style), maxWidth, actions, images) }
+            block.blocks.forEach { BlockView(it.withStyle(block.style), maxWidth, actions, images, room) }
         }
-        is Block.Details -> DetailsView(block, maxWidth, actions, images)
+        is Block.Details -> DetailsView(block, maxWidth, actions, images, room)
         is Block.SpeakAudio -> SpeakAudioPlayer(block, maxWidth)
         // a jump target (#2403): nothing to draw
         is Block.Anchor -> Unit
     }
 }
+
+private val QUOTE = BodyRoom.QUOTE.dp
+
+private fun fits(frame: Dp, room: Dp) = BodyRoom.fits(frame.value.toDouble(), room.value.toDouble())
+
+/** [margin] above and below, and none where the block goes on in another part of it ([Block.Cut]). */
+private fun Modifier.edges(cut: Block.Cut, margin: Dp) =
+    padding(top = if (cut.top) 0.dp else margin, bottom = if (cut.bottom) 0.dp else margin)
 
 @Composable
 private fun ParagraphView(
@@ -362,17 +404,17 @@ private fun ParagraphView(
 }
 
 /**
- * The proxy size web loads for a body image [src] drawn [widthPx] device pixels wide ([ImageProxy.bodyVariant]):
- * AVIF on Android 12+ unless the device was found not to decode it ([com.ecency.app.AvifProbe]), and WebP before
- * that or once an AVIF fails to load (call [onError]).
+ * The proxy size web loads for a body image [src] drawn [widthPx] device pixels wide ([ImageProxy.bodyVariant]): the
+ * one the proxy may answer in AVIF (format=match) on Android 12+ once the device was found decoding it
+ * ([com.ecency.app.AvifProbe]), and the pinned WebP before that or once the first one fails to load (call [onError]).
  */
 internal class BodyImage(val url: String, val onError: () -> Unit)
 
 @Composable
 internal fun rememberBodyImage(src: String, widthPx: Int): BodyImage {
     // AVIF only where the probe found this device decoding it, in this process or a past launch on this system build
-    // (AvifProbe, issue #3772); WebP while that is not known, so a URL that names AVIF never reaches a device whose
-    // decoder may crash on it. The fallback below still catches an AVIF that fails to load.
+    // (AvifProbe, issue #3772); WebP while that is not known, so a URL the proxy may answer in AVIF never reaches a
+    // device whose decoder may crash on it. The fallback below still catches an AVIF that fails to load.
     val context = androidx.compose.ui.platform.LocalContext.current
     var avif by remember(src) { mutableStateOf(Build.VERSION.SDK_INT >= 31 && com.ecency.app.AvifProbe.saved(context.applicationContext) == true) }
     val url = remember(src, widthPx, avif) { ImageProxy.bodyVariant(src, widthPx, avif) }
@@ -533,6 +575,7 @@ private fun ImageGridView(block: Block.ImageGrid, maxWidth: Dp, actions: PostAct
 /**
  * RN lists: 1em top and bottom margin (none at the edge of a parent item), a 30 wide marker box,
  * items 12 apart and no paragraph margins inside items. Bullets go disc, circle, square by depth.
+ * An item whose marker box does not fit ([BodyRoom]) has its marker in front of its text.
  */
 @Composable
 private fun ListView(
@@ -540,6 +583,7 @@ private fun ListView(
     maxWidth: Dp,
     actions: PostActions,
     images: Lazy<List<String>>,
+    room: Dp,
     depth: Int,
     trimTop: Boolean,
     trimBottom: Boolean,
@@ -547,28 +591,45 @@ private fun ListView(
     val theme = LocalPostTheme.current
     val margin = (theme.bodySize.value).dp
     val bullet = BULLETS[minOf(depth, BULLETS.lastIndex)]
-    Column(Modifier.padding(top = if (trimTop) 0.dp else margin, bottom = if (trimBottom) 0.dp else margin).testTag("list")) {
+    val cut = block.cut
+    val markerStyle = TextStyle(
+        color = theme.text,
+        fontSize = theme.bodySize,
+        lineHeight = theme.bodySize * theme.lineHeight,
+        textAlign = TextAlign.End,
+        textDirection = TextDirection.Content,
+    )
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // a number of many digits takes more than the box; numbers of as many digits take the same
+    val boxes = remember(measurer, density, markerStyle) { HashMap<Int, Dp>() }
+    fun box(number: String) = boxes.getOrPut(number.length) {
+        maxOf(MARKER_BOX, with(density) { measurer.measure(number, markerStyle).size.width.toDp() } + 6.dp)
+    }
+    Column(Modifier.padding(top = if (trimTop || cut.top) 0.dp else margin, bottom = if (trimBottom || cut.bottom) 0.dp else margin).testTag("list")) {
         block.items.forEachIndexed { i, item ->
-            Row(Modifier.padding(bottom = theme.listItemSpacing)) {
-                BasicText(
-                    if (block.ordered) "${block.start + i}." else bullet,
-                    Modifier.widthIn(min = MARKER_BOX).padding(end = 6.dp),
-                    style = TextStyle(
-                        color = theme.text,
-                        fontSize = theme.bodySize,
-                        lineHeight = theme.bodySize * theme.lineHeight,
-                        textAlign = TextAlign.End,
-                        textDirection = TextDirection.Content,
-                    ),
-                )
+            // an item in two parts of the list reads as one: a single marker, no room between its parts
+            val rest = i == 0 && cut.itemTop
+            val goesOn = i == block.items.lastIndex && cut.itemBottom
+            val marker = if (block.ordered) "${block.start + i}." else bullet
+            val box = if (block.ordered) box(marker) else MARKER_BOX
+            val boxed = fits(box, room)
+            val takes = if (boxed) box else 0.dp
+            Row(Modifier.padding(bottom = if (goesOn) 0.dp else theme.listItemSpacing)) {
+                if (boxed) {
+                    // the marker's width stays
+                    val hidden = if (rest) Modifier.height(0.dp).clearAndSetSemantics { } else Modifier
+                    BasicText(marker, hidden.widthIn(min = MARKER_BOX).padding(end = 6.dp), style = markerStyle)
+                }
                 Column {
-                    item.forEachIndexed { j, child ->
+                    val blocks = if (boxed || rest) item else BodyRoom.marked(item, marker)
+                    blocks.forEachIndexed { j, child ->
                         // Paragraphs inside list items have no vertical margin, as in the RN app.
                         NoParagraphSpacing {
                             if (child is Block.ListBlock) {
-                                ListView(child, maxWidth - MARKER_BOX, actions, images, depth + 1, trimTop = j == 0, trimBottom = j == item.lastIndex)
+                                ListView(child, maxWidth - takes, actions, images, room - takes, depth + 1, trimTop = j == 0 && !rest, trimBottom = j == blocks.lastIndex && !goesOn)
                             } else {
-                                BlockView(child, maxWidth - MARKER_BOX, actions, images)
+                                BlockView(child, maxWidth - takes, actions, images, room - takes)
                             }
                         }
                     }
@@ -578,7 +639,7 @@ private fun ListView(
     }
 }
 
-private val MARKER_BOX = 30.dp
+private val MARKER_BOX = BodyRoom.LIST.dp
 private val BULLETS = listOf("\u2022", "\u25E6", "\u25AA")
 
 @Composable
@@ -590,34 +651,35 @@ private fun NoParagraphSpacing(content: @Composable () -> Unit) {
 @Composable
 private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
     val theme = LocalPostTheme.current
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val measurer = rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val minCol = maxWidth / 3 - 12.dp
+    val parts = block.whole?.let { whole -> whole.kept as? TableParts ?: TableParts().also { whole.kept = it } }
     // Each column fits its longest word (TableLayout), measured as it is drawn: header cells bold 14 (RN th), headings at
     // their size, code monospaced, chips as the padded pill `rememberInlineText` makes.
     // Slack 2 (the default): the word is measured in whole pixels and the cell's width and padding round on their own,
     // which at some densities left the text 1 px short of its word.
     val layout = remember(block, maxWidth, theme, density) {
-        TableLayout.layout(block, maxWidth.value.toDouble(), minCol.value.toDouble(), padding = 20.0) { w ->
-            with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() }
+        val make = {
+            TableLayout.layout(block, maxWidth.value.toDouble()) { w ->
+                with(density) { measureWord(measurer, density, w, theme).toDp().value.toDouble() }
+            }
         }
+        parts?.layout(listOf(maxWidth, theme, density), make) ?: make()
     }
     val tableWidth = layout.total.dp
-    Box(Modifier.padding(vertical = 6.dp).then(if (layout.scroll) Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll") else Modifier)) {
+    val sideways = when {
+        !layout.scroll -> Modifier
+        // no stretch at the end: only the part under the finger would
+        parts != null -> Modifier.horizontalScroll(parts.scroll, overscrollEffect = null).testTag("table-scroll")
+        else -> Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll")
+    }
+    Box(Modifier.edges(block.cut, 6.dp).then(sideways)) {
         Column(Modifier.width(tableWidth)) {
             block.rows.forEach { row ->
-                Row(Modifier.height(IntrinsicSize.Min)) {
+                val widths = row.cells.indices.map { layout.cellWidth(it, row.cells.size).dp }
+                TableRow(widths, fills = row.cells.map { if (it.header) theme.muted else theme.tableRow }, line = theme.tableBorder) {
                     row.cells.forEachIndexed { c, cell ->
-                        val cellWidth = layout.cellWidth(c, row.cells.size).dp
-                        Column(
-                            Modifier
-                                .width(cellWidth)
-                                .fillMaxHeight()
-                                .background(if (cell.header) theme.muted else theme.tableRow)
-                                .border(0.5.dp, theme.tableBorder)
-                                .padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
+                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             // RN th: bold 14 on $darkIconColor.
                             val provided = if (cell.header) {
                                 theme.copy(bodySize = 14.sp, bodyWeight = FontWeight.Bold, paragraphSpacing = 0.dp)
@@ -625,11 +687,59 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
                                 theme.copy(paragraphSpacing = 0.dp)
                             }
                             CompositionLocalProvider(LocalPostTheme provides provided) {
-                                cell.blocks.forEach { BlockView(it.centered(), cellWidth - 20.dp, actions, images) }
+                                val inside = layout.contentWidth(c, row.cells.size).dp
+                                cell.blocks.forEach { BlockView(it.centered(), inside, actions, images, layout.room.dp) }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** What the parts of a long table have in common ([Block.Table.Whole]): how far it is scrolled, and its columns, measured once. */
+private class TableParts {
+    val scroll = ScrollState(0)
+    private var last: Pair<List<Any>, TableLayout.Result>? = null
+
+    fun layout(at: List<Any>, make: () -> TableLayout.Result): TableLayout.Result =
+        last?.takeIf { it.first == at }?.second ?: make().also { last = at to it }
+}
+
+/**
+ * A table's row: [cells] side by side, [widths] wide, in boxes as tall as the tallest of them. Each cell is measured once,
+ * at the height it takes; the boxes ([fills], 0.5 [line]) are drawn here. A row of `IntrinsicSize.Min` with cells of
+ * `fillMaxHeight` would count a picture at the full width of its cell.
+ */
+@Composable
+private fun TableRow(widths: List<Dp>, fills: List<Color>, line: Color, cells: @Composable () -> Unit) {
+    // whole pixels, as a Row gives them: the last cells take what is left of [room], none less than nothing
+    fun Density.pixels(room: Int): List<Int> {
+        var left = room
+        return widths.map { width -> width.roundToPx().coerceIn(0, left).also { left -= it } }
+    }
+    Layout(
+        cells,
+        Modifier.drawWithContent {
+            var x = 0
+            val boxes = pixels(size.width.toInt()).map { width ->
+                val start = if (layoutDirection == LayoutDirection.Rtl) size.width.toInt() - x - width else x
+                x += width
+                Rect(Offset(start.toFloat(), 0f), Size(width.toFloat(), size.height))
+            }
+            boxes.forEachIndexed { c, box -> drawRect(fills[c], box.topLeft, box.size) }
+            drawContent()
+            val stroke = ceil(0.5.dp.toPx())
+            boxes.forEach { box -> box.deflate(stroke / 2).let { drawRect(line, it.topLeft, it.size, style = Stroke(stroke)) } }
+        },
+    ) { measurables, constraints ->
+        val placeables = pixels(constraints.maxWidth).mapIndexed { c, width -> measurables[c].measure(Constraints.fixedWidth(width)) }
+        layout(placeables.sumOf { it.width }, placeables.maxOfOrNull { it.height } ?: 0) {
+            var x = 0
+            placeables.forEach {
+                it.placeRelative(x, 0)
+                x += it.width
             }
         }
     }
@@ -727,17 +837,9 @@ val LocalPostLinkCards = staticCompositionLocalOf<PostLinkCards?> { null }
 private fun PostPreviewCard(block: Block.PostPreview, actions: PostActions) {
     val theme = LocalPostTheme.current
     val cards = LocalPostLinkCards.current
-    // the linked post's card once read, the linking post's links_meta text until then (reading the state's value is
-    // what redraws the card when a read lands)
-    val read = cards?.state?.collectAsState()?.value
-    // a read that ended without a card (missing, muted, untitled) is the plain card, never the links_meta text
-    val card = when {
-        read == null -> block.card
-        cards.isPlain(block.author, block.permlink) -> null
-        else -> cards.card(block.author, block.permlink) ?: block.card
-    }
-    if (cards != null) {
-        LaunchedEffect(block.author, block.permlink) { cards.shown(block.author, block.permlink) }
+    val card = if (cards == null) block.card else key(cards, block) {
+        LaunchedEffect(Unit) { cards.shown(block.author, block.permlink) }
+        remember { cards.cardUpdates(block) }.collectAsState(cards.cardOf(block)).value
     }
     Row(
         Modifier
@@ -780,7 +882,7 @@ private val LINK_CARD_THUMB = 64.dp
 private val LINK_CARD_MIN_HEIGHT = LINK_CARD_THUMB + 24.dp
 
 @Composable
-private fun DetailsView(block: Block.Details, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>) {
+private fun DetailsView(block: Block.Details, maxWidth: Dp, actions: PostActions, images: Lazy<List<String>>, room: Dp) {
     val theme = LocalPostTheme.current
     var open by rememberSaveable { mutableStateOf(false) }
     val summary = rememberInlineText(block.summary, actions)
@@ -797,7 +899,11 @@ private fun DetailsView(block: Block.Details, maxWidth: Dp, actions: PostActions
                 inlineContent = summary.inlineContent,
             )
         }
-        if (open) block.blocks.forEach { BlockView(it, maxWidth, actions, images) }
+        if (open) {
+            val parts = remember(block) { BlockParts.of(block.blocks) }
+            var shown by rememberSaveable(parts) { mutableIntStateOf(BlockParts.portion(parts, 0)) }
+            Portion(parts, shown, maxWidth, actions, images, room) { shown = BlockParts.portion(parts, shown) }
+        }
     }
 }
 

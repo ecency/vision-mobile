@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -108,6 +109,7 @@ import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.waves.Waves
 import com.ecency.core.app.AppEnvironment
+import com.ecency.core.app.AppError
 import com.ecency.core.app.AppEvent
 import com.ecency.core.app.AppScreen
 import com.ecency.core.app.LinkRouter
@@ -492,7 +494,7 @@ internal fun WaveView(
                 }
                 androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides false) {
                     Box(Modifier.clickable(onClick = open, role = Role.Button).testTag("wave:body")) {
-                        PostBody(item.blocks, bodyWidth, waveBody, Modifier.padding(top = 2.dp))
+                        PostBody(item.blocks, bodyWidth, waveBody, Modifier.padding(top = 2.dp), onMore = open)
                     }
                 }
                 // RN's comment view draws the wave's poll in the list too
@@ -865,25 +867,36 @@ fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, o
         model.setFocused(resumed)
         onDispose { model.setFocused(false) }
     }
-    val pager = rememberPagerState { state.items.size }
+    // a page after the last reel while the next ones load, or to ask for them again
+    val pager = rememberPagerState { state.items.size + if (state.hasMorePage) 1 else 0 }
     LaunchedEffect(pager.settledPage, state.items) { model.setActive(state.items.getOrNull(pager.settledPage)?.key) }
-    LaunchedEffect(pager.settledPage, state.pages, state.items.size) { if (state.items.isNotEmpty() && pager.settledPage >= state.items.size - 2) model.loadMore() }
+    LaunchedEffect(pager.settledPage, state.pages, state.items.size, state.isRefreshing) {
+        if (state.items.isNotEmpty() && pager.settledPage >= state.items.size - 2) model.loadMore()
+    }
 
     PullToRefreshBox(isRefreshing = state.isRefreshing, onRefresh = model::refresh, modifier = Modifier.fillMaxSize().background(Color.Black).testTag("shorts")) {
         when {
-            state.items.isEmpty() && (state.isLoading || !state.loaded && state.error == null) ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(color = Color.White) }
-            state.items.isEmpty() && state.error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = model::retry) { Text(state.error!!.message + "\n" + UiCopy.TRY_AGAIN, color = Color.White) }
-            }
+            state.items.isEmpty() && (state.isLoading || !state.loaded && state.error == null) -> ReelsNote(null, model::retry)
+            state.items.isEmpty() && state.error != null -> ReelsNote(state.error!!, model::retry)
             state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(ShortsModel.EMPTY, color = Color.White, modifier = Modifier.testTag("shorts:empty"))
             }
             else -> VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { state.items.getOrNull(it)?.key?.toString() ?: it }) { page ->
-                state.items.getOrNull(page)?.let { item ->
-                    ReelView(env, item, state, model, actions, onReply)
-                }
+                val item = state.items.getOrNull(page)
+                if (item != null) ReelView(env, item, state, model, actions, onReply) else ReelsNote(state.error, model::retry)
             }
+        }
+    }
+}
+
+/** On the reels' black: why reels did not load (announced, as a list's error is) with Retry, or the wait for them. */
+@Composable
+private fun ReelsNote(error: AppError?, onRetry: () -> Unit) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    if (error == null) Spinner(color = Color.White)
+    else Column(Modifier.padding(24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+        Text(error.text, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(contentColor = Color.White, containerColor = LocalEcencyColors.current.blue), modifier = Modifier.testTag("retry")) {
+            Text(UiCopy.TRY_AGAIN, color = Color.White)
         }
     }
 }

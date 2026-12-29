@@ -214,6 +214,8 @@ const cases = [
   // quotes
   '> quote', '>no space', '> ', '> a\n> b', '> a\nlazy', '> a\n\n> b', '> > nested', '> - a\n> - b', '- > q', 'a\n> q',
   '> quote @bob\n> more', '> **bold** _it_', '> # heading in quote', '1 > 2', 'a > b',
+  '> a\nb\n> c\nd', '> a\n>\nb', '> # a\nb\n> c', '> a\nb\n- c\nd', '> > a\nb\n> c', '- > a\n  b\nc', '> - a\nb\n> c',
+  '> ```\n> a\n> ```\nb', '> ```\na\n> b',
   // code
   '```\ncode\n```', '```js\n**x**\n```', '```\nunclosed', '~~~\ncode\n~~~', '    code', '    a\n\n    b', 'p\n    not code',
   '- ```\n  x\n  ```', '```\n- not list\n# not heading\n```', '`inline` code', '``` inline ```', '```\n\n```',

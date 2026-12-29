@@ -1035,6 +1035,13 @@ struct BookmarksScreen: View {
                         Text(UiCopy.shared.NOTHING_HERE).foregroundStyle(theme.secondary).accessibilityIdentifier("bookmarks-empty").esieAbove(.empty).padding(.top, 32)
                     }
                     rows(state, tab)
+                    if count(state, tab) > 0 {
+                        if state.isLoadingMore(tab: tab) {
+                            ProgressView().padding(24)
+                        } else if let error = state.error(tab: tab) {
+                            InlineErrorRow(error: error) { model.retry(tab: tab) }
+                        }
+                    }
                 }
             }
             .refreshable { model.refresh() }
@@ -1098,6 +1105,7 @@ struct BookmarksScreen: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(named: Text(L.Native.Ui.remove)) { removal = t }
                     .accessibilityIdentifier("tag-\(t.tag)")
+                    .onAppear { if t.tag == items.last?.tag { model.loadMore(tab: tab) } }
                 Rectangle().fill(theme.lightBackground).frame(height: 1)
             }
         }

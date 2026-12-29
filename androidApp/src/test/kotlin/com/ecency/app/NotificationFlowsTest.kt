@@ -84,6 +84,14 @@ class NotificationsNode {
 
     @Volatile var unread = mapOf("tester" to 3, "other" to 1)
 
+    /** The page after the first; null: it does not load. */
+    @Volatile var older: String? = "[]"
+
+    /** The first page holds no unread row. */
+    @Volatile var allRead = false
+
+    @Volatile var boardFails = false
+
     private fun rows(user: String) = if (user == "tester") {
         """[
         {"id":"n-1","type":"vote","source":"bob","read":0,"timestamp":${nowS - 120},"author":"tester","permlink":"my-post","title":"My post","weight":10000},
@@ -102,10 +110,13 @@ class NotificationsNode {
         val user = body?.get("code")?.jsonPrimitive?.content.orEmpty().substringAfter("access-")
         when {
             request.url.endsWith("/auth-api/hs-token-refresh") -> HttpResult(503, "{}")
-            path == "notifications" -> HttpResult(200, if (body?.get("since")?.jsonPrimitive?.content.isNullOrEmpty()) rows(user) else "[]")
+            path == "notifications" -> when {
+                body?.get("since")?.jsonPrimitive?.content.isNullOrEmpty() -> HttpResult(200, if (allRead) rows(user).replace("\"read\":0", "\"read\":1") else rows(user))
+                else -> older?.let { HttpResult(200, it) } ?: HttpResult(502, "")
+            }
             path == "notifications/unread" -> HttpResult(200, """{"count":${unread[user] ?: 0}}""")
             path == "notifications/mark" -> HttpResult(200, """{"unread":${if (body?.get("id") == null) 0 else 2}}""")
-            path.startsWith("leaderboard/") -> HttpResult(200, """[{"_id":"alice","count":5,"points":"12.500"},{"_id":"bob","count":9,"points":"8.000","quests_done":true}]""")
+            path.startsWith("leaderboard/") -> if (boardFails) HttpResult(502, "") else HttpResult(200, """[{"_id":"alice","count":5,"points":"12.500"},{"_id":"bob","count":9,"points":"8.000","quests_done":true}]""")
             path.startsWith("pro-members") -> HttpResult(200, """{"members":[],"count":0}""")
             path.isNotEmpty() -> HttpResult(200, "{}")
             else -> HttpResult(400, "{}")
@@ -746,6 +757,61 @@ class NotificationFlowsTest {
         compose.onNodeWithTag("notificationChip:UNREAD").performClick()
         waitUntil { !chipOn("UNREAD") }
         waitFor("notification:n-4")
+    }
+
+    private val olderRow = """[{"id":"n-5","type":"follow","source":"frank","read":0,"timestamp":${node.nowS - 40 * 86400},"follower":"frank"}]"""
+
+    /** The next page did not load: the rows stay, the error stands below them, and Retry asks for that page once. */
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun theNextNotificationsCanBeAskedForAgain() {
+        node.older = null
+        node.signIn()
+        launch()
+        waitFor("retry")
+        assertTrue(exists("notification:n-4"))
+        val asked = node.calls("notifications").count { node.field(it, "since") == "\"n-4\"" }
+        node.older = olderRow
+        compose.onNodeWithTag("retry").performClick()
+        waitFor("notification:n-5")
+        assertTrue(exists("notification:n-1"))
+        assertFalse(exists("retry"))
+        assertEquals(asked + 1, node.calls("notifications").count { node.field(it, "since") == "\"n-4\"" })
+    }
+
+    /** The page with the unread row did not load: the Unread view says that, not that there is none. */
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun theUnreadViewSaysThatItDidNotLoad() {
+        node.allRead = true
+        node.older = null
+        node.signIn()
+        launch()
+        waitFor("notification:n-4")
+        compose.onNodeWithTag("notificationChip:UNREAD").performClick()
+        waitUntil { !exists("notification:n-4") }
+        waitFor("retry")
+        assertFalse(hasTextNode("No unread notifications"))
+        node.older = olderRow
+        compose.onNodeWithTag("retry").performClick()
+        waitFor("notification:n-5")
+        assertFalse(exists("retry"))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun aLeaderboardThatDidNotLoadIsAskedForAgain() {
+        node.boardFails = true
+        launch()
+        waitFor("loginPrompt")
+        compose.onNodeWithTag("notificationsPage:Leaderboard").performClick()
+        waitFor("retry")
+        assertFalse(hasTextNode("Nothing here"))
+        node.boardFails = false
+        compose.onNodeWithTag("retry").performClick()
+        waitFor("leader:alice")
+        assertFalse(exists("retry"))
+        assertEquals(2, node.calls("leaderboard/day").size)
     }
 
     // issue #3612: the daily board is read again once the 00:00 UTC reset passed while it is open

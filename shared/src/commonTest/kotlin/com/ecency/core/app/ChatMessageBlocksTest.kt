@@ -73,6 +73,38 @@ class ChatMessageBlocksTest {
         val inner = nested.items[0].blocks[1] as ChatListBlock
         assertEquals(1, inner.depth)
         assertEquals("◦", inner.items[0].marker)
+        // the square with the sign for text behind it: without it the iPhone draws an emoji
+        val deep = ChatText.blocks("- a\n  - b\n    - c").single() as ChatListBlock
+        val third = (deep.items[0].blocks[1] as ChatListBlock).items[0].blocks[1] as ChatListBlock
+        assertEquals("\u25AA\uFE0E", third.items[0].marker)
+        assertEquals("• a\n◦ b\n\u25AA\uFE0E c", ChatText.flatten(listOf(deep)).joinToString("") { it.text })
+    }
+
+    /** How many quotes and lists stand inside one another at most. */
+    private fun nesting(blocks: List<ChatBlock>): Int = blocks.maxOfOrNull { b ->
+        when (b) {
+            is ChatQuoteBlock -> 1 + nesting(b.blocks)
+            is ChatListBlock -> 1 + (b.items.maxOfOrNull { nesting(it.blocks) } ?: 0)
+            else -> 0
+        }
+    } ?: 0
+
+    @Test
+    fun quotesAndListsNestUpToALimitAndKeepEveryWord() {
+        val max = ChatText.MAX_NESTING
+        fun quotes(n: Int) = "> ".repeat(n) + "a @bob"
+        fun lists(n: Int) = (0 until n).joinToString("\n") { "  ".repeat(it) + "- a$it" } + " @bob"
+        // quotes and lists count together: a quote in a list in a quote
+        fun both(n: Int) = (0 until n).joinToString("") { if (it % 2 == 0) "> " else "- " } + "a @bob\n\nlast @carol"
+        for ((kind, write) in listOf("quotes" to ::quotes, "lists" to ::lists, "both" to ::both)) {
+            assertEquals(max, nesting(ChatText.blocks(write(max))), "$kind: as typed")
+            val deeper = ChatText.blocks(write(max + 4))
+            assertEquals(max, nesting(deeper), "$kind: no deeper")
+            // the words of the deeper levels stand in the last one, their mentions on their own names
+            val names = ChatText.flatten(deeper).filter { it.url != null }
+            assertEquals(ChatText.flatten(ChatText.blocks(write(1))).filter { it.url != null }, names, kind)
+        }
+        assertEquals((0 until max + 4).map { "a$it" }, Regex("a\\d+").findAll(text(ChatText.blocks(lists(max + 4)))).map { it.value }.toList())
     }
 
     @Test

@@ -69,7 +69,6 @@ object Listen {
 
     // Japanese and Korean are supported and also use Han characters; any kana or hangul marks them.
     private val KANA_HANGUL = listOf(0x3040..0x30ff, 0x1100..0x11ff, 0x3130..0x318f, 0xac00..0xd7af)
-    private val MARKUP = Regex("!?\\[[^\\]]*\\]\\([^)]*\\)")
     private val URL = Regex("https?://\\S+")
     /**
      * Letters outside the BMP: Kotlin/Native's regex has no Unicode categories there and `Char.isLetter` sees one half
@@ -87,7 +86,7 @@ object Listen {
      * Same answer on both platforms; outside the BMP the letter blocks are a list (see [SUPPLEMENTARY_LETTERS]).
      */
     fun isUnreadableScript(body: String): Boolean {
-        val text = body.replace(MARKUP, " ").replace(URL, " ")
+        val text = MarkupScan.links(body) { " " }.replace(URL, " ")
         var letters = 0
         var unsupported = 0
         var han = 0

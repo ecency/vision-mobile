@@ -9,6 +9,7 @@ import com.ecency.core.l10n.L
 import com.ecency.core.l10n.L10n
 import com.ecency.core.l10n.LocaleFormat
 import com.ecency.core.l10n.TimeUnit
+import com.ecency.core.render.blocks.SafeTarget
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -209,16 +210,16 @@ class SimilarEntriesModel internal constructor(private val env: AppEnvironment) 
                 ErrorReports.quiet(e, "profileSheet.similar")
                 emptyList()
             }
-            setState { SimilarState(entries.take(2)) }
+            // RN similarEntryItem: `catchPostImage(img_url, 400, 200)`
+            setState { SimilarState(entries.take(2).map { it.copy(imageUrl = SafeTarget.proxify(it.imageUrl, env.proxyBase, 400, 200)) }) }
         }
     }
 
     companion object {
         /** SDK similar-entries body: no images, link text kept, no tags or bare URLs, spaces collapsed, 3000 chars. */
-        fun strip(body: String): String = body
-            .replace(Regex("!\\[[^\\]]*\\]\\([^)]*\\)"), " ")
-            .replace(Regex("\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
-            .replace(Regex("<[^>]*>"), " ")
+        fun strip(body: String): String = MarkupScan.links(body, "![") { " " }
+            .let { text -> MarkupScan.links(text) { it } }
+            .let { MarkupScan.spans(it, "<", ">", " ") }
             .replace(Regex("https?://\\S+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()

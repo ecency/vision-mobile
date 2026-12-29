@@ -48,6 +48,18 @@ object BlockBuilder {
     /** Above this element depth the walk continues iteratively, without new marks or styles. */
     internal const val MAX_DEPTH = 120
 
+    /**
+     * Quotes, lists, tables, `<details>` and aligned parts inside each other: each level is a view inside a view.
+     * Markdown nests 10 at most. What is deeper keeps its text, links and pictures, without its frame.
+     */
+    internal const val MAX_LEVELS = 20
+
+    /** Columns of one table, more than a column for each day of a month; a wider one goes on in the next, below it. */
+    internal const val MAX_COLUMNS = 50
+
+    /** Post link cards in one body, each of which reads its post: far above a curation post. The links after them stay links. */
+    internal const val MAX_CARDS = 100
+
     fun build(html: String): List<Block> = build(html, BuildOptions())
 
     fun build(html: String, options: BuildOptions): List<Block> = try {
@@ -142,9 +154,10 @@ object BlockBuilder {
 
     /**
      * linkDataParser's post link (anchored `...#@author/permlink` wins, a trailing query is cut),
-     * then [SafeTarget.post].
+     * then [SafeTarget.post]. render-helper leaves the comment out of the permlink: [href] still names it.
      */
-    internal fun postTarget(author: String?, permlink: String?): LinkTarget.Post? {
+    internal fun postTarget(author: String?, permlink: String?, href: String? = null): LinkTarget.Post? {
+        SafeTarget.comment(href)?.let { return it }
         var a = author
         var p = permlink?.takeIf { it.isNotEmpty() } ?: return null
         anchoredPost(p)?.let {
@@ -160,7 +173,7 @@ object BlockBuilder {
     internal fun inlineCard(el: Element): LinkTarget.Post? {
         if (el.getAttribute("data-is-inline") != "true" || "markdown-post-link" !in classes(el)) return null
         if (el.getElementsByTagName("img").isNotEmpty()) return null
-        return postTarget(el.getAttribute("data-author"), el.getAttribute("data-permlink"))
+        return postTarget(el.getAttribute("data-author"), el.getAttribute("data-permlink"), el.getAttribute("data-href"))
     }
 
     internal fun isVideoAnchor(el: Element): Boolean {
@@ -179,7 +192,7 @@ object BlockBuilder {
                 else fragmentOnly(href, dataIds)?.let { LinkTarget.Anchor(it) } ?: SafeTarget.external(href)
             }
             "markdown-author-link" in cls -> SafeTarget.author(el.getAttribute("data-author"))
-            "markdown-post-link" in cls -> postTarget(el.getAttribute("data-author"), el.getAttribute("data-permlink"))
+            "markdown-post-link" in cls -> postTarget(el.getAttribute("data-author"), el.getAttribute("data-permlink"), href)
                 ?.let { post -> fragmentOf(href)?.let { LinkTarget.Anchor(it, post) } ?: post } ?: SafeTarget.external(href)
             "markdown-tag-link" in cls -> SafeTarget.tagTarget(el.getAttribute("data-tag"), el.getAttribute("data-filter"))
             "markdown-witnesses-link" in cls || "markdown-proposal-link" in cls -> SafeTarget.external(href)
@@ -190,9 +203,9 @@ object BlockBuilder {
 
     /**
      * Author and permlink of an anchored `...#@author/permlink`, as linkDataParser's `(.*?#@)(.*)/(.*)`
-     * reads them, in linear time (the regex backtracks cubically on a long data-permlink). `.` stops
-     * at a line terminator, so the match is the first line whose first `#@` has a `/` after it on that
-     * line: the author runs to that line's last `/`, the permlink to the line's end.
+     * reads them, in linear time. `.` stops at a line terminator, so the match is the first line whose
+     * first `#@` has a `/` after it on that line: the author runs to that line's last `/`, the permlink
+     * to the line's end.
      */
     internal fun anchoredPost(p: String): Pair<String, String>? {
         var h = p.indexOf("#@")
@@ -266,6 +279,9 @@ object BlockBuilder {
         "address", "dl", "dt", "dd", "hgroup", "summary", "body", "html", "form", "fieldset", "legend", "caption",
     )
 
+    /** Tags whose block holds blocks of its own ([MAX_LEVELS]). */
+    internal val STRUCTURES = setOf("blockquote", "ul", "ol", "li", "table", "details")
+
     /** Every tag that starts and ends a block (text on either side never joins into one word). */
     internal val BLOCK_TAGS = PLAIN_BLOCKS + setOf(
         "h1", "h2", "h3", "h4", "h5", "h6", "center", "div", "blockquote", "ul", "ol", "li", "pre", "hr",
@@ -316,6 +332,10 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     /** Ids met since the last block went out; the next block (or the end) gets a [Block.Anchor] before it. */
     private val pendingAnchors = ArrayList<String>()
     private var depth = 0
+
+    /** How many blocks the next one lies in: the block lists being collected ([BlockBuilder.MAX_LEVELS]). */
+    private var levels = 0
+    private var cards = 0
     private val fallbackThumb: String? by lazy { SafeTarget.proxify(options.metadataImages.firstOrNull(), options.proxyBase) }
 
     fun top(body: Element): List<Block> {
@@ -412,6 +432,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
             tag == "center" -> section(el, ctx, ownStyle(el).merge(Style(align = BlockStyle.Align.Center)), container = true)
             tag == "div" -> section(el, ctx, ownStyle(el), container = true)
             tag in BlockBuilder.PLAIN_BLOCKS -> section(el, ctx, ownStyle(el))
+            tag in BlockBuilder.STRUCTURES && levels >= BlockBuilder.MAX_LEVELS -> deep(el, ctx)
             tag == "blockquote" -> {
                 flush(ctx)
                 val inner = ctx.with(heading = null)
@@ -473,7 +494,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         flush(ctx)
         val merged = ctx.style.merge(own)
         val inner = ctx.with(style = merged, heading = heading ?: ctx.heading)
-        if (own.isEmpty) {
+        if (own.isEmpty || levels >= BlockBuilder.MAX_LEVELS) {
             children(el, inner)
             flush(inner)
             return
@@ -518,6 +539,9 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         // render-helper's own `alt="alt"`: neither describes the image.
         return Block.Image(src, el.getAttribute("alt")?.takeIf { it.isNotBlank() && it != "alt" }, link)
     }
+
+    /** The post of a link drawn as a card, null once the body has its [BlockBuilder.MAX_CARDS]. */
+    private fun cardLink(el: Element): LinkTarget.Post? = if (cards >= BlockBuilder.MAX_CARDS) null else BlockBuilder.inlineCard(el)?.also { cards++ }
 
     private fun preview(author: String, permlink: String, el: Element) =
         Block.PostPreview(author, permlink, SafeTarget.httpUrl(el.getAttribute("data-href")), options.linkCards[LinksMeta.key(author, permlink)])
@@ -579,7 +603,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                 return
             }
         }
-        BlockBuilder.inlineCard(el)?.let { post ->
+        cardLink(el)?.let { post ->
             flush(ctx)
             out += preview(post.author, post.permlink, el)
             return
@@ -639,7 +663,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         return Block.Video(url, thumbnail(thumbSrc, url), youtube, maxOf(0, BlockBuilder.parseIntJs(el.getAttribute("data-start-time"))))
     }
 
-    // ---- past MAX_DEPTH ----
+    // ---- past MAX_DEPTH or MAX_LEVELS ----
 
     private class Visit(val node: Node, val ctx: Ctx)
     private class Exit(val ctx: Ctx)
@@ -664,7 +688,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                 is CDATASection -> pieces += Piece.Txt(n.data, c.marks, c.link)
                 is Element -> {
                     val tag = BlockBuilder.lower(n.localName)
-                    val card = if (tag == "a") BlockBuilder.inlineCard(n) else null
+                    val card = if (tag == "a") cardLink(n) else null
                     when {
                         tag in BlockBuilder.SKIPPED -> {}
                         tag == "br" -> pieces += Piece.Break(c.link)
@@ -750,7 +774,12 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         var rows = ArrayList<Block.Table.Row>()
         // Content outside rows stays in document order: it ends the table so far, rows after it start a new one.
         fun endTable() {
-            if (rows.isNotEmpty()) out += Block.Table(rows)
+            for (from in 0 until (rows.maxOfOrNull { it.cells.size } ?: 0) step BlockBuilder.MAX_COLUMNS) {
+                out += Block.Table(
+                    rows.filter { it.cells.size > from }
+                        .map { Block.Table.Row(it.cells.subList(from, minOf(it.cells.size, from + BlockBuilder.MAX_COLUMNS))) },
+                )
+            }
             rows = ArrayList()
         }
         fun strayNode(n: Node) {
@@ -848,8 +877,10 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     private inline fun collect(ctx: Ctx, body: () -> Unit): List<Block> {
         val saved = out
         out = ArrayList()
+        levels++
         body()
         flush(ctx)
+        levels--
         val result = out
         out = saved
         return result

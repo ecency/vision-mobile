@@ -1,10 +1,14 @@
 package com.ecency.core.api
 
+import com.ecency.core.api.model.Post
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.app.TestApp
 import com.ecency.core.auth.FakeAuthHttp
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** SDK getSimilarEntriesQueryOptions' filter: not the post itself, no nsfw tag, one per author, at most 4. */
 class SimilarEntriesTest {
@@ -27,5 +31,29 @@ class SimilarEntriesTest {
         // the post itself, every nsfw-tagged entry and a second one of erin's are left out; a tag that only contains
         // the word stays
         assertEquals(listOf("erin/one", "frank/art"), found.map { "${it.author}/${it.permlink}" })
+    }
+
+    /** The pictures the model gives two entries with these `img_url` values (JSON). */
+    private fun TestScope.pictures(first: String, second: String, server: String = TestApp.PROXY): List<String?> {
+        val app = TestApp(this) { req -> TestApp.chain(req) ?: HttpResult(500, "") }
+        app.env.setImageServer(server)
+        val rows = listOf("bob" to first, "carol" to second).joinToString(",") { (author, image) -> """{"author":"$author","permlink":"p","title":"T","tags":[],"img_url":$image}""" }
+        app.authBackend.rest = { r -> if (r.url.endsWith("/search-api/similar")) HttpResult(200, """{"results":[$rows]}""") else null }
+        val model = app.env.similarEntriesModel()
+        model.start(Post(author = "alice", permlink = "self", title = "t", body = "b"))
+        testScheduler.advanceUntilIdle()
+        return model.current.entries.map { it.imageUrl }.also { assertEquals(2, it.size) }
+    }
+
+    /** RN similarEntryItem (`catchPostImage(img_url, 400, 200)`): never the address the entry names. */
+    @Test
+    fun aPictureComesFromTheReadersImageServerOrNotAtAll() = runTest {
+        for (server in listOf(TestApp.PROXY, "https://img.ecency.com")) {
+            for (picture in pictures("\"https://example.com/a.jpg\"", "\"https://images.hive.blog/0x0/https://example.com/b.png\"", server)) {
+                assertTrue(picture!!.startsWith("$server/p/") && "width=400&height=200" in picture, picture)
+            }
+        }
+        assertEquals(listOf<String?>(null, null), pictures("\"\"", "null"))
+        assertEquals(listOf<String?>(null, null), pictures("\"data:image/png;base64,AAAA\"", "\"/a.jpg\""))
     }
 }

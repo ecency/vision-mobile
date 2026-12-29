@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -489,7 +488,7 @@ fun PollCard(model: PollModel, onVoters: (List<String>) -> Unit) {
             Box(
                 Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).background(colors.lightBackground)
                     .border(if (row.selected) 2.dp else 0.dp, if (row.selected) colors.blueText else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable(enabled = s.canVote && !s.showResults, role = Role.Button) { model.toggle(row.num) }.testTag("choice:${row.num}"),
+                    .clickable(enabled = s.canVote, role = Role.Button) { model.toggle(row.num) }.testTag("choice:${row.num}"),
             ) {
                 Box(Modifier.fillMaxWidth(row.progress.toFloat()).height(40.dp).background(if (row.votedByMe) colors.blue.copy(alpha = 0.35f) else colors.darkGray.copy(alpha = 0.2f)))
                 Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -505,18 +504,22 @@ fun PollCard(model: PollModel, onVoters: (List<String>) -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (s.canToggleStats) Text(if (s.showResults) ReadingUiCopy.HIDE_STATS else ReadingUiCopy.VIEW_STATS, color = colors.blueText, fontSize = 13.sp, modifier = Modifier.clickable(onClick = model::toggleStats, role = Role.Button).testTag("pollStats"))
-            if (s.canSwitchInterpretation) {
-                Text(
-                    if (s.interpretation == PollModel.TOKENS) ReadingUiCopy.INTERPRET_BY_VOTES else ReadingUiCopy.INTERPRET_BY_TOKENS, color = colors.blueText, fontSize = 13.sp,
-                    modifier = Modifier.padding(start = 16.dp).clickable(onClick = model::switchInterpretation, role = Role.Button),
-                )
+            // the links share what the button leaves: an author who voted sees all three
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (s.canToggleStats) Text(if (s.showResults) ReadingUiCopy.HIDE_STATS else ReadingUiCopy.VIEW_STATS, color = colors.blueText, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false).clickable(onClick = model::toggleStats, role = Role.Button).testTag("pollStats"))
+                if (s.canSwitchInterpretation) {
+                    Text(
+                        if (s.interpretation == PollModel.TOKENS) ReadingUiCopy.INTERPRET_BY_VOTES else ReadingUiCopy.INTERPRET_BY_TOKENS, color = colors.blueText, fontSize = 13.sp,
+                        modifier = Modifier.weight(1f, fill = false).padding(start = 16.dp).clickable(onClick = model::switchInterpretation, role = Role.Button),
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
-            if (s.canVote && !s.showResults) {
+            if (s.canVote) {
                 Button(
                     onClick = model::vote, enabled = s.selection.isNotEmpty() && !s.isVoting,
-                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.testTag("pollVote"),
+                    // off until an answer is tapped, in the grey of the other buttons that are off: white on Material's own could not be read
+                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue, disabledContainerColor = colors.icon),
+                    modifier = Modifier.testTag("pollVote"),
                 ) { Text(ReadingUiCopy.VOTE, color = Color.White) }
             }
         }
@@ -535,7 +538,7 @@ fun SimilarEntries(model: SimilarEntriesModel, post: Post, now: Long, showImages
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             s.entries.forEach { e ->
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { onOpen(e.author, e.permlink) }.testTag("similar:${e.permlink}")) {
-                    val image = e.imageUrl?.let { com.ecency.core.render.ImageProxy(com.ecency.core.render.ImageProxy.DEFAULT_BASE).proxify(it, 400, 200) }
+                    val image = e.imageUrl
                     if (image != null && !showImages && !com.ecency.app.render.RevealedImages.isRevealed(image)) {
                         // RN similarEntryItem useImageReveal: the placeholder until tapped, nothing requested before
                         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(2f)) {

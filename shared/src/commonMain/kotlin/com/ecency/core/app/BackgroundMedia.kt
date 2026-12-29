@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.model.Post
+import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 
 /**
@@ -46,7 +47,7 @@ object NowPlaying {
             for (c in text) {
                 when {
                     c == '\n' || c == '\r' || c == '\t' -> append(' ')
-                    c.isISOControl() || c in '‪'..'‮' || c in '⁦'..'⁩' -> {}
+                    c.isISOControl() || Bidi.isControl(c) -> {}
                     else -> append(c)
                 }
             }

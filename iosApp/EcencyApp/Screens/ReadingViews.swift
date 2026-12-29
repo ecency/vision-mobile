@@ -239,7 +239,7 @@ struct SimilarEntriesView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 ZStack {
                                     theme.lightBackground
-                                    if let img = e.imageUrl, !img.isEmpty {
+                                    if let img = e.imageUrl {
                                         if app.notifications.state.showImages || RevealedImages.shared.isRevealed(img) {
                                             LoadedImageView(src: img, maxWidth: 200, contentMode: .scaleAspectFill) { _ in }
                                         } else {

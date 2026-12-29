@@ -32,8 +32,8 @@ data class SanitizeOptions(
 }
 
 /**
- * Port of @ecency/render-helper 2.5.55 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
- * xss with the render-helper whitelist and attribute policy, then the `<source>` and image
+ * Port of @ecency/render-helper 2.6.2 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
+ * xss with the render-helper whitelist and attribute policy, then the `<source>`, media and image
  * dimension post-passes. String in, string out, byte for byte the JS result.
  */
 object HtmlSanitizer {
@@ -48,7 +48,7 @@ object HtmlSanitizer {
         "source" to listOf("type", "srcset", "sizes"),
         "span" to listOf("class", "id", "data-align"),
         "iframe" to listOf("src", "class", "frameborder", "allowfullscreen", "webkitallowfullscreen", "mozallowfullscreen", "sandbox"),
-        "video" to listOf("src", "controls", "poster"),
+        "video" to listOf("src", "controls", "poster", "preload"),
         "audio" to listOf("src", "controls", "preload"),
         "div" to listOf("class", "id", "data-align"),
         "strong" to emptyList(), "b" to emptyList(), "i" to emptyList(), "strike" to emptyList(), "em" to emptyList(),
@@ -85,7 +85,8 @@ object HtmlSanitizer {
         val cleaned = xss.process(html)
         val withoutBareSource = replaceTags(cleaned, "source") { tag -> if (hasAvifOrWebpType(tag)) tag else "" }
         val withoutBareIframe = if (beforeTransform) withoutBareSource else dropBareIframes(withoutBareSource)
-        return if (preserve) enforceImageDimensionPair(withoutBareIframe) else withoutBareIframe
+        val withHeldMedia = if (pass.enforce) holdThirdPartyMedia(withoutBareIframe, pass.proxyBase) else withoutBareIframe
+        return if (preserve) enforceImageDimensionPair(withHeldMedia) else withHeldMedia
     }
 
     /** One attribute through the rules of a plain `sanitizeHtml` pass (tests drive xss with other whitelists). */
@@ -183,6 +184,7 @@ object HtmlSanitizer {
             if (tag == "source" && name == "type" && decodedLower != "image/avif" && decodedLower != "image/webp") return ""
             if ((tag == "video" || tag == "audio") && (name == "src" || name == "poster") && !startsWithHttp(decodedLower)) return ""
             if (tag == "audio" && name == "preload" && decodedLower != "metadata" && decodedLower != "none") return ""
+            if (tag == "video" && name == "preload" && decodedLower != "none") return ""
             if (tag == "img" && (name == "dynsrc" || name == "lowsrc")) return ""
             if (tag == "img" && (name == "width" || name == "height")) {
                 if (!options.preserveImageDimensions || ImageDimensions.parsePixelDimension(decoded) == null) return ""
@@ -781,6 +783,38 @@ object HtmlSanitizer {
     }
 
     private fun isNameStop(c: Char) = Js.isSpace(c) || c == '"' || c == '\'' || c == '>' || c == '/' || c == '='
+
+    /** Hosts of render-helper's own players: a Skatehive video and a Liketu voice clip, which the render writes itself. */
+    private val OWN_MEDIA_BASES = listOf("https://ipfs.skatehive.app/", "https://cdn.liketu.com/")
+
+    /**
+     * 2.6.2 `holdThirdPartyMedia`: a video or audio file on the author's host asks nothing of it before the reader
+     * presses play (`preload="none"`), and always has the controls to do so. The attribute rules wrote every src
+     * decoded, so it is compared as it stands.
+     */
+    private fun holdThirdPartyMedia(html: String, proxyBase: String): String = arrayOf("video", "audio").fold(html) { text, name ->
+        replaceTags(text, name) { tag ->
+            val src = quotedAttrs(tag).firstOrNull { it.name == "src" }?.value
+            if (src == null || src.startsWith(proxyBase) || OWN_MEDIA_BASES.any(src::startsWith)) tag else heldTag(tag, 1 + name.length)
+        }
+    }
+
+    /** [tag] with the held preload and controls instead of its own (` name` or ` name="value"` from [from] on). */
+    private fun heldTag(tag: String, from: Int): String {
+        val out = StringBuilder(tag.length + 40).append(tag, 0, from)
+        val end = tag.length - 1
+        var i = from
+        while (i < end) {
+            var p = i + 1
+            if (tag[i] == ' ') while (p < end && (Js.isAsciiAlpha(tag[p]) || tag[p] == '-')) p++
+            val name = tag.substring(i + 1, p)
+            val close = if (name.isNotEmpty() && tag.startsWith("=\"", p)) tag.indexOf('"', p + 2) else -1
+            if (close >= 0) p = close + 1
+            if (name != "preload" && name != "controls") out.append(tag, i, p)
+            i = p
+        }
+        return out.append(" preload=\"none\" controls=\"controls\">").toString()
+    }
 
     private fun enforceImageDimensionPair(html: String): String = replaceTags(html, "img") { tag ->
         val attrs = quotedAttrs(tag)

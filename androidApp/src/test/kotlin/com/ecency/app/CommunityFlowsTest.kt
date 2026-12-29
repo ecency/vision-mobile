@@ -64,7 +64,14 @@ class CommunityFlowsTest {
     @Volatile private var role = "admin"
     /** Discover rows after "Second Place". */
     @Volatile private var moreCommunities = 0
+    /** The activity log has a full first page and a second one, which does not load while [olderFails]. */
+    @Volatile private var longLog = false
+    @Volatile private var olderFails = false
+    @Volatile private var logFails = false
     private val searches: MutableList<AuthHttpRequest> = Collections.synchronizedList(mutableListOf())
+
+    private fun activity(id: Int) =
+        """{"id":"$id","msg":"@spike-alice subscribed to Test Community","url":"","date":"2026-10-06T11:00:00","type":"subscribe","score":5}"""
 
     private fun community() =
         """{"id":1,"lang":"en","name":"hive-100001","team":[["hive-100001","owner",""],["spike-owner","owner",""],["tester","$role",""],["spike-mod","mod","Helper"]],""" +
@@ -83,7 +90,13 @@ class CommunityFlowsTest {
                     (3 until 3 + moreCommunities).joinToString("") { """,{"id":$it,"name":"hive-30000$it","title":"More $it","about":"","context":{},"is_nsfw":false,"type_id":1,"num_authors":1,"num_pending":1,"subscribers":1}""" } + "]",
             )
             "bridge.list_subscribers" -> ok("""[["spike-alice","guest",null,""],["spike-bob","member","Writer",""]]""")
-            "bridge.account_notifications" -> ok("""[{"id":"9","msg":"@spike-alice subscribed to Test Community","url":"","date":"2026-10-06T11:00:00","type":"subscribe","score":5}]""")
+            "bridge.account_notifications" -> when {
+                logFails -> HttpResult(500, "")
+                !longLog -> ok("[${activity(9)}]")
+                "last_id" !in body -> ok((60 downTo 11).joinToString(",", "[", "]", transform = ::activity))
+                olderFails -> HttpResult(500, "")
+                else -> ok("[${activity(5)}]")
+            }
             "condenser_api.lookup_accounts" -> ok("""["spike-alice","spike-alicia"]""")
             "bridge.get_account_posts" -> ok("[${node.entry("ecency", "latest")}]")
             else -> {
@@ -419,6 +432,36 @@ class CommunityFlowsTest {
         push(AppScreen.CommunityActivities("hive-100001", "Test Community"))
         waitFor("activity:9")
         compose.onNodeWithText("Test Community activity").assertExists()
+    }
+
+    @Test
+    fun activitiesThatDidNotLoadCanBeAskedForAgain() {
+        logFails = true
+        launchSignedIn()
+        push(AppScreen.CommunityActivities("hive-100001", "Test Community"))
+        waitFor("retry")
+        compose.onNodeWithText("No activity", substring = true).assertDoesNotExist()
+        logFails = false
+        compose.onNodeWithTag("retry").performClick()
+        waitFor("activity:9")
+        assertFalse(exists("retry"))
+    }
+
+    /** The next page did not load: the rows stay, the error stands below them, and Retry asks for that page. */
+    @Test
+    fun theNextPageOfActivitiesCanBeAskedForAgain() {
+        longLog = true
+        olderFails = true
+        launchSignedIn()
+        push(AppScreen.CommunityActivities("hive-100001", "Test Community"))
+        waitFor("activity:60")
+        compose.scrollListTo("activities", hasTestTag("retry"))
+        assertTrue(exists("activity:11"))
+        olderFails = false
+        compose.onNodeWithTag("retry").performClick()
+        waitFor("activity:5")
+        assertTrue(exists("activity:11"))
+        assertFalse(exists("retry"))
     }
 
     @Test

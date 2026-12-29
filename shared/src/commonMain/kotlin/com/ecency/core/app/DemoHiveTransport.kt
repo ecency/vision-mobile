@@ -26,6 +26,7 @@ import kotlinx.serialization.json.putJsonObject
  */
 class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransport {
     override suspend fun post(url: String, body: String): HttpResult {
+        DemoRetry.answer(url, body, nowSeconds() * 1000)?.let { return it }
         // the wallet's reads (and, for the "check your wallet" demo, a broadcast held open)
         val request = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
         val method = (request?.get("method") as? JsonPrimitive)?.content
@@ -117,10 +118,10 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
             "bridge.list_subscribers" -> if (named?.get("last") == null) JsonArray(AUTHORS.map { user ->
                 buildJsonArray { add(user); add(if (user == "spike-bob") "member" else "guest"); add(JsonNull); add("2026-01-01T00:00:00") }
             }) else JsonArray(emptyList())
-            "bridge.account_notifications" -> if (named?.get("last_id") == null) JsonArray((1..3).map { i ->
+            "bridge.account_notifications" -> if (named?.get("last_id") == null) JsonArray((1..if (DemoRetry.on) 50 else 3).map { i ->
                 buildJsonObject {
-                    put("id", "${100 - i}"); put("type", "subscribe"); put("msg", "@${AUTHORS[i]} subscribed to Spike Community")
-                    put("date", "2026-10-01T10:0$i:00"); put("score", 50); put("url", "c/$COMMUNITY")
+                    put("id", "${100 - i}"); put("type", "subscribe"); put("msg", "@${AUTHORS[i % AUTHORS.size]} subscribed to Spike Community")
+                    put("date", "2026-10-01T10:${"$i".padStart(2, '0')}:00"); put("score", 50); put("url", "c/$COMMUNITY")
                 }
             }) else JsonArray(emptyList())
             "condenser_api.lookup_accounts" -> {
@@ -278,7 +279,7 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         val all = mutableListOf(
             entry(
                 rootAuthor, rootPermlink, title = "Fixture post", children = 5, votes = 9, replies = listOf("spike-bob/re-c1", "spike-carol/re-c2"),
-                body = if (rootPermlink == LINKING_PERMLINK) LINKING_BODY else BODY,
+                body = when (rootPermlink) { LINKING_PERMLINK -> LINKING_BODY; GONE_PLAYERS_PERMLINK -> GONE_PLAYERS_BODY; else -> BODY },
             ),
             entry("spike-bob", "re-c1", parent = root, depth = 1, body = "First fixture comment.", replies = listOf("spike-dave/re-r1")),
             entry("spike-dave", "re-r1", parent = "spike-bob" to "re-c1", depth = 2, body = "A reply at level two.", replies = listOf("spike-erin/re-r2")),
@@ -344,6 +345,15 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         const val LINKING_PERMLINK = "fake-post-links"
         const val LINKING_BODY = "## Further reading\n\nTwo earlier posts on the same subject:\n\n" +
             "https://ecency.com/hive-100001/@spike-bob/fake-post-2\n\nhttps://ecency.com/hive-100001/@spike-carol/fake-post-3\n\nThanks for reading."
+
+        /** A post with links to and frames of players that no longer play (`GONE_PLAYER_REGEX`), and one video that plays (`-openLink .../@spike-alice/fake-post-gone-players`; the iOS fake reads this body too). */
+        const val GONE_PLAYERS_PERMLINK = "fake-post-gone-players"
+        const val GONE_PLAYERS_BODY = "## Old video links\n\nOld video links show as links to the address the author wrote.\n\n" +
+            "A link:\n\nhttps://d.tube/v/spike-bob/abc12345\n\nA frame of the old DTube player:\n\n<iframe src=\"https://emb.d.tube/#!/spike-bob/abc12345\"></iframe>\n\n" +
+            "A frame of Vimm:\n\n<iframe src=\"https://www.vimm.tv/spike-bob/embed\"></iframe>\n\n" +
+            "A frame of Dapplr:\n\n<iframe src=\"//cdn.dapplr.in/file/dapplr-videos/spike-bob/abc12345.mp4\"></iframe>\n\n" +
+            "A post on Dapplr opens in the app:\n\nhttps://dapplr.in/hive-100001/@spike-bob/fake-post-2\n\nA link with a picture:\n\n" +
+            "[![](https://ecency.com/assets/illustration-decentralization.png)](https://d.tube/#!/v/spike-bob/abc12345)\n\nA video that plays:\n\nhttps://www.youtube.com/watch?v=aaaaaaaaaaa"
 
         /** Markdown for every demo post: a heading, text, a mention, an external link and emphasis. */
         /** Ecency's own site illustrations: they load through the image proxy, so a carousel shows pictures (#3787). */

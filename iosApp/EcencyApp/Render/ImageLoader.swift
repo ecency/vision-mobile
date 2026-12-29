@@ -55,13 +55,9 @@ final class ImageLoader: @unchecked Sendable {
 
     static let networkFetch: Fetch = fetch(over: session)
 
-    /// The network fetch over [session] (tests pass one that records the requests).
-    static func fetch(over session: URLSession) -> Fetch {
-        { url in
-            guard let (data, response) = try? await session.data(for: request(for: url)) else { return nil }
-            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
-            return data
-        }
+    /// The network fetch over [session] (tests pass one that records the requests, and a lower [max]).
+    static func fetch(over session: URLSession, max: Int = PhotoSaver.maxBytes) -> Fetch {
+        { url in await PictureAnswer(max: max).data(for: request(for: url), over: session) }
     }
 
     private let lock = NSLock()
@@ -240,5 +236,40 @@ final class ImageLoader: @unchecked Sendable {
             ?? 0.1
         // Browsers treat delays under 20 ms as 100 ms.
         return delay < 0.02 ? 0.1 : delay
+    }
+}
+
+/// The answer to one picture's request, collected in the chunks URLSession delivers: nil unless it is a success of at
+/// most `max` bytes, the size a picture can be saved at. A longer one is stopped as soon as it is known to be longer.
+private final class PictureAnswer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let max: Int
+    private var data = Data()
+    private var continuation: CheckedContinuation<Data?, Never>?
+
+    init(max: Int) { self.max = max }
+
+    func data(for request: URLRequest, over session: URLSession) async -> Data? {
+        await withCheckedContinuation { c in
+            continuation = c
+            let task = session.dataTask(with: request)
+            task.delegate = self
+            task.resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let success = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? true
+        completionHandler(success && response.expectedContentLength <= Int64(max) ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        data.append(chunk)
+        if data.count > max { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        continuation?.resume(returning: error == nil && data.count <= max ? data : nil)
+        continuation = nil
     }
 }

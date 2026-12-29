@@ -2,7 +2,9 @@ package com.ecency.core.app
 
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttpRequest
+import com.ecency.core.auth.HasSocketFactory
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -202,6 +204,38 @@ class ChatListFreshnessTest {
         assertEquals(f.env.badges.current.chats.toLong(), m.rowSum())
     }
 
+    /** Only a list without channels is an empty one: after any other answer the rows and the badge stay. */
+    @Test
+    fun anAnswerThatIsNoListKeepsTheRowsAndTheBadge() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = list(f)
+        fun shown() = m.current.rows.map { it.id } to f.env.badges.current.chats
+        val before = shown()
+        var answer = ""
+        f.before = { r -> if (r.url.endsWith("/api/mattermost/channels")) HttpResult(200, answer) else null }
+        for (body in listOf("", "null", "<html>Bad gateway</html>", "{}", "[1,2]", """{"channels":null}""", """{"channels":{"message":"down"}}""", """{"channels":[1,2]}""")) {
+            answer = body
+            f.env.chat.refreshUnread()
+            f.idle()
+            assertEquals(before, shown(), "the badge's own read: <$body>")
+            assertNull(m.current.error, "the badge's own read: <$body>")
+            m.refresh()
+            f.idle()
+            assertEquals(before, shown(), "<$body>")
+            assertNotNull(m.current.error, "<$body>")
+            answer = f.chat.http(f.chatRequests().last { it.url.endsWith("/api/mattermost/channels") })!!.body
+            m.refresh()
+            f.idle()
+            assertNull(m.current.error)
+        }
+        answer = """{"channels":[]}"""
+        m.refresh()
+        f.idle()
+        assertEquals(emptyList<String>() to 0, shown())
+        assertNull(m.current.error)
+    }
+
     @Test
     fun aListWhoseSessionFailedIsConnectedAgainAfterAGoodBadgeRead() = runTest {
         val f = ChatFixture(this)
@@ -276,15 +310,15 @@ class ChatThreadRootsTest {
     private fun post(id: String, user: String, message: String, ago: Long, root: String = "") =
         """{"id":"$id","channel_id":"ch-ecency","user_id":"u-$user","message":"$message","type":"","create_at":${TestApp.NOW - ago},"update_at":${TestApp.NOW - ago},"root_id":"$root"}"""
 
-    /** A first page of two replies whose roots are not on it; [roots] answers the reads of a root by id. */
-    private fun page(roots: Map<String, HttpResult>): (AuthHttpRequest) -> HttpResult? = { r ->
+    /** A first page of two replies whose roots are not on it, with [newer] above them; [roots] answers the reads of a root by id. */
+    private fun page(roots: Map<String, HttpResult>, newer: String? = null): (AuthHttpRequest) -> HttpResult? = { r ->
         val path = r.url.substringAfter("/api/mattermost/")
         when {
             r.method != "GET" -> null
             path.startsWith("channels/ch-ecency/posts/") -> roots[path.substringAfterLast('/')]
             path == "channels/ch-ecency/posts" -> HttpResult(
                 200,
-                """{"order":["reply-2","reply-1"],"posts":{"reply-1":${post("reply-1", "spike-alice", "First reply", 60_000, "root-a")},"reply-2":${post("reply-2", "spike-carol", "Second reply", 30_000, "root-b")}}}""",
+                """{"order":[${if (newer != null) "\"newer\"," else ""}"reply-2","reply-1"],"posts":{${if (newer != null) "\"newer\":$newer," else ""}"reply-1":${post("reply-1", "spike-alice", "First reply", 60_000, "root-a")},"reply-2":${post("reply-2", "spike-carol", "Second reply", 30_000, "root-b")}}}""",
             )
             path.startsWith("channels/ch-ecency/posts?before=") -> HttpResult(200, """{"order":[],"posts":{}}""")
             else -> null
@@ -329,6 +363,95 @@ class ChatThreadRootsTest {
         m.close()
     }
 
+    /** The quoted message is older than the page: the name above the quote is checked all the same, and is its author's without one. */
+    @Test
+    fun theNameAboveAnOlderQuotedMessageIsAnAccountOrTheAuthor() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val quoting = post("newer", "spike-alice", "Third reply", 10_000, "root-b").dropLast(1) +
+            ""","props":{"parent_id":"root-b","parent_username":"Ecency Support","parent_message":"The root message"}}"""
+        f.before = page(mapOf("root-a" to HttpResult(404, "{}"), "root-b" to HttpResult(200, post("root-b", "spike-bob", "The root message", 90_000))), quoting)
+        val m = thread(f)
+        assertEquals("spike-bob" to "The root message", m.reply("newer").quote?.let { it.author to it.text })
+        m.close()
+    }
+
+    /** The reader is taken out while the first quote is looked up, and joins again: the quotes after it are looked up then. */
+    @Test
+    fun quotesNotLookedUpBeforeARefusalAreLookedUpAfterTheJoin() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val answers = page(mapOf("root-a" to HttpResult(200, post("root-a", "spike-bob", "Root a", 90_000)), "root-b" to HttpResult(200, post("root-b", "spike-bob", "Root b", 95_000))))
+        var refused = false
+        f.before = { r -> if (refused && r.method == "GET" && r.url.endsWith("/channels/ch-ecency/posts")) HttpResult(403, """{"error":"forbidden"}""") else answers(r) }
+        val first = CompletableDeferred<Unit>()
+        val asked = mutableListOf<String>()
+        f.app.authBackend.gate = { r -> if ("/posts/root-" in r.url) { asked += r.url.substringAfterLast('/'); first.await() } }
+        val up = CompletableDeferred<Unit>()
+        f.app.relay.chat = HasSocketFactory { up.await(); f.chat.socket() }
+        val m = f.env.chat.threadModel("ch-ecency", "O")
+        try {
+            m.start()
+            m.setActive(true)
+            f.run(1)
+            assertEquals(listOf("root-b"), asked)
+            // live: the newest page is read again, and refused
+            refused = true
+            up.complete(Unit)
+            f.run(1)
+            assertEquals(ChatJoin.ASK, m.current.join)
+            refused = false
+            first.complete(Unit)
+            m.join()
+            f.run(1)
+            assertEquals(listOf("Root a", "Root b"), listOf("reply-1", "reply-2").map { m.reply(it).quote?.text })
+        } finally {
+            m.close()
+        }
+    }
+
+    /** The newest page is read again once the conversation is live: what the first one is still looking up is not asked for twice. */
+    @Test
+    fun whatTheFirstPageLooksUpIsAskedForOnce() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val link = post("newer", "spike-alice", "see https://ecency.com/@spike-alice/fake-post-1", 10_000)
+        f.before = page(mapOf("root-a" to HttpResult(200, post("root-a", "spike-bob", "Root a", 90_000)), "root-b" to HttpResult(200, post("root-b", "spike-bob", "Root b", 95_000))), link)
+        val roots = CompletableDeferred<Unit>()
+        val posts = CompletableDeferred<Unit>().also { f.holdPosts = it }
+        val asked = mutableListOf<String>()
+        f.app.authBackend.gate = { r -> if ("/posts/root-" in r.url) { asked += r.url.substringAfterLast('/'); roots.await() } }
+        fun newest() = f.app.authBackend.sent.count { it.method == "GET" && it.url.endsWith("/channels/ch-ecency/posts") }
+        fun cards() = f.app.transport.sent.count { it.method == "bridge.get_post" }
+        val up = CompletableDeferred<Unit>()
+        f.app.relay.chat = HasSocketFactory { up.await(); f.chat.socket() }
+        f.env.chat.hint("ch-ecency", ChatHint(null, "Ecency", emptyMap()), ChatFixture.USER)
+        val m = f.env.chat.threadModel("ch-ecency", "O")
+        try {
+            m.start()
+            m.setActive(true)
+            f.run(1)
+            assertEquals(listOf("root-b") to 1, asked to newest(), "the first page is read and looks up its quotes")
+            up.complete(Unit)
+            f.run(1)
+            assertEquals(2, newest(), "live: read again while the first page still looks up its quotes")
+            assertEquals(listOf("root-b"), asked)
+            roots.complete(Unit)
+            f.run(1)
+            assertEquals(1, cards(), "both reads hold the link, one asks for its post")
+            posts.complete(Unit)
+            f.run(1)
+            assertEquals(1, cards())
+            assertEquals(listOf("root-b", "root-a"), asked)
+            assertEquals("Root a", m.reply("reply-1").quote?.text)
+            assertEquals("Root b", m.reply("reply-2").quote?.text)
+            assertEquals("Fixture post", m.reply("newer").card?.title)
+        } finally {
+            f.app.authBackend.gate = null
+            m.close()
+        }
+    }
+
     @Test
     fun anotherFailureOfARootReadIsStillReportedQuietly() = runTest {
         val f = ChatFixture(this)
@@ -341,6 +464,9 @@ class ChatThreadRootsTest {
         assertEquals("true", report.tags["quiet"])
         assertEquals("The root message", m.reply("reply-2").quote?.text, "the next root is still read")
         assertNull(m.current.error)
+        m.refresh()
+        f.idle()
+        assertEquals(listOf("root-b", "root-a", "root-a"), rootReads(f).map { it.url.substringAfterLast('/') }, "one that failed is tried again")
         m.close()
     }
 }

@@ -2,6 +2,7 @@ package com.ecency.core.app
 
 import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.Sent
+import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.api.waves.WavePublish
@@ -10,6 +11,7 @@ import com.ecency.core.api.waves.WavesGoldens
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.hive.GoldenVectors
+import com.ecency.core.render.ImageProxy
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.VaultAccount
@@ -125,7 +127,7 @@ class WavesModelsTest {
         }
     }
 
-    private fun TestScope.app(backend: Backend): TestApp = TestApp(this, handler = chain()).also {
+    private fun TestScope.app(backend: Backend, renderer: PostBodyRenderer = InterimPostBodyRenderer(TestApp.PROXY)): TestApp = TestApp(this, bodyRenderer = renderer, handler = chain()).also {
         it.env.waves.api = WavesApi(backend)
         it.authBackend.rest = { r -> if (r.url.endsWith("/private-api/public/bots")) HttpResult(200, backend.bots) else null }
     }
@@ -159,6 +161,26 @@ class WavesModelsTest {
     private fun WavesFeedModel.permlinks() = current.items.map { it.key.permlink }
 
     // ---- the list ----
+
+    /** Each wave and each reel is made on its own. */
+    @Test
+    fun oneWaveThatCannotBeMadeNeverHidesTheOthers() = runTest {
+        val backend = Backend()
+        backend.feed = { "[${row("a", "w1")},${row("b", "bad")},${row("c", "w3")}]" }
+        backend.shorts = { "[${short("a", "s1")},${short("b", "bad")}]" }
+        val app = app(backend, object : PostBodyRenderer by InterimPostBodyRenderer(TestApp.PROXY) {
+            override fun summary(post: Post): String = if (post.permlink == "bad") error("no card") else ""
+        })
+        val feed = WavesFeedModel(app.env, WavesFeedKind.ForYou)
+        val shorts = ShortsModel(app.env)
+        feed.start()
+        shorts.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("w1", "w3"), feed.permlinks())
+        assertEquals(listOf("s1"), shorts.current.items.map { it.key.permlink })
+        feed.close()
+        shorts.close()
+    }
 
     @Test
     fun theFeedPagesByCursorAndEndsOnAShortPage() = runTest {
@@ -395,6 +417,139 @@ class WavesModelsTest {
         testScheduler.advanceUntilIdle()
         assertNull(feed.current.error)
         assertEquals(listOf("w1"), feed.permlinks())
+        feed.close()
+    }
+
+    /** What can arrive in place of a list: nothing, no JSON, no list, a list of which no row can be read. */
+    private val noLists = listOf("", " ", "null", "<html>Bad gateway</html>", "{}", """{"error":"down"}""", "[1,2]", """[{"id":1}]""")
+
+    /** A waves list and the reels, which read the same answers: both see every step of a test. */
+    private inner class BothFeeds(private val scope: TestScope, private val backend: Backend, app: TestApp) {
+        private val feed = WavesFeedModel(app.env, WavesFeedKind.Container("ecency.waves"))
+        private val shorts = ShortsModel(app.env)
+
+        fun answer(body: (url: String) -> String) {
+            backend.feed = body
+            backend.shorts = body
+        }
+
+        fun start() = both { feed.start(); shorts.start() }
+        fun refresh() = both { feed.refresh(); shorts.refresh() }
+        fun loadMore() = both { feed.loadMore(); shorts.loadMore() }
+        fun retry() = both { feed.retry(); shorts.retry() }
+
+        private fun both(step: () -> Unit) {
+            step()
+            scope.testScheduler.advanceUntilIdle()
+        }
+
+        /** The waves, the error, whether the end was reached and whether a first page is there, the same for both. */
+        fun assertShows(waves: List<String>, error: ErrorKind?, ended: Boolean, loaded: Boolean = true, message: String) {
+            val expected = listOf(waves, error, ended, loaded)
+            feed.current.let { assertEquals(expected, listOf(it.items.map { w -> w.key.permlink }, it.error?.kind, it.endReached, it.loaded), "feed: $message") }
+            shorts.current.let { assertEquals(expected, listOf(it.items.map { w -> w.key.permlink }, it.error?.kind, it.endReached, it.loaded), "reels: $message") }
+        }
+
+        fun close() {
+            feed.close()
+            shorts.close()
+        }
+    }
+
+    /** Only a list without rows is an empty feed; after any other answer the waves stay and a retry asks again. */
+    @Test
+    fun aRefreshEmptiesTheListOnlyOnAnEmptyOne() = runTest {
+        val backend = Backend()
+        val feeds = BothFeeds(this, backend, app(backend))
+        feeds.answer { "[${short("a", "one")}]" }
+        feeds.start()
+        feeds.assertShows(listOf("one"), null, ended = true, message = "loaded")
+        for (body in noLists) {
+            feeds.answer { body }
+            feeds.refresh()
+            feeds.assertShows(listOf("one"), ErrorKind.UNKNOWN, ended = true, message = "<$body>")
+        }
+        feeds.answer { error("no connection") }
+        feeds.refresh()
+        feeds.assertShows(listOf("one"), ErrorKind.NETWORK, ended = true, message = "a request without an answer")
+        feeds.answer { "[${short("b", "two")}]" }
+        feeds.retry()
+        feeds.assertShows(listOf("two"), null, ended = true, message = "asked again")
+        feeds.answer { "[]" }
+        feeds.refresh()
+        feeds.assertShows(emptyList(), null, ended = true, message = "an empty list")
+        feeds.close()
+    }
+
+    @Test
+    fun aFirstPageThatCannotBeReadIsAnErrorNotAnEmptyFeed() = runTest {
+        val backend = Backend()
+        val app = app(backend)
+        for (body in noLists) {
+            val feeds = BothFeeds(this, backend, app)
+            feeds.answer { body }
+            feeds.start()
+            feeds.assertShows(emptyList(), ErrorKind.UNKNOWN, ended = false, loaded = false, message = "<$body>")
+            feeds.answer { "[]" }
+            feeds.retry()
+            feeds.assertShows(emptyList(), null, ended = true, message = "an empty feed after <$body>")
+            feeds.close()
+        }
+    }
+
+    @Test
+    fun aNextPageThatCannotBeReadIsAskedForAgain() = runTest {
+        val backend = Backend()
+        val app = app(backend)
+        val first = (1..20).map { "w$it" }
+        for (body in noLists) {
+            val feeds = BothFeeds(this, backend, app)
+            var next = body
+            feeds.answer { url -> if ("cursor=c-w20" in url) next else first.map { short("a", it) }.toString() }
+            feeds.start()
+            feeds.loadMore()
+            feeds.assertShows(first, ErrorKind.UNKNOWN, ended = false, message = "<$body>")
+            next = "[${short("b", "last")}]"
+            feeds.retry()
+            feeds.assertShows(first + "last", null, ended = true, message = "asked again after <$body>")
+            feeds.close()
+        }
+    }
+
+    /** A page is as long as the server says: a row that cannot be read is left out and the feed goes on after the last one. */
+    @Test
+    fun aRowThatCannotBeReadHidesNoOtherAndDoesNotEndTheFeed() = runTest {
+        val backend = Backend()
+        val feeds = BothFeeds(this, backend, app(backend))
+        val rows = (1..20).map { short("a", "w$it") }.toMutableList()
+        rows[4] = """{"id":5}"""
+        feeds.answer { url -> if ("cursor=c-w20" in url) "[${short("b", "last")}]" else rows.toString() }
+        feeds.start()
+        val shown = (1..20).filter { it != 5 }.map { "w$it" }
+        feeds.assertShows(shown, null, ended = false, message = "a full page")
+        feeds.loadMore()
+        feeds.assertShows(shown + "last", null, ended = true, message = "the page after it")
+        feeds.close()
+    }
+
+    @Test
+    fun promotedWavesStayUntilTheirListIsEmpty() = runTest {
+        val backend = Backend()
+        backend.feed = { "[${row("a", "w1")},${row("b", "w2")}]" }
+        backend.promoted = "[${promotedEntry("ad", "p1")}]"
+        val feed = WavesFeedModel(app(backend).env, WavesFeedKind.ForYou)
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        for (body in noLists) {
+            backend.promoted = body
+            feed.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("w1", "w2", "p1"), feed.permlinks(), "<$body>")
+        }
+        backend.promoted = "[]"
+        feed.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("w1", "w2"), feed.permlinks())
         feed.close()
     }
 
@@ -1392,6 +1547,27 @@ class WavesModelsTest {
     @Test
     fun captionsMatchRn() {
         WavesGoldens.captions.forEach { assertEquals(it.caption, ShortCaption.of(it.title, it.body), it.body.take(40)) }
+    }
+
+    /** The author's client names the poster: it comes from the image server, as every picture of a wave. */
+    @Test
+    fun aReelsPosterComesFromTheImageServer() = runTest {
+        val own = "https://i.ecency.com/x/thumbnail.jpg"
+        val posters = listOf(
+            own, "https://author.example/t.png", "http://author.example/t.png", "https://i.ecency.com@author.example/t.png",
+            "https://i.ecency.com.author.example/t.png", "javascript:alert(1)", "",
+        )
+        val backend = Backend()
+        backend.shorts = { posters.mapIndexed { i, address -> short("a", "s$i").replace(own, address) }.toString() }
+        val shorts = ShortsModel(app(backend).env)
+        shorts.start()
+        testScheduler.advanceUntilIdle()
+        val proxy = ImageProxy(TestApp.PROXY)
+        assertEquals(
+            listOf(own, proxy.proxify(posters[1]), proxy.proxify(posters[2]), null, proxy.proxify(posters[4]), null, null),
+            shorts.current.items.map { it.thumbnailUrl },
+        )
+        shorts.close()
     }
 
     @Test

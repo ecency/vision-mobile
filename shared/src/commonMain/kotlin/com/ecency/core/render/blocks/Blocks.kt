@@ -20,17 +20,31 @@ sealed interface Block {
     /** Two or more consecutive images in a wave, laid out as half-width tiles. */
     data class ImageGrid(val images: List<Image>) : Block
 
-    data class Quote(val blocks: List<Block>) : Block
+    data class Quote(val blocks: List<Block>, val cut: Cut) : Block {
+        constructor(blocks: List<Block>) : this(blocks, Cut.None)
+    }
 
-    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<List<Block>>) : Block
+    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<List<Block>>, val cut: Cut) : Block {
+        constructor(ordered: Boolean, start: Int, items: List<List<Block>>) : this(ordered, start, items, Cut.None)
+    }
 
     data class Code(val text: String) : Block
 
     data object Rule : Block
 
-    data class Table(val rows: List<Row>) : Block {
+    data class Table(val rows: List<Row>, val cut: Cut, val whole: Whole?) : Block {
+        constructor(rows: List<Row>) : this(rows, Cut.None, null)
+
         data class Row(val cells: List<Cell>)
         data class Cell(val header: Boolean, val blocks: List<Block>)
+
+        /**
+         * What the parts of one long table ([BlockParts]) have in common: its [columns], and in [kept] what the app keeps
+         * of them (how far they are scrolled sideways). That must not refer back to this object: iOS would never free the two.
+         */
+        class Whole(internal val columns: TableLayout.Columns) {
+            var kept: Any? = null
+        }
 
         /** Header cell count of the widest row; above 3 columns the table scrolls horizontally, as in the RN app. */
         val maxHeaderColumns: Int get() = rows.maxOfOrNull { r -> r.cells.count { it.header } } ?: 0
@@ -68,6 +82,17 @@ sealed interface Block {
      * the block that holds the element.
      */
     data class Anchor(val ids: List<String>) : Block
+
+    /**
+     * Where a quote, list or table goes on in the block before or after it ([BlockParts]): it has no margin on that side,
+     * so the parts read as one. [itemTop]: its first list item is the rest of the last one before it (no marker again);
+     * [itemBottom]: its last one goes on after it (no room below it).
+     */
+    data class Cut(val top: Boolean, val bottom: Boolean, val itemTop: Boolean, val itemBottom: Boolean) {
+        companion object {
+            val None = Cut(top = false, bottom = false, itemTop = false, itemBottom = false)
+        }
+    }
 }
 
 data class BlockStyle(

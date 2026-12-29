@@ -1288,6 +1288,21 @@ class EditorFlowsTest {
         waitFor("linkSheet")
     }
 
+    /** An author sees all of a long post, drawn as it is scrolled. */
+    @Test
+    fun aLongPostIsPreviewedToItsEnd() {
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("editorBody").performTextInput((1..700).joinToString("\n\n") { "Line $it" })
+        compose.onNodeWithTag("previewToggle").performClick()
+        waitFor("editorPreview")
+        waitUntil { model().current.preview != null }
+        settle()
+        assertTrue("drawn at once: ${compose.onAllNodes(hasText("Line ", substring = true)).fetchSemanticsNodes().size}", compose.onAllNodes(hasText("Line ", substring = true)).fetchSemanticsNodes().size < 200)
+        compose.scrollListTo("editorPreview", hasText("Line 700"))
+        compose.onNodeWithText("Line 700").assertExists()
+    }
+
     @Test
     fun snippetsAndGalleryImagesGoInAtTheCaret() {
         launchSignedIn()
@@ -1304,6 +1319,28 @@ class EditorFlowsTest {
         compose.onNodeWithTag("openCamera", useUnmergedTree = true).assertExists()
         tap("galleryImage:https://images.example/one.jpg")
         assertTrue(model().current.body.contains("![](https://images.example/one.jpg)"))
+    }
+
+    /** Only an account that has none reads "No Snippets Found" or "Nothing here": a list that did not load says so, with Retry. */
+    @Test
+    fun snippetsAndDraftsThatDidNotLoadSaySo() {
+        fun retries() = compose.onAllNodes(hasText(com.ecency.core.app.UiCopy.RETRY)).fetchSemanticsNodes().size
+        launchSignedIn()
+        openEditor()
+        apiDown = true
+        compose.onNodeWithTag("toolSnippets").performClick()
+        waitUntil { retries() > 0 }
+        assertFalse(exists("snippetsEmpty"))
+        assertEquals("Retry reads the list again, nothing else", 0, compose.onAllNodes(hasText(com.ecency.core.app.UiCopy.LOAD_MORE)).fetchSemanticsNodes().size)
+        apiDown = false
+        compose.onNodeWithText(com.ecency.core.app.UiCopy.RETRY).performClick()
+        waitFor("snippet:Footer")
+        assertEquals(0, retries())
+        tap("snippet:Footer")
+        apiDown = true
+        push(AppScreen.Drafts())
+        waitUntil { retries() > 0 }
+        assertFalse(exists("draftsEmpty"))
     }
 
     @Test

@@ -14,12 +14,9 @@ struct ReadingBar: View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     metric(UiCopy.shared.WORDS, Fmt.int(info.words))
-                    divider
+                    ReadingDivider()
                     metric(UiCopy.shared.READING, "\(Fmt.int(info.minutes)) \(UiCopy.shared.MIN)")
-                    if let recap, recap.state.eligible {
-                        divider
-                        RecapButton(recap: recap)
-                    }
+                    if let recap { RecapColumn(recap: recap) }
                 }
                 if let recap { RecapDetails(recap: recap) }
             }
@@ -31,8 +28,6 @@ struct ReadingBar: View {
         }
     }
 
-    private var divider: some View { Rectangle().fill(theme.lightBackground).frame(width: 1, height: 40).accessibilityHidden(true) }
-
     private func metric(_ label: String, _ value: String) -> some View {
         VStack(spacing: 4) {
             Text(label).scaledFont(12).foregroundStyle(theme.secondary)
@@ -43,8 +38,15 @@ struct ReadingBar: View {
     }
 }
 
-/// The third column: the AI badge over "Recap" (or "Try again" once a summary shows), with what the tap costs.
-private struct RecapButton: View {
+private struct ReadingDivider: View {
+    @Environment(\.appTheme) private var theme
+
+    var body: some View { Rectangle().fill(theme.lightBackground).frame(width: 1, height: 40).accessibilityHidden(true) }
+}
+
+/// The third column: the AI badge over "Recap" (or "Try again" once a summary shows), with what the tap costs. It
+/// decides itself whether it shows: the words are counted while the bar is already on screen.
+private struct RecapColumn: View {
     @ObservedObject var recap: Observed<RecapState>
     @Environment(\.appTheme) private var theme
 
@@ -52,23 +54,26 @@ private struct RecapButton: View {
 
     var body: some View {
         let s = recap.state
-        VStack(spacing: 4) {
-            Text(UiCopy.shared.AI_BADGE).scaledFont(8, weight: .heavy, relativeTo: .caption2).foregroundStyle(.white)
-                .padding(.horizontal, 3).padding(.vertical, 1).background(theme.accent, in: RoundedRectangle(cornerRadius: 3))
-            if s.running {
-                ProgressView().controlSize(.small).accessibilityIdentifier("recap-running")
-            } else if s.summary != nil {
-                Button(UiCopy.shared.TRY_AGAIN) { model.tryAgain() }
-                    .scaledFont(14, weight: .semibold).foregroundStyle(theme.accentText).accessibilityIdentifier("recap-try-again")
-            } else {
-                Button(s.label) { model.summarize() }
-                    .scaledFont(14, weight: .semibold).foregroundStyle(theme.accentText).accessibilityIdentifier("recap")
+        if s.eligible {
+            ReadingDivider()
+            VStack(spacing: 4) {
+                Text(UiCopy.shared.AI_BADGE).scaledFont(8, weight: .heavy, relativeTo: .caption2).foregroundStyle(.white)
+                    .padding(.horizontal, 3).padding(.vertical, 1).background(theme.accent, in: RoundedRectangle(cornerRadius: 3))
+                if s.running {
+                    ProgressView().controlSize(.small).accessibilityIdentifier("recap-running")
+                } else if s.summary != nil {
+                    Button(UiCopy.shared.TRY_AGAIN) { model.tryAgain() }
+                        .scaledFont(14, weight: .semibold).foregroundStyle(theme.accentText).accessibilityIdentifier("recap-try-again")
+                } else {
+                    Button(s.label) { model.summarize() }
+                        .scaledFont(14, weight: .semibold).foregroundStyle(theme.accentText).accessibilityIdentifier("recap")
+                }
+                if s.summary == nil, !s.unresolved, let cost = s.costText {
+                    Text(cost).scaledFont(10).foregroundStyle(theme.secondary).accessibilityIdentifier("recap-cost")
+                }
             }
-            if s.summary == nil, !s.unresolved, let cost = s.costText {
-                Text(cost).scaledFont(10).foregroundStyle(theme.secondary).accessibilityIdentifier("recap-cost")
-            }
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
@@ -424,20 +429,21 @@ extension View {
     }
 }
 
-private struct ScrollMomentumProbe: UIViewRepresentable {
-    let momentum: ScrollMomentum
+/// Put behind a ScrollView's content (which stays while its rows come and go): hands [found] the UIScrollView it is in.
+struct ScrollViewProbe: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
 
-    func makeUIView(context: Context) -> Probe { Probe(momentum: momentum) }
+    func makeUIView(context: Context) -> Probe { Probe(found: found) }
     func updateUIView(_ view: Probe, context: Context) {
-        view.momentum = momentum
+        view.found = found
         view.attach()
     }
 
     final class Probe: UIView {
-        weak var momentum: ScrollMomentum?
+        var found: (UIScrollView) -> Void
 
-        init(momentum: ScrollMomentum) {
-            self.momentum = momentum
+        init(found: @escaping (UIScrollView) -> Void) {
+            self.found = found
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
@@ -452,15 +458,20 @@ private struct ScrollMomentumProbe: UIViewRepresentable {
         func attach() {
             var view = superview
             while let v = view, !(v is UIScrollView) { view = v.superview }
-            if let scroll = view as? UIScrollView { momentum?.scrollView = scroll }
+            if let scroll = view as? UIScrollView { found(scroll) }
         }
     }
 }
 
 extension View {
+    /// Put on a ScrollView's content: [found] gets the UIScrollView it is in.
+    func findsScrollView(_ found: @escaping (UIScrollView) -> Void) -> some View {
+        background(ScrollViewProbe(found: found).frame(width: 0, height: 0).accessibilityHidden(true))
+    }
+
     /// Put on a ScrollView's content (its stack, which stays while rows come and go): lets [momentum] stop a fling.
     func tracksScrollMomentum(_ momentum: ScrollMomentum) -> some View {
-        background(ScrollMomentumProbe(momentum: momentum).frame(width: 0, height: 0).accessibilityHidden(true))
+        findsScrollView { [weak momentum] in momentum?.scrollView = $0 }
     }
 }
 

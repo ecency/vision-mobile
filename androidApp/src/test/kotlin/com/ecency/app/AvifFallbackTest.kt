@@ -54,10 +54,11 @@ class AvifFallbackTest {
         AvifProbe.override(null)
     }
 
+    /** As the proxy does: AVIF to who names it in Accept, and for a URL that names it whatever the Accept. */
     private fun proxyAnswering(): OkHttpClient.Builder = OkHttpClient.Builder().addInterceptor { chain ->
         val accept = chain.request().header("Accept")
         accepts += accept
-        val avif = accept?.startsWith("image/avif") == true
+        val avif = chain.request().url.queryParameter("format") == "avif" || accept?.startsWith("image/avif") == true
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
             .header("Content-Type", if (avif) "image/avif" else "image/png")
             .header("Cache-Control", "public,max-age=31536000,immutable")
@@ -112,16 +113,29 @@ class AvifFallbackTest {
         assertEquals("one fetch", 1, accepts.size)
     }
 
-    /** A body image names AVIF in its URL: asking again with a WebP Accept would fetch the same AVIF; its view switches. */
+    /** An author can paste a URL that names AVIF, and the gallery loads it as written: a WebP Accept would fetch the same AVIF. */
     @Test
-    fun anExplicitAvifUrlIsNotFetchedAgainHereButItsBadFileIsDropped() = runBlocking {
+    fun aPastedUrlThatNamesAvifIsNotFetchedTwiceButItsBadFileIsDropped() = runBlocking {
         val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { true })
         loader.diskCache?.clear()
-        val url = "https://i.ecency.com/p/body-${System.nanoTime()}?format=avif&mode=fit&width=800"
+        val url = "https://i.ecency.com/p/pasted-${System.nanoTime()}?format=avif&mode=fit"
         val result = loader.execute(ImageRequest.Builder(context).data(url).build())
-        assertTrue(result is coil3.request.ErrorResult)
         assertEquals("one fetch", 1, accepts.size)
+        assertTrue("$result", result is coil3.request.ErrorResult)
         assertNull("the undecodable file is not kept", loader.diskCache!!.openSnapshot(url))
+    }
+
+    /** A body image's size names no format (format=match), so it is asked again; what is kept on disk afterwards is the WebP. */
+    @Test
+    fun aBodyImageThePhoneCannotDecodeIsKeptAsWebP() = runBlocking {
+        val loader = ImageLoading.loader(context, 35, proxyAnswering(), avifProbe = { true })
+        loader.diskCache?.clear()
+        val src = com.ecency.core.render.ImageProxy().proxify("https://files.peakd.com/file/peakd-hive/alice/${System.nanoTime()}.jpg", forceProxy = true)
+        val url = com.ecency.core.render.ImageProxy.bodyVariant(src, 800, avif = true)
+        assertTrue("shown", loader.execute(ImageRequest.Builder(context).data(url).build()) is SuccessResult)
+        assertEquals(listOf("image/avif,image/webp,*/*", "image/webp,*/*"), accepts.toList())
+        val kept = loader.diskCache!!.openSnapshot(url)!!.use { loader.diskCache!!.fileSystem.read(it.data) { readByteArray() } }
+        assertTrue("the file that decodes is kept", kept.contentEquals(png))
     }
 
     /** An AVIF kept on disk from 4.0.1 on a phone that no longer asks for AVIF is still replaced, or it stays blank. */

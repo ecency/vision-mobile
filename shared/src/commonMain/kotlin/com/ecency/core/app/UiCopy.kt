@@ -106,7 +106,7 @@ object UiCopy {
     val LOGIN: String get() = L.login.signin
     val LOGOUT: String get() = L.sideMenu.logout
     val MESSAGE: String get() = L.profile.message
-    /** "More" that loads the next page of a list. */
+    /** "More" that loads the next page of a list, or leads to the rest of a very long comment. */
     val LOAD_MORE: String get() = L.native.ui.loadMore
     val MUTED: String get() = L.community.muted
     val NEW: String get() = L.native.ui.new

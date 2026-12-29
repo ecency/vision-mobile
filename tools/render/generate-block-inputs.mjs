@@ -55,6 +55,7 @@ export const cases = {
   threespeak: 'https://3speak.tv/watch?v=spike-user/abcdefgh',
   youtube_short: 'https://www.youtube.com/shorts/dQw4w9WgXcQ',
   video_tag: '<video src="https://example.com/v.mp4" controls></video>',
+  media_files: '<video src="https://example.com/v.mp4" poster="https://example.com/p.jpg">a film</video>\n\n<audio src="https://example.com/a.mp3" controls>a song</audio>',
   vimeo: 'https://vimeo.com/123456789',
   iframe: '<iframe src="https://player.vimeo.com/video/123456789" width="640" height="360" frameborder="0"></iframe>',
   witnesses: 'Vote https://hivesigner.com/sign/account-witness-vote?witness=spike-user&approve=1',

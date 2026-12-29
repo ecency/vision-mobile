@@ -27,8 +27,7 @@ const post = [
 ]
 
 // IDNA validity (UTS 46 with CheckBidi and CheckJoiners, as the URL standard runs it):
-// Punycode labels, joiners, leading combining marks and bidi labels, including hosts under
-// the embed allow list's .dapplr.in suffix.
+// Punycode labels, joiners, leading combining marks and bidi labels, in a host of two and of three labels.
 const idnaLabels = [
   'xn--a', 'xn--', 'a.xn--', 'xn--ls8h', 'XN--LS8H', 'xn--zz-', 'xn--0ca', 'xn--a-ecp', 'xn--ab--c', 'xn--4db',
   'xn--1-zhc', 'xn--www-youtube', '-a-', 'ab--c', 'a..b',

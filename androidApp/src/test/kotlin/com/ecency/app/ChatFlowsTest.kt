@@ -277,6 +277,9 @@ class ChatFlowsTest {
     /** The pages of [channelId] read so far (`GET /channels/{id}/posts[?before=...]`, not a single post's calls). */
     private fun postReads(channelId: String) = node.chat.sent.count { it.method == "GET" && Regex("/channels/$channelId/posts(\\?|$)").containsMatchIn(it.url) }
 
+    /** Reads of the pages before the newest one. */
+    private fun olderReads(channelId: String) = node.chat.sent.count { it.method == "GET" && "/channels/$channelId/posts?before=" in it.url }
+
     /** A tap on a reply's quote scrolls to the quoted message and marks it a moment (an addition to RN). */
     @Test
     fun aTapOnAQuoteScrollsToTheQuotedMessage() {
@@ -286,11 +289,10 @@ class ChatFlowsTest {
         waitFor("chatRow:ch-ecency")
         compose.onNodeWithTag("chatRow:ch-ecency").performClick()
         waitFor("messages")
-        idleMain()
-        compose.waitForIdle()
         val quoted = node.chat.idOf("ch-ecency", com.ecency.core.app.DemoChat.LONG_MESSAGE)!!
         val reply = node.chat.idOf("ch-ecency", com.ecency.core.app.DemoChat.LONG_REPLY)!!
-        compose.onNodeWithTag("messages").performScrollToKey(reply)
+        // the list is there before its rows: scroll once the key is in it
+        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey(reply) }.isSuccess }
         idleMain()
         compose.waitForIdle()
         // the reply up near the top: the quoted message above it starts off screen
@@ -330,7 +332,7 @@ class ChatFlowsTest {
         idleMain()
         compose.waitForIdle()
         assertTrue("the first unread message is on screen", onScreen(hasTestTag("unreadMarker")))
-        assertEquals("only the newest page is read on opening", 1, postReads("ch-ecency"))
+        assertEquals("only the newest page is read on opening", 0, olderReads("ch-ecency"))
         assertFalse(hasTextNode("Older message 1:"))
         // scrolling up (to the oldest end) loads the pages before, down to "No more messages"
         compose.await("the oldest page") {
@@ -339,6 +341,7 @@ class ChatFlowsTest {
             exists("noMore")
         }
         assertTrue(hasTextNode("Older message 1:"))
+        assertTrue("the pages before are read then", olderReads("ch-ecency") > 0)
     }
 
     @Test
@@ -351,7 +354,7 @@ class ChatFlowsTest {
         compose.onNodeWithTag("chatRow:ch-dm-alice").performClick()
         waitUntil { hasTextNode("Do you have a minute?") }
         assertTrue("the newest message is on screen", onScreen(hasText("Do you have a minute?", substring = true)))
-        assertEquals(1, postReads("ch-dm-alice"))
+        assertEquals(0, olderReads("ch-dm-alice"))
         // a long message, and a reply from someone else with its quote above a long body (cut on iOS, owner report)
         val messageText = androidx.compose.ui.test.SemanticsMatcher("message text") { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("messageText:") == true }
         for (ending in listOf("the final words of the long reply", "the last line of the long message")) {
@@ -534,6 +537,32 @@ class ChatFlowsTest {
         waitUntil { navigator.state.top == AppScreen.Profile("spike-alice") }
     }
 
+    /** A bubble draws a message's first pictures and counts the others on the last one, whose tap opens the gallery with all of them. */
+    @Test
+    fun aMessageWithManyPicturesCountsTheRestAndTheGalleryHasThemAll() {
+        val album = "Album " + (1..6).joinToString(" ") { "https://x.com/$it.png" }
+        node.chat.incoming("ch-ecency", album)
+        node.chat.incoming("ch-ecency", "Pair https://x.com/1.png https://x.com/2.png")
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("composer")
+        waitUntil { exists("messages") }
+        fun pictures(text: String) = node.chat.idOf("ch-ecency", text)!!.let { id ->
+            compose.scrollListTo("messages", hasTestTag("bubble:$id"))
+            compose.onAllNodes(hasTestTag("messageImage:$id"))
+        }
+        val label = androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
+        fun read(text: String) = pictures(text).fetchSemanticsNodes().map { it.config[label] }
+        val image = com.ecency.core.app.UiCopy.IMAGE
+        assertEquals(listOf(listOf(image), listOf(image)), read("Pair https://x.com/1.png https://x.com/2.png"))
+        assertEquals(listOf(listOf(image), listOf(image), listOf(image), listOf(image, "2 more images")), read(album))
+        pictures(album)[3].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitFor("galleryPosition")
+        assertTrue(hasTextNode(com.ecency.core.app.UiCopy.preview(4, 6)))
+    }
+
     @Test
     fun aMessageShowsWebsInlineMarksAndKeepsAngleBrackets() {
         node.signIn()
@@ -581,6 +610,94 @@ class ChatFlowsTest {
         tap("groupCreate")
         waitUntil { (navigator.state.top as? AppScreen.ChatThread)?.type == "G" }
         assertEquals(listOf("spike-bob", "spike-carol"), node.body(node.chat.sent.last { it.url.endsWith("/group") })["usernames"]!!.toString().removeSurrounding("[", "]").split(",").map { it.trim('"') })
+    }
+
+    /** RN LinkPreview: the first line of a card says where it goes, also for TalkBack (the card is one element). */
+    @Test
+    fun aLinkCardStartsWithItsSite() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("linkCard")
+        val words = compose.onNodeWithTag("linkCard").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { it.text }
+        assertEquals(listOf("ECENCY.COM", "Fixture post", "A synthetic post for the demo."), words)
+    }
+
+    /** Opened by its id alone, as a link opens it: the reader is asked, and what they tap decides. */
+    @Test
+    fun aLinkToAChannelTheReaderIsNotInAsksBeforeItJoins() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        compose.runOnUiThread { navigator.push(AppScreen.ChatThread("ch-public")) }
+        waitFor("joinPrompt")
+        assertTrue(hasTextNode("You need to join this channel to view messages."))
+        assertFalse("nothing to write to", exists("composer"))
+        assertFalse("nobody to list", exists("members"))
+        compose.assertAccessible("the question to join")
+        assertFalse(node.chatCalls().any { it.startsWith("POST channels/ch-public") })
+        // it does not work: the reason stands there, and the button stays
+        node.chat.refuse["ch-public/join"] = 502 to "{}"
+        compose.onNodeWithTag("joinChannel").performClick()
+        waitUntil { hasTextNode("Request failed (502)") }
+        assertTrue(exists("joinChannel"))
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("joinChannel").performClick()
+        waitFor("composer")
+        waitUntil { hasTextNode("Public channel you have not joined.") && hasTextNode("Hive Devs") }
+        assertFalse(exists("joinPrompt"))
+        assertEquals(2, node.chatCalls().count { it == "POST channels/ch-public/join" })
+    }
+
+    /** A group opened by its id, as a restored one is, that the reader is not in any more: it says so, and nobody joins a group. */
+    @Test
+    fun aGroupTheReaderIsNotInOffersNothing() {
+        node.chat.refuse["ch-group/posts"] = 403 to """{"error":"forbidden"}"""
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-group")
+        compose.runOnUiThread { navigator.push(AppScreen.ChatThread("ch-group", "G")) }
+        waitFor("joinPrompt")
+        assertTrue(hasTextNode("You don't have access to this conversation."))
+        for (button in listOf("joinChannel", "members", "pinned", "groupOptions", "composer")) assertFalse(button, exists(button))
+        // in it again, all is offered
+        node.chat.refuse.clear()
+        compose.runOnUiThread { navigator.pop(); navigator.push(AppScreen.ChatThread("ch-group", "G")) }
+        waitFor("composer")
+        waitFor("groupOptions")
+        assertTrue(exists("members"))
+    }
+
+    /** Taken out while a sheet of the conversation is open: what it offers is gone with the conversation. */
+    @Test
+    fun anOpenSheetClosesWhenTheConversationIsGone() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-group")
+        compose.onNodeWithTag("chatRow:ch-group").performClick()
+        waitFor("groupOptions")
+        tap("groupOptions")
+        waitFor("chatOptionsSheet")
+        node.chat.refuse["/ch-group/"] = 403 to """{"error":"forbidden"}"""
+        // the connection comes back and the conversation is read again
+        node.chat.dropSockets()
+        waitFor("joinPrompt")
+        waitUntil { !exists("chatOptionsSheet") }
+    }
+
+    @Test
+    fun aChannelTheReaderCannotJoinSaysSo() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        node.chat.refuse["ch-public/join"] = 403 to """{"error":"forbidden"}"""
+        compose.runOnUiThread { navigator.push(AppScreen.ChatThread("ch-public")) }
+        waitFor("joinChannel")
+        compose.onNodeWithTag("joinChannel").performClick()
+        waitUntil { hasTextNode("You don't have access to this conversation.") }
+        assertFalse(exists("joinChannel"))
+        assertFalse(exists("composer"))
     }
 
     /** #3602 and #3603: "Ask Esie" opens her conversation; her name carries the official badge in the header, her messages and the list. */

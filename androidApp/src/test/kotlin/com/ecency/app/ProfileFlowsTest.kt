@@ -78,6 +78,12 @@ class ProfileNode {
     /** How many posts an account's blog (and posts) list has: "{sort}-one", then "{sort}-2" on. */
     @Volatile var postCount = 1
 
+    /** Bookmarks, favourites and followed tags have a second page. */
+    @Volatile var moreSaved = false
+
+    /** Pages after the first of bookmarks, favourites and followed tags do not load. */
+    @Volatile var moreFails = false
+
     /** Set, the chain's global properties (the wallet's read) wait for it. */
     @Volatile var holdGlobals: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
@@ -141,6 +147,12 @@ class ProfileNode {
         }
     }
 
+    private fun saved(path: String, first: String, second: String): HttpResult {
+        val start = "offset=0&" in path
+        return if (!start && moreFails) HttpResult(502, "")
+        else HttpResult(200, """{"data":[${if (start) first else second}],"pagination":{"limit":20,"offset":0,"has_next":${start && moreSaved}}}""")
+    }
+
     private val http = AuthHttp { request ->
         requests += request
         val path = request.url.substringAfter("/private-api/", "")
@@ -149,9 +161,9 @@ class ProfileNode {
                 HttpResult(200, """{"username":"tester","access_token":"access-tester","refresh_token":"refresh-tester","expires_in":604800}""")
             path.startsWith("pro-members") -> HttpResult(200, """{"members":["alice"],"count":1}""")
             path.startsWith("favorites-check") -> HttpResult(200, "false")
-            path.startsWith("bookmarks?") -> HttpResult(200, """{"data":[{"_id":"b1","author":"alice","permlink":"saved","timestamp":1}],"pagination":{"total":1,"limit":20,"offset":0,"has_next":false}}""")
-            path.startsWith("favorites?") -> HttpResult(200, """{"data":[{"_id":"f1","account":"bob","timestamp":1}],"pagination":{"total":1,"limit":20,"offset":0,"has_next":false}}""")
-            path.startsWith("favorite-tags?") -> HttpResult(200, """{"data":[{"tag":"photography"}],"pagination":{"total":1,"limit":100,"offset":0,"has_next":false}}""")
+            path.startsWith("bookmarks?") -> saved(path, """{"_id":"b1","author":"alice","permlink":"saved","timestamp":1}""", """{"_id":"b2","author":"carol","permlink":"older","timestamp":0}""")
+            path.startsWith("favorites?") -> saved(path, """{"_id":"f1","account":"bob","timestamp":1}""", """{"_id":"f2","account":"dave","timestamp":0}""")
+            path.startsWith("favorite-tags?") -> saved(path, """{"tag":"photography"}""", """{"tag":"travel"}""")
             path.isNotEmpty() -> HttpResult(200, "{}")
             else -> HttpResult(400, "{}")
         }
@@ -1121,6 +1133,32 @@ class ProfileFlowsTest {
         waitFor("tag:photography")
         compose.onNodeWithTag("btab:FAVORITES").performClick()
         waitFor("user:bob")
+    }
+
+    /** The next page did not load: the rows stay, the error stands below them, and Retry asks for that page once. */
+    @Test
+    fun theNextPageOfBookmarksCanBeAskedForAgain() {
+        node.signIn()
+        node.moreSaved = true
+        node.moreFails = true
+        launch(AppScreen.Bookmarks(0))
+        for ((tab, path, rows) in listOf(
+            Triple("BOOKMARKS", "bookmarks?", "user:alice" to "user:carol"),
+            Triple("FAVORITES", "favorites?", "user:bob" to "user:dave"),
+            Triple("TAGS", "favorite-tags?", "tag:photography" to "tag:travel"),
+        )) {
+            node.moreFails = true
+            compose.onNodeWithTag("btab:$tab").performClick()
+            waitFor("retry")
+            assertTrue(exists(rows.first))
+            assertEquals(2, node.privateCalls(path).size)
+            node.moreFails = false
+            compose.onNodeWithTag("retry").performClick()
+            waitFor(rows.second)
+            assertTrue(exists(rows.first))
+            assertFalse(exists("retry"))
+            assertEquals(3, node.privateCalls(path).size)
+        }
     }
 
     @Test

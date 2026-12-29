@@ -205,6 +205,12 @@ class BlockBuilderTest {
         )
     }
 
+    /** Web's render holds a media file of the author's host until play; the apps have no player for one, so neither the file nor its poster is ever asked for. */
+    @Test
+    fun aMediaFileOnTheAuthorsHostLeavesOnlyItsText() {
+        assertEquals(listOf(p(t("a film")), p(t("a song"))), build("media_files"))
+    }
+
     @Test
     fun parseIntMatchesJs() {
         assertEquals(42, BlockBuilder.parseIntJs(" 42s"))
@@ -271,6 +277,26 @@ class BlockBuilderTest {
         )
         assertEquals(listOf(Block.Table(listOf(Block.Table.Row(listOf(cell(true, t("h")), cell(false, t("d"))))))), build("table_no_head"))
         assertEquals(5, (build("table_wide").single() as Block.Table).maxHeaderColumns)
+    }
+
+    @Test
+    fun aTableWithTooManyColumnsGoesOnInOneBelow() {
+        val most = BlockBuilder.MAX_COLUMNS
+        fun tables(vararg cells: Int): List<List<List<String>>> {
+            val rows = cells.withIndex().joinToString("") { (r, n) -> "<tr>" + (1..n).joinToString("") { "<td>r$r c$it</td>" } + "</tr>" }
+            return BlockBuilder.build("<table>$rows</table>").map { t -> (t as Block.Table).rows.map { r -> r.cells.map { BlockText.of(it.blocks).trim() } } }
+        }
+        fun row(r: Int, cells: IntRange) = cells.map { "r$r c$it" }
+        assertEquals(listOf(listOf(row(0, 1..most), row(1, 1..2))), tables(most, 2))
+        assertEquals(
+            listOf(
+                listOf(row(0, 1..most), row(1, 1..most), row(2, 1..3)),
+                // a row that ends before the part is not in it
+                listOf(row(0, most + 1..2 * most), row(1, most + 1..most + 2)),
+                listOf(row(0, 2 * most + 1..2 * most + 5)),
+            ),
+            tables(2 * most + 5, most + 2, 3),
+        )
     }
 
     @Test

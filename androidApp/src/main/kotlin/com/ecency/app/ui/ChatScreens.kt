@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -71,11 +69,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -104,6 +106,7 @@ import com.ecency.core.app.ChatAvatar
 import com.ecency.core.app.ChatChannelAction
 import com.ecency.core.app.ChatEmoji
 import com.ecency.core.app.ChatItem
+import com.ecency.core.app.ChatJoin
 import com.ecency.core.app.ChatJoinGroupItem
 import com.ecency.core.app.ChatJoinItem
 import com.ecency.core.app.ChatLinkCard
@@ -359,15 +362,22 @@ private fun SearchRow(env: AppEnvironment, avatar: ChatAvatar, title: String, me
             meta?.let { Text(it, fontSize = 12.sp, color = colors.darkGray, maxLines = 1) }
         }
         if (action != null) {
-            Text(
-                action, color = colors.blueText, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, colors.blueText, RoundedCornerShape(16.dp)).clickable(onClick = onAction, role = Role.Button)
-                    .padding(horizontal = 14.dp, vertical = 6.dp).testTag(tag),
-            )
+            OutlinedPill(action, tag, onAction)
         } else {
             Box(Modifier.clip(CircleShape).clickable(onClick = onAction, role = Role.Button).padding(8.dp).testTag(tag)) { Glyph(AppIcon.CHAT, colors.blueText, 20.dp, description = UiCopy.MESSAGE) }
         }
     }
+}
+
+/** The button that joins a channel: in the search results and in place of a conversation the reader is not in. */
+@Composable
+private fun OutlinedPill(text: String, tag: String, onClick: () -> Unit) {
+    val colors = LocalEcencyColors.current
+    Text(
+        text, color = colors.blueText, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, colors.blueText, RoundedCornerShape(16.dp)).clickable(onClick = onClick, role = Role.Button)
+            .padding(horizontal = 14.dp, vertical = 6.dp).testTag(tag),
+    )
 }
 
 /** The chat is not connected (yet, or any more): a dot and "Connecting", in line under the search bar. */
@@ -600,9 +610,28 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
     // "Choose from Library" or "Choose from Files" (RN #3561: chat had no files route)
     var attachChoice by remember { mutableStateOf(false) }
     if (attachChoice) MediaSourceChooser(picker, "chatAttach") { attachChoice = false }
+    // the reader is not in the conversation any more: what is open over it offers nothing now
+    LaunchedEffect(s.join) {
+        if (s.join == null) return@LaunchedEffect
+        messageOptions = null
+        removeTarget = null
+        emojiFor = null
+        translate = null
+        reactors?.close()
+        reactors = null
+        pinned?.close()
+        pinned = null
+        members = false
+        groupOptions = false
+        rename = false
+        attachChoice = false
+    }
 
     Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().imePadding().testTag("chatThread")) {
-        ChatHeader(s.title, s.official, s.memberCount, s.pinnedCount, onBack = actions.onBack, onMembers = { members = true }, onPinned = { pinned = model.pinnedModel() }, onOptions = if (s.isGroup) ({ groupOptions = true }) else null)
+        ChatHeader(
+            s.title, s.official, s.memberCount, s.pinnedCount, onBack = actions.onBack, onMembers = if (s.join == null) ({ members = true }) else null,
+            onPinned = { pinned = model.pinnedModel() }, onOptions = if (s.isGroup && s.join == null) ({ groupOptions = true }) else null,
+        )
         if (s.showDmWarning) DmWarning(onDismiss = model::dismissDmWarning, onSettings = actions.onSettings)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             PullToRefreshBox(isRefreshing = s.isRefreshing, onRefresh = { scope.launch { model.refreshAndWait() } }, modifier = Modifier.fillMaxSize()) {
@@ -617,7 +646,7 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                                         onLongPress = { messageOptions = item },
                                         onProfile = actions.onProfile,
                                         onLink = actions.onLink,
-                                        onImage = { url -> gallery = item.images to item.images.indexOf(url).coerceAtLeast(0) },
+                                        onImage = { index -> gallery = item.images to index },
                                         onReaction = { model.react(item, it) },
                                         onReactors = { reactors = model.reactorsModel(item, it).also { r -> r.start() } },
                                         highlighted = item.id == s.highlightId,
@@ -652,10 +681,11 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                     modifier = Modifier.align(Alignment.Center).padding(32.dp).testTag("threadEmpty"),
                 )
             }
+            s.joinNotice?.let { JoinPrompt(it, s.join, s.error, onJoin = model::join, Modifier.align(Alignment.Center)) }
         }
         s.typing?.let { Text("•••  $it", color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp).testTag("typing")) }
         s.banText?.let { BanNotice(it) }
-        Composer(env, model, s, onAttach = { attachChoice = true })
+        if (s.join == null) Composer(env, model, s, onAttach = { attachChoice = true })
     }
 
     messageOptions?.let { item ->
@@ -727,7 +757,7 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
 }
 
 @Composable
-private fun ChatHeader(title: String, official: Boolean, members: Int, pinned: Int, onBack: () -> Unit, onMembers: () -> Unit, onPinned: () -> Unit, onOptions: (() -> Unit)?) {
+private fun ChatHeader(title: String, official: Boolean, members: Int, pinned: Int, onBack: () -> Unit, onMembers: (() -> Unit)?, onPinned: () -> Unit, onOptions: (() -> Unit)?) {
     val colors = LocalEcencyColors.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.clip(CircleShape).clickable(onClick = onBack, role = Role.Button).padding(6.dp).testTag("back")) { Glyph(AppIcon.BACK, colors.icon, 24.dp, description = UiCopy.BACK) }
@@ -735,7 +765,7 @@ private fun ChatHeader(title: String, official: Boolean, members: Int, pinned: I
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("threadTitle"))
             if (official) OfficialBadge(Modifier.padding(start = 6.dp))
         }
-        HeaderChip(AppIcon.MEMBERS, if (members > 0) com.ecency.core.l10n.LocaleFormat.integer(members.toLong()) else null, ChatUiCopy.MEMBERS, "members", onMembers)
+        if (onMembers != null) HeaderChip(AppIcon.MEMBERS, if (members > 0) com.ecency.core.l10n.LocaleFormat.integer(members.toLong()) else null, ChatUiCopy.MEMBERS, "members", onMembers)
         if (pinned > 0) HeaderChip(AppIcon.PIN, com.ecency.core.l10n.LocaleFormat.integer(pinned.toLong()), ChatUiCopy.PINNED_MESSAGES, "pinned", onPinned)
         if (onOptions != null) HeaderChip(AppIcon.MORE, null, ChatUiCopy.GROUP_OPTIONS, "groupOptions", onOptions)
     }
@@ -751,6 +781,18 @@ private fun HeaderChip(icon: AppIcon, count: String?, description: String, tag: 
     ) {
         Glyph(icon, colors.icon, 20.dp, description = description)
         count?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.text, modifier = Modifier.padding(start = 4.dp)) }
+    }
+}
+
+/** In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work. */
+@Composable
+private fun JoinPrompt(notice: String, join: ChatJoin?, error: String?, onJoin: () -> Unit, modifier: Modifier) {
+    val colors = LocalEcencyColors.current
+    Column(modifier.padding(32.dp).testTag("joinPrompt"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(notice, color = colors.darkGray, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (join == ChatJoin.ASK) OutlinedPill(ChatUiCopy.JOIN, "joinChannel", onJoin)
+        if (join == ChatJoin.JOINING) Spinner(size = 24.dp)
+        error?.let { Text(it, color = colors.redText, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }
 
@@ -843,17 +885,13 @@ private fun MessageBlocks(blocks: List<ChatBlock>, id: String, own: Boolean, col
 
 @Composable
 private fun MessageBlock(block: ChatBlock, id: String, own: Boolean, color: Color, onLink: (String) -> Unit) {
-    val colors = LocalEcencyColors.current
     when (block) {
         is ChatParagraphBlock -> Text(messageText(block.spans, own, onLink), color = color, fontSize = 15.sp, modifier = Modifier.testTag("messageText:$id"))
         is ChatHeadingBlock -> Text(
             messageText(block.spans, own, onLink), color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics { heading() }.testTag("messageHeading:$id"),
         )
-        is ChatQuoteBlock -> Row(Modifier.height(IntrinsicSize.Min).testTag("messageQuote:$id")) {
-            Box(Modifier.width(3.dp).fillMaxHeight().background(if (own) Color.White.copy(alpha = 0.7f) else colors.blue))
-            Box(Modifier.padding(start = 8.dp)) { MessageBlocks(block.blocks, id, own, color, onLink) }
-        }
+        is ChatQuoteBlock -> QuotedColumn(own, Modifier.testTag("messageQuote:$id")) { MessageBlocks(block.blocks, id, own, color, onLink) }
         is ChatListBlock -> Column(Modifier.testTag("messageList:$id"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             for (entry in block.items) {
                 Row {
@@ -870,6 +908,19 @@ private fun MessageBlock(block: ChatBlock, id: String, own: Boolean, color: Colo
     }
 }
 
+/** Quoted text after a bar on its start side, drawn as tall as the text turned out: a quote is laid out once. */
+@Composable
+internal fun QuotedColumn(own: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val colors = LocalEcencyColors.current
+    Box(
+        modifier.drawBehind {
+            val bar = 3.dp.roundToPx().toFloat()
+            val x = if (layoutDirection == LayoutDirection.Rtl) size.width - bar else 0f
+            drawRect(if (own) Color.White.copy(alpha = 0.7f) else colors.blue, topLeft = Offset(x, 0f), size = size.copy(width = bar))
+        }.padding(start = 3.dp).padding(start = 8.dp),
+    ) { content() }
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubble(
@@ -878,7 +929,8 @@ private fun MessageBubble(
     onLongPress: () -> Unit,
     onProfile: (String) -> Unit,
     onLink: (String) -> Unit,
-    onImage: (String) -> Unit,
+    /** A tap on a picture: its place among the message's images. */
+    onImage: (Int) -> Unit,
     onReaction: (String) -> Unit,
     onReactors: (String) -> Unit,
     /** The message a tapped quote led to: its row is tinted a moment. */
@@ -918,11 +970,8 @@ private fun MessageBubble(
                 }
                 item.quote?.let { q -> QuoteBox(q, own, onClose = null, onOpen = { onQuote(q.postId) }, onLongPress = onLongPress) }
                 if (item.blocks.isNotEmpty()) MessageBlocks(item.blocks, item.id, own, text, onLink)
-                item.images.forEach { url ->
-                    AsyncImage(
-                        url, contentDescription = UiCopy.IMAGE, contentScale = ContentScale.Crop,
-                        modifier = Modifier.padding(top = 6.dp).size(220.dp, 160.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { onImage(url) },
-                    )
+                item.shownImages.forEachIndexed { i, url ->
+                    MessageImage(url, if (i == item.shownImages.lastIndex) item.moreImages else 0, Modifier.testTag("messageImage:${item.id}")) { onImage(i) }
                 }
                 item.card?.let { LinkCard(it, own) { onLink(it.openUrl) } }
                 // the time on the trailing side, as chat apps put it
@@ -957,6 +1006,20 @@ private fun MessageBubble(
     }
 }
 
+/** A picture of a message, cropped to its box. The last one drawn says how many [more] the gallery has. */
+@Composable
+private fun MessageImage(url: String, more: Int, modifier: Modifier, onOpen: () -> Unit) {
+    Box(Modifier.padding(top = 6.dp).size(220.dp, 160.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onOpen).then(modifier)) {
+        AsyncImage(url, contentDescription = UiCopy.IMAGE, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        if (more > 0) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+            Text(
+                ChatUiCopy.moreImages(more), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = ChatUiCopy.moreImagesLabel(more) },
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuoteBox(quote: ChatQuote, own: Boolean, onClose: (() -> Unit)?, onOpen: (() -> Unit)? = null, onLongPress: (() -> Unit)? = null) {
@@ -983,6 +1046,8 @@ private fun LinkCard(card: ChatLinkCard, own: Boolean, onOpen: () -> Unit) {
     Column(Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (own) Color.White.copy(alpha = 0.15f) else colors.background).clickable(onClick = onOpen, role = Role.Button).testTag("linkCard")) {
         card.image?.takeIf { it.isNotEmpty() }?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(120.dp)) }
         Column(Modifier.padding(8.dp)) {
+            // whole, however long: a site is told by its end
+            Text(card.site, fontSize = 11.sp, color = if (own) Color.White.copy(alpha = 0.85f) else colors.darkGray)
             Text(card.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (own) Color.White else colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (card.summary.isNotEmpty()) Text(card.summary, fontSize = 12.sp, color = if (own) Color.White.copy(alpha = 0.85f) else colors.darkGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

@@ -181,6 +181,50 @@ final class LayoutPolishTests: XCTestCase {
         XCTAssertLessThan(box.width, 110, "no empty icon slot")
     }
 
+    /// Under a list and in place of one, what asks again is a button to the eye: the text blue, whatever the tint and in a List too.
+    func testWhatAsksForAFailedListAgainIsBlue() throws {
+        let size = CGSize(width: 390, height: 500)
+        let error = AppError(kind: .network, message: "Network error.", retryable: true)
+        for scheme in [ColorScheme.light, .dark] {
+            let theme = AppTheme.of(scheme)
+            let views: [(String, AnyView)] = [
+                ("under a list", AnyView(InlineErrorRow(error: error) {})),
+                ("in a List", AnyView(List { InlineErrorRow(error: error) {}.listStateRow() }.listStyle(.plain).themedList())),
+                ("the leaderboard", AnyView(LoadFailedView {})),
+            ]
+            for (name, view) in views {
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
+                window.frame = CGRect(origin: .zero, size: size)
+                // Esie, blue herself, is drawn at the top: only what is below counts
+                window.rootViewController = UIHostingController(rootView: view.frame(maxHeight: .infinity).background(theme.background)
+                    .environment(\.appTheme, theme).environment(\.colorScheme, scheme).tint(theme.accent))
+                window.makeKeyAndVisible()
+                defer { window.isHidden = true }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 2
+                format.preferredRange = .standard
+                let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+                UIColor(theme.accentText).getRed(&r, green: &g, blue: &b, alpha: &a)
+                func near(_ value: UInt8, _ wanted: CGFloat) -> Bool { abs(CGFloat(value) - wanted * 255) < 6 }
+                let box = try XCTUnwrap(Bitmap(try XCTUnwrap(image.cgImage)).box { near($0.r, r) && near($0.g, g) && near($0.b, b) }, "\(name), \(scheme): nothing in the text blue")
+                XCTAssertGreaterThan(box.width, 40, "\(name), \(scheme): a word in it")
+            }
+        }
+    }
+
+    /// The marks of a chat list are signs in the message's colour at every depth, never an emoji in its own.
+    func testTheMarksOfAChatListAreInTheTextColour() throws {
+        for depth in 0..<4 {
+            let mark = ChatListItem(ordered: false, number: 1, depth: Int32(depth), blocks: []).marker
+            let drawn = try render(ZStack { Color.white; Text(verbatim: mark).font(.system(size: 40)).foregroundStyle(Self.pure) }, CGSize(width: 80, height: 80))
+            XCTAssertNotNil(drawn.box(Self.red), "level \(depth + 1)")
+            XCTAssertNil(drawn.box { $0.r < 100 }, "level \(depth + 1) has a colour of its own")
+        }
+    }
+
     /// The header picture stays inside the drawer: the red behind it, past the drawer's trailing edge, still shows.
     func testTheDrawerHeaderIsCutToTheDrawerWidth() throws {
         // RN's 280 pt with its 164 pt header, and the drawer widened at the largest text with a taller header

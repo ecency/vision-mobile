@@ -93,6 +93,8 @@ class IframeSecurityTest {
             "//evil.example.com/x", "https://www.youtube.com.evil.example.com/embed/x", "https://evil.example.com/?u=https://www.youtube.com/embed/x",
             "https://www.youtube.com@evil.example.com/embed/x", "javascript&colon;alert(1)", "data:text/html,x", "/relative/path",
             "https://www.youtube.com/watch?v=x", " https://evil.example.com/x", "HTTPS://EVIL.EXAMPLE.COM/x", "http://evil.example.com/x",
+            // players GONE_PLAYER_REGEX names
+            "https://emb.d.tube/#!/a/b", "https://www.vimm.tv/a/embed", "https://player.dapplr.in/file/dapplr-videos/x.mp4",
         )) {
             val out = HtmlSanitizer.sanitize("""<iframe src="$src"></iframe>""", opts)
             assertEquals("", out, "src $src")
@@ -104,11 +106,6 @@ class IframeSecurityTest {
         for (html in listOf(
             """<iframe src="https://www.youtube.com/embed/x" frameborder="0" allowfullscreen></iframe>""",
             """<iframe src="https://open.spotify.com/embed/track/x" sandbox="allow-scripts allow-same-origin allow-popups" frameborder="0"></iframe>""",
-            """<iframe src="https://emb.d.tube/#!/a/b" sandbox="allow-scripts allow-same-origin" frameborder="0" allowfullscreen="true"></iframe>""",
-            // one label before .dapplr.in: the sanitizer allows any subdomain, but the iframe transform's DAPPLR_REGEX
-            // only one, so a deeper host such as player.eu.dapplr.in becomes the unsupported placeholder in a render
-            // (render-helper 2.5.52 does the same)
-            """<iframe src="https://player.dapplr.in/file/dapplr-videos/x.mp4" sandbox="allow-scripts allow-same-origin"></iframe>""",
         )) {
             val out = HtmlSanitizer.sanitize(html, opts)
             assertEquals(html, out)
