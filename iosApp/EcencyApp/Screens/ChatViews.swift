@@ -682,8 +682,11 @@ struct ChatThreadView: View {
     @State private var groupOptions = false
     @State private var onScreen = false
 
-    init(screen: AppScreenChatThread, env: AppEnvironment) {
-        _model = StateObject(wrappedValue: Observed(env.chat.threadModel(channelId: screen.channelId, type: screen.type), ownsModel: true))
+    /// [item]: its place in the navigation, which keeps the conversation's model (`AppContainer.work`).
+    init(item: Int64, screen: AppScreenChatThread, app: AppContainer) {
+        _model = StateObject(wrappedValue: app.work(item) {
+            Observed(app.env.chat.threadModel(channelId: screen.channelId, type: screen.type), ownsModel: true)
+        })
     }
 
     private var thread: ChatThreadModel { model.model as! ChatThreadModel }

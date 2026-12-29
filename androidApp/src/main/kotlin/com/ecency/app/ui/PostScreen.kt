@@ -237,7 +237,7 @@ fun PostScreen(
             val p = state.post
             if (p != null && feedx != null) {
                 // RN header edit icon: own content only
-                if (me != null && me == p.author) {
+                if (me != null && me == p.author && !p.isTakenDown) {
                     androidx.compose.foundation.layout.Box(
                         Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { actions.onScreen(AppScreen.of(com.ecency.core.app.RouteName.EDITOR, "${p.author}/${p.permlink}")) }.padding(12.dp).testTag("editPost"),
                     ) { Glyph(AppIcon.EDIT, colors.darkGray, 22.dp, description = UiCopy.EDIT) }
@@ -258,7 +258,7 @@ fun PostScreen(
                 val counted = CountingListScope(this)
                 with(counted) {
                 when {
-                    state.notFound -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, ReadingUiCopy.THIS_POST_DOES_NOT, Modifier.padding(top = 48.dp)) }
+                    state.notFound -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, state.missingText, Modifier.padding(top = 48.dp)) }
                     state.post == null && state.error != null -> item {
                         ErrorBlock(state.error!!, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry)
                     }

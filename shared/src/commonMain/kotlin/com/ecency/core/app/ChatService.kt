@@ -185,11 +185,13 @@ class ChatService internal constructor(private val env: AppEnvironment) {
             epoch++
             cache.clear()
             inFlight.clear()
+            typed.clear()
         } else {
             for (u in usernames) {
                 accountEpochs[u] = (accountEpochs[u] ?: 0) + 1
                 cache.remove(u)
                 inFlight.remove(u)
+                typed.keys.removeAll { it.first == u }
             }
         }
         // channel titles, DM partners, renames and closed notices are kept by channel id: whatever a departed account
@@ -202,6 +204,22 @@ class ChatService internal constructor(private val env: AppEnvironment) {
             renames.remove(id)
             seenBy.remove(id)
         }
+    }
+
+    // ---- what was typed ----
+
+    /** What was typed and not sent, by account and channel: in memory only. */
+    private val typed = mutableMapOf<Pair<String, String>, ChatTyped>()
+
+    /** [username]'s time on this device: another one after they left ([forget]). */
+    internal fun visit(username: String): Any = key(username)
+
+    internal fun typed(username: String, channelId: String): ChatTyped? = typed[username to channelId]
+
+    /** What a conversation's composer holds now (null: nothing). Not kept for an account that left since [visit]. */
+    internal fun keepTyped(username: String, visit: Any?, channelId: String, what: ChatTyped?) {
+        if (visit != key(username)) return
+        if (what == null) typed.remove(username to channelId) else typed[username to channelId] = what
     }
 
     // ---- badge ----

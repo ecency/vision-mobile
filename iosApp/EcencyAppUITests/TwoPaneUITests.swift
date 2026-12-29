@@ -94,6 +94,29 @@ final class TwoPaneUITests: XCTestCase {
         XCTAssertTrue(element(app, "post-views").exists)
     }
 
+    /// The pane's screen is behind the menu as it was left, and after a turn in front of the list: what is typed stays.
+    func testWhatIsTypedInAChatStaysBehindTheUserMenuAndAfterATurn() throws {
+        let app = try launch(["-startTab", "CHATS"])
+        let row = element(app, "chat-row-ch-ecency")
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        let composer = element(app, "chat-composer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.focusAndType("half a sen")
+        element(app, "pane-menu").tap()
+        XCTAssertTrue(element(app, "drawer-main").waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard for a hidden field")
+        app.buttons["account-menu"].tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "half a sen")
+        let before = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = before }
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(element(app, "chat-back").waitForExistence(timeout: 10), "one column")
+        XCTAssertEqual(composer.value as? String, "half a sen")
+    }
+
     func testAChatOpensBesideTheChatListWithoutABackButton() throws {
         let app = try launch(["-startTab", "CHATS"])
         let row = element(app, "chat-row-ch-ecency")
