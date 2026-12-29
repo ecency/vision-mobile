@@ -575,7 +575,7 @@ Rerun both after bumping remarkable, autolinker or render-helper. Fixture inputs
 
 ## Post HTML: DOM and sanitizer
 
-`shared/src/commonMain/kotlin/com/ecency/core/render/dom` and `.../render/sanitize` port the HTML layer of `@ecency/render-helper` 2.6.5 to pure Kotlin: the xmldom 0.9.12 `text/html` parser and serializer (a small mutable DOM the post transforms run on), the htmlparser2 + dom-serializer repair path render-helper takes when xmldom rejects a body, and `sanitizeHtml` (xss 1.0.15 with render-helper's whitelist and hooks). `RenderBodyParser` mirrors the parse step of `markdownToHTML`, including its fallbacks.
+`shared/src/commonMain/kotlin/com/ecency/core/render/dom` and `.../render/sanitize` port the HTML layer of `@ecency/render-helper` 2.6.6 to pure Kotlin: the xmldom 0.9.12 `text/html` parser and serializer (a small mutable DOM the post transforms run on), the htmlparser2 + dom-serializer repair path render-helper takes when xmldom rejects a body, and `sanitizeHtml` (xss 1.0.15 with render-helper's whitelist and hooks). `RenderBodyParser` mirrors the parse step of `markdownToHTML`, including its fallbacks.
 
 Golden fixtures come from the JS packages themselves (synthetic inputs only, plus seeded random combinations):
 
@@ -598,10 +598,9 @@ Everything above is compared byte for byte; the only exceptions are listed in co
 
 - **Iframe host allow list (security): now upstream.** Until 2.5.42 the port alone dropped an iframe `src` outside the embed allow list and author `sandbox` tokens beyond `iframe()`'s grants. render-helper 2.5.45 (#1919) enforces both in its own sanitizer on every path, gives a refused src `iframe()`'s spelling one more try (`EmbedSrc.canonicalEmbedSrc`) and drops an iframe left without a src; the port does the same, so `DomGoldenTest.securityDeviations` is empty and `TransformDeviations` lists nothing for it.
 - **Very deep nesting (robustness).** In very deep nesting render-helper gives sanitize-only output; the Kotlin repair is iterative and returns the repaired, fully closed body (`DomGoldenTest.deepNestingPastTheJsStackIsRepaired`).
-- **Budgets of one render.** Marks, inline notes and quotes are counted and end as in render-helper (`InlineRules.bounded`, `BlockRules.blockquote`; `PathologicalRenderTest.openMarksEndWhereRenderHelperEndsThem`, `quotesEndWhereRenderHelperEndsThem`); a chat message is one render. Behind that the port has a budget in proportion to the text, far above real posts (`Env.spend`); past it the rest stays as typed. Notes nest 20 levels, as other marks do (`MarkdownTest.notesInsideNotesStopAtTheNestingLimit`). The HTML parser and a card's picture search have budgets of the same kind (`tagBudget`). `RenderBudgetTest` holds each of them, the parser's as one it is given.
+- **Budgets of one render.** Marks, links, notes, code, tags and quotes are counted and end as in render-helper (`InlineRules.bounded`, `BlockRules.blockquote`; `PathologicalRenderTest.openMarksEndWhereRenderHelperEndsThem`, `quotesEndWhereRenderHelperEndsThem`), and so do the tags without an end in the HTML parser (`XmlDomParser`); a chat message is one render. Behind that the port has a budget in proportion to the text, far above real posts (`Env.spend`); past it the rest stays as typed. A card's picture search has one too (`tagBudget`). `RenderBudgetTest` holds each of them.
 - **Digits between entities in a summary.** A digit between entities stays a digit: the stand-ins are read from left to right (`RenderSafeTest.aDigitBetweenEntitiesStaysInTheSummary`).
 - **Very long web addresses.** An address longer than the picture proxy takes (2,048 characters), or of several lines, is a plain link, and a player with one shows its address: the post, profile and video patterns read only what `Helper.isAddress` accepts (`RenderSafeTest.anAddressTooLongToReadIsAPlainLink`).
-- **Video addresses in the text of an HTML block.** An address there is everything between two spaces. Each YouTube address becomes its player, the words around it stay, and its video and start time are read from that address alone (`VideoTextTest`; the recorded cases it changes are in `TransformDeviations`).
 
 ### URLs and IDNA
 
@@ -643,7 +642,7 @@ A link to another Hive post on a line of its own (`Block.PostPreview`) is a card
 
 ## Render pipeline
 
-`shared/src/commonMain/kotlin/com/ecency/core/render` reproduces `@ecency/render-helper` 2.6.5 end to end in pure Kotlin (JS is only the offline oracle):
+`shared/src/commonMain/kotlin/com/ecency/core/render` reproduces `@ecency/render-helper` 2.6.6 end to end in pure Kotlin (JS is only the offline oracle):
 
 - `RenderHelper(proxyBase)` is the entry point: `renderPostBody(body | Entry, forApp, parentDomain, seoContext, options)`, `postBodySummary(body | Entry, length, platform)`, `catchPostImage(Entry | body, width, height, fast)`, `getEntryImageRawUrl`, `getEntryCardImageRawUrl` and `simpleMarkdownToHTML`. The app's `renderPostBody(post, true, false)` plus `setProxyBase(imageServer)` becomes `RenderHelper(imageServer).renderPostBody(post.body, forApp = true)`.
 - `methods/` holds the transforms (traverse, a, img, iframe, text, linkify, clean-reply, markdown-to-html), the helpers and the regex constants. Per-element regexes go through `JsRegex`, which translates the JS source so the JVM and Kotlin/Native engines match JS (`.`, `$`, `\s`, ASCII-only `/i`); hot and whole-body patterns are hand-written scanners (`Scanners`, `Linkify`, `CatchPostImage`).

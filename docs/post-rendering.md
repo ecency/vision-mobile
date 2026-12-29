@@ -20,7 +20,7 @@ mismatches only.
 
 WebView is used only for third-party video players after the user taps a thumbnail.
 
-## Custom rules in the 2.6.5 port
+## Custom rules in the 2.6.6 port
 
 Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port has it
 (`render/methods` unless noted). Goldens: `TransformGoldenTest`; real content: the corpus run.
@@ -65,6 +65,8 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | (2.6.3) One render has a budget for marks and inline notes; the lines of a long paragraph are replaced in place | `markdown/InlineRules.bounded`, `dom/Dom.kt` `replaceChild` |
 | (2.6.4, vision-web#2317) A definition stands in the block of its term. A line without `>` goes on with the quote's paragraph and starts nothing, wherever it stands in the text. The quotes of one render share a budget (`BlockRules.MAX_LINES_AHEAD`) | `markdown/BlockRules.deflist`, `BlockRules.blockquote` |
 | (2.6.5, vision-web#2324) Frames of the players `GONE_PLAYER_REGEX` names are links to the address their author wrote (`https:` before one that starts with `//`), read as every other link; a link to a DTube video stays a link with the text or picture it has. Links to Hive posts on `dapplr.in` open the post as before | `Scanners.isGonePlayer`, `IframeMethod`, `AMethod`, `sanitize/EmbedSrc` |
+| (2.6.6, vision-web#2327) In the text of an HTML block a video's address ends where the address ends: words written directly against it stay, and each of several videos has its player, the pictures of the further ones loaded late. A tag keeps the first 100 attributes, and the sanitizer reads its first 200 words | `Traverse.kt` `TextMethod`, `ImgMethod`, `HtmlStringFixes.MAX_ATTRIBUTES`, `sanitize/SanitizeHtml.shortenedTag` |
+| (2.6.6) The budget of one render counts links, uses of notes, code and tags too, and what a definition adds to the page; 2,000 uses of notes; no mark deeper than 20 links and notes. A document has a limit for tags without an end | `markdown/InlineRules.bounded`, `markdown/Token.kt` `Env.waste`, `dom/XmlDomParser` |
 
 RN app rules outside render-helper (`src/components/postHtmlRenderer`): `<center>` to `text-center`
 and span flattening are in `BlockBuilder`; the waves image grid is `BuildOptions.waves`; the waves
