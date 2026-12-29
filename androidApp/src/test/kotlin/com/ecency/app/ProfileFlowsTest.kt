@@ -1028,6 +1028,55 @@ class ProfileFlowsTest {
         assertFalse(exists("imageUploading"))
     }
 
+    private fun chooseTheCameraFor(image: String) {
+        compose.onNodeWithTag(image).performClick()
+        waitFor("source:CAMERA")
+        compose.onNodeWithTag("source:CAMERA").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("the sheet closed") { idleMain(); !exists("mediaSourceSheet") }
+    }
+
+    /** Asks for a photo of the camera on Edit profile and answers the system's question; the actions started after it. */
+    private fun aProfilePhotoWith(answer: Int): List<String?> {
+        node.signIn()
+        launch(AppScreen.ProfileEdit)
+        waitFor("editAvatar")
+        val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+        chooseTheCameraFor("editAvatar")
+        compose.await("asked for the camera") { idleMain(); activity.lastRequestedPermission != null }
+        val asked = activity.lastRequestedPermission!!
+        assertEquals(listOf(android.Manifest.permission.CAMERA), asked.requestedPermissions.toList())
+        val before = generateSequence { activity.nextStartedActivity }.map { it.action }.toList()
+        assertFalse("the camera waits for the answer: $before", android.provider.MediaStore.ACTION_IMAGE_CAPTURE in before)
+        compose.runOnUiThread { compose.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(answer)) }
+        compose.waitForIdle()
+        return generateSequence { activity.nextStartedActivity }.map { it.action }.toList()
+    }
+
+    /** The app declares the camera for the scanner, so Android opens the camera app for it only once it is allowed. */
+    @Test
+    fun aProfilePhotoAsksForTheCameraAndOpensIt() {
+        val started = aProfilePhotoWith(android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertEquals(listOf<String?>(android.provider.MediaStore.ACTION_IMAGE_CAPTURE), started)
+    }
+
+    @Test
+    fun aRefusedCameraIsSaidOnEditProfile() {
+        assertEquals(emptyList<String?>(), aProfilePhotoWith(android.content.pm.PackageManager.PERMISSION_DENIED))
+        assertEquals(com.ecency.core.app.QrScanModel.PERMISSION_MESSAGE, env.ui.state.value.toast?.text)
+    }
+
+    @Test
+    fun aProfilePhotoWithoutACameraAppSaysSo() {
+        val app = org.robolectric.Shadows.shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>())
+        app.grantPermissions(android.Manifest.permission.CAMERA)
+        app.checkActivities(true)
+        node.signIn()
+        launch(AppScreen.ProfileEdit)
+        waitFor("editAvatar")
+        chooseTheCameraFor("editAvatar")
+        compose.await("the failure is said") { idleMain(); env.ui.state.value.toast?.text == com.ecency.core.app.UiCopy.SOMETHING_WRONG }
+    }
+
     /**
      * The window resizes for the keyboard (adjustResize, no system pan): the last field of the form, focused, and the
      * save button stay above the keyboard.

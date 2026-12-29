@@ -889,20 +889,32 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
             picking = null
         }
     }
+    // the camera app needs the camera permission the QR scanner declared; refused, it is said (RN's alert) and nothing waits
+    val cameraGate = rememberCameraGate {
+        picking = null
+        env.ui.toast(com.ecency.core.app.QrScanModel.PERMISSION_MESSAGE)
+    }
     fun open(field: ProfileField, from: com.ecency.core.app.ProfileImageSource) {
         picking = field.name
-        val opened = runCatching {
+        // no picker or camera on this device: a tap must not look like nothing happened (RN)
+        fun failed() {
+            picking = null
+            env.ui.toast(UiCopy.SOMETHING_WRONG)
+        }
+        val picker = if (field == ProfileField.AVATAR) avatarPicker else coverPicker
+        runCatching {
             when (from) {
-                com.ecency.core.app.ProfileImageSource.GALLERY -> (if (field == ProfileField.AVATAR) avatarPicker else coverPicker).pickFromLibrary()
-                com.ecency.core.app.ProfileImageSource.FILES -> (if (field == ProfileField.AVATAR) avatarPicker else coverPicker).pickFromFiles()
-                com.ecency.core.app.ProfileImageSource.CAMERA -> {
-                    val uri = com.ecency.app.EditorImages.newCameraUri(context)
-                    cameraUri = uri
-                    camera.launch(uri)
+                com.ecency.core.app.ProfileImageSource.GALLERY -> picker.pickFromLibrary()
+                com.ecency.core.app.ProfileImageSource.FILES -> picker.pickFromFiles()
+                com.ecency.core.app.ProfileImageSource.CAMERA -> cameraGate {
+                    runCatching {
+                        val uri = com.ecency.app.EditorImages.newCameraUri(context)
+                        cameraUri = uri
+                        camera.launch(uri)
+                    }.onFailure { failed() }
                 }
             }
-        }
-        if (opened.isFailure) picking = null
+        }.onFailure { failed() }
     }
     // above the keyboard: the form shrinks and keeps the focused field in view, SAVE rides on the keyboard
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().fitInside(androidx.compose.ui.layout.WindowInsetsRulers.Ime.current).testTag("profileEdit")) {
