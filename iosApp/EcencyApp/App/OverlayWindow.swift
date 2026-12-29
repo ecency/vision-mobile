@@ -69,7 +69,10 @@ final class OverlayWindow<Window: UIWindow> {
         removeWindow()
         onEvent(.gone)
         // the one going may still be listed
-        if let other = Self.appScene(besides: scene) { attach(to: other) }
+        guard let other = Self.appScene(besides: scene) else { return }
+        attach(to: other)
+        // in front already: it does not say so again
+        if other.activationState == .foregroundActive { onEvent(.activated) }
     }
 
     private func removeWindow() {
