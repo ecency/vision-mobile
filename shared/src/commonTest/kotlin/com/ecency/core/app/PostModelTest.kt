@@ -8,6 +8,7 @@ import com.ecency.core.api.repository.CommentSort
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.render.blocks.Block
 import com.ecency.core.render.blocks.BlockText
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -330,6 +331,40 @@ class PostModelTest {
         assertNull(model.current.error)
         assertNotNull(model.current.body)
         assertEquals(4, model.current.comments.size)
+        model.close()
+    }
+
+    /** The post stays, so nothing on screen would tell that it was not read again. */
+    @Test
+    fun aPullThatCouldNotReadThePostAgainSaysSo() = runTest {
+        var down = false
+        val app = TestApp(this) { req -> if (down) HttpResult(503, "") else handler()(this, req) }
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        val shown = model.current.body
+        assertNotNull(shown)
+        fun pull(): String? {
+            app.env.ui.clear()
+            backgroundScope.launch { model.refreshAndWait() }
+            testScheduler.advanceTimeBy(60_000)
+            testScheduler.runCurrent()
+            assertFalse(model.current.isRefreshing)
+            return app.env.ui.current.toast?.text
+        }
+        down = true
+        val said = pull()
+        assertEquals(ErrorKind.NETWORK, model.current.error?.kind)
+        assertEquals(model.current.error?.text, said)
+        assertEquals(shown, model.current.body)
+        // read again by itself, as after an edit: nobody asked, nothing is said
+        app.env.ui.clear()
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(model.current.error)
+        assertNull(app.env.ui.current.toast)
+        down = false
+        assertNull(pull())
         model.close()
     }
 
