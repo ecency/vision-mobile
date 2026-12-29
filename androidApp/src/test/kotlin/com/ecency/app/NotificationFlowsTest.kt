@@ -312,6 +312,37 @@ class NotificationFlowsTest {
         waitUntil { navigator.state.tab == AppTab.WALLET }
     }
 
+    /** The place in the list is kept over a visit to another tab or screen; only another filter starts at the top. */
+    @Test
+    fun comingBackToTheListKeepsItsPlaceAndAnotherFilterStartsAtTheTop() {
+        node.signIn()
+        node.older = (1..20).joinToString(",", "[", "]") {
+            """{"id":"old-$it","type":"follow","source":"carol","read":1,"timestamp":${node.nowS - 9000 - it},"follower":"carol"}"""
+        }
+        launch()
+        waitFor("notification:n-1")
+        fun scrollDown() {
+            waitUntil { env.notifications.current.items.size == 24 }
+            compose.onNodeWithTag("notificationRows").performScrollToKey("old-20")
+            waitFor("notification:old-20")
+            assertFalse(exists("notification:n-1"))
+        }
+        scrollDown()
+        compose.onNodeWithTag("notification:old-20").performClick()
+        waitUntil { navigator.state.top == AppScreen.Profile("carol") && !exists("notificationRows") }
+        navigator.pop()
+        waitFor("notificationRows")
+        assertTrue("the place after a notification", exists("notification:old-20"))
+        compose.onNodeWithTag("bottomTab:WAVES").performClick()
+        waitUntil { !exists("notificationRows") }
+        compose.onNodeWithTag("bottomTab:NOTIFICATION").performClick()
+        waitFor("notificationRows")
+        assertTrue("the place after another tab", exists("notification:old-20"))
+
+        compose.onNodeWithTag("notificationChip:MENTIONS").performClick()
+        waitFor("notification:n-1")
+    }
+
     @Test
     fun theFilterIsSentToTheApiAndMarkAllClearsTheBadge() {
         node.signIn()
