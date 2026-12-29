@@ -26,6 +26,14 @@ object EditorUiCopy {
     val AI_WRITING_ASSISTANT: String get() = L.aiAssist.title
     val ALLOW_ECENCY_TO_PUBLISH: String get() = L.native.ui.editor.allowEcencyToPublishForYou
     val ALLOW_VOTE_CHANGE: String get() = L.postPoll.configVoteChange
+    val POLL_ENDED_TITLE: String get() = L.native.ui.editor.pollEndedTitle
+    val POLL_ENDED_BODY: String get() = L.native.ui.editor.pollEndedBody
+    val POLL_ENDED_CHANGE: String get() = L.native.ui.editor.pollEndedChange
+    val LEAVE_TITLE: String get() = L.native.ui.editor.leaveTitle
+    val LEAVE_YES: String get() = L.native.ui.editor.leaveYes
+    val UPLOAD_UNFINISHED_TITLE: String get() = L.native.ui.editor.uploadUnfinishedTitle
+    val UPLOAD_UNFINISHED_BODY: String get() = L.native.ui.editor.uploadUnfinishedBody
+    val UPLOAD_UNFINISHED_PUBLISH: String get() = L.native.ui.editor.uploadUnfinishedPublish
     val APPLY: String get() = L.composeTranslate.apply
     val APPLY_TO_POST: String get() = L.aiAssist.applyButton
     val ARE_YOU_SURE: String get() = L.editor.alertPubBody

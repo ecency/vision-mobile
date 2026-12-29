@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +27,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecency.core.app.AppScreen
 import com.ecency.core.app.AppTab
+import com.ecency.core.app.EditorArgs
 import com.ecency.core.app.NavEntry
 import com.ecency.core.app.NavState
 import com.ecency.core.app.StateModel
@@ -48,6 +50,68 @@ class StackEntry internal constructor(val id: Long, val screen: AppScreen?) {
     internal fun close() {
         bag.values.forEach { (it as? StateModel<*>)?.close() ?: (it as? AutoCloseable)?.close() }
         bag.clear()
+    }
+}
+
+/** A sheet over an editor or a composer, by name: `var sheet by entry.get("sheet") { OpenSheet() }`. */
+typealias OpenSheet = OpenFor<String>
+
+/**
+ * What a sheet is open for (its name, a post) and the model it works on. Kept in the [StackEntry], not in composition: a
+ * recreated activity and the app lock take the composition away, and the recording, the paid answer or the text typed in
+ * the sheet must not go with it. The model closes when the sheet is closed, or gives way to another one. Main thread.
+ */
+@Stable
+class OpenFor<K : Any> : AutoCloseable {
+    private var what: K? by mutableStateOf(null)
+    private var model: StateModel<*>? = null
+    private val fields = mutableMapOf<String, MutableState<*>>()
+
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>): K? = what
+
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, next: K?) = show(next)
+
+    val isOpen: Boolean get() = what != null
+
+    private fun show(next: K?) {
+        if (next == what) return
+        model?.close()
+        model = null
+        fields.clear()
+        what = next
+    }
+
+    /** What is typed or chosen in the open sheet, for as long as it is open: `var url by form.field("url") { "" }`. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> field(name: String, initial: () -> T): MutableState<T> = fields.getOrPut(name) { mutableStateOf(initial()) } as MutableState<T>
+
+    /** The open sheet's model, made when it is first shown. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : StateModel<*>> model(create: () -> T): T = (model ?: create().also { model = it }) as T
+
+    /** The open sheet's model, if it was made. */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : StateModel<*>> peekModel(): T? = model as T?
+
+    override fun close() = show(null)
+}
+
+/** The quick composer that is open (a wave's, a reply's) with the [sheet] over it, kept as an [OpenSheet] is. */
+@Stable
+class OpenComposer<M : Any> : AutoCloseable {
+    val sheet = OpenSheet()
+    private var model: M? by mutableStateOf(null)
+
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>): M? = model
+
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, next: M?) {
+        if (next !== model) sheet.close()
+        model = next
+    }
+
+    override fun close() {
+        sheet.close()
+        model = null
     }
 }
 
@@ -98,6 +162,9 @@ class Navigator(
 
     /** The tabs' models (home feeds and their list positions). */
     val root = StackEntry(0, null)
+
+    /** What is open over the screens. */
+    val sheets = RootSheets()
     private val entries = mutableMapOf<Long, StackEntry>()
 
     /** The entry on top: the last pushed screen, or [root]. */
@@ -236,6 +303,15 @@ class Navigator(
         }
     }
 
+    /** [open] for what comes from outside the app (a notification, a link, a widget): it shows in front ([RootSheets.giveWay]). */
+    fun openArrived(entry: NavEntry, loggedIn: Boolean) {
+        sheets.giveWay()
+        open(entry, loggedIn)
+    }
+
+    /** The editor [id] works on another post's [args] now: the saved navigation opens it there, its entry and models stay. */
+    fun editorIs(id: Long, args: EditorArgs) = update(state.withEditor(id, args))
+
     /** The login screen left with nobody signed in: the link that waited for it ([NavState.afterLogin]) goes. */
     fun dropAfterLogin() = update(state.dropAfterLogin())
 
@@ -244,6 +320,7 @@ class Navigator(
 
     /** Drops every pushed entry's models (after a wipe) and returns to the Feed tab. */
     fun reset() {
+        sheets.close()
         root.close()
         update(state.reset())
     }
@@ -253,6 +330,7 @@ class Navigator(
         settle()
         entries.values.forEach { it.close() }
         entries.clear()
+        sheets.close()
         root.close()
         state = state.reset()
     }
@@ -276,13 +354,12 @@ class NavigationViewModel(handle: SavedStateHandle) : ViewModel() {
 
     /**
      * Opens [entry] (a launch link, a widget shortcut) once [env]'s accounts were read. In this view model's scope, not
-     * the activity's: the activity may be recreated before the accounts are read (the orientation it asks for at a
-     * launch, README "Android tablets"), and the link must still open.
+     * the activity's: the activity may be recreated before the accounts are read, and the link must still open.
      */
     fun openWhenAccountsRead(env: com.ecency.core.app.AppEnvironment, entry: NavEntry) {
         viewModelScope.launch {
             env.session.state.first { !it.isLoading }
-            navigator.open(entry, env.session.current.isLoggedIn)
+            navigator.openArrived(entry, env.session.current.isLoggedIn)
             env.entryOpened()
         }
     }

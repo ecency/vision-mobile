@@ -19,7 +19,7 @@ struct RootView: View {
                 NavigationStack(path: $app.path) {
                     TabsRoot(badges: app.badges, icons: app.launcherIcons)
                         .navigationDestination(for: NavItem.self) { item in
-                            DestinationView(screen: item.screen)
+                            DestinationView(item: item)
                                 // every pushed screen on the theme, also while it slides in (no system colour behind it)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(theme.background)
@@ -28,7 +28,7 @@ struct RootView: View {
                 }
                 .environment(\.heroNamespace, hero)
                 SideMenuDrawer()
-                MessagesOverlay(ui: app.ui, onOpen: { app.push($0) }, onEntry: { app.open(entry: $0) })
+                MessagesOverlay(ui: app.ui, onOpen: { app.giveWay(); app.push($0) }, onEntry: { app.openArrived($0) })
                 DigestSheetHost(env: app.env) // RN newsletterDigestSheet: the offer after an account's first post
                 OwnerKeySheetHost(env: app.env) // a stored key that is also the owner key: saved by its user, then removed
                 ShareSheetHost(env: app.env) // RN ShareIntentSheet: content another app shared (PlatformViews.swift)
@@ -56,7 +56,7 @@ struct RootView: View {
                 case .backupKeys: BackupKeysSheet(env: app.env)
                 case let .register(referral): RegisterSheet(referral: referral, env: app.env)
                 case let .browser(url): SafariView(url: url).ignoresSafeArea()
-                case let .video(url): VideoPlayerSheet(url: url)
+                case let .video(url, thumbnail): VideoPlayerSheet(url: url, thumbnail: thumbnail)
                 case let .gallery(urls, index): GallerySheet(urls: urls, index: index)
                 // ---- feed, posts and reading ----
                 case let .postMenu(r): PostMenuSheet(request: r)
@@ -79,6 +79,7 @@ struct RootView: View {
                 case let .delegateRc(name): RcDelegateSheet(to: name, env: app.env)
                 }
             }
+            .environment(\.holdSheet, { [weak app] held in app?.sheetHeld = held })
             .environmentObject(app)
             .environmentObject(app.session)
             .environmentObject(app.votes)
@@ -105,15 +106,7 @@ struct RootView: View {
         } message: {
             if let warning = app.env.ownerKeys.logoutMessage(text: nil, names: [app.session.state.username].compactMap { $0 }) { Text(warning) }
         }
-        // ---- login and accounts: expired session, link toasts, first-run terms, auth links ----
-        .alert(AccountCopy.shared.WARNING, isPresented: Binding(get: { app.session.state.expiredSession != nil },
-                                                          set: { if !$0 { app.env.session.dismissExpiredSession() } })) {
-            Button(UiCopy.shared.CANCEL, role: .cancel) { app.env.session.dismissExpiredSession() }
-            Button(AccountCopy.shared.VERIFY) {
-                app.env.session.requestLogin(username: app.session.state.expiredSession)
-                app.sheet = .login
-            }
-        } message: { Text(AccountCopy.shared.AUTH_EXPIRED) }
+        // ---- login and accounts: link toasts, first-run terms, auth links ----
         .themedFullScreenCover(isPresented: Binding(get: { !app.termsAccepted }, set: { _ in })) {
             WelcomeView(previouslyAccepted: app.termsPreviouslyAccepted) { app.acceptTerms() }
         }
@@ -128,7 +121,7 @@ struct RootView: View {
                 app?.push(screen)
             }
         }
-        // ---- accounts and shell gaps: delete confirmation, update prompt, announcement (ShellPromptsViews.swift) ----
+        // ---- accounts and shell gaps: delete confirmation, the prompts that open by themselves (ShellPromptsViews.swift) ----
         .background(ShellPromptsHost(env: app.env))
         // seasonal app icons: the one question before the first automatic switch (README "App icons")
         .background(LauncherIconQuestionHost(icons: app.launcherIcons, lock: app.lock))
@@ -147,13 +140,14 @@ struct RootView: View {
 }
 
 struct DestinationView: View {
-    let screen: AppScreen
+    let item: NavItem
+    private var screen: AppScreen { item.screen }
     @EnvironmentObject private var app: AppContainer
 
     var body: some View {
         switch screen {
         case let s as AppScreenPost:
-            PostScreen(author: s.author, permlink: s.permlink, env: app.env)
+            PostScreen(item: item.id, author: s.author, permlink: s.permlink, app: app)
         // ---- profile, social graph and bookmarks (ProfileViews.swift) ----
         case let s as AppScreenProfile:
             ProfileScreen(author: s.author, section: s.section, env: app.env)
@@ -203,9 +197,9 @@ struct DestinationView: View {
         case let s as AppScreenBotComments:
             BotCommentsView(author: s.author, permlink: s.permlink, env: app.env)
         // ---- editor and publishing (EditorViews.swift) ----
-        case let s as AppScreenEditor: EditorScreen(args: s.args, env: app.env)
+        case let s as AppScreenEditor: EditorScreen(item: item.id, args: s.args, app: app)
         case let s as AppScreenDrafts: DraftsScreen(tab: s.tab, env: app.env)
-        case is AppScreenAiImageGenerator: AiImageSheet(editor: nil, env: app.env)
+        case is AppScreenAiImageGenerator: AiImageSheet(Observed(app.env.aiImageScreenModel(), ownsModel: true), standalone: true)
         // ---- wallet (WalletViews.swift, TransferViews.swift) ----
         case let s as AppScreenAssetDetails: AssetDetailsView(symbol: s.symbol, env: app.env)
         case let s as AppScreenTransfer: TransferRouteView(screen: s)
@@ -213,7 +207,7 @@ struct DestinationView: View {
         case let s as AppScreenTrade: TradeView(fund: s.fund, env: app.env)
         case let s as AppScreenRedeem: RedeemView(screen: s, env: app.env)
         // ---- chats (ChatViews.swift) ----
-        case let s as AppScreenChatThread: ChatThreadView(screen: s, env: app.env)
+        case let s as AppScreenChatThread: ChatThreadView(item: item.id, screen: s, app: app)
         case let s as AppScreenPending:
             ComingSoonView(title: s.title).navigationTitle(s.title).navigationBarTitleDisplayMode(.inline)
         default:
@@ -237,4 +231,31 @@ struct MenuFailureAlert: ViewModifier {
             Text(actions.state.alert?.message ?? "")
         }
     }
+}
+
+// MARK: Sheets that stay in front
+
+private struct HoldSheetKey: EnvironmentKey {
+    static let defaultValue: (Bool) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    /// How a sheet over the app says that it holds what must not go with it (`AppContainer.giveWay`).
+    var holdSheet: (Bool) -> Void {
+        get { self[HoldSheetKey.self] }
+        set { self[HoldSheetKey.self] = newValue }
+    }
+}
+
+private struct HoldsSheet: ViewModifier {
+    let held: Bool
+    @Environment(\.holdSheet) private var hold
+
+    func body(content: Content) -> some View {
+        content.onChange(of: held, initial: true) { _, held in hold(held) }
+    }
+}
+
+extension View {
+    func holdsSheet(_ held: Bool) -> some View { modifier(HoldsSheet(held: held)) }
 }

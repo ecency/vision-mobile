@@ -1,5 +1,6 @@
 import EcencyCore
 import ImageIO
+import PhotosUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import EcencyApp
@@ -75,6 +76,7 @@ final class MediaPickingTests: XCTestCase {
         loading.track(Progress(totalUnitCount: 10), early)
         settle()
         XCTAssertNil(loading.fraction, "finished first: no bar")
+        XCTAssertFalse(loading.isShown)
         let slow = UUID()
         let progress = Progress(totalUnitCount: 10)
         loading.track(progress, slow)
@@ -87,6 +89,7 @@ final class MediaPickingTests: XCTestCase {
         settle()
         XCTAssertNil(loading.fraction)
         XCTAssertEqual(loading.message, MediaPicking.loadFailed)
+        XCTAssertTrue(loading.isShown, "the open sheet says why no video came")
         // cancel stops the download and the bar
         let next = Progress(totalUnitCount: 10)
         loading.track(next, UUID())
@@ -95,6 +98,17 @@ final class MediaPickingTests: XCTestCase {
         settle()
         XCTAssertTrue(next.isCancelled)
         XCTAssertNil(loading.fraction)
+    }
+
+    /// The library's sheet closes before its video is there (it may be in iCloud only): the answer finds its own way.
+    func testTheVideoLibraryIsClosedBeforeItsVideoArrives() {
+        var events: [String] = []
+        let library = VideoPicker {
+            events.append("closed")
+            return { url, _ in events.append(url == nil ? "nothing picked" : "video") }
+        }
+        library.makeCoordinator().picker(PHPickerViewController(configuration: PHPickerConfiguration()), didFinishPicking: [])
+        XCTAssertEqual(events, ["closed", "nothing picked"])
     }
 
     /// A cancelled or failed Files importer ends its request (the wave attach waits on it).

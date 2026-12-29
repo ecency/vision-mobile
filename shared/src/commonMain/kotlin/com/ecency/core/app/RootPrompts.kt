@@ -4,11 +4,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * The prompts that open by themselves over the app's root, in the order they get their turn: the question about a stored
- * owner key, a notice about an account's keys, the update prompt, an announcement, the email digest offer after a first
- * post. The store rating prompt is the system's own and is asked for last ([RootPromptsModel.mayAskForRating]).
+ * The prompts that open by themselves over the app's root, in the order they get their turn: a session that expired, the
+ * question about a stored owner key, a notice about an account's keys, the update prompt, an announcement, the email
+ * digest offer after a first post. The store rating prompt is the system's own and is asked for last
+ * ([RootPromptsModel.mayAskForRating]).
  */
-enum class RootPrompt { OWNER_KEY, ACCOUNT_NOTICE, UPDATE, ANNOUNCEMENT, DIGEST }
+enum class RootPrompt { SESSION_EXPIRED, OWNER_KEY, ACCOUNT_NOTICE, UPDATE, ANNOUNCEMENT, DIGEST }
 
 data class RootPromptState(
     /** The one prompt the apps draw now; null: none (also while locked and before the terms are accepted). */
@@ -21,11 +22,13 @@ object RootPromptRule {
      * - [blocked] (the app is locked, the welcome screen's terms are not accepted yet, a PIN pad or the keys screen
      *   is up, see [RootPromptsModel]): nothing shows;
      * - the prompt on screen ([showing]) stays until it is answered: a later one never replaces it, whatever its rank;
+     * - nothing opens over an open sheet ([AppEnvironment.sheetOpened]), which it would close with what was typed in it;
      * - otherwise the first of [pending] in [RootPrompt]'s order.
      */
-    fun pick(showing: RootPrompt?, blocked: Boolean, pending: Set<RootPrompt>): RootPrompt? = when {
+    fun pick(showing: RootPrompt?, blocked: Boolean, sheetOpen: Boolean, pending: Set<RootPrompt>): RootPrompt? = when {
         blocked -> null
         showing != null && showing in pending -> showing
+        sheetOpen -> null
         else -> RootPrompt.entries.firstOrNull { it in pending }
     }
 
@@ -36,8 +39,8 @@ object RootPromptRule {
 /**
  * Which root prompt shows. The models of the prompts keep deciding whether they have something to say; this one
  * decides whose turn it is ([RootPromptRule]), so two never show at once and none shows over the lock screen, a PIN pad,
- * the keys screen or the welcome screen (closed until the app's root reports it done, [AppEnvironment.setWelcomeDone]). Both apps draw
- * only [RootPromptState.prompt]. One per app.
+ * the keys screen, an open sheet or the welcome screen (closed until the app's root reports it done,
+ * [AppEnvironment.setWelcomeDone]). Both apps draw only [RootPromptState.prompt]. One per app.
  */
 class RootPromptsModel internal constructor(private val env: AppEnvironment) : StateModel<RootPromptState>(RootPromptState(), env.dispatchers) {
     init {
@@ -53,6 +56,8 @@ class RootPromptsModel internal constructor(private val env: AppEnvironment) : S
                 .combine(env.storageReset.state) { _, _ -> }
                 .combine(env.keysScreens) { _, _ -> }
                 .combine(env.push.asksPermission) { _, _ -> }
+                .combine(env.sheets) { _, _ -> }
+                .combine(env.session.state) { _, _ -> }
                 .collect { evaluate() }
         }
     }
@@ -71,6 +76,7 @@ class RootPromptsModel internal constructor(private val env: AppEnvironment) : S
             !env.welcomeDone.value || env.keysScreens.value > 0 || env.storageReset.current.needed
 
     private fun pending(): Set<RootPrompt> = buildSet {
+        if (env.session.current.expiredSession != null) add(RootPrompt.SESSION_EXPIRED)
         if (env.ownerKeys.current.question != null) add(RootPrompt.OWNER_KEY)
         if (env.accountNotices.current.notice != null) add(RootPrompt.ACCOUNT_NOTICE)
         if (env.updates.current.prompt != null) add(RootPrompt.UPDATE)
@@ -87,7 +93,7 @@ class RootPromptsModel internal constructor(private val env: AppEnvironment) : S
 
     private fun evaluate() {
         val ready = if (ownerKeyWaits) pending() - RootPrompt.OWNER_KEY else pending()
-        setState { RootPromptState(RootPromptRule.pick(it.prompt, blocked, ready)) }
+        setState { RootPromptState(RootPromptRule.pick(it.prompt, blocked, env.sheets.value > 0, ready)) }
         // a private key is on screen only while its question is
         if (current.prompt != RootPrompt.OWNER_KEY) env.ownerKeys.hide()
     }

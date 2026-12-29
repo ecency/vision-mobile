@@ -1008,6 +1008,110 @@ class NotificationsTest {
         assertTrue("2026-10-06T12:00:00" in broadcast)
     }
 
+    /** Rows that were asked for before they were marked arrive as unread: they show as read, like the ones on screen. */
+    @Test
+    fun rowsAskedForBeforeAMarkArriveAsRead() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("n1"), FakeNotificationsBackend.vote("n2"))
+        f.backend.unread[alice] = 2
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly()
+        for (mark in listOf<(NotificationsModel) -> Unit>({ it.markAllRead() }, { it.markFromPush("n1") })) {
+            val held = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { request -> if (request.url.endsWith("/notifications")) held.await() }
+            f.model.toggleQuickFilter(NotificationFilter.REPLIES)
+            f.step()
+            mark(f.model)
+            f.step()
+            held.complete(Unit)
+            f.idle()
+            assertEquals(listOf("n1", "n2"), f.model.current.items.map { it.id })
+            assertTrue(f.model.current.items.first().read)
+        }
+        // asked for after the mark, the server's word counts
+        f.model.refresh(); f.idle()
+        assertEquals(listOf("n1", "n2"), f.model.current.shown.map { it.id })
+    }
+
+    /** The mark was refused after such rows arrived: they are unread again, as the ones that were on screen. */
+    @Test
+    fun aRefusedMarkGivesTheRowsThatArrivedMeanwhileBackToo() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("n1"), FakeNotificationsBackend.vote("n2"))
+        f.backend.unread[alice] = 2
+        f.backend.markStatus = 500
+        f.start()
+        val page = CompletableDeferred<Unit>()
+        val mark = CompletableDeferred<Unit>()
+        f.app.authBackend.gate = { request -> if (request.url.endsWith("/notifications")) page.await() else if (request.url.endsWith("/mark")) mark.await() }
+        f.model.show()
+        f.step()
+        f.model.markAllRead()
+        f.step()
+        page.complete(Unit)
+        f.step()
+        assertEquals(listOf(true, true), f.model.current.items.map { it.read })
+        mark.complete(Unit)
+        f.idle()
+        assertEquals(listOf(false, false), f.model.current.items.map { it.read })
+
+        // one that went through is done, whether the rows came before or after its answer: a later refusal does not touch them
+        f.backend.unread[alice] = 0
+        for (last in listOf("/mark", "/notifications")) {
+            val held = CompletableDeferred<Unit>()
+            f.backend.markStatus = 200
+            f.app.authBackend.gate = { request -> if (request.url.endsWith(last)) held.await() }
+            f.model.toggleQuickFilter(NotificationFilter.REPLIES)
+            f.model.markAllRead()
+            f.step()
+            held.complete(Unit)
+            f.idle()
+            assertEquals(listOf(true, true), f.model.current.items.map { it.read }, last)
+            f.backend.markStatus = 500
+            f.model.markAllRead(); f.idle()
+            assertEquals(listOf(true, true), f.model.current.items.map { it.read }, "$last last")
+        }
+    }
+
+    /** The same while the pages on screen are read again together: the refusal comes between two of them. */
+    @Test
+    fun aMarkRefusedWhileThePagesAreReadAgainLeavesNoneOfThemRead() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..6).map { FakeNotificationsBackend.vote("n$it") }
+        f.backend.unread[alice] = 6
+        f.start()
+        f.model.show(); f.idle()
+        f.model.loadMore(); f.idle()
+        assertEquals(2, f.model.current.pages)
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val mark = CompletableDeferred<Unit>()
+        f.backend.markStatus = 500
+        f.app.authBackend.gate = { request ->
+            when {
+                request.url.endsWith("/mark") -> mark.await()
+                request.url.endsWith("/notifications") -> if ("\"since\":\"n3\"" in request.body.orEmpty()) second.await() else first.await()
+            }
+        }
+        val asked = f.backend.of("notifications").size
+        f.env.freshness.onBackground()
+        f.app.monotonic += Freshness.STALE_AFTER_MILLIS
+        f.env.freshness.onForeground()
+        f.model.onForeground()
+        f.step()
+        f.model.markAllRead()
+        f.step()
+        first.complete(Unit)
+        f.step()
+        mark.complete(Unit)
+        f.step()
+        second.complete(Unit)
+        f.idle()
+        assertEquals(asked + 2, f.backend.of("notifications").size, "both pages, once")
+        assertEquals(List(6) { false }, f.model.current.items.map { it.read })
+    }
+
     @Test
     fun markAllDoesNothingOffline() = runTest {
         val f = NotificationFixture(this)

@@ -18,7 +18,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.assertAny
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -60,13 +63,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.Collections
 
 /** Communities, search and explore against a scripted node (nothing on the network, nothing broadcast anywhere). */
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import com.ecency.app.ui.StackEntry
@@ -99,6 +102,9 @@ class EditorFlowsTest {
     /** When above 0, the drafts list answers this many pages of 20 ("Draft 1" newest), by the request's offset. */
     @Volatile private var draftPages = 0
 
+    /** The account's saved "Support Ecency" percent. */
+    @Volatile private var supportPercent = 0
+
     /** Paged drafts that are templates, by number; and, when set, a gate the later pages wait on. */
     @Volatile private var templateDrafts: Set<Int> = emptySet()
     @Volatile private var laterDraftPages: CompletableDeferred<Unit>? = null
@@ -129,7 +135,7 @@ class EditorFlowsTest {
                 path.startsWith("schedules?") -> wrapped("""[{"_id":"s1","title":"Later post","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}]""")
                 path.startsWith("images?") -> wrapped("""[{"_id":"i1","url":"https://images.example/one.jpg","created":"2026-10-01"}]""")
                 path.startsWith("fragments?") -> wrapped("""[{"id":"f1","title":"Footer","body":"Thanks for reading!"}]""")
-                path == "support-settings" -> HttpResult(200, """{"beneficiary_percent":0,"curation_percent":0}""")
+                path == "support-settings" -> HttpResult(200, """{"beneficiary_percent":$supportPercent,"curation_percent":0}""")
                 path == "points" -> HttpResult(200, """{"points":"1,000.000","unclaimed_points":"0"}""")
                 path == "ai-assist-price" && aiPricesDown -> HttpResult(502, "")
                 path == "ai-assist-price" -> HttpResult(200, """[{"action":"improve","cost":5,"free_remaining":0},{"action":"suggest_tags","cost":2,"free_remaining":1}]""")
@@ -193,6 +199,8 @@ class EditorFlowsTest {
     /** Multipart bodies that reached the scripted transcription endpoint. */
     private val transcribed: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    @Volatile private var clock = 1_791_288_000_000L
+
     /** A microphone that records nothing: no audio exists in these tests. */
     private val recorder = object : com.ecency.core.app.DictationRecorder {
         val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -227,7 +235,7 @@ class EditorFlowsTest {
             dispatchers = AppDispatchers(Dispatchers.Main, Dispatchers.Default, Dispatchers.IO),
             proxyBase = "https://i.ecency.com",
             debugKeyImport = true,
-            nowMillis = { 1_791_288_000_000L },
+            nowMillis = { clock },
             auth = AuthServices(http, node.auth.services.sockets),
         ).also {
             it.prefs.putString(com.ecency.core.app.FeedTabs.PREFS_KEY, "trending,hot,created,friends,communities")
@@ -606,6 +614,30 @@ class EditorFlowsTest {
         assertFalse(exists("aiAssistSheet"))
     }
 
+    /** An answer for a text that is not in the post any more: it asks before it replaces what is written now. */
+    @Test
+    fun anAiResultForAnotherTextAsksBeforeItReplacesThePost() {
+        launchSignedIn()
+        openEditor()
+        write(body = longBody)
+        compose.onNodeWithTag("toolAiAssist").performScrollTo().performClick()
+        waitFor("aiAction:improve")
+        assertFalse("the whole text is sent", exists("aiPartOnly"))
+        tap("aiAction:improve")
+        compose.onNodeWithTag("aiText", useUnmergedTree = true).performTextReplacement("Something else that is long enough to be improved by the assistant.")
+        tap("aiSubmit")
+        waitFor("aiResult")
+        tap("aiApply")
+        waitFor("aiReplaceText")
+        tap("aiReplaceNo")
+        assertEquals(longBody, model().current.body)
+        tap("aiApply")
+        waitFor("aiReplaceYes")
+        tap("aiReplaceYes")
+        waitUntil { model().current.body == "Text improved by the scripted assistant." }
+        assertFalse(exists("aiAssistSheet"))
+    }
+
     @Test
     fun aLostAiAnswerOffersCheckAgainWithTheSameKey() {
         launchSignedIn()
@@ -661,6 +693,13 @@ class EditorFlowsTest {
         assertEquals(setOf("media_generation"), model().disclosedAiTools)
     }
 
+    /** Starts a recording in the open dictation sheet and speaks for a second. */
+    private fun record() {
+        tap("dictationMain")
+        waitFor("dictationRecording")
+        clock += 1_000
+    }
+
     @Test
     fun dictationChargesOnStopSaysSoAndInsertsTheTranscript() {
         launchSignedIn()
@@ -676,8 +715,7 @@ class EditorFlowsTest {
         val hint = compose.onNodeWithTag("dictationHint", useUnmergedTree = true).fetchSemanticsNode().size.height
         assertFalse("no free units in this run: two of the three lines show", exists("dictationFree"))
         assertTrue("room for all three is held (${lines.size.height} for $balance + $hint)", lines.size.height >= balance + hint + balance)
-        tap("dictationMain")
-        waitFor("dictationRecording")
+        record()
         // the tap that spends points says how many
         compose.onNodeWithText("Stop (15 Points)", useUnmergedTree = true).assertExists()
         assertTrue("nothing is uploaded while recording", transcribed.isEmpty())
@@ -686,21 +724,20 @@ class EditorFlowsTest {
         assertEquals(1, transcribed.size)
         assertTrue("name=\"audio\"; filename=\"dictation.m4a\"" in transcribed.single())
         assertTrue("fake-audio" in transcribed.single())
-        assertNull("the clip is deleted after its upload was answered", recorder.clip)
+        waitUntil { recorder.clip == null } // deleted once its text is in the post
         compose.onNodeWithText("Record more", useUnmergedTree = true).assertExists()
         assertTrue(exists("dictationSheet"))
     }
 
     @Test
-    fun aRecordingGoesOnInTheBackgroundAndEndsWithTheSheetForFree() {
+    fun aRecordingGoesOnInTheBackgroundAndStopsUnderAnotherScreen() {
         launchSignedIn()
         openEditor()
         write(body = "Typed.")
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
         waitUntil { compose.onAllNodes(hasText("15 Points per 30 seconds"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        tap("dictationMain")
-        waitFor("dictationRecording")
+        record()
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         idleMain()
         // README "Background media": leaving the foreground does not stop it (the microphone service holds it)
@@ -710,18 +747,21 @@ class EditorFlowsTest {
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         settle()
         waitFor("dictationRecording")
-        // the sheet going away ends it, thrown away and never charged
-        compose.runOnIdle { env.dictationSessions.stopAll() }
-        idleMain()
-        assertEquals(listOf("start", "cancel"), recorder.events.toList())
-        assertFalse(env.dictationSessions.isRecording)
+        // another screen takes the sheet's place: it stops there, kept and never charged
+        push(AppScreen.Post("alice", "trending-one"))
+        waitFor("postTitle")
         settle()
+        assertEquals(listOf("start", "stop"), recorder.events.toList())
+        assertFalse(env.dictationSessions.isRecording)
+        compose.runOnUiThread { navigator.pop() }
+        waitFor("dictationSheet")
+        compose.onNodeWithText("Transcribe (15 Points)", useUnmergedTree = true).assertExists()
         assertTrue(transcribed.isEmpty())
         assertEquals("Typed.", model().current.body)
     }
 
     @Test
-    fun theLockEngagingWhileRecordingHoldsTheClipForTheNextSheet() {
+    fun theLockEngagingWhileRecordingHoldsTheClipAndTheSheetIsThereAfterIt() {
         com.ecency.core.secure.PinLock(KeyVault(node.store), com.ecency.core.secure.PinLock.DEFAULT_ITERATIONS).setPin("1234")
         val vault = KeyVault(node.store)
         vault.save(VaultAccount("tester", AuthType.POSTING_KEY, postingKey = node.key.toWif(), accessToken = "access-tester"))
@@ -741,16 +781,80 @@ class EditorFlowsTest {
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
         waitUntil { compose.onAllNodes(hasText("15 Points per 30 seconds"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        tap("dictationMain")
-        waitFor("dictationRecording")
-        // the return after the lock timeout: the lock cover replaces the composer (and closes the sheet)
+        record()
+        // the return after the lock timeout: the lock cover takes the composer and its sheet off the screen
         compose.runOnIdle { env.appLock.lockIfEnabled() }
         settle()
         assertEquals("stopped, not thrown away", listOf("start", "stop"), recorder.events.toList())
+        assertFalse(exists("dictationSheet"))
         unlock()
-        openFromAiAssist("aiToolDictate")
+        waitFor("dictationSheet")
         waitUntil { compose.onAllNodes(hasText("Transcribe", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("nothing is sent behind the lock", transcribed.isEmpty())
+    }
+
+    /** Signed in with the app lock on, and unlocked. */
+    private fun launchWithLock() {
+        com.ecency.core.secure.PinLock(KeyVault(node.store), com.ecency.core.secure.PinLock.DEFAULT_ITERATIONS).setPin("1234")
+        val vault = KeyVault(node.store)
+        vault.save(VaultAccount("tester", AuthType.POSTING_KEY, postingKey = node.key.toWif(), accessToken = "access-tester"))
+        vault.setCurrentUsername("tester")
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(com.ecency.app.ui.LocalVideoPreview provides previewPlayer) { EcencyApp(env, host, navigator) }
+        }
+        unlock()
+        waitFor("card:alice/trending-one")
+    }
+
+    private fun unlock() {
+        waitUntil { env.appLock.current.isLocked }
+        compose.runOnIdle { "1234".forEach { env.appLock.enterDigit(it.digitToInt()) } }
+        waitUntil { !env.appLock.current.hidesContent }
+    }
+
+    /** A long recording: the app was away for longer than the lock's minute when the camera app closes. */
+    @Test
+    fun aVideoRecordedForLongerThanTheLockWaitsIsThereAfterTheUnlock() {
+        launchWithLock()
+        openEditor()
+        write(body = "Start")
+        compose.onNodeWithTag("toolVideo").performScrollTo().performClick()
+        waitFor("videoRecord")
+        tap("videoRecord")
+        compose.runOnUiThread {
+            env.appLock.lockIfEnabled()
+            captures.onResult(true)
+        }
+        settle()
+        assertFalse(exists("editorBody"))
+        unlock()
+        waitFor("videoStart")
+        assertEquals("the recording itself", listOf(recorded.single().lastPathSegment!!.substringAfterLast('/')), captureFiles())
+    }
+
+    /** The same for a profile picture: the photo exists nowhere else, the camera app wrote it for this app. */
+    @Test
+    fun aProfilePhotoTakenForLongerThanTheLockWaitsIsUploaded() {
+        launchWithLock()
+        shadowOf(appContext).grantPermissions(android.Manifest.permission.CAMERA)
+        push(AppScreen.ProfileEdit)
+        waitFor("editAvatar")
+        compose.onNodeWithTag("editAvatar").performClick()
+        waitFor("source:CAMERA")
+        tap("source:CAMERA")
+        settle()
+        val camera = shadowOf(compose.activity).nextStartedActivityForResult.intent
+        val photo = com.ecency.app.EditorImages.captureFile(appContext, androidx.core.content.IntentCompat.getParcelableExtra(camera, android.provider.MediaStore.EXTRA_OUTPUT, android.net.Uri::class.java)!!)!!
+        photo.parentFile!!.mkdirs()
+        val bitmap = android.graphics.Bitmap.createBitmap(1600, 1200, android.graphics.Bitmap.Config.ARGB_8888)
+        photo.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        val model = editorEntry().peek<com.ecency.core.app.ProfileEditModel>("edit")!!
+        compose.runOnUiThread {
+            shadowOf(compose.activity).receiveResult(camera, android.app.Activity.RESULT_OK, null)
+            env.appLock.lockIfEnabled()
+        }
+        settle()
+        waitUntil { model.current.uploading == com.ecency.core.app.ProfileField.AVATAR }
     }
 
     @Test
@@ -763,8 +867,7 @@ class EditorFlowsTest {
         openFromAiAssist("aiToolDictate")
         waitFor("dictationMain")
         waitUntil { compose.onAllNodes(hasText("15 Points per 30 seconds"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        tap("dictationMain")
-        waitFor("dictationRecording")
+        record()
         // the system gives the microphone's audio focus to a call
         val audio = context.getSystemService(android.media.AudioManager::class.java)
         val focus = org.robolectric.Shadows.shadowOf(audio).lastAudioFocusRequest
@@ -842,6 +945,7 @@ class EditorFlowsTest {
         val video = editorEntry().peek<com.ecency.core.app.VideoUploadModel>("video")!!
         compose.runOnUiThread { video.setCustomThumb(PickedImage(byteArrayOf(7), "cover.jpg", "image/jpeg", 4, 3)) }
         uploadGate.complete(Unit)
+        waitUntil { video.current.canStart }
         tap("videoStart")
         waitUntil { "https://play.3speak.tv/embed?v=tester/vid123" in model().current.body }
         assertEquals(4000L, tusStored.get())
@@ -854,7 +958,7 @@ class EditorFlowsTest {
     }
 
     @Test
-    fun aCancelledRecordingOrAClosedSheetLeavesNoFileAndNoCameraIsSaid() {
+    fun aCancelledRecordingLeavesNoFileAndOneThatWasNotSentStaysUntilTheEditorIsLeft() {
         launchSignedIn()
         openEditor()
         write(body = "Start")
@@ -872,11 +976,65 @@ class EditorFlowsTest {
         tap("videoRecord")
         compose.runOnUiThread { captures.onResult(true) }
         waitFor("videoStart")
-        assertEquals(1, captureFiles().size)
+        val first = captureFiles().single()
         tap("videoClose")
         waitUntil { !exists("videoSheet") }
-        waitUntil { captureFiles().isEmpty() }
+        // it is nowhere else: it waits in the sheet, where another one may take its place
+        compose.onNodeWithTag("toolVideo").performScrollTo().performClick()
+        waitFor("videoStart")
+        assertEquals(listOf(first), captureFiles())
+        assertTrue(exists("videoChoose"))
+        tap("videoRecord")
+        compose.runOnUiThread { captures.onResult(true) }
+        waitUntil { captureFiles().size == 1 && captureFiles().single() != first }
+        tap("videoClose")
+        waitUntil { !exists("videoSheet") }
         assertEquals("Start", model().current.body)
+        compose.runOnUiThread { navigator.pop() }
+        settle()
+        waitUntil { captureFiles().isEmpty() }
+    }
+
+    /** Swipe, Back and a tap beside the sheet all ask it to hide: an empty window over the editor would take every touch. */
+    @Test
+    fun theVideoSheetStaysWhileItsVideoIsUploaded() {
+        launchSignedIn()
+        openEditor()
+        write(body = "Start")
+        compose.onNodeWithTag("toolVideo").performScrollTo().performClick()
+        waitFor("videoRecord")
+        tap("videoRecord")
+        compose.runOnUiThread { captures.onResult(true) }
+        waitFor("videoStart")
+        val video = editorEntry().peek<com.ecency.core.app.VideoUploadModel>("video")!!
+        compose.runOnUiThread { video.setCustomThumb(PickedImage(byteArrayOf(7), "cover.jpg", "image/jpeg", 4, 3)) }
+        // the frames of the strip are cut on a background thread; until they are there the button takes no tap
+        waitUntil { video.current.canStart }
+        tap("videoStart")
+        // the thumbnail's upload waits for the test: the video is not done yet
+        waitUntil { tusStored.get() == 4000L }
+        dismissSheet()
+        settle()
+        compose.onNodeWithTag("videoClose").assertIsDisplayed()
+        uploadGate.complete(Unit)
+        waitUntil { !exists("videoSheet") }
+        assertTrue("https://play.3speak.tv/embed?v=tester/vid123" in model().current.body)
+    }
+
+    /** The system ends the app in the background: the editor comes back on the draft its post was saved as. */
+    @Test
+    fun aSavedPostIsKeptInTheNavigationAsItsDraft() {
+        launchSignedIn()
+        openEditor()
+        write(title = "A title", body = "Start")
+        val before = model()
+        compose.onNodeWithTag("saveDraft").performClick()
+        waitUntil { model().current.draftId == "d9" }
+        val draft = AppScreen.Editor(com.ecency.core.app.EditorArgs(com.ecency.core.app.EditorKind.NEW_POST, draftId = "d9"))
+        waitUntil { navigator.screens.last() == draft }
+        assertTrue("the open editor goes on", model() === before)
+        assertEquals("Start", model().current.body)
+        assertEquals(draft, com.ecency.core.app.NavState.decode(navigator.state.encode()).screens.last())
     }
 
     @Test
@@ -1423,6 +1581,141 @@ class EditorFlowsTest {
         assertNull(storage.values[LocalDrafts.key("second", LocalDrafts.NEW_POST)])
     }
 
+    /** The key and the upload's address in the same frame: the field had not taken the address over yet. */
+    @Test
+    fun aKeyTypedAsAnUploadFinishesKeepsThePicture() {
+        launchSignedIn()
+        openEditor()
+        write(body = "Look: ")
+        fun media(status: com.ecency.core.editor.MediaInsertStatus, url: String = "") = listOf(com.ecency.core.editor.MediaInsert(url = url, filename = "a.jpg", status = status))
+        compose.runOnUiThread { model().insertMedia(media(com.ecency.core.editor.MediaInsertStatus.UPLOADING)) }
+        waitUntil { "Uploading..." in bodyView().text.toString() }
+        compose.runOnUiThread {
+            model().insertMedia(media(com.ecency.core.editor.MediaInsertStatus.READY, "https://images.example/a.jpg"))
+            bodyView().append("so")
+            bodyView().setSelection(2)
+        }
+        settle()
+        val body = model().current.body
+        assertTrue(body, "![](https://images.example/a.jpg)" in body && body.trim().endsWith("so") && "Uploading" !in body)
+        waitUntil { bodyView().text.toString() == body }
+        assertEquals(2, bodyView().selectionStart)
+        assertEquals(2, model().current.selection.start)
+        compose.runOnUiThread { bodyView().text.insert(2, "!") }
+        settle()
+        assertEquals(body.substring(0, 2) + "!" + body.substring(2), model().current.body)
+    }
+
+    @Test
+    fun anUploadThatNeverFinishedIsAskedAboutBeforePublishing() {
+        launchSignedIn()
+        openEditor()
+        write(body = "Before\n![](Uploading... a.jpg)\nafter")
+        compose.runOnUiThread { model().submit() }
+        waitFor("uploadUnfinishedText")
+        assertTrue(node.broadcasts().isEmpty())
+        tap("publishWithoutUpload")
+        waitUntil { node.broadcasts().isNotEmpty() }
+        assertFalse(exists("uploadUnfinishedText"))
+    }
+
+    @Test
+    fun leavingAsksWhileAPictureUploads() {
+        launchSignedIn()
+        openEditor()
+        write(title = "A title", body = "Start")
+        val uploads = editorEntry().peek<com.ecency.core.app.UploadsModel>("uploads")!!
+        compose.runOnUiThread { uploads.upload(listOf(PickedImage(byteArrayOf(1), "a.jpg", "image/jpeg", 4, 3)), insert = true) }
+        waitUntil { model().current.uploading == 1 }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor("leaveYes")
+        tap("leaveNo")
+        assertTrue(navigator.screens.last() is AppScreen.Editor)
+        assertTrue("Uploading..." in model().current.body)
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        waitFor("leaveYes")
+        tap("leaveYes")
+        waitUntil { navigator.screens.none { it is AppScreen.Editor } }
+    }
+
+    /** A template's or an old draft's poll that is over: the question leads to the poll sheet, which has a new end ready. */
+    @Test
+    fun aPollThatIsOverLeadsToThePollSheet() {
+        launchSignedIn()
+        openEditor()
+        write()
+        compose.runOnUiThread { model().setPoll(com.ecency.core.editor.PollDraft(title = "Tea or coffee?", choices = listOf("Tea", "Coffee"), endTime = "2020-01-01T00:00:00.000Z")) }
+        compose.runOnUiThread { model().submit() }
+        waitFor("pollEndedText")
+        assertTrue(node.broadcasts().isEmpty())
+        tap("pollEndedChange")
+        waitFor("pollSheet")
+        assertFalse(exists("pollEndedText"))
+        compose.onNodeWithTag("pollAttach").performScrollTo()
+        tap("pollAttach")
+        assertFalse(model().current.poll!!.isOverAt(System.currentTimeMillis() + 6L * 24 * 60 * 60 * 1000))
+        assertEquals("Tea or coffee?", model().current.poll!!.title)
+        compose.runOnUiThread { model().submit() }
+        waitUntil { node.broadcasts().size == 1 }
+    }
+
+    /** Post options shows every share the post goes out with, the saved Ecency support included, and what is left. */
+    @Test
+    fun postOptionsListsTheSavedSupportShare() {
+        supportPercent = 5
+        launchSignedIn()
+        openEditor()
+        write(body = "Watch this: https://play.3speak.tv/embed?v=spike-alice/vid123")
+        waitUntil { model().current.supportPercent == 5.0 }
+        compose.onNodeWithTag("postOptions").performClick()
+        waitFor("optionsSheet")
+        compose.onNodeWithTag("benef:ecency", useUnmergedTree = true).performScrollTo()
+        assertTrue(exists("benef:threespeakfund"))
+        assertFalse("the video asks for its share", exists("benefRemove:threespeakfund"))
+        compose.onNodeWithTag("benef:tester", useUnmergedTree = true).onChildren().assertAny(hasText("84%"))
+        tap("benefRemove:ecency")
+        assertFalse(exists("benef:ecency"))
+        compose.onNodeWithTag("benef:tester", useUnmergedTree = true).onChildren().assertAny(hasText("89%"))
+    }
+
+    /** A share picked as a blog post while a new post is open goes into that post, not into the next one. */
+    @Test
+    fun aShareForABlogPostLandsInTheNewPostThatIsOpen() {
+        launchSignedIn()
+        openEditor()
+        compose.runOnUiThread { model().setBody("my own words", com.ecency.core.editor.TextSelection(12, 12)) }
+        fun share(text: String) {
+            compose.runOnUiThread { env.share.receive(listOf(text), emptyList()) }
+            waitUntil { env.share.current.choosing }
+            compose.runOnUiThread { env.share.choose(com.ecency.core.app.ShareTarget.BLOG) }
+        }
+        share("https://example.com/one")
+        waitUntil { "https://example.com/one" in model().current.body }
+        share("https://example.com/two")
+        waitUntil { "https://example.com/two" in model().current.body }
+        assertTrue(model().current.body, "my own words" in model().current.body && "https://example.com/one" in model().current.body)
+        assertEquals("one editor", 1, navigator.screens.size)
+    }
+
+    /** The unfinished new post and one written from a template, both only on this device: each row opens its own text. */
+    @Test
+    fun everyPostKeptOnTheDeviceHasARowThatOpensIt() {
+        launchSignedIn()
+        kotlinx.coroutines.runBlocking {
+            env.localDrafts.save("tester", LocalDrafts.NEW_POST, com.ecency.core.app.LocalDraft(title = "Half written", body = "my own words", updated = 1))
+            env.localDrafts.save("tester", LocalDrafts.template("t1"), com.ecency.core.app.LocalDraft(title = "Week 40", body = "a week of news", updated = 2))
+        }
+        push(AppScreen.Drafts())
+        waitFor("draftRow:Half written")
+        tap("draftRow:Week 40")
+        waitFor("editorBody")
+        waitUntil { model().current.body == "a week of news" }
+        compose.runOnUiThread { navigator.back() }
+        tap("draftRow:Half written")
+        waitFor("editorBody")
+        waitUntil { model().current.body == "my own words" }
+    }
+
     /**
      * #3782, RN draftsScreen `onEndReached`: scrolling down loads the older pages, with no button to find; on Android
      * that button sat under the navigation bar, where taps reach the system's buttons.
@@ -1496,6 +1789,7 @@ class EditorFlowsTest {
         waitFor("draftRow:Saved draft")
         compose.onNodeWithTag("delete:Saved draft", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Are you sure you want to remove?").assertExists()
+        compose.onNodeWithTag("confirmAction").assertTextContains("Delete")
         tap("confirmAction")
         waitUntil { api.any { it.first == "drafts-delete" && it.second.contains("\"d1\"") } }
         compose.onNodeWithTag("draftsTab:Schedules").performClick()
@@ -1503,6 +1797,7 @@ class EditorFlowsTest {
         compose.onNodeWithTag("scheduleStatus:Later post", useUnmergedTree = true).assertTextContains("Pending")
         compose.onNodeWithTag("draftRow:Later post").performClick()
         compose.onNodeWithText("Are you sure to move to drafts?").assertExists()
+        compose.onNodeWithTag("confirmAction").assertTextContains("Move")
         tap("confirmAction")
         waitUntil { api.any { it.first == "schedules-move" } }
         // a draft opens in the editor with its saved options
@@ -1559,7 +1854,7 @@ class EditorFlowsTest {
         settle()
         // no Done button: the sheet closes by its drag handle (swipe, or TalkBack's dismiss), which goes through the
         // same confirmValueChange as a swipe
-        dismissDictationSheet()
+        dismissSheet()
         settle()
         waitUntil { !exists("dictationSheet") }
     }
@@ -1575,27 +1870,26 @@ class EditorFlowsTest {
         waitFor("dictationMain")
         // Record does nothing until the price is in (a tap before it was lost on a loaded machine), as the other tests wait
         waitUntil { compose.onAllNodes(hasText("15 Points per 30 seconds"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        tap("dictationMain")
-        waitFor("dictationRecording")
+        record()
         tap("dictationMain")
         waitUntil { transcribed.size == 1 }
         waitFor("dictationTranscribing")
         // swipe, back and TalkBack's dismiss all ask the sheet state to hide; while the points are being spent it
         // refuses, so the sheet stays on screen (without the guard Material hides it and onDismissRequest ignores that)
-        dismissDictationSheet()
+        dismissSheet()
         settle()
         compose.onNodeWithTag("dictationMain").assertIsDisplayed()
         assertTrue("the transcription is still on screen", exists("dictationTranscribing"))
         gate.complete(Unit)
         waitUntil { model().current.body == "Typed. Spoken words." }
         waitUntil { !exists("dictationTranscribing") }
-        dismissDictationSheet()
+        dismissSheet()
         settle()
         waitUntil { !exists("dictationSheet") }
     }
 
     /** The drag handle's dismiss action: injected touches do not reach a sheet window under Robolectric. */
-    private fun dismissDictationSheet() {
+    private fun dismissSheet() {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true).onLast()
             .performSemanticsAction(SemanticsActions.Dismiss)
     }

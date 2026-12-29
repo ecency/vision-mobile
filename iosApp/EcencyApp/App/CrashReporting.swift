@@ -4,7 +4,7 @@ import Sentry
 
 /// Sentry as RN App.tsx sets it up, with the DSN the shared `CrashDsn` picks (RN's project unless `ecency.sentryDsn`,
 /// written by the "Build secrets" phase, names another or "off"): no default PII, 5% of sessions traced (issue #3571) with
-/// no network, file or database spans, no session replay, errors at
+/// no network, file or database spans, no list of the requests made before an error, no session replay, errors at
 /// Sentry's default sample rate (all), the release `<bundle id>@<version>+<build>` with the build number as dist (RN's
 /// CI naming). Every event and breadcrumb goes through the shared `CrashScrubber`; RN's benign errors are dropped.
 /// Without a DSN nothing starts.
@@ -13,34 +13,38 @@ enum CrashReporting {
 
     static func start(dsn: String, bundleId: String, version: String, build: String, debug: Bool) {
         guard !dsn.isEmpty, !started else { return }
-        SentrySDK.start { o in
-            o.dsn = dsn
-            o.releaseName = release(bundleId: bundleId, version: version, build: build)
-            o.dist = build
-            o.environment = environment(debug: debug, build: build)
-            // RN sendDefaultPii: false; replays only in development builds, as RN
-            o.sendDefaultPii = false
-            // performance data (app starts, slow and frozen frames, screen loads) at a low rate; spans that carry
-            // URLs, file paths or queries are never recorded
-            o.tracesSampleRate = NSNumber(value: tracesSampleRate)
-            o.enableNetworkTracking = false
-            o.enableFileIOTracing = false
-            o.enableCoreDataTracing = false
-            o.beforeSendSpan = { span in
-                guard let description = spanDescription(op: span.operation, description: span.spanDescription) else { return nil }
-                span.spanDescription = description
-                return span
-            }
-            o.sessionReplay.sessionSampleRate = 0
-            o.sessionReplay.onErrorSampleRate = 0
-            o.attachScreenshot = false
-            o.attachViewHierarchy = false
-            // RN does not turn failed HTTP answers into events
-            o.enableCaptureFailedRequests = false
-            o.beforeSend = { event in beforeSend(event) }
-            o.beforeBreadcrumb = { crumb in scrub(crumb) }
-        }
+        SentrySDK.start { configure($0, dsn: dsn, bundleId: bundleId, version: version, build: build, debug: debug) }
         started = true
+    }
+
+    static func configure(_ o: Options, dsn: String, bundleId: String, version: String, build: String, debug: Bool) {
+        o.dsn = dsn
+        o.releaseName = release(bundleId: bundleId, version: version, build: build)
+        o.dist = build
+        o.environment = environment(debug: debug, build: build)
+        // RN sendDefaultPii: false; replays only in development builds, as RN
+        o.sendDefaultPii = false
+        // performance data (app starts, slow and frozen frames, screen loads) at a low rate; spans that carry
+        // URLs, file paths or queries are never recorded
+        o.tracesSampleRate = NSNumber(value: tracesSampleRate)
+        o.enableNetworkTracking = false
+        // on by default, also without the tracking: the address of every request, with account names and searches
+        o.enableNetworkBreadcrumbs = false
+        o.enableFileIOTracing = false
+        o.enableCoreDataTracing = false
+        o.beforeSendSpan = { span in
+            guard let description = spanDescription(op: span.operation, description: span.spanDescription) else { return nil }
+            span.spanDescription = description
+            return span
+        }
+        o.sessionReplay.sessionSampleRate = 0
+        o.sessionReplay.onErrorSampleRate = 0
+        o.attachScreenshot = false
+        o.attachViewHierarchy = false
+        // RN does not turn failed HTTP answers into events
+        o.enableCaptureFailedRequests = false
+        o.beforeSend = { event in beforeSend(event) }
+        o.beforeBreadcrumb = { crumb in scrub(crumb) }
     }
 
     static func release(bundleId: String, version: String, build: String) -> String { "\(bundleId)@\(version)+\(build)" }
@@ -153,7 +157,11 @@ enum CrashReporting {
     /// RN `redactBreadcrumb`.
     static func scrub(_ crumb: Breadcrumb) -> Breadcrumb {
         crumb.message = scrubber.scrub(text: crumb.message)
-        if let data = crumb.data { crumb.data = deep(data, depth: 0) }
+        if var data = crumb.data {
+            // the SDK notes each screen by its class and its title: a post's, or a person's name
+            if crumb.category == "ui.lifecycle" { data["title"] = nil }
+            crumb.data = deep(data, depth: 0)
+        }
         return crumb
     }
 

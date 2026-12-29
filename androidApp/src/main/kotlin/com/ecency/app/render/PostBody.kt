@@ -336,7 +336,7 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
             threeSpeak = THREE_SPEAK.containsMatchIn(block.embedUrl),
         ) {
             val youtubeId = block.youtubeId
-            actions.onLink(if (youtubeId != null) LinkTarget.Youtube(youtubeId, block.startSeconds) else LinkTarget.Video(block.embedUrl))
+            actions.onLink(if (youtubeId != null) LinkTarget.Youtube(youtubeId, block.startSeconds) else LinkTarget.Video(block.embedUrl, block.thumbnail.takeIf { actions.showImages }))
         }
         is Block.PostPreview -> PostPreviewCard(block, actions)
         is Block.Container -> Column(

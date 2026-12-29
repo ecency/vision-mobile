@@ -49,15 +49,17 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         tools:ignore="UnusedTranslation">
         <!-- No orientation here: MainActivity asks for portrait on a phone and leaves a tablet free (DisplayOrientation,
-             README "Android tablets"; RN locked a tablet held sideways to landscape). Configuration changes still recreate the activity
-             and keep the back stack (NavigationViewModel). A language change (the in-app picker sets the per-app
-             language, or the system settings do) does not: the Compose root switches copy and direction live.
+             README "Android tablets"; RN locked a tablet held sideways to landscape). The activity stays through RN's own
+             list of configuration changes (a turn, a fold, a resize, a keyboard, the dark theme) and a language change
+             (the in-app picker sets the per-app language, or the system settings do): Compose lays out again and
+             switches colours, copy and direction live. The rest (a font or display size) recreates it and keeps the
+             back stack and what is open (NavigationViewModel).
              adjustResize (as RN's manifest): the edge to edge window gets the keyboard as an inset that the screens'
              imePadding takes. Unspecified, Android pans the window up to the focused field as well, and a field at the
              bottom (the chat composer) stood a keyboard's height above the keyboard. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="locale|layoutDirection"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:launchMode="singleTask"

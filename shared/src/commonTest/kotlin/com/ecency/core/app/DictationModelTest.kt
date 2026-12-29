@@ -105,6 +105,8 @@ class DictationModelTest {
                 uploads += r.bytes!!.decodeToString()
                 answers.removeFirstOrNull()?.invoke() ?: HttpResult(200, """{"text":${kotlinx.serialization.json.JsonPrimitive(transcript)},"units":1,"cost":15}""")
             }
+            "drafts-add" -> HttpResult(200, """{"drafts":[$DRAFT]}""")
+            "drafts" -> HttpResult(200, "[$DRAFT]")
             else -> HttpResult(200, "{}")
         }
 
@@ -122,8 +124,8 @@ class DictationModelTest {
             }
         }
 
-        fun editor(text: String = "Typed first."): EditorModel {
-            val m = app.env.editorModel(EditorArgs(EditorKind.NEW_POST))
+        fun editor(text: String = "Typed first.", args: EditorArgs = EditorArgs(EditorKind.NEW_POST)): EditorModel {
+            val m = app.env.editorModel(args)
             m.start()
             idle()
             m.setBody(text, TextSelection(text.length))
@@ -133,7 +135,7 @@ class DictationModelTest {
 
         val sheets = mutableListOf<DictationModel>()
 
-        fun sheet(editor: EditorModel): DictationModel {
+        fun sheet(editor: AiTextTarget): DictationModel {
             val m = app.env.dictationModel(editor)
             sheets += m
             m.start()
@@ -142,6 +144,10 @@ class DictationModelTest {
         }
 
         fun field(upload: String, name: String): String = upload.substringAfter("name=\"$name\"\r\n\r\n").substringBefore("\r\n--")
+    }
+
+    private companion object {
+        const val DRAFT = """{"_id":"d9","title":"","body":"Typed first.","tags":"","modified":"2026-10-06T11:00:00.000Z"}"""
     }
 
     private fun down(): HttpResult = throw IllegalStateException("connection lost")
@@ -351,6 +357,7 @@ class DictationModelTest {
         assertTrue(w.recorder.files.isEmpty(), "the session change deletes the clip of the account that left")
         w.recorder.files["${DictationClips.tag(user)}_stray.m4a"] = byteArrayOf(1)
         m.close()
+        w.idle()
         assertTrue(w.recorder.files.isEmpty())
     }
 
@@ -505,6 +512,7 @@ class DictationModelTest {
         assertEquals(DictationState.Retry.CONFIRM, m.current.retry)
         assertEquals(DictationModel.HELD_LOCKED, m.current.alert)
         assertEquals(DictationModel.HELD_TITLE, m.current.alertTitle)
+        assertNull(m.current.hintLine, "it is stopped already: nothing says to stop it")
         assertFalse(w.app.env.dictationSessions.isRecording, "the background session and its notification went")
         w.idle()
         assertTrue(w.uploads.isEmpty(), "nothing is sent behind the lock")
@@ -612,7 +620,7 @@ class DictationModelTest {
         w.app.env.session.logout(user)
         w.idle()
         assertTrue(w.recorder.files.isEmpty())
-        assertNull(w.app.env.dictationSessions.heldClip(user))
+        assertTrue(w.storage.values.keys.none { it.startsWith("draft/$user/") }, "and so does its request")
     }
 
     @Test
@@ -753,7 +761,14 @@ class DictationModelTest {
         m.main()
         assertEquals(DictationPhase.IDLE, m.current.phase)
         assertTrue(w.uploads.isEmpty())
-        assertTrue(w.recorder.events.none { it == "stop" })
+        // what was said so far is the owner's: it waits, unsent, until the owner is back
+        assertEquals(1, w.recorder.files.size)
+        assertEquals(DictationState.Retry.CONFIRM, m.current.retry)
+        w.app.env.session.switchTo(user)
+        w.idle()
+        m.main()
+        w.idle()
+        assertEquals("token-$user", w.field(w.uploads.single(), "code"))
     }
 
     @Test
@@ -767,7 +782,250 @@ class DictationModelTest {
         w.pass(1_000)
         m.close()
         assertFalse(w.recorder.recording)
+        w.idle()
         assertTrue(w.uploads.isEmpty())
+    }
+
+    /** [editor]'s next sheet offers the recording again, unsent. */
+    private fun World.offered(editor: AiTextTarget, why: String): DictationModel {
+        val m = sheet(editor)
+        idle()
+        assertEquals(DictationState.Retry.CONFIRM, m.current.retry, why)
+        assertEquals("Transcribe (15 Points)", m.current.mainLabel, why)
+        assertEquals("0:03", m.current.clock, why)
+        assertEquals(1, recorder.files.size, why)
+        assertTrue(uploads.isEmpty(), "nothing is sent without the tap that names the cost")
+        return m
+    }
+
+    @Test
+    fun aRecordingWaitsUntilTheUserDecidesHoweverOftenItsSheetCloses() = world { w ->
+        val editor = w.editor()
+        val m = w.sheet(editor)
+        m.main()
+        w.pass(3_000)
+        w.app.env.dictationSessions.systemInterrupted()
+        w.idle()
+        m.close()
+        w.idle()
+        w.offered(editor, "after the call").close()
+        w.idle()
+        // behind the lock, or with a swipe: the user has still not decided
+        w.offered(editor, "the sheet closed again").close()
+        w.idle()
+        // and in a new process
+        val next = World(this, w.storage, w.recorder)
+        next.keys = 60
+        // days later: it was never sent, so no answer can have run out
+        next.app.now += 3 * PaidIntent.MAX_AGE_MILLIS
+        val typed = next.editor("After the restart.")
+        val again = next.offered(typed, "after a restart")
+        again.main()
+        next.idle()
+        assertEquals("After the restart. Hello from the microphone.", typed.current.body)
+        assertTrue(w.recorder.files.isEmpty())
+        again.close()
+    }
+
+    @Test
+    fun aRecordingInProgressIsKeptWhenItsSheetCloses() = world { w ->
+        val editor = w.editor()
+        val m = w.sheet(editor)
+        m.main()
+        w.pass(3_000)
+        m.close()
+        w.idle()
+        val again = w.offered(editor, "closed while it recorded")
+        again.giveUp()
+        w.idle()
+        assertTrue(w.recorder.files.isEmpty(), "only Give up deletes it")
+        assertNull(again.current.retry)
+    }
+
+    @Test
+    fun aRecordingThatIsNoLongerFreeIsKeptWhenItsSheetCloses() = world { w ->
+        w.freeUnits = 2
+        val editor = w.editor()
+        val m = w.sheet(editor)
+        w.idle()
+        w.app.now += 5 * 60_000
+        m.main()
+        w.pass(3_000)
+        w.freeUnits = 0
+        m.main()
+        // closed while the price is read again, and once more under the question
+        m.close()
+        w.idle()
+        w.offered(editor, "closed before the price was read").close()
+        w.idle()
+        w.offered(editor, "closed under the question")
+    }
+
+    @Test
+    fun aRecordingAnUnansweredRequestNeedsStaysWhereverDictationIsUsedNext() = world { w ->
+        val editor = w.editor()
+        val first = w.sheet(editor)
+        w.answers += ::down
+        first.main()
+        w.pass(2_000)
+        first.main()
+        w.idle()
+        first.close()
+        w.idle()
+        val clip = w.recorder.files.keys.single()
+        // a wave: opened, used until its transcript is in, refused once, closed
+        val wave = w.app.env.waves.composer()
+        val second = w.sheet(wave)
+        w.idle()
+        assertTrue(clip in w.recorder.files, "another sheet opened")
+        second.main()
+        w.pass(1_000)
+        second.main()
+        w.idle()
+        assertEquals("Hello from the microphone.", wave.current.text)
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet(), "its own clip went, the other one did not")
+        w.answers += { HttpResult(400, """{"error":"audio_too_long"}""") }
+        second.main()
+        w.pass(1_000)
+        second.main()
+        w.idle()
+        second.close()
+        w.idle()
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet())
+        // back in the post: what was paid for is fetched, with its own key
+        val again = w.sheet(editor)
+        w.idle()
+        assertEquals("Check again", again.current.mainLabel)
+        again.main()
+        w.idle()
+        assertEquals("Typed first. Hello from the microphone.", editor.current.body)
+        assertEquals(w.field(w.uploads.first(), "idempotency_key"), w.field(w.uploads.last(), "idempotency_key"))
+        assertTrue(w.recorder.files.isEmpty())
+    }
+
+    /** The device cannot say right now which recordings are needed: none is thrown away. */
+    @Test
+    fun aListThatCannotBeReadDeletesNoRecording() = world { w ->
+        val editor = w.editor()
+        w.recorder.files["${DictationClips.tag(user)}_waits.m4a"] = byteArrayOf(1)
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String): String? = if (slot == "paidSlots") throw IllegalStateException("busy") else w.storage.read(account, slot)
+        }
+        w.sheet(editor)
+        w.idle()
+        assertEquals(1, w.recorder.files.size)
+    }
+
+    /** A version that kept no list of its requests left this one: its recording stays when the editor opens again. */
+    @Test
+    fun aRequestThatIsInNoListKeepsItsRecording() = world { w ->
+        val reply = EditorArgs(EditorKind.REPLY, "alice", "a-post")
+        val editor = w.editor(args = reply)
+        val m = w.sheet(editor)
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        m.close()
+        w.idle()
+        val clip = w.recorder.files.keys.single()
+        assertTrue(w.storage.values.remove("draft/$user/paidSlots") != null, "${w.storage.values.keys}")
+        val again = w.sheet(editor)
+        w.idle()
+        assertEquals("Check again", again.current.mainLabel)
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet())
+        // nor does the sheet of another post take it
+        again.close()
+        w.idle()
+        w.sheet(w.editor("Another post."))
+        w.idle()
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet())
+    }
+
+    /** One request cannot be read right now: what it needs is not known, so no recording goes. */
+    @Test
+    fun noRecordingGoesWhileARequestCannotBeRead() = world { w ->
+        val m = w.sheet(w.editor(args = EditorArgs(EditorKind.REPLY, "alice", "a-post")))
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        m.close()
+        w.idle()
+        val clip = w.recorder.files.keys.single()
+        val slot = w.storage.values.keys.single { "/paid:" in it }.substringAfter("draft/$user/")
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun read(account: String, slot: String) = if (slot == refused) error("the device refused") else w.storage.read(account, slot)
+            val refused = slot
+        }
+        w.sheet(w.editor("Another post."))
+        w.idle()
+        assertEquals(setOf(clip), w.recorder.files.keys.toSet())
+    }
+
+    @Test
+    fun aRequestGoesWithThePostThatBecameADraft() = world { w ->
+        val editor = w.editor()
+        val m = w.sheet(editor)
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        m.close()
+        // leaving saves the post as a draft
+        editor.leave()
+        editor.close()
+        w.idle()
+        val next = w.sheet(w.editor("Another post."))
+        w.idle()
+        assertNull(next.current.retry, "the next new post is not asked about it")
+        assertNull(next.current.alert)
+        next.close()
+        w.idle()
+        val draft = w.app.env.editorModel(EditorArgs(EditorKind.NEW_POST, draftId = "d9"))
+        draft.start()
+        w.idle()
+        val again = w.sheet(draft)
+        w.idle()
+        assertEquals("Check again", again.current.mainLabel)
+        again.main()
+        w.idle()
+        assertEquals("Typed first. Hello from the microphone.", draft.current.body)
+        assertEquals(1, w.uploads.map { w.field(it, "idempotency_key") }.toSet().size)
+    }
+
+    @Test
+    fun aTranscriptTheTextCannotTakeNowCanBeFetchedAgain() = world { w ->
+        val target = object : AiTextTarget {
+            var takes = false
+            var text = ""
+            override val aiOwner = user
+            override val paidScope = "wave"
+            override val aiText get() = text
+            override val aiActions = emptyList<String>()
+            override fun applyAiResult(action: String, text: String, tags: List<String>) = false
+            override fun insertDictation(text: String): Boolean {
+                if (takes) this.text += text
+                return takes
+            }
+        }
+        val m = w.sheet(target)
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        assertEquals("Check again", m.current.mainLabel)
+        assertEquals(1, w.recorder.files.size)
+        target.takes = true
+        m.main()
+        w.idle()
+        assertEquals("Hello from the microphone.", target.text)
+        assertEquals(1, w.uploads.map { w.field(it, "idempotency_key") }.toSet().size)
+        assertNull(m.current.retry)
+        assertTrue(w.recorder.files.isEmpty())
     }
 
     @Test
@@ -779,6 +1037,48 @@ class DictationModelTest {
         w.idle()
         assertFalse(w.recorder.recording)
         assertEquals("299000", w.field(w.uploads.single(), "duration_ms"))
+    }
+
+    /** A double tap on Record ends in Stop: there is nothing to transcribe, so nothing is paid for. */
+    @Test
+    fun aClipTooShortToHoldAWordIsNotSent() = world { w ->
+        val m = w.sheet(w.editor())
+        m.main()
+        w.pass(300)
+        m.main()
+        w.idle()
+        assertEquals(0, w.uploads.size)
+        assertEquals(DictationModel.EMPTY, m.current.alert)
+        assertEquals(DictationPhase.IDLE, m.current.phase)
+        assertNull(m.current.retry)
+        assertTrue(w.recorder.files.isEmpty())
+        // stopped by a call at once: it is not offered for Points either
+        m.main()
+        w.pass(300)
+        w.app.env.dictationSessions.systemInterrupted()
+        w.idle()
+        assertNull(m.current.retry)
+        assertTrue(w.recorder.files.isEmpty())
+        assertNull(w.app.env.paidIntents.load(user, DictationModel.KIND, "new"))
+        // the next one is as always
+        m.main()
+        w.pass(1_000)
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size)
+    }
+
+    /** The phone's clock is set back while somebody speaks: what was said is no empty clip. */
+    @Test
+    fun aClockSetBackWhileRecordingLosesNoClip() = world { w ->
+        val m = w.sheet(w.editor())
+        m.main()
+        w.pass(20_000)
+        w.app.now -= 19_900
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size)
+        assertNull(m.current.alert)
     }
 
     @Test
@@ -813,7 +1113,14 @@ class DictationModelTest {
         w.answers += { HttpResult(500, """{"error":"transcription_failed"}""") }
         clip()
         assertEquals(DictationModel.FAILED, m.current.alert)
-        assertNull(m.current.retry)
+        // the server failed and charged nothing: the recording stays (RN), and goes out again as a new request
+        assertEquals("Try again", m.current.mainLabel)
+        assertEquals(DictationModel.GIVE_UP_NOT_CHARGED, m.current.giveUpConfirm)
+        m.main()
+        w.idle()
+        assertEquals(2, m.current.segments)
+        assertEquals(2, w.uploads.takeLast(2).map { w.field(it, "idempotency_key") }.toSet().size)
+        assertTrue(w.recorder.files.isEmpty())
         // a silent clip was charged: it is said, and nothing is inserted
         val before = editor.current.body
         w.transcript = "   "

@@ -196,6 +196,43 @@ class NavigationTest {
         assertEquals(NavState(), NavState.decodeJoined(""))
     }
 
+    /** What the system keeps of a screen (the photo the camera app was opened for) is filed under its entry's id. */
+    @Test
+    fun aRestoredScreenHasTheIdItWasSavedWith() {
+        val editor = AppScreen.Editor.of("new")
+        // the ids have gaps: screens were opened and left before
+        val s = NavState().push(post).push(AppScreen.Settings).popTo(1).push(AppScreen.Drafts(0)).push(editor)
+        val restored = NavState.decode(s.encode())
+        assertEquals(listOf(1L, 3L, 4L), s.stack.map { it.id })
+        assertEquals(s.stack, restored.stack)
+        assertEquals(s.nextId, restored.nextId, "a new screen never gets the id of one that was left")
+        // the pane's screens come first, and a screen that is never restored takes its id with it
+        val wide = NavState().pushIn(post, loggedIn = true, wide = true).push(AppScreen.BackupKeys).push(editor)
+        assertEquals(listOf(1L to post, 3L to editor), NavState.decode(wide.encode()).stack.map { it.id to it.screen })
+        // saved by an earlier version (no ids), or a line that makes no sense: numbered as they come
+        val lines = s.encode().dropLast(1)
+        for (ids in listOf(null, "ids", "ids\u001F9\u001F1\u001F1\u001F2", "ids\u001F9\u001F0\u001F1\u001F2", "ids\u001F3\u001F1\u001F2\u001F3", "ids\u001F9\u001Fx\u001F1\u001F2", "ids\u001F9\u001F1")) {
+            val state = NavState.decode(lines + listOfNotNull(ids))
+            assertEquals(s.screens, state.screens, ids)
+            assertEquals(listOf(1L, 2L, 3L), state.stack.map { it.id }, ids)
+            assertEquals(4L, state.nextId, ids)
+        }
+    }
+
+    @Test
+    fun anEditorKeepsItsPlaceWhenItsPostBecomesADraft() {
+        val new = EditorArgs(EditorKind.NEW_POST, community = "hive-100001")
+        val s = NavState().push(AppScreen.Editor(new)).push(post)
+        val id = s.stack.first().id
+        val draft = EditorArgs(EditorKind.NEW_POST, draftId = "d1")
+        val saved = s.withEditor(id, draft)
+        assertEquals(listOf(AppScreen.Editor(draft), post), saved.screens)
+        assertEquals(s.stack.map { it.id }, saved.stack.map { it.id })
+        assertEquals(AppScreen.Editor(draft), NavState.decode(saved.encode()).screens.first())
+        assertEquals(s, s.withEditor(s.stack.last().id, draft), "another screen has no draft")
+        assertEquals(s, s.withEditor(99, draft))
+    }
+
     @Test
     fun restoreSkipsWhatThisBuildDoesNotKnow() {
         val s = NavState.decode(listOf("tab\u001FSPACESHIP", "post\u001Fa\u001Fb", "unknown\u001Fx", "pending\u001FNOPE\u001F", "post"))
@@ -249,7 +286,7 @@ class NavigationTest {
         assertNull(out.open(NavEntry.screen(post), loggedIn = false).afterLogin)
         // never saved: the saved navigation carries no pending screen and no arguments of it
         assertNull(NavState.decode(out.encode()).afterLogin)
-        assertEquals(listOf("tab\u001FWALLET", "login"), out.encode())
+        assertEquals(listOf("tab\u001FWALLET", "login", "ids\u001F2\u001F1"), out.encode())
         // a reset (wipe) forgets it
         assertNull(out.reset().afterLogin)
     }
@@ -281,6 +318,16 @@ class NavigationTest {
         val s = NavState().push(AppScreen.Settings).push(AppScreen.BackupKeys)
         assertEquals(listOf<AppScreen>(AppScreen.Settings), NavState.decode(s.encode()).screens)
         assertNull(NavState.decodeScreen("pending\u001FBACKUP_KEYS\u001F"), "nor as a pending line")
+    }
+
+    @Test
+    fun aSavedLineNeverOpensTheBrowserOnAPageOrTheCamera() {
+        // the app saves the browser without its page; a line that names one was not written by it
+        assertNull(NavState.decodeScreen("pending\u001FDAPP_BROWSER\u001Fhttps://page.example"))
+        assertNull(NavState.decodeScreen("pending\u001FQR_SCAN\u001F"))
+        assertEquals(listOf<AppScreen>(AppScreen.Explore), NavState.decode(NavState().push(AppScreen.DappBrowser("https://page.example")).encode()).screens)
+        // what an earlier version could not show yet opens in this one
+        assertEquals(AppScreen.Profile("bob"), NavState.decodeScreen("pending\u001FPROFILE\u001Fbob"))
     }
 
     @Test

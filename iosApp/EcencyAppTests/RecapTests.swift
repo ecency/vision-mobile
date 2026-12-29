@@ -63,11 +63,14 @@ final class RecapTests: XCTestCase {
         XCTAssertLessThan(alpha(drawn, at: empty), 0.1)
     }
 
-    /// (c) The story's thirds: right turns forward, left back, the middle does nothing.
+    /// (c) The story's thirds: the end's turns forward, the start's back, the middle does nothing.
     func testTheStorysThirdsTurnPages() {
-        XCTAssertEqual(RecapStoryTap.turn(x: 350, width: 390), 1)
-        XCTAssertEqual(RecapStoryTap.turn(x: 20, width: 390), -1)
-        XCTAssertEqual(RecapStoryTap.turn(x: 195, width: 390), 0)
+        XCTAssertEqual(RecapStoryTap.turn(x: 350, width: 390, direction: .leftToRight), 1)
+        XCTAssertEqual(RecapStoryTap.turn(x: 20, width: 390, direction: .leftToRight), -1)
+        XCTAssertEqual(RecapStoryTap.turn(x: 195, width: 390, direction: .leftToRight), 0)
+        XCTAssertEqual(RecapStoryTap.turn(x: 350, width: 390, direction: .rightToLeft), -1)
+        XCTAssertEqual(RecapStoryTap.turn(x: 20, width: 390, direction: .rightToLeft), 1)
+        XCTAssertEqual(RecapStoryTap.turn(x: 195, width: 390, direction: .rightToLeft), 0)
     }
 
     /// (f) The banner opens the account's profile on the recap tab of the offered year.

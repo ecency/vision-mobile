@@ -86,6 +86,17 @@ fun ModalBottomSheet(
     ) { val column = this; FollowAppLanguage { column.content() } }
 }
 
+/**
+ * For a black sheet (a video, the gallery): Material picks dark status bar icons for it, which the dark theme's screen
+ * above it hides. The status bar follows the screen, the navigation bar the sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun blackSheetProperties() = ModalBottomSheetProperties(
+    isAppearanceLightStatusBars = !LocalEcencyColors.current.isDark,
+    isAppearanceLightNavigationBars = false,
+)
+
 /** How often a sheet whose opening snapped back is opened again ([ModalBottomSheet]). */
 internal const val MAX_SHEET_REOPENS = 3
 

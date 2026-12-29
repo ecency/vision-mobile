@@ -473,7 +473,6 @@ private struct ProfileTabsView: View {
     let onCustomise: (() -> Void)?
     var customiseMarker = false
     @Environment(\.appTheme) private var theme
-    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         HStack(spacing: 0) {
@@ -482,7 +481,7 @@ private struct ProfileTabsView: View {
                 Button(action: onCustomise) {
                     Image(appIcon: .add).scaledFont(16, weight: .semibold).foregroundStyle(theme.icon)
                         .overlay(alignment: .topTrailing) {
-                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: layoutDirection == .rightToLeft ? -4 : 4, y: -3) }
+                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: 4, y: -3) }
                         }
                         .tapTarget()
                 }

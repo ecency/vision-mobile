@@ -637,7 +637,7 @@ struct PayoutPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(observed.state.rows, id: \.label) { row in
+            ForEach(Array(observed.state.rows.enumerated()), id: \.offset) { _, row in
                 // label and value side by side; stacked at accessibility text sizes
                 AdaptiveStack(verticalAlignment: .top) {
                     Text(row.label).scaledFont(12, weight: .bold).foregroundStyle(theme.secondary).frame(minWidth: 120, alignment: .leading)
@@ -712,7 +712,7 @@ struct PostStatsSheet: View {
                 stat(StatsCopy.shared.VIEWS, s.stats.visits)
                 stat(StatsCopy.shared.MINUTES, s.minutes)
             }
-            ForEach(s.devices, id: \.device) { d in
+            ForEach(Array(s.devices.enumerated()), id: \.offset) { _, d in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(d.device).scaledFont(13).foregroundStyle(theme.text)
                     ProgressView(value: d.share).tint(theme.icon).accessibilityIdentifier("device-\(d.device)")

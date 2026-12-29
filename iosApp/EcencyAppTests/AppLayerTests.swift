@@ -51,12 +51,12 @@ final class NavigationDecisionTests: XCTestCase {
     }
 
     func testVideosOpenTheSheetOnAllowlistedHttpsEmbedsOnly() {
-        guard case let .video(url) = NavDecision.from(LinkTargetYoutube(videoId: "aaaaaaaaaaa", startSeconds: 30)) else {
+        guard case let .video(url, _) = NavDecision.from(LinkTargetYoutube(videoId: "aaaaaaaaaaa", startSeconds: 30)) else {
             return XCTFail("youtube must open the player")
         }
         XCTAssertEqual(url.host, "www.youtube.com")
         XCTAssertTrue(url.absoluteString.contains("start=30"))
-        guard case .unsupported = NavDecision.from(LinkTargetVideo(embedUrl: "https://evil.example/embed")) else {
+        guard case .unsupported = NavDecision.from(LinkTargetVideo(embedUrl: "https://evil.example/embed", thumbnail: nil)) else {
             return XCTFail("off-list embed must not play")
         }
         guard case .unsupported = NavDecision.from(LinkTargetYoutube(videoId: "bad id", startSeconds: 0)) else {

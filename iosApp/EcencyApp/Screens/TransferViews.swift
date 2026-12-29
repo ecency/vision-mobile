@@ -760,6 +760,7 @@ struct TipSheet: View {
         }
         .interactiveDismissDisabled(!s.closable)
         .onAppear { model.start() }
+        .holdsSheet(s.unsent)
         .modifier(CloseOn(closed: s.closed))
         .alert(tc.CONFIRM_TITLE, isPresented: Binding(get: { s.confirming }, set: { if !$0 { model.dismissConfirm() } })) {
             Button(copy.CONFIRM) { model.confirm() }.accessibilityIdentifier("tip-confirm")
@@ -821,6 +822,7 @@ struct RcDelegateSheet: View {
         }
         .interactiveDismissDisabled(!s.closable)
         .onAppear { model.start() }
+        .holdsSheet(s.unsent)
         .modifier(CloseOn(closed: s.closed))
         .alert(rc.CONFIRM_TITLE, isPresented: Binding(get: { review != nil }, set: { if !$0 { model.dismissPrompt() } })) {
             Button(copy.CONFIRM) { model.confirm() }.accessibilityIdentifier("rc-delegate-confirm")

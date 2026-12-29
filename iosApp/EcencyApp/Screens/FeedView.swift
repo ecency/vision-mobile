@@ -370,8 +370,6 @@ struct FilterPills: View {
     /// RN WalkthroughMarker: a red dot on "+" until its first use.
     var customiseMarker = false
     @Environment(\.appTheme) private var theme
-    /// The dot's outward nudge follows the trailing corner (an offset does not mirror on its own).
-    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         HStack(spacing: 0) {
@@ -399,7 +397,7 @@ struct FilterPills: View {
                         // on the glyph's top trailing corner, inside the bar: offset from the 44 pt tap target it
                         // hung above the bar, over a "Getting started" card on top of the feed
                         .overlay(alignment: .topTrailing) {
-                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: layoutDirection == .rightToLeft ? -4 : 4, y: -3) }
+                            if customiseMarker { Circle().fill(theme.danger).frame(width: 8, height: 8).offset(x: 4, y: -3) }
                         }
                         .tapTarget()
                 }

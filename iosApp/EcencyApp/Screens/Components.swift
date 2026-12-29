@@ -346,7 +346,10 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
     @Environment(\.appTheme) private var theme
 
     private func themed(_ item: Item?) -> some View {
-        presented(item).environment(\.appTheme, theme).presentationBackground(theme.background)
+        presented(item).environment(\.appTheme, theme)
+            // also for the sheet's own alerts, which drew their buttons in the light theme's blue in the dark one
+            .tint(theme.rootTint)
+            .presentationBackground(theme.background).modifier(SaysItIsOpen())
     }
 
     func body(content: Content) -> some View {
@@ -364,6 +367,48 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
             }
         }
     }
+}
+
+private struct SheetOwnerKey: EnvironmentKey {
+    static let defaultValue: AppEnvironment? = nil
+}
+
+extension EnvironmentValues {
+    /// Whom a sheet over the app's screens tells that it is open (`AppEnvironment.sheetOpened`).
+    var sheetOwner: AppEnvironment? {
+        get { self[SheetOwnerKey.self] }
+        set { self[SheetOwnerKey.self] = newValue }
+    }
+}
+
+/// Every sheet counts while it is open: a prompt that opens by itself would close it, so it waits (shared
+/// `RootPromptRule`; what someone tapped outside the app follows `AppContainer.giveWay`).
+private struct SaysItIsOpen: ViewModifier {
+    @StateObject private var open = OpenSheet()
+    @Environment(\.sheetOwner) private var owner
+
+    func body(content: Content) -> some View {
+        content.onAppear { open.appears(owner) }.onDisappear { open.goes() }
+    }
+}
+
+final class OpenSheet: ObservableObject {
+    private var owner: AppEnvironment?
+
+    @MainActor func appears(_ owner: AppEnvironment?) {
+        guard self.owner == nil, let owner else { return }
+        self.owner = owner
+        owner.sheetOpened()
+    }
+
+    /// Told a moment later: another sheet may follow this one (the accounts, then the sign-in).
+    func goes() {
+        guard let owner else { return }
+        self.owner = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { owner.sheetClosed() }
+    }
+
+    deinit { goes() }
 }
 
 /// `isPresented` presentations carry no item.

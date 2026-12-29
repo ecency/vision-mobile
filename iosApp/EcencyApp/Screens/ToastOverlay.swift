@@ -14,41 +14,48 @@ final class PassthroughWindow: UIWindow {
 
 /// RN ToastNotification in a window of its own, above every sheet of the app window and the signing prompts
 /// (`.alert`), below the lock window (`.alert + 1`), so a toast posted while a sheet is open shows on top and
-/// nothing shows over the lock. It never becomes the key window and lets every touch outside the pill through.
+/// nothing shows over the lock. A toast nobody can see, under the lock or while the app is away, waits: its time runs
+/// once the content shows again. It never becomes the key window and lets every touch outside the pill through.
 @MainActor
 final class ToastOverlay {
     static let level = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 0.5)
 
     private let ui: UiMessages
+    private let lock: AppLockModel
     private let hosting: UIHostingController<ToastOverlayView>
-    private(set) var window: PassthroughWindow?
-    private var watcher: Closeable?
+    let overlay: OverlayWindow<PassthroughWindow>
+    var window: PassthroughWindow? { overlay.window }
+    private var watchers: [Closeable] = []
+    private var away = false
 
-    init(ui: UiMessages) {
+    init(ui: UiMessages, lock: AppLockModel) {
         self.ui = ui
+        self.lock = lock
         hosting = UIHostingController(rootView: ToastOverlayView(toast: nil, model: ui, onFrame: { _ in }))
         hosting.view.backgroundColor = .clear
-        watcher = ui.watch { [weak self] _ in MainActor.assumeIsolated { self?.render() } }
+        overlay = OverlayWindow(content: hosting, level: Self.level, identifier: "toast-window") { PassthroughWindow(windowScene: $0) }
+        overlay.onEvent = { [weak self] event in
+            switch event {
+            case .background, .gone: self?.away = true
+            case .activated: self?.away = false
+            case .placed, .deactivated: break
+            }
+            self?.render()
+        }
+        watchers = [
+            ui.watch { [weak self] _ in MainActor.assumeIsolated { self?.render() } },
+            lock.watch { [weak self] _ in MainActor.assumeIsolated { self?.render() } },
+        ]
     }
 
-    deinit { watcher?.close() }
+    deinit { watchers.forEach { $0.close() } }
 
     var isShowing: Bool { window?.isHidden == false }
 
-    func attach(to scene: UIWindowScene? = nil) {
-        guard window == nil else { return }
-        guard let scene = scene ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        let window = PassthroughWindow(windowScene: scene)
-        window.windowLevel = Self.level
-        window.backgroundColor = .clear
-        window.rootViewController = hosting
-        window.accessibilityIdentifier = "toast-window"
-        self.window = window
-        render()
-    }
+    func attach(to scene: UIWindowScene? = nil) { overlay.attach(to: scene) }
 
     private func render() {
-        let toast = ui.current.toast
+        let toast = away || lock.current.hidesContent ? nil : ui.current.toast
         hosting.rootView = ToastOverlayView(toast: toast, model: ui, onFrame: { [weak self] in self?.window?.touchFrame = $0 })
         if toast == nil { window?.touchFrame = .null }
         window?.isHidden = toast == nil
@@ -104,7 +111,8 @@ private struct ToastPill: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .task(id: toast.id_) {
                             UIAccessibility.post(notification: .announcement, argument: toast.text)
-                            try? await Task.sleep(nanoseconds: UInt64(toast.durationMillis) * 1_000_000)
+                            // taken off the screen before its time (the lock, the background): it comes again
+                            guard (try? await Task.sleep(nanoseconds: UInt64(toast.durationMillis) * 1_000_000)) != nil else { return }
                             model.dismiss(id: toast.id_)
                         }
                         .accessibilityIdentifier("toast")

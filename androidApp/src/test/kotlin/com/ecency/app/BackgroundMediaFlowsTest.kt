@@ -60,9 +60,32 @@ class BackgroundMediaFlowsTest {
         assertEquals(DictationService.ACTION_STOP, stop.action)
         assertEquals(DictationService::class.java.name, stop.component?.className)
         host.recordingEnded()
-        assertEquals(DictationService::class.java.name, shadowOf(context).nextStoppedService.component?.className)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
         assertNull(shadowOf(manager).getNotification(DictationService.NOTIFICATION_ID))
         controller.destroy()
+    }
+
+    /** Stopped from outside before it is in the foreground, the system crashes the app: it stops itself once it is. */
+    @Test
+    fun aRecordingThatEndsBeforeItsServiceIsUpLeavesTheStopToTheService() {
+        val host = AndroidDictationHost(context, onInterrupted = {})
+        host.recordingStarted()
+        host.recordingEnded()
+        assertNull(shadowOf(context).nextStoppedService)
+        val service = Robolectric.buildService(DictationService::class.java, shadowOf(context).nextStartedService).create().startCommand(0, 1)
+        assertEquals("in the foreground first", DictationService.NOTIFICATION_ID, shadowOf(service.get()).lastForegroundNotificationId)
+        assertTrue(shadowOf(service.get()).isForegroundStopped)
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+        // recorded again meanwhile: the service that comes up stays
+        host.recordingStarted()
+        host.recordingEnded()
+        host.recordingStarted()
+        val again = Robolectric.buildService(DictationService::class.java, shadowOf(context).nextStartedService).create().startCommand(0, 1)
+        assertFalse(shadowOf(again.get()).isStoppedBySelf)
+        host.recordingEnded()
+        assertTrue(shadowOf(again.get()).isStoppedBySelf)
+        again.destroy()
     }
 
     @Test

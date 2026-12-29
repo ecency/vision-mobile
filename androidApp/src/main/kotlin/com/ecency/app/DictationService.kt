@@ -23,15 +23,22 @@ import com.ecency.core.l10n.L
  * shared [com.ecency.core.app.DictationModel] owns the recorder; Stop holds the clip unsent (no points are spent from a
  * notification, which the lock screen can reach), and the user confirms "Transcribe" in the app. Started only from a tap in
  * the app (Android 14 refuses a microphone service started from the background). Not exported.
+ *
+ * It only ever stops itself ([finish]): the system crashes an app whose foreground service is stopped from outside
+ * after `startForegroundService` and before `startForeground`, which is where a quick second tap on Record arrives.
  */
 class DictationService : Service() {
+    /** The start this service answered last: `stopSelf` with it leaves a newer start that is still on its way alone. */
+    private var lastStart = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         if (intent?.action == ACTION_STOP) {
-            // the notification's Stop: the recording ends (and is transcribed) through the shared model
+            // the notification's Stop: the recording ends through the shared model, and waits for the user's yes
             EcencyGraph.current()?.dictationSessions?.stopFromNotification()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val started = runCatching {
@@ -46,19 +53,51 @@ class DictationService : Service() {
             // refused (Android 14 without the microphone permission, a start from the background): no notification and
             // no Stop are left, so the recording must not go on out of sight (README "Background media")
             EcencyGraph.current()?.dictationSessions?.backgroundUnavailable()
-            stopSelf()
+            stopSelf(startId)
+        } else {
+            running = this
+            // the recording ended before the service came up
+            if (!wanted) finish()
         }
         // never restarted by the system: a recording does not survive the process
         return START_NOT_STICKY
     }
 
-    /** Swiped away from recents: the recording goes with the task (the sheet closes, the model throws it away). */
+    /** Swiped away from recents: the recording ends with the task, and waits unsent for the next start. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        EcencyGraph.current()?.dictationSessions?.stopAll()
-        stopSelf()
+        EcencyGraph.current()?.dictationSessions?.appEnding()
+        stopSelf(lastStart)
+    }
+
+    override fun onDestroy() {
+        if (running === this) running = null
+        super.onDestroy()
+    }
+
+    private fun finish() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf(lastStart)
     }
 
     companion object {
+        /** A recording runs: the service that comes up stays. Both on the main thread only. */
+        private var wanted = false
+
+        /** The service once it is in the foreground. */
+        private var running: DictationService? = null
+
+        /** A recording begins. False when the system refuses the service. */
+        fun begin(app: Context): Boolean {
+            wanted = true
+            return runCatching { ContextCompat.startForegroundService(app, Intent(app, DictationService::class.java)) }.isSuccess
+        }
+
+        /** The recording ended: a service that is not up yet stops itself when it is. */
+        fun end() {
+            wanted = false
+            running?.finish()
+        }
+
         const val CHANNEL = SystemChannels.DICTATION
         const val NOTIFICATION_ID = 4402
         const val ACTION_STOP = "com.ecency.app.dictation.STOP"
@@ -140,7 +179,7 @@ class AndroidDictationHost(
     private fun interrupted() = main.post { onInterrupted() }
 
     override fun recordingStarted(): Boolean {
-        val serviceStarted = runCatching { ContextCompat.startForegroundService(app, Intent(app, DictationService::class.java)) }.isSuccess
+        val serviceStarted = DictationService.begin(app)
         // notifications off (POST_NOTIFICATIONS denied on Android 13+): the service runs but its Stop is invisible
         val visible = androidx.core.app.NotificationManagerCompat.from(app).areNotificationsEnabled()
         watchMicrophone()
@@ -175,7 +214,7 @@ class AndroidDictationHost(
     }
 
     override fun recordingEnded() {
-        runCatching { app.stopService(Intent(app, DictationService::class.java)) }
+        runCatching { DictationService.end() }
         runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(DictationService.NOTIFICATION_ID) }
         if (Build.VERSION.SDK_INT >= 26) focus?.let { r -> runCatching { audio?.abandonAudioFocusRequest(r) } }
         focus = null

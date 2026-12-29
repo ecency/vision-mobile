@@ -183,6 +183,9 @@ class TestNode {
 
     val auth = TestAuth()
 
+    /** The app's clock, which stands still until a test moves it. */
+    @Volatile var now = 1_791_288_000_000L
+
     /** [monotonic]: the app lock's clock, moved by tests that send the app away (README "Foreground refresh"). */
     fun env(monotonic: (() -> Long)? = null) = AppEnvironment(
         // two hosts: a decision that needs two nodes to agree (removing a key on the owner authority) can be made
@@ -192,7 +195,7 @@ class TestNode {
         dispatchers = AppDispatchers(Dispatchers.Main, Dispatchers.Default, Dispatchers.IO),
         proxyBase = "https://i.ecency.com",
         debugKeyImport = true,
-        nowMillis = { 1_791_288_000_000L },
+        nowMillis = { now },
         security = monotonic?.let { com.ecency.core.app.SecurityConfig(monotonicMillis = it) } ?: com.ecency.core.app.SecurityConfig.DEFAULT,
         auth = auth.services,
     ).also {

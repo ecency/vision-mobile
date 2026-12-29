@@ -52,7 +52,8 @@ data class RecapState(
  * signed-in reader of a post with 50 words or more, then "Translate" / "Hide translation" with a language picker
  * over the summary. Paid in points as the editor's assist ([AiAssistModel]): one key per run stored before it leaves
  * (scoped to the post), no retry by itself, "Check again" for a run without an answer, nothing sent without a
- * price and a balance that covers it.
+ * price and a balance that covers it. The summary is kept on the device for its payer: the post opened again shows
+ * it, paid once, until "Try again" or an edited post (RN lost it with the screen).
  */
 class RecapModel internal constructor(private val env: AppEnvironment, val key: PostKey, readerLanguage: String) :
     StateModel<RecapState>(RecapState(target = Languages.readerLanguage(readerLanguage)), env.dispatchers) {
@@ -115,12 +116,19 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
             val scopeName = scopeName(post.body)
             val f = flows.getOrPut("$owner|$scopeName") {
                 PaidFlow(
-                    env, owner, AiAssistModel.KIND, scopeName,
+                    env, owner, AiAssistModel.KIND, { scopeName },
                     PaidRunner(env, { i -> env.aiApi.assist(i.owner, i.payload.str("action").orEmpty(), i.payload.str("text").orEmpty(), i.key) }, ::parse),
+                    keepsAnswer = true,
                 )
             }
             flow = f
-            if (f.restore() != null) setState { it.copy(unresolved = true, notice = PaidCopy.RESTORED) }
+            val earlier = f.restore()
+            val kept = f.answer()
+            if (kept != null) {
+                setState { it.copy(summary = kept) }
+            } else if (earlier != null) {
+                setState { it.copy(unresolved = true, notice = PaidCopy.RESTORED) }
+            }
             refresh(owner)
         }
     }
@@ -223,6 +231,7 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
     /** RN "Try again": clears the summary; the next tap is a new run with a new key. */
     fun tryAgain() {
         translateJob?.cancel()
+        flow?.used()
         setState { it.copy(summary = null, showTranslation = false, translated = null, translating = false) }
     }
 

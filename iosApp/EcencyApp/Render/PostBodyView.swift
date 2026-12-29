@@ -219,7 +219,7 @@ struct BlockView: View {
                 if let id = video.youtubeId {
                     actions.onLink(LinkTargetYoutube(videoId: id, startSeconds: video.startSeconds))
                 } else {
-                    actions.onLink(LinkTargetVideo(embedUrl: video.embedUrl))
+                    actions.onLink(LinkTargetVideo(embedUrl: video.embedUrl, thumbnail: actions.showImages ? video.thumbnail : nil))
                 }
             }
             if threeSpeak, video.thumbnail == nil, actions.showImages {

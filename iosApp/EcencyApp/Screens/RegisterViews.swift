@@ -11,6 +11,8 @@ struct RegisterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @StateObject private var observed: Observed<RegisterState>
+    /// The terms over the form, which stays as it is filled in (WelcomeView does the same).
+    @State private var terms = false
 
     init(referral: String, env: AppEnvironment) {
         _observed = StateObject(wrappedValue: Observed(env.registerModel(referral: referral), ownsModel: true))
@@ -31,7 +33,7 @@ struct RegisterSheet: View {
                     }
                     field(copy.MAIL, text: Binding(get: { state.email }, set: { model.setEmail(value: $0) }), valid: state.emailValid, id: "register-email", keyboard: .emailAddress)
                     field(copy.REF_USER, text: Binding(get: { state.referral }, set: { model.setReferral(value: $0) }), valid: state.referralValid, id: "register-referral")
-                    Button { app.sheetURL(URL(string: LoginCopy.shared.TERMS_URL)!) } label: {
+                    Button { terms = true } label: {
                         Text(copy.FORM_DESCRIPTION).font(.footnote).foregroundStyle(theme.secondary).multilineTextAlignment(.leading)
                     }
                     Button { model.continueToOptions() } label: { Text(copy.CONTINUE).bold().frame(maxWidth: .infinity, minHeight: 44) }
@@ -52,6 +54,7 @@ struct RegisterSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CANCEL) { dismiss() }.accessibilityIdentifier("register-cancel") } }
         }
         .accessibilityIdentifier("register")
+        .themedSheet(isPresented: $terms) { SafariView(url: URL(string: LoginCopy.shared.TERMS_URL)!).ignoresSafeArea() }
         .themedFullScreenCover(isPresented: Binding(get: { state.optionsOpen }, set: { if !$0 { model.closeOptions() } })) {
             RegisterOptionsView(state: observed.state, model: model, standIn: app.env.captchaStandIn) {
                 RegisterSheet.openInbox()

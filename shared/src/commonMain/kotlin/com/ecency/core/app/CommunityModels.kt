@@ -699,7 +699,7 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
                 cursor = page.next
                 val rows = page.items.map(::row)
                 setState { s ->
-                    val items = if (reset) rows else (s.items + rows).distinctBy { it.id }
+                    val items = ((if (reset) emptyList() else s.items) + rows).distinctBy { it.id }
                     s.copy(items = items, loading = false, refreshing = false, loadingMore = false, endReached = page.next == null)
                 }
             } catch (e: CancellationException) {

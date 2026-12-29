@@ -37,18 +37,16 @@ enum EditorVideos {
     static func purge() { try? FileManager.default.removeItem(at: directory) }
 
     /// A picked or recorded video into `model`: its facts, then its frames. One that cannot be read leaves no
-    /// copy behind. Returns the frames for the strip.
+    /// copy behind. [recorded]: it comes from "Record Video". [asked]: `VideoUploadModel.asked` when the picker closed.
     @MainActor
-    static func adopt(_ url: URL, name: String?, into model: VideoUploadModel) async -> [UIImage]? {
-        guard let described = await describe(url, name: name) else {
+    static func adopt(_ url: URL, name: String?, recorded: Bool, asked: Int32, into model: VideoUploadModel) async {
+        guard let described = await describe(url, name: name, recorded: recorded) else {
             try? FileManager.default.removeItem(at: url)
-            model.pickFailed()
-            return nil
+            model.pickFailed(why: nil)
+            return
         }
-        guard let pick = model.pick(picked: described) else { return nil }
-        let cut = await frames(url, durationMillis: described.durationMillis)
-        model.setThumbs(forPick: pick.int32Value, frames: cut)
-        return cut.compactMap { UIImage(data: data($0.bytes)) }
+        guard let pick = model.pick(picked: described, asked: asked) else { return }
+        model.setThumbs(forPick: pick.int32Value, frames: await frames(url, durationMillis: described.durationMillis))
     }
 
     static func kotlinBytes(_ data: Data) -> KotlinByteArray {
@@ -75,13 +73,13 @@ enum EditorVideos {
         return target
     }
 
-    static func describe(_ url: URL, name: String?) async -> PickedVideo? {
+    static func describe(_ url: URL, name: String?, recorded: Bool = false) async -> PickedVideo? {
         let safe = UploadNames.shared.safe(name: name ?? url.lastPathComponent)
         guard let source = FileVideoSource(url: url, name: safe) else { return nil }
         let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
         let millis: KotlinLong? = seconds.isFinite && seconds > 0 ? KotlinLong(value: Int64(seconds * 1000)) : nil
         // the upload model lets go of the video when it is done with it: the app's own copy is deleted then
-        return PickedVideo(source: source, durationMillis: millis, ref: url.path) { try? FileManager.default.removeItem(at: url) }
+        return PickedVideo(source: source, durationMillis: millis, ref: url.path, recorded: recorded) { try? FileManager.default.removeItem(at: url) }
     }
 
     /// RN _generateThumbs: frames from the middle of equal slices, upright, scaled down, as JPEGs without
@@ -104,10 +102,11 @@ enum EditorVideos {
 
 /// The system picker for one video (no photo library permission: only the picked file is handed over).
 struct VideoPicker: UIViewControllerRepresentable {
-    /// The app's own copy of the picked video and its suggested name; nil when nothing was picked.
-    let onPicked: (URL?, String?) -> Void
+    /// Called at once when the picker closes. What it returns takes the app's own copy of the video and its suggested
+    /// name, minutes later for one that is only in iCloud; nil when nothing was picked or it did not load.
+    let onClosed: () -> (URL?, String?) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
+    func makeCoordinator() -> Coordinator { Coordinator(onClosed: onClosed) }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
@@ -122,19 +121,23 @@ struct VideoPicker: UIViewControllerRepresentable {
     func updateUIViewController(_: PHPickerViewController, context _: Context) {}
 
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        let onPicked: (URL?, String?) -> Void
-        init(onPicked: @escaping (URL?, String?) -> Void) { self.onPicked = onPicked }
+        let onClosed: () -> (URL?, String?) -> Void
+        init(onClosed: @escaping () -> (URL?, String?) -> Void) { self.onClosed = onClosed }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             picker.dismiss(animated: true)
-            let done = onPicked
+            let done = onClosed()
             guard let provider = results.first?.itemProvider else { done(nil, nil); return }
             let name = provider.suggestedName
             Task.detached(priority: .userInitiated) {
                 // MP4 or MOV only (MediaPicking); an iCloud-only video shows its download with a cancel. The lent
                 // file only lives inside the callback: it is copied before it returns.
                 let kept: (URL, String)? = await provider.loadMedia(.video) { lent in
-                    EditorVideos.keep(lent, suggestedName: name).map { ($0, lent.pathExtension) }
+                    guard let copy = EditorVideos.keep(lent, suggestedName: name) else {
+                        MediaLoading.shared.show(MediaPicking.loadFailed)
+                        return nil
+                    }
+                    return (copy, lent.pathExtension)
                 }
                 await MainActor.run { done(kept?.0, kept.map { pair in name.map { $0 + "." + pair.1 } } ?? nil) }
             }

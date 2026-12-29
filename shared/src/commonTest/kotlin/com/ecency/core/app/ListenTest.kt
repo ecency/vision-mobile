@@ -41,6 +41,9 @@ class ListenTest {
         var status: (JsonObject) -> HttpResult = { HttpResult(200, LOCKED) }
         var unlock: ArrayDeque<(JsonObject) -> HttpResult> = ArrayDeque()
         var refresh: () -> HttpResult? = { null }
+
+        /** What the list of the posts that were taken down answers. */
+        var listed: String? = null
         var refreshGate: CompletableDeferred<Unit>? = null
         var unlockGate: CompletableDeferred<Unit>? = null
         var statusGate: CompletableDeferred<Unit>? = null
@@ -70,6 +73,7 @@ class ListenTest {
 
         private fun answer(r: AuthHttpRequest): HttpResult? {
             if (r.url.endsWith(EcencyTokenApi.PATH)) return refresh()
+            if (r.url.endsWith("/dmca-posts.json")) return listed?.let { HttpResult(200, it) }
             val path = r.url.substringAfter("/private-api/", "")
             if (path != "listen-status" && path != "listen") return null
             val o = Json.parseToJsonElement(r.body ?: "{}").jsonObject
@@ -100,6 +104,9 @@ class ListenTest {
         fun post(body: String = longBody, parent: String? = null, permlink: String = "listen-post") =
             Post(author = "spike-author", permlink = permlink, body = body, updated = "2026-10-19T10:00:00", parentAuthor = parent, depth = if (parent != null) 1 else 0)
     }
+
+    /** The post as the app shows it once it is listed. */
+    private fun World.takenDown() = post().copy(title = "", body = "Content is not available", updated = "", isTakenDown = true)
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.content
 
@@ -178,6 +185,132 @@ class ListenTest {
         val short = w.model(w.post(body = "Hi.", permlink = "short"))
         assertTrue(short.current.showsPlayer)
         listOf(comment, empty, thai, analysed, short).forEach { it.close() }
+    }
+
+    /** The audio is made of the text that was taken down: no bar, and nothing is asked. An open bar goes the same way. */
+    @Test
+    fun aPostThatWasTakenDownHasNoAudio() = runTest {
+        val w = World(this)
+        w.status = { HttpResult(200, READY) }
+        val listed = w.takenDown()
+        val m = w.model(listed)
+        assertTrue(m.current.hidden)
+        assertFalse(m.current.showsPlayer)
+        assertTrue(w.statusCalls().isEmpty(), "nothing is asked for it")
+        val open = w.model()
+        assertTrue(open.current.showsPlayer)
+        val asked = w.statusCalls().size
+        open.start(listed)
+        w.idle()
+        assertTrue(open.current.hidden)
+        assertNull(open.current.status, "its tracks go with it")
+        assertEquals(asked, w.statusCalls().size)
+        listOf(m, open).forEach { it.close() }
+    }
+
+    /** The question about the Points was open: it goes, and a tap that was on its way spends nothing. */
+    @Test
+    fun aPostTakenDownWhileTheUnlockIsAskedSpendsNothing() = runTest {
+        val w = World(this)
+        val m = w.model()
+        m.requestUnlock()
+        assertEquals(50.0, m.current.confirmCost)
+        m.start(w.takenDown())
+        assertNull(m.current.confirmCost)
+        m.confirmUnlock()
+        w.idle()
+        assertTrue(w.unlockCalls().isEmpty())
+        m.close()
+    }
+
+    /** The unlock waits for a new session when the post is listed: it is not sent a second time, and spends nothing. */
+    @Test
+    fun aPostListedWhileItsUnlockWaitsForTheSessionIsNotUnlocked() = runTest {
+        val w = World(this)
+        w.unlock.add { HttpResult(401, "{}") }
+        val held = CompletableDeferred<Unit>()
+        w.refreshGate = held
+        val m = w.model()
+        m.requestUnlock()
+        m.confirmUnlock()
+        w.runCurrent()
+        assertEquals(1, w.unlockCalls().size)
+        w.listed = """{"posts":["@spike-author/listen-post"]}"""
+        w.app.env.takedowns.check()
+        held.complete(Unit)
+        w.idle()
+        assertEquals(1, w.unlockCalls().size)
+        m.close()
+    }
+
+    /** The list was read while the post was open: its Unlock button is still there, and a Confirm spends nothing. */
+    @Test
+    fun aPostListedWhileItIsOpenIsNotUnlocked() = runTest {
+        val w = World(this)
+        val m = w.model()
+        w.listed = """{"posts":["@spike-author/listen-post"]}"""
+        w.app.env.takedowns.check()
+        m.requestUnlock()
+        m.confirmUnlock()
+        w.idle()
+        assertTrue(w.unlockCalls().isEmpty())
+        assertTrue(m.current.hidden)
+        assertFalse(m.current.busy)
+        m.close()
+    }
+
+    /** The whole account was listed: its post leaves the screen, and what was open of its audio with it. */
+    @Test
+    fun aPostWhoseAccountWasTakenDownStopsItsAudio() = runTest {
+        val w = World(this)
+        w.status = { HttpResult(200, READY) }
+        val m = w.model()
+        assertTrue(m.current.showsPlayer)
+        val asked = w.statusCalls().size
+        m.takenDown()
+        assertFalse(m.current.showsPlayer)
+        assertTrue(m.current.hidden)
+        m.onForeground()
+        w.idle()
+        assertFailsWith<IllegalStateException> { m.renewUrls() }
+        assertEquals(asked, w.statusCalls().size)
+        m.close()
+    }
+
+    /** The author had written the notice's own words: the bar goes all the same. */
+    @Test
+    fun aPostThatLooksTheSameOnceItIsTakenDownLosesItsBar() = runTest {
+        val w = World(this)
+        w.status = { HttpResult(200, READY) }
+        val same = w.post(body = "Content is not available").copy(updated = "")
+        val m = w.model(same)
+        assertTrue(m.current.showsPlayer)
+        m.start(same.copy(isTakenDown = true))
+        assertTrue(m.current.hidden)
+        m.close()
+    }
+
+    @Test
+    fun aPostTakenDownWhileTheSessionIsRenewedIsNotAskedForAgain() = runTest {
+        val w = World(this)
+        w.status = { o -> if (o.text("code") == "token-$user") HttpResult(401, "{}") else HttpResult(200, READY) }
+        val held = CompletableDeferred<Unit>()
+        w.refreshGate = held
+        val m = w.app.env.listenModel("spike-author", "listen-post")
+        m.start(w.post())
+        w.runCurrent()
+        val asked = w.statusCalls().size
+        assertEquals(1, asked)
+        m.start(w.takenDown())
+        held.complete(Unit)
+        w.idle()
+        assertEquals(asked, w.statusCalls().size)
+        assertNull(m.current.status)
+        assertTrue(m.current.hidden)
+        // nor for new addresses of the audio
+        assertFailsWith<IllegalStateException> { m.renewUrls() }
+        assertEquals(asked, w.statusCalls().size)
+        m.close()
     }
 
     @Test

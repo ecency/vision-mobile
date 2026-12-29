@@ -28,7 +28,10 @@ import com.ecency.app.ui.durationScale
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import com.ecency.app.ui.NavigationViewModel
 import com.ecency.core.app.PerfEvent
 import com.ecency.core.app.PerfMarks
@@ -241,6 +244,18 @@ class MainActivity : FragmentActivity() {
         const val STORAGE_PERMISSION_REQUEST = 4102
     }
 
+    /** What [DisplayOrientation] asked for last. */
+    private var orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+    /** Asked for again only on another display (a foldable opened or closed): a turn during a full screen video changes nothing. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val now = DisplayOrientation.requested(this)
+        if (now == orientation) return
+        orientation = now
+        requestedOrientation = now
+    }
+
     /** The bar style the app asked for last ([AppHost.setSystemBarsDark]); null before the first ask. */
     private var barsDark: Boolean? = null
 
@@ -305,6 +320,14 @@ class MainActivity : FragmentActivity() {
 
     /** Survives rotation and other configuration changes; its back stack is saved for process death. */
     private val navigation: NavigationViewModel by viewModels()
+
+    /**
+     * Without the launch intent's extras, which a view model's saved state starts from by default: the activity is
+     * exported, so they are whatever another app put there, and the saved navigation is this app's own.
+     */
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = MutableCreationExtras(super.defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, Bundle()) }
+
     private var hideInRecents = false
     /** Keys screens composed now ([AppHost.setSensitiveScreen]). */
     private val sensitiveHolds = SensitiveHolds()
@@ -456,7 +479,8 @@ class MainActivity : FragmentActivity() {
         }
         super.onCreate(savedInstanceState)
         // portrait on a phone, any orientation on a tablet (DisplayOrientation, README "Android tablets")
-        requestedOrientation = DisplayOrientation.requested(this)
+        orientation = DisplayOrientation.requested(this)
+        requestedOrientation = orientation
         // a recording the camera app is still making (or just made) for the previous process; on a cold start
         // nothing can be waiting, and whatever an earlier run left behind is deleted
         if (savedInstanceState == null) VideoCaptures.sweep(this) else videoCaptures.restore(savedInstanceState)
@@ -529,6 +553,8 @@ class MainActivity : FragmentActivity() {
             // `--ez demoSpotlight true`: a feature spotlight on the home feed; `--ez demoRcOffer true`: the RC offer
             com.ecency.core.app.DemoAuthServices.demoSpotlights =
                 if (intent.getBooleanExtra("demoSpotlight", false)) com.ecency.core.app.DemoAuthServices.SAMPLE_SPOTLIGHT else "[]"
+            // `--ez demoTakedowns true`: a post of the feed and an account taken down (README "Content taken down")
+            com.ecency.core.app.DemoAuthServices.demoTakedowns = intent.getBooleanExtra("demoTakedowns", false)
             if (intent.getBooleanExtra("demoRcOffer", false)) env.rcOffer.raise()
             // `--es demoToast <text>`: a toast through the shared channel (toast layout screenshots); with
             // `--el demoToastDelay <ms>` it comes later, so a sheet or the keyboard can be opened first
@@ -755,7 +781,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         if (BuildConfig.DEBUG && savedInstanceState == null && intent.getStringExtra("demoSigning") == "upgrade") demoUpgrade(env)
-        if (openScreen == "accounts") com.ecency.app.ui.DebugLaunch.openAccounts = true
+        if (openScreen == "accounts") navigator.sheets.accounts = true
         // `--es demoShare <text>` (debug only): a share of that text, as if another app sent it
         if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("demoShare")?.let { env.share.receive(listOf(it), emptyList()) }
         if (BuildConfig.DEBUG && savedInstanceState == null) com.ecency.app.ui.DebugLaunch.demoScrollTop = intent.getBooleanExtra("demoScrollTop", false)
@@ -815,10 +841,10 @@ class MainActivity : FragmentActivity() {
             }
         }
         // `--es video <embed url>` (debug only): opens the video sheet at launch, for player checks
-        val startVideo = if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("video") else null
+        if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("video")?.let { navigator.sheets.video = com.ecency.core.app.Route.VideoPlayer(com.ecency.core.app.VideoBox.url(it)) }
         // a recording belongs to the account that made it: with any account change an untaken one is deleted
         lifecycleScope.launch { env.events.collect { if (it is com.ecency.core.app.AppEvent.SessionChanged || it is com.ecency.core.app.AppEvent.DataWiped) videoCaptures.discard() } }
-        setContent { EcencyApp(env, host, navigator, startVideo) }
+        setContent { EcencyApp(env, host, navigator) }
         // a link that launched the app; a recreation (rotation) must not handle it twice
         if (savedInstanceState == null) {
             handleLink(intent)
@@ -835,10 +861,17 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
+     * Reopened from the recent apps, Android hands over the intent that once started this activity (or the last one it
+     * got): nobody shared, tapped or opened it again.
+     */
+    private val Intent.isOld: Boolean get() = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+
+    /**
      * Text and images another app shared (ACTION_SEND, ACTION_SEND_MULTIPLE): the shared model asks where they go
      * once the app is unlocked and the accounts were read ([ShareIntents] decides what may be read at all).
      */
     internal fun handleShare(intent: android.content.Intent?) {
+        if (intent?.isOld == true) return
         val shared = ShareIntents.parse(this, intent) ?: return
         EcencyGraph.env(this).share.receive(shared.texts, shared.images.map { it.toString() })
     }
@@ -848,6 +881,7 @@ class MainActivity : FragmentActivity() {
      * for the accounts and the app lock, and only then hands a destination to the navigation.
      */
     internal fun handlePush(intent: android.content.Intent?) {
+        if (intent?.isOld == true) return
         val data = com.ecency.app.push.PushIntents.data(intent) ?: return
         com.ecency.app.push.PushIntents.consume(intent)
         EcencyGraph.env(this).push.opened(data)
@@ -862,9 +896,12 @@ class MainActivity : FragmentActivity() {
         if (intent?.action != android.content.Intent.ACTION_VIEW) return
         val url = intent.dataString ?: return
         val env = EcencyGraph.env(this)
-        // reopened from the recent apps, Android hands over the intent that once started this activity: nobody opened
-        // the link again, so its login or its request does not come up again
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 && com.ecency.core.auth.AuthLinks.parse(url) != null) return
+        if (intent.isOld) {
+            // a post, a profile or a feed is still a fine place to come back to; a login, a request, a new post or a
+            // wave's text does not come up again
+            if (com.ecency.core.auth.AuthLinks.parse(url) == null) com.ecency.core.app.ContentLinks.contentEntry(url)?.let(::openEntry)
+            return
+        }
         if (env.authLinks.handle(url)) return
         // the widgets' shortcuts (README "Widgets"): a place in the app, gated like every entry
         env.shortcutEntry(url)?.let {

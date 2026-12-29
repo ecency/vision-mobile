@@ -22,11 +22,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.cancellation.CancellationException
 
 // ---- drafts, schedules, templates (RN screens/drafts) ----
+
+/** A new post that is only on this device (RN "Unsynced Draft"): its [slot] in [LocalDrafts], and what opens its editor. */
+data class UnsyncedDraft(val slot: String, val draft: LocalDraft, val args: EditorArgs)
 
 data class DraftsState(
     val username: String? = null,
@@ -35,8 +40,8 @@ data class DraftsState(
     val drafts: List<RemoteDraft> = emptyList(),
     val templates: List<RemoteDraft> = emptyList(),
     val schedules: List<ScheduledPost> = emptyList(),
-    /** The id-less draft on this device, shown first on the Drafts tab while it has content (RN "Unsynced Draft"). */
-    val localDraft: LocalDraft? = null,
+    /** The new posts that are only on this device, the last changed first; shown above the saved drafts. */
+    val unsynced: List<UnsyncedDraft> = emptyList(),
     val loadingDrafts: Boolean = false,
     val loadingSchedules: Boolean = false,
     val loaded: Boolean = false,
@@ -61,9 +66,39 @@ data class DraftsState(
 
     /** The shown tab has nothing to list: known only from a load that went through, a failed one says so instead. */
     val showsEmpty: Boolean get() = loaded && !loadFailed && when (tab) {
-        0 -> !loadingDrafts && drafts.isEmpty() && localDraft == null
+        0 -> !loadingDrafts && drafts.isEmpty() && unsynced.isEmpty()
         1 -> !loadingSchedules && schedules.isEmpty()
         else -> !loadingDrafts && templates.isEmpty()
+    }
+}
+
+/**
+ * Where an offset list goes on ([next]; null: at its end). A row deleted here moves every row behind it up by one on
+ * the server, so the next page starts one row earlier for each, or it would skip as many others. Pages and deletions
+ * take [turn], one after the other: an offset means what it meant when it was worked out.
+ */
+private class PageCursor {
+    val turn = Mutex()
+    var next: Int? = 0
+
+    /** Offsets asked for since the first page: one offered again ends the list (#3782 review). */
+    private val asked = mutableSetOf<Int>()
+
+    fun reset() {
+        next = 0
+        asked.clear()
+    }
+
+    fun asking(offset: Int) {
+        asked += offset
+    }
+
+    fun offered(offset: Int?): Int? = offset?.takeIf { it !in asked }
+
+    fun deleted() {
+        val back = ((next ?: return) - 1).coerceAtLeast(0)
+        next = back
+        asked.removeAll { it > back }
     }
 }
 
@@ -71,12 +106,8 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
     StateModel<DraftsState>(DraftsState(tab = tab.coerceIn(0, 2)), env.dispatchers) {
 
     private var all: List<RemoteDraft> = emptyList()
-    private var draftsNext: Int? = 0
-    private var schedulesNext: Int? = 0
-
-    /** The cursors each list asked for since its first page: one offered again ends the list (#3782 review). */
-    private val draftsAsked = mutableSetOf<Int>()
-    private val schedulesAsked = mutableSetOf<Int>()
+    private val draftPages = PageCursor()
+    private val schedulePages = PageCursor()
     private var draftsJob: Job? = null
     private var schedulesJob: Job? = null
     private var started = false
@@ -90,7 +121,7 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         }
         // RN draftsScreen.tsx: each row shows postBodySummary(item, 100), worked out off the main thread
         scope.launch {
-            state.map { s -> (s.drafts + s.templates).map { it.body }.toSet() + s.schedules.map { it.body } + listOfNotNull(s.localDraft?.body) }
+            state.map { s -> (s.drafts + s.templates).map { it.body }.toSet() + s.schedules.map { it.body } + s.unsynced.map { it.draft.body } }
                 .distinctUntilChanged()
                 .collect { bodies ->
                     val missing = bodies - current.summaries.keys
@@ -126,19 +157,14 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         draftsJob?.cancel()
         schedulesJob?.cancel()
         all = if (keep && user == current.username) all else emptyList()
-        draftsNext = 0
-        schedulesNext = 0
-        draftsAsked.clear()
-        schedulesAsked.clear()
+        draftPages.reset()
+        schedulePages.reset()
         // another account's rows never stay on screen
         setState { s -> if (keep && user == s.username) s.copy(error = null, draftsFailed = false, schedulesFailed = false) else DraftsState(username = user, tab = s.tab) }
         if (user == null) return
         loadDrafts(user, reset = true)
         loadSchedules(user, reset = true)
-        scope.launch {
-            val local = env.localDrafts.load(user, LocalDrafts.NEW_POST)?.takeIf { it.updated > 0 && it.hasContent }
-            setState { if (it.username == user) it.copy(localDraft = local) else it }
-        }
+        refreshLocalDraft()
     }
 
     /** The list's end came into view. */
@@ -151,31 +177,11 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
 
     private fun loadDrafts(user: String, reset: Boolean) {
         if (draftsJob?.isActive == true) return
-        val offset = draftsNext ?: return
+        if (draftPages.next == null) return
         setState { it.copy(loadingDrafts = true) }
         draftsJob = scope.launch {
             try {
-                var next: Int? = offset
-                var pages = 0
-                var fresh = if (reset) emptyList() else all
-                // RN: a tab that is still empty (only templates so far, or none) keeps loading, 5 pages at most
-                do {
-                    val asking = next ?: break
-                    draftsAsked += asking
-                    val before = fresh.size
-                    val page = env.editorApi.drafts(user, asking)
-                    fresh = (fresh + page.items).distinctBy { it.id }
-                    // the list pages by itself while its end is in view: a page that brings nothing new, or a cursor
-                    // already asked for, is its end, never a loop over the same rows
-                    next = page.nextOffset?.takeIf { fresh.size > before && it !in draftsAsked }
-                    pages++
-                    val shown = if (current.tab == 2) fresh.count { it.isTemplate } else fresh.count { !it.isTemplate }
-                } while (next != null && shown == 0 && pages < AUTO_FETCH_PAGE_BUDGET)
-                all = fresh
-                draftsNext = next
-                setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, draftsFailed = false,
-                    // the schedules list's failure keeps its message and Retry
-                    error = if (it.schedulesFailed) it.error else null) }
+                draftPages.turn.withLock { readDrafts(user, reset) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -184,20 +190,47 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
         }
     }
 
+    private suspend fun readDrafts(user: String, reset: Boolean) {
+        var next: Int? = draftPages.next
+        var pages = 0
+        var fresh = if (reset) emptyList() else all
+        // RN: a tab that is still empty (only templates so far, or none) keeps loading, 5 pages at most
+        do {
+            val asking = next ?: break
+            draftPages.asking(asking)
+            val before = fresh.size
+            val page = env.editorApi.drafts(user, asking)
+            fresh = (fresh + page.items).distinctBy { it.id }
+            // the list pages by itself while its end is in view: a page that brings nothing new, or a cursor
+            // already asked for, is its end, never a loop over the same rows
+            next = draftPages.offered(page.nextOffset)?.takeIf { fresh.size > before }
+            pages++
+            val shown = if (current.tab == 2) fresh.count { it.isTemplate } else fresh.count { !it.isTemplate }
+        } while (next != null && shown == 0 && pages < AUTO_FETCH_PAGE_BUDGET)
+        all = fresh
+        draftPages.next = next
+        setState { publishDrafts(it).copy(loadingDrafts = false, loaded = true, refreshing = false, draftsEnd = next == null, draftsFailed = false,
+            // the schedules list's failure keeps its message and Retry
+            error = if (it.schedulesFailed) it.error else null) }
+    }
+
     private fun loadSchedules(user: String, reset: Boolean) {
         if (schedulesJob?.isActive == true) return
-        val offset = schedulesNext ?: return
+        if (schedulePages.next == null) return
         setState { it.copy(loadingSchedules = true) }
         schedulesJob = scope.launch {
             try {
-                schedulesAsked += offset
-                val known = if (reset) emptySet() else current.schedules.map { it.id }.toSet()
-                val page = env.editorApi.schedules(user, offset)
-                // as the drafts: nothing new, or a cursor already asked for, ends the list
-                schedulesNext = page.nextOffset?.takeIf { page.items.any { it.id !in known } && it !in schedulesAsked }
-                setState { s ->
-                    val list = ((if (reset) emptyList() else s.schedules) + page.items).distinctBy { it.id }
-                    s.copy(schedules = list, loadingSchedules = false, schedulesEnd = schedulesNext == null, schedulesFailed = false)
+                schedulePages.turn.withLock {
+                    val offset = schedulePages.next ?: 0
+                    schedulePages.asking(offset)
+                    val known = if (reset) emptySet() else current.schedules.map { it.id }.toSet()
+                    val page = env.editorApi.schedules(user, offset)
+                    // as the drafts: nothing new, or a cursor already asked for, ends the list
+                    schedulePages.next = schedulePages.offered(page.nextOffset)?.takeIf { page.items.any { it.id !in known } }
+                    setState { s ->
+                        val list = ((if (reset) emptyList() else s.schedules) + page.items).distinctBy { it.id }
+                        s.copy(schedules = list, loadingSchedules = false, schedulesEnd = schedulePages.next == null, schedulesFailed = false)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -237,11 +270,30 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
 
     /** After the UI's confirm ("Are you sure you want to remove?"). */
     fun deleteDraft(id: String) = act(id) { user ->
-        env.editorApi.deleteDraft(user, id)
-        // its device copy too (one kept for a publish that may have gone out has no draft left to open it)
-        env.localDrafts.delete(user, LocalDrafts.draft(id))
-        all = all.filter { it.id != id }
-        setState { publishDrafts(it).copy(selectedDrafts = it.selectedDrafts - id) }
+        remove(user, id, schedule = false)
+        fillEmptyList()
+    }
+
+    private suspend fun remove(user: String, id: String, schedule: Boolean) = (if (schedule) schedulePages else draftPages).turn.withLock {
+        if (schedule) {
+            env.editorApi.deleteSchedule(user, id)
+            schedulePages.deleted()
+            setState { it.copy(schedules = it.schedules.filter { s -> s.id != id }, selectedSchedules = it.selectedSchedules - id) }
+        } else {
+            env.editorApi.deleteDraft(user, id)
+            draftPages.deleted()
+            // its device copy too (one kept for a publish that may have gone out has no draft left to open it)
+            env.localDrafts.delete(user, LocalDrafts.draft(id))
+            all = all.filter { it.id != id }
+            setState { publishDrafts(it).copy(selectedDrafts = it.selectedDrafts - id) }
+        }
+    }
+
+    /** Everything shown was deleted and there is more behind it: no row is left whose end would ask for it. */
+    private fun fillEmptyList() {
+        val s = current
+        val rows = if (s.tab == 1) s.schedules else if (s.tab == 2) s.templates else s.drafts
+        if (rows.isEmpty() && !(if (s.tab == 1) s.schedulesEnd else s.draftsEnd)) loadMore()
     }
 
     /** RN clone: a new draft titled "Copy of <title>". */
@@ -255,8 +307,8 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
     }
 
     fun deleteSchedule(id: String) = act(id) { user ->
-        env.editorApi.deleteSchedule(user, id)
-        setState { it.copy(schedules = it.schedules.filter { s -> s.id != id }, selectedSchedules = it.selectedSchedules - id) }
+        remove(user, id, schedule = true)
+        fillEmptyList()
     }
 
     /** After the UI's "Are you sure to move to drafts?". */
@@ -276,12 +328,7 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
             var failed = 0
             for (id in ids) {
                 try {
-                    if (schedules) env.editorApi.deleteSchedule(user, id) else env.editorApi.deleteDraft(user, id)
-                    if (!schedules) {
-                        env.localDrafts.delete(user, LocalDrafts.draft(id))
-                        all = all.filter { it.id != id }
-                    }
-                    setState { s -> if (schedules) s.copy(schedules = s.schedules.filter { it.id != id }) else publishDrafts(s) }
+                    remove(user, id, schedules)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -297,15 +344,16 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
                 },
             )
             setState { it.copy(busy = it.busy - ids.toSet(), selectedDrafts = emptySet(), selectedSchedules = emptySet()) }
+            fillEmptyList()
         }
     }
 
-    /** The unsynced local draft was opened and saved or cleared elsewhere. */
+    /** The new posts kept on this device are read again: one may have been written, saved or cleared elsewhere. */
     fun refreshLocalDraft() {
         val user = current.username ?: return
         scope.launch {
-            val local = env.localDrafts.load(user, LocalDrafts.NEW_POST)?.takeIf { it.updated > 0 && it.hasContent }
-            setState { if (it.username == user) it.copy(localDraft = local) else it }
+            val unsynced = env.localDrafts.unsynced(user)
+            setState { if (it.username == user) it.copy(unsynced = unsynced) else it }
         }
     }
 
@@ -337,7 +385,19 @@ internal object ImageUploads {
         if (file.width > 0 && file.height > 0) env.knownImageRatios[url] = file.width.toDouble() / file.height
         return url
     }
+
+    /** For a composer's one picture: [ImageNotSent] when it may still get through later. */
+    suspend fun uploadOrKeep(env: AppEnvironment, user: String, image: PickedImage): String = try {
+        upload(env, user, image)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw if (ImageUploader.mayPassLater(e)) ImageNotSent(image, e) else e
+    }
 }
+
+/** An upload that did not get through but may later: the composer keeps [image] for "Try again" (one taken in the app is nowhere else). */
+internal class ImageNotSent(val image: PickedImage, override val cause: Exception) : Exception(cause.message, cause)
 
 object UploadsCopy {
     /** RN uploads gallery "+" pill: images go into the gallery, not into the body. */
@@ -364,6 +424,8 @@ data class UploadsState(
     val selected: Set<String> = emptySet(),
     /** RN's "Fail!" alert body after uploads failed; the UI shows it once and calls [UploadsModel.clearAlert]. */
     val alert: String? = null,
+    /** Pictures of [alert] wait for "Try again" ([UploadsModel.retry]). */
+    val canRetry: Boolean = false,
     val error: AppError? = null,
 ) {
     /** The last load failed: its error, with a retry ([UploadsModel.refresh]); images already shown stay under it. */
@@ -384,7 +446,7 @@ data class UploadsState(
 class UploadsModel internal constructor(private val env: AppEnvironment, private val editor: EditorModel?) :
     StateModel<UploadsState>(UploadsState(), env.dispatchers) {
 
-    private var next: Int? = 0
+    private val pages = PageCursor()
     private var listJob: Job? = null
     private val uploadJobs = mutableListOf<Job>()
 
@@ -403,7 +465,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
     fun refresh() {
         val user = owner() ?: return
         listJob?.cancel()
-        next = 0
+        pages.reset()
         setState { it.copy(username = user, loading = false) }
         load(reset = true)
     }
@@ -412,15 +474,16 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
     private fun load(reset: Boolean) {
         val user = owner() ?: return
-        if (listJob?.isActive == true) return
-        val offset = next ?: return
+        if (listJob?.isActive == true || pages.next == null) return
         setState { it.copy(loading = true) }
         listJob = scope.launch {
             try {
-                val page = env.editorApi.images(user, offset)
-                next = page.nextOffset
-                setState { s ->
-                    s.copy(images = ((if (reset) emptyList() else s.images) + page.items).distinctBy { it.id.ifEmpty { it.url } }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null)
+                pages.turn.withLock {
+                    val page = env.editorApi.images(user, pages.next ?: 0)
+                    pages.next = page.nextOffset
+                    setState { s ->
+                        s.copy(images = ((if (reset) emptyList() else s.images) + page.items).distinctBy { it.id.ifEmpty { it.url } }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -430,7 +493,21 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
         }
     }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    /** Pictures whose upload failed and could still pass, each with its `insert`: one taken here is nowhere else. */
+    private val failed = mutableListOf<Pair<PickedImage, Boolean>>()
+
+    /** The message was read; the pictures it was about are given up. */
+    fun clearAlert() {
+        failed.clear()
+        setState { it.copy(alert = null, canRetry = false) }
+    }
+
+    /** "Try again" on the message (RN had none: a picture taken in the app was gone). */
+    fun retry() {
+        val again = failed.toList()
+        clearAlert()
+        again.groupBy({ it.second }, { it.first }).forEach { (insert, files) -> upload(files, insert) }
+    }
 
     /** Work that belongs to these uploads and must not stop when the screen leaves composition (preparing picked files). */
     fun launch(block: suspend () -> Unit) {
@@ -488,6 +565,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
                             } catch (e: Exception) {
                                 ErrorReports.quiet(e, "uploads.upload")
                                 failures += e
+                                if (ImageUploader.mayPassLater(e)) failed += file to insert
                                 if (insert) dispatch(listOf(MediaInsert(filename = file.name, status = MediaInsertStatus.FAILED)))
                             } finally {
                                 sent.remove(id)
@@ -506,7 +584,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
             if (failures.isNotEmpty()) {
                 val messages = failures.map { ImageUploader.message(it) }.distinct()
                 val text = if (failures.size > 1) L.native.editorSide.uploadsFailed(count = failures.size, messages = messages.joinToString("\n")) else messages.first()
-                setState { it.copy(alert = text) }
+                setState { it.copy(alert = text, canRetry = failed.isNotEmpty()) }
             }
             if (!insert) refresh()
         }
@@ -553,9 +631,13 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
         scope.launch {
             try {
                 for (id in ids) {
-                    env.editorApi.deleteImage(user, id)
-                    setState { it.copy(images = it.images.filter { img -> img.id != id }, selected = it.selected - id) }
+                    pages.turn.withLock {
+                        env.editorApi.deleteImage(user, id)
+                        pages.deleted()
+                        setState { it.copy(images = it.images.filter { img -> img.id != id }, selected = it.selected - id) }
+                    }
                 }
+                if (current.images.isEmpty() && !current.endReached) loadMore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -75,7 +75,21 @@ class EditorGoldenTest {
     fun jsonMetadataIsByteIdenticalToRn() = runTest {
         v.metas.forEach { m ->
             val meta = EditorMeta.extractMetadata(m.body, m.thumbUrl, m.videoThumbUrls, m.fetchRatios, m.postType, m.contentType, m.poll, ::linked) { ratio(it) }
-            assertEquals(m.json, EditorMeta.stringify(EditorMeta.makeJsonMetadata(meta, m.tags, v.APP_VERSION)), m.body)
+            // RN writes a poll's "Show voters" under a key nobody reads (aPollThatHidesItsVotersIsReadBackAsOne)
+            val rn = m.json.replace("\"hive_votes\":", "\"hide_votes\":")
+            assertEquals(rn, EditorMeta.stringify(EditorMeta.makeJsonMetadata(meta, m.tags, v.APP_VERSION)), m.body)
+        }
+    }
+
+    /** "Show voters" off is written under the key every reader looks for; a poll published under RN's key is read too. */
+    @Test
+    fun aPollThatHidesItsVotersIsReadBackAsOne() {
+        for (hidden in listOf(true, false)) {
+            val poll = PollDraft(title = "Q?", choices = listOf("a", "b"), endTime = "2026-10-19T12:00:00.000Z", hideVotes = hidden)
+            val json = EditorMeta.stringify(EditorMeta.pollMeta(poll))
+            assertEquals(hidden, com.ecency.core.api.PostPoll.fromMetadata(json)!!.hideVotes, json)
+            assertTrue("\"hide_votes\":$hidden" in json, json)
+            assertEquals(hidden, com.ecency.core.api.PostPoll.fromMetadata(json.replace("hide_votes", "hive_votes"))!!.hideVotes, "published before")
         }
     }
 

@@ -72,13 +72,29 @@ class TabletActivityTest {
         ActivityScenario.launch(MainActivity::class.java).use { assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, requested(it)) }
     }
 
+    /** The activity stays while a foldable opens and closes: it asks again for the display it is on now. */
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun anUnfoldedPhoneTurnsAndAFoldedOneIsPortraitAgain() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun changed(qualifiers: String) {
+                org.robolectric.RuntimeEnvironment.setQualifiers(qualifiers)
+                scenario.onActivity { it.onConfigurationChanged(it.resources.configuration) }
+            }
+            changed("w800dp-h891dp")
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, requested(scenario))
+            changed("w411dp-h891dp")
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, requested(scenario))
+        }
+    }
+
     /**
-     * A phone held sideways: the portrait request recreates the activity at once, while the accounts are still being
+     * The activity is recreated (a font or display size, "don't keep activities") while the accounts are still being
      * read. The link that launched the app must still open.
      */
     @Test
     @Config(qualifiers = "w891dp-h411dp-land")
-    fun aLaunchLinkOpensAfterTheRecreationOfAPhoneHeldSideways() {
+    fun aLaunchLinkOpensAfterARecreationAtTheStart() {
         node.signIn()
         val reading = CountDownLatch(1)
         node.store.readGate = reading

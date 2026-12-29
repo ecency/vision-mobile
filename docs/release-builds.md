@@ -260,6 +260,23 @@ it from the run page.
   their image ids. No source context (RN's `--include-sources` needs the sources on the uploading machine).
 - Local builds have no mapping id; their events (if any) stay obfuscated.
 
+## iOS packages
+
+`iosApp/Package.resolved` names the exact commit of every Swift package in the app: Sentry, Firebase and what Firebase
+brings along. `xcodegen generate` copies it into the generated project (`postGenCommand` in `iosApp/project.yml`), and
+the store build takes these commits only (`-onlyUsePackageVersionsFromResolvedFile`): it stops when the file does not
+fit the project. A project without Firebase uses the same file; Xcode leaves the rest of it out in its own copy.
+
+After changing a version in `project.yml` or `push-firebase.yml`, or to take newer versions of Firebase's own packages,
+write the file again and read the difference before committing it (`PackageLockTest` compares the versions):
+
+```sh
+cd iosApp && ECENCY_FIREBASE=true ECENCY_PUSH_EXTENSION=true xcodegen generate
+P=EcencySpike.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+rm $P   # only to take newer versions of everything; without this only what must change changes
+xcodebuild -resolvePackageDependencies -project EcencySpike.xcodeproj -scheme EcencyApp && cp $P Package.resolved
+```
+
 ## Local release builds
 
 ```sh

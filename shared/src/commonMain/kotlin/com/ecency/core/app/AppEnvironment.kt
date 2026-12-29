@@ -25,6 +25,8 @@ import com.ecency.core.secure.SecureStore
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ecency.core.api.model.Mana
@@ -414,6 +416,22 @@ class AppEnvironment(
     /** How many keys screens are up ([BackupKeysModel], from its start until it shut): no root prompt opens over one. */
     internal val keysScreens = kotlinx.coroutines.flow.MutableStateFlow(0)
 
+    /** How many sheets and forms are open over the app's screens ([sheetOpened]). */
+    internal val sheets = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /**
+     * A sheet opened over the app's screens, or closed. A prompt that opens by itself waits until none is open
+     * ([RootPromptsModel]): on iPhone it would close the sheet, with what was typed in it. Android's prompts are windows
+     * over the sheet, which stays: it reports none. Main thread.
+     */
+    fun sheetOpened() {
+        sheets.value += 1
+    }
+
+    fun sheetClosed() {
+        sheets.value -= 1
+    }
+
     /**
      * The app's root reports whether the welcome screen is done (the terms accepted for this version). Until it
      * says so no root prompt shows and the rating prompt is not asked for.
@@ -427,12 +445,25 @@ class AppEnvironment(
 
     /** The app's root is up (unlocked or not): the update check and the announcements start. Safe to call again. */
     fun shellStarted() {
+        watchTakedowns()
         updates.check()
         announcements.start()
         // RN useInitApplication: points reports that failed earlier are sent again 3 s after the start, and after
         // an unlock (a report refused while the lock hid the app is parked)
         pointActivities.start()
         pointActivities.replayPending()
+    }
+
+    private var takedownsJob: kotlinx.coroutines.Job? = null
+
+    /** The lists of what is taken down, read at the start and after a long trip away, and again later when one failed. */
+    private fun watchTakedowns() {
+        if (takedownsJob != null) return
+        takedownsJob = background.launch {
+            freshness.staleReturns.onStart { emit(Unit) }.collectLatest {
+                while (!takedowns.check()) kotlinx.coroutines.delay(com.ecency.core.api.ecency.Takedowns.RETRY_MILLIS)
+            }
+        }
     }
 
     /** "Get started!" on the welcome screen: stores it, then the announcements get their turn (RN's effect re-runs). */
@@ -476,7 +507,11 @@ class AppEnvironment(
     /** Sentry, when the build has a DSN; each platform sets its adapter at start. */
     var crashReporter: CrashReporter = CrashReporter.None
 
+    /** What is taken down after a legal claim, for every API client. */
+    internal val takedowns = com.ecency.core.api.ecency.Takedowns(auth.http, { prefs }, dispatchers.render, security.monotonicMillis)
+
     init {
+        api.hive.takedowns = takedowns
         // handled and quiet failures (ErrorReports) go to this environment's reporter, read when each one is sent
         ErrorReports.install({ crashReporter }, nowMillis)
         api.client.parseOn = dispatchers.render
@@ -580,7 +615,7 @@ class AppEnvironment(
     val communityApi: com.ecency.core.api.community.CommunityApi by lazy { com.ecency.core.api.community.CommunityApi(api.client) }
 
     /** Ecency's search API over the same HTTP client as the token endpoint. */
-    val searchApi: com.ecency.core.api.search.SearchApi by lazy { com.ecency.core.api.search.SearchApi(auth.http, auth.tokenHost, parseOn = dispatchers.render) }
+    val searchApi: com.ecency.core.api.search.SearchApi by lazy { com.ecency.core.api.search.SearchApi(auth.http, auth.tokenHost, parseOn = dispatchers.render, takedowns = takedowns) }
 
     /** Subscriptions and community operations. One per app. */
     val communities: CommunityService by lazy { CommunityService(this) }
@@ -646,8 +681,11 @@ class AppEnvironment(
      */
     internal suspend fun accountsLeft(drafts: List<String>?, forget: Boolean, push: () -> Unit) = withContext(kotlinx.coroutines.NonCancellable) {
         guardedStep { push() }
+        // answers the platform itself kept on the disk, with the tokens they were asked with
+        guardedStep { forgetAnswers?.invoke() }
         if (forget) guardedStep { forgetSessionState() }
         guardedStep { if (drafts == null) localDrafts.clearAll() else drafts.forEach { localDrafts.clear(it) } }
+        guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { paidIntents.forget(drafts) } }
         guardedStep { dictationRecorder?.let { DictationClips.purgeLeft(it, drafts) } }
         // the restart journal names the account: it leaves with it (a wipe clears the store, this the memory)
         guardedStep { sendJournal.forget(drafts) }
@@ -726,7 +764,7 @@ class AppEnvironment(
 
     /** Ecency's reading services (promoted and similar entries, edit history, bots, translation, polls). */
     val rest: com.ecency.core.api.EcencyRestApi by lazy {
-        com.ecency.core.api.EcencyRestApi(auth.http, auth.tokenHost, parseOn = dispatchers.render)
+        com.ecency.core.api.EcencyRestApi(auth.http, auth.tokenHost, parseOn = dispatchers.render, takedowns = takedowns)
     }
 
     private var bots: Set<String>? = null
@@ -942,6 +980,12 @@ class AppEnvironment(
     var requestReview: (() -> Boolean)? = null
 
     /**
+     * Empties the platform's own store of answers (iOS `URLCache.shared`), run when an account leaves ([accountsLeft]).
+     * Null: the platform keeps none (Android's HTTP client has no cache).
+     */
+    var forgetAnswers: (() -> Unit)? = null
+
+    /**
      * As [requestReview] for a platform whose prompt answers later (Android: the Play In-App Review flow). True
      * once the flow ran to its end; false when it could not (no Play Store, the app not in front), which leaves
      * the one request unspent, as RN's `requestInAppReview` returning false does. Used instead of [requestReview]
@@ -996,26 +1040,11 @@ class AppEnvironment(
     /** Listen: a post's natural-voice audio status and its unlock with Points (RN 760b9070be). */
     val listenApi: com.ecency.core.api.ecency.ListenApi by lazy { com.ecency.core.api.ecency.ListenApi(auth.http, auth.tokenHost) }
 
-    /** Ecency's DMCA post list, read once per process (recaps leave listed posts out). */
-    val dmcaPosts: com.ecency.core.api.ecency.DmcaPosts by lazy {
-        val list = com.ecency.core.api.ecency.DmcaPostList(auth.http, com.ecency.core.api.ecency.DmcaPostList.URL, dispatchers.render, security.monotonicMillis)
-        com.ecency.core.api.ecency.DmcaPosts {
-            try {
-                list.posts()
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ErrorReports.quiet(e, "dmca.posts")
-                throw e
-            }
-        }
-    }
-
     /** The year recap routes of the private API (#3811). */
     val recapApi: com.ecency.core.api.ecency.RecapApi by lazy {
         com.ecency.core.api.ecency.RecapApi(
             auth.http, com.ecency.core.auth.EcencyPrivateApi(auth.http, accounts, auth.tokenHost), auth.tokenHost,
-            parseOn = dispatchers.render, dmca = dmcaPosts,
+            parseOn = dispatchers.render, takedowns = takedowns,
         )
     }
 

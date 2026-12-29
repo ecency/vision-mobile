@@ -173,6 +173,11 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
 
     private var uploadJob: Job? = null
 
+    /** Work that belongs to this form and goes on when the lock takes the screen away (preparing a photo just taken). */
+    fun launch(block: suspend () -> Unit) {
+        scope.launch { block() }
+    }
+
     /**
      * RN _uploadImage: [image] (prepared by the platform: the avatar cropped square at 512 px, metadata stripped)
      * goes through the editor's upload for the signed-in account, its URL becomes [field] and the profile is saved

@@ -85,6 +85,23 @@ final class PostExtras: ObservableObject {
     }
 }
 
+/// What an open post works on. The app keeps it with the post's place in the navigation (`AppContainer.work`), so a turn,
+/// a fold or the app lock neither loads the post anew nor ends its narration.
+@MainActor
+final class PostWork {
+    let post: Observed<PostState>
+    /// The post's Listen bar and player: they live as long as the screen, not as long as the bar's row is on screen,
+    /// so the audio goes on while the post scrolls, behind pushed screens and in the background.
+    let listen: ListenScreen
+    let extras: PostExtras
+
+    init(key: PostKey, env: AppEnvironment) {
+        post = Observed(env.postModel(author: key.author, permlink: key.permlink), ownsModel: true)
+        listen = ListenScreen(key: key, env: env, uiLanguage: Locale.preferredLanguages.first ?? "en", engine: AVListenEngine())
+        extras = PostExtras(key: key, env: env, reader: env.settings.contentLanguage)
+    }
+}
+
 struct ReplyTarget: Identifiable {
     let parent: Post
     var id: String { "\(parent.author)/\(parent.permlink)" }
@@ -103,8 +120,6 @@ struct PostScreen: View {
     @EnvironmentObject private var app: AppContainer
     @StateObject private var post: Observed<PostState>
     @StateObject private var drafts = ReplyDrafts()
-    /// The post's Listen bar and player: they live as long as the screen, not as long as the bar's row is on screen,
-    /// so the audio goes on while the post scrolls, behind pushed screens and in the background.
     @StateObject private var listen: ListenScreen
     @State private var replyTarget: ReplyTarget?
     @State private var bodyDrawnMarked = false
@@ -127,13 +142,13 @@ struct PostScreen: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    init(author: String, permlink: String, env: AppEnvironment, listenEngine: any ListenEngine = AVListenEngine()) {
-        key = PostKey(author: author, permlink: permlink)
-        _post = StateObject(wrappedValue: Observed(env.postModel(author: author, permlink: permlink), ownsModel: true))
-        _listen = StateObject(wrappedValue: ListenScreen(key: PostKey(author: author, permlink: permlink), env: env,
-                                                         uiLanguage: Locale.preferredLanguages.first ?? "en", engine: listenEngine))
-        _extras = StateObject(wrappedValue: PostExtras(key: PostKey(author: author, permlink: permlink), env: env,
-                                                       reader: env.settings.contentLanguage))
+    /// [item]: its place in the navigation.
+    init(item: Int64, author: String, permlink: String, app: AppContainer) {
+        let key = PostKey(author: author, permlink: permlink)
+        self.key = key
+        _post = StateObject(wrappedValue: app.work(item) { PostWork(key: key, env: app.env) }.post)
+        _listen = StateObject(wrappedValue: app.work(item) { PostWork(key: key, env: app.env) }.listen)
+        _extras = StateObject(wrappedValue: app.work(item) { PostWork(key: key, env: app.env) }.extras)
     }
 
     private var model: PostModel { post.model as! PostModel }
@@ -167,7 +182,7 @@ struct PostScreen: View {
                     if let card = state.card {
                         header(card)
                     } else if state.notFound {
-                        Text(ReadingUiCopy.shared.THIS_POST_DOES_NOT).foregroundStyle(theme.secondary).padding(.top, 80)
+                        Text(state.missingText).foregroundStyle(theme.secondary).padding(.top, 80)
                             .frame(maxWidth: .infinity)
                     } else if let error = state.error {
                         ErrorStateView(error: error) { model.retry() }.padding(.top, 80)
@@ -179,7 +194,7 @@ struct PostScreen: View {
                         if let parent = state.parent { ParentPostBox(parent: parent, summary: state.parentSummary) }
                         if let reading = state.reading {
                             ReadingBar(info: reading, recap: extras.recap)
-                                .task(id: "\(state.post?.updated ?? "")|\(app.session.state.username ?? "")") {
+                                .task(id: "\(postVersion)|\(app.session.state.username ?? "")") {
                                     if let p = state.post { (extras.recap.model as! RecapModel).start(post: p, owner: app.session.state.username) }
                                 }
                         }
@@ -270,7 +285,7 @@ struct PostScreen: View {
             if let p = state.post {
                 Group {
                     // RN header edit icon: own posts and comments, into the editor (editor wave)
-                    if p.author == app.session.state.username {
+                    if p.author == app.session.state.username && !p.isTakenDown {
                         // a title and an icon (shown as the icon): a bar item iPhone Duo lays out in its vertical bar
                         Button { app.push(AppScreenCompanion.shared.of(route: .editor, arg: "\(p.author)/\(p.permlink)")) } label: {
                             Label(UiCopy.shared.EDIT, appIcon: .compose).labelStyle(.iconOnly)
@@ -300,7 +315,10 @@ struct PostScreen: View {
                 if extras.stats == nil { extras.update(p, env: app.env) }
             }
         }
-        .onChange(of: state.post?.updated) { _, _ in
+        .onChange(of: state.takenDown) { _, gone in
+            if gone { listen.model.takenDown() }
+        }
+        .onChange(of: postVersion) { _, _ in
             if let p = post.state.post {
                 extras.update(p, env: app.env)
                 listen.model.start(post: p)
@@ -322,16 +340,21 @@ struct PostScreen: View {
         }
     }
 
+    /// Changes with an edit and when the post is taken down (whose `updated` is empty, as it can be on a post before that).
+    private var postVersion: String { "\(post.state.post?.updated ?? "")|\(post.state.post?.isTakenDown ?? false)" }
+
     // MARK: Sections
 
     private func header(_ card: PostCard) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(card.title)
-                .scaledFont(24, weight: .semibold, relativeTo: .title2)
-                .foregroundStyle(theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("post-title")
+            if !card.title.isEmpty {
+                Text(card.title)
+                    .scaledFont(24, weight: .semibold, relativeTo: .title2)
+                    .foregroundStyle(theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("post-title")
+            }
             HStack(alignment: .top) {
                 AuthorLine(card: card, avatarSize: 36, nameSize: 15,
                            onAuthor: { app.openQuickProfile(card.author) },

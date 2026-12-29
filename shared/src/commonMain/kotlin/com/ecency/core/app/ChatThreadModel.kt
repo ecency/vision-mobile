@@ -34,8 +34,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
 /** The quoted message above a reply or in the composer (RN ReplyPreview): author and up to 100 characters. */
-/** [username]: the quoted author's name as the chat has it, null when unknown (then [author] shows "Unknown user"). */
-data class ChatQuote(val postId: String, val username: String?, val text: String) {
+/** [username]: the quoted author's name as the chat has it, null when unknown (then [author] shows "Unknown user"). [rootId]: the message a reply to it is sent under. */
+data class ChatQuote(val postId: String, val username: String?, val text: String, val rootId: String = postId) {
     /** The name to show, in the current language when unknown. Never sent: the chat gets [username]. */
     val author: String get() = username ?: L.chats.anonymous
 }
@@ -232,6 +232,32 @@ data class ChatThreadState(
         }
 }
 
+/** What a send took from the composer: on success those parts go, unless the user has replaced them since. */
+internal class ChatSent(val message: String, val editing: String?, val replyTo: String?, val previewUrl: String?, val mentions: List<ChatMention>) {
+    /** [text] is still what was sent, or nothing. */
+    fun hasAllOf(text: String): Boolean = text.trim().let { it.isEmpty() || ChatEmoji.emojify(it) == message }
+}
+
+/**
+ * A create that is not known to be in the chat ([ChatThreadModel.wentIn]). One whose answer was [lost] stays, as it may
+ * be in: a page that has it says so ([isIt]). It goes when the chat refused it, and for a new message with the same
+ * words. [after]: [ChatThreadModel.saidAfter] as it was first sent. [again]: a try before this one may have brought it in.
+ */
+internal class ChatFlight(val gen: Int, val captured: ChatSent, val root: String, val after: Long, val again: Boolean) {
+    var lost = false
+
+    fun isIt(p: ChatPost, viewer: String?): Boolean =
+        p.timestamp > after && p.userId == viewer && p.rootId == root && p.message == captured.message
+}
+
+/**
+ * What a conversation's composer holds, kept beside its screen ([ChatService.typed]). [pending]: the message it went out
+ * as, by pending post id, while nobody knows whether that is in the chat.
+ */
+internal class ChatTyped(val text: String, val editingId: String?, val replyTo: ChatQuote?, val pending: Pair<String, ChatFlight>? = null) {
+    val isEmpty: Boolean get() = text.isEmpty() && editingId == null && replyTo == null
+}
+
 /**
  * One conversation (RN chatThreadContainer): paging back through the history, the unread marker and read state,
  * live events over the websocket while the screen is active, sending, editing, replying, reactions, pins,
@@ -246,6 +272,10 @@ class ChatThreadModel internal constructor(
     type: String,
 ) : StateModel<ChatThreadState>(ChatThreadState(channelId = channelId, type = type), env.dispatchers) {
     private val owner: String? = env.session.current.username
+    private val visit: Any? = owner?.let { env.chat.visit(it) }
+
+    /** What this screen last kept or found kept ([keep], [takeKept]). */
+    private var kept: ChatTyped? = null
     private var posts: List<ChatPost> = emptyList()
         set(value) {
             if (value.firstOrNull()?.id != field.firstOrNull()?.id) newestHere = env.security.monotonicMillis()
@@ -584,22 +614,8 @@ class ChatThreadModel internal constructor(
     /** Bumped by every send: only the latest one frees the button. */
     private var sendGen = 0
 
-    /** What a send took from the composer: on success those parts go, unless the user has replaced them since. */
-    private class Captured(val message: String, val editing: String?, val replyTo: String?, val previewUrl: String?, val mentions: List<ChatMention>)
-
-    /**
-     * A create that is not known to be in the chat ([wentIn]), by pending post id: its echo counts even after a later
-     * send took the pending fields. One whose answer was [lost] stays, as it may be in: a page that has it says so
-     * ([isIt]). It goes when the chat refused it, and for a new message with the same words. [after]: [saidAfter] as it
-     * was first sent. [again]: a try before this one may have brought it in.
-     */
-    private class Flight(val gen: Int, val captured: Captured, val root: String, val after: Long, val again: Boolean) {
-        var lost = false
-
-        fun isIt(p: ChatPost, viewer: String?): Boolean =
-            p.timestamp > after && p.userId == viewer && p.rootId == root && p.message == captured.message
-    }
-    private val inFlight = mutableMapOf<String, Flight>()
+    /** The creates that are not known to be in the chat, by pending post id: an echo counts even after a later send took the pending fields. */
+    private val inFlight = mutableMapOf<String, ChatFlight>()
 
     /** The messages that ended a send: each ends only one. */
     private val ended = mutableSetOf<String>()
@@ -1269,6 +1285,7 @@ class ChatThreadModel internal constructor(
         if (active == on) return
         active = on
         if (on) {
+            takeKept()
             shown()
         } else {
             markMissed()
@@ -1378,9 +1395,45 @@ class ChatThreadModel internal constructor(
 
     // ---- composer ----
 
+    /**
+     * What the composer holds stays when the screen goes, for the next one of this conversation, until it is sent or
+     * its account leaves (RN drops it with its screen).
+     */
+    private fun keep() {
+        if (!isOpen) return
+        val sent = pendingId?.let { id -> inFlight[id]?.let { id to it } }
+        kept(ChatTyped(current.text, current.editingId, current.replyTo, sent))
+    }
+
+    private fun kept(what: ChatTyped?) {
+        kept = what?.takeUnless { it.isEmpty }
+        env.chat.keepTyped(owner ?: return, visit, channelId, kept)
+    }
+
+    /**
+     * The words another screen of this conversation kept: the one before this, or one that was open over it. Not those
+     * of a message still on its way: it shows here once it is in, and its words come back only when it failed. As it may
+     * be in all the same, it is this screen's to look for then ([wentIn]), and sent again it is the same create.
+     */
+    private fun takeKept() {
+        val typed = env.chat.typed(user ?: return, channelId)
+        if (typed === kept || typed?.pending?.second?.let { !it.lost && it.captured.hasAllOf(typed.text) } == true) return
+        setState { it.copy(editingId = typed?.editingId, replyTo = typed?.replyTo) }
+        typed?.pending?.takeIf { it.first !in inFlight }?.let { (id, sent) ->
+            inFlight[id] = ChatFlight(gen = 0, sent.captured, sent.root, sent.after, again = true).also { it.lost = true }
+            pendingId = id
+            pendingMessage = sent.captured.message
+            pendingRoot = sent.root
+            pendingAt = env.nowMillis()
+            pendingGen = 0
+        }
+        replaceText(typed?.text.orEmpty())
+    }
+
     /** The composer's text changed: mentions, the typing event and the link card follow it. */
     fun setText(text: String) {
         setState { it.copy(text = text) }
+        keep()
         updateMentions(text)
         val now = env.nowMillis()
         if (text.isNotEmpty() && socket.connected && member != null && now - lastTypingSent >= TYPING_SEND_MILLIS) {
@@ -1425,6 +1478,7 @@ class ChatThreadModel internal constructor(
 
     private fun replaceText(text: String) {
         setState { it.copy(text = text, textVersion = it.textVersion + 1) }
+        keep()
         updateMentions(text)
         schedulePreview(text)
     }
@@ -1465,10 +1519,14 @@ class ChatThreadModel internal constructor(
 
     fun replyTo(item: ChatMessageItem) {
         val name = lookup[item.post.userId]?.hiveName
-        setState { it.copy(editingId = null, replyTo = ChatQuote(item.post.id, name, ChatText.quote(item.post.message))) }
+        setState { it.copy(editingId = null, replyTo = ChatQuote(item.post.id, name, ChatText.quote(item.post.message), item.post.rootId.ifEmpty { item.post.id })) }
+        keep()
     }
 
-    fun cancelReply() = setState { it.copy(replyTo = null) }
+    fun cancelReply() {
+        setState { it.copy(replyTo = null) }
+        keep()
+    }
 
     /** RN `_handleStartEdit`: the message's text in the composer. */
     fun startEdit(item: ChatMessageItem) {
@@ -1482,16 +1540,14 @@ class ChatThreadModel internal constructor(
         replaceText("")
     }
 
-
     /**
      * A send succeeded: the edit, reply quote, link card and mention suggestions it went out with leave the composer
      * (RN clears them on success), unless the user has replaced them since; the text goes when it is still the sent
      * message or empty, so text typed for the next message stays.
      */
-    private fun finishComposer(sent: Captured) {
+    private fun finishComposer(sent: ChatSent) {
         setState { s ->
-            val typed = s.text.trim()
-            val clearText = typed.isEmpty() || ChatEmoji.emojify(typed) == sent.message
+            val clearText = sent.hasAllOf(s.text)
             s.copy(
                 text = if (clearText) "" else s.text,
                 textVersion = if (clearText) s.textVersion + 1 else s.textVersion,
@@ -1503,6 +1559,13 @@ class ChatThreadModel internal constructor(
                 wideMentionsLimited = s.wideMentionsLimited && !clearText,
             )
         }
+        keep()
+    }
+
+    /** [finishComposer] for an edit saved after its screen was gone: the next one does not offer it again. (Of a new message its flight tells.) */
+    private fun finishKeptEdit(sent: ChatSent) {
+        val typed = env.chat.typed(owner ?: return, channelId)?.takeIf { it.editingId == sent.editing } ?: return
+        kept(ChatTyped(if (sent.hasAllOf(typed.text)) "" else typed.text, editingId = null, replyTo = null))
     }
 
     /**
@@ -1535,7 +1598,7 @@ class ChatThreadModel internal constructor(
     }
 
     /** [sent], when it is in the chat already: looked for in the newest page and those before, back to when it was first sent, [LOOK_BACK_PAGES] at most. */
-    private suspend fun lookFor(u: String, sent: Flight): ChatPost? {
+    private suspend fun lookFor(u: String, sent: ChatFlight): ChatPost? {
         val viewer = viewer(u)
         var from: String? = null
         repeat(LOOK_BACK_PAGES) {
@@ -1570,7 +1633,7 @@ class ChatThreadModel internal constructor(
         if (trimmed.isEmpty() || current.sending) return
         val message = ChatEmoji.emojify(trimmed)
         val editing = current.editingId
-        val captured = Captured(message, editing, current.replyTo?.postId, current.preview?.url, current.mentions)
+        val captured = ChatSent(message, editing, current.replyTo?.postId, current.preview?.url, current.mentions)
         val gen = ++sendGen
         setState { it.copy(sending = true, error = null) }
         write {
@@ -1579,7 +1642,7 @@ class ChatThreadModel internal constructor(
             try {
                 if (editing != null) {
                     val updated = env.chat.call(u) { env.chat.api.edit(it.token, channelId, editing, message) }
-                    if (!isOpen) return@write
+                    if (!isOpen) return@write finishKeptEdit(captured)
                     // only the text: the answer's copy of the message can be older than what the thread shows of it
                     val at = updated?.editAt?.takeIf { it != 0L }
                     val now = env.nowMillis()
@@ -1588,7 +1651,7 @@ class ChatThreadModel internal constructor(
                     setState { it.copy(sentVersion = it.sentVersion + 1, sending = if (gen == sendGen) false else it.sending) }
                 } else {
                     val reply = current.replyTo
-                    val root = reply?.let { r -> posts.firstOrNull { it.id == r.postId }?.rootId?.ifEmpty { null } ?: r.postId }.orEmpty()
+                    val root = reply?.rootId.orEmpty()
                     val preview = current.preview
                     val props = buildJsonObject {
                         if (reply != null && root.isNotEmpty()) {
@@ -1614,8 +1677,9 @@ class ChatThreadModel internal constructor(
                     pendingGen = gen
                     // a new message: a failed one with the same words is given up, or a page that has this one would end both
                     if (retry == null) inFlight.values.removeAll { it.lost && it.root == root && it.captured.message == message }
-                    val sent = Flight(gen, captured, root, inFlight[sendId]?.after ?: saidAfter(), again = retry != null)
+                    val sent = ChatFlight(gen, captured, root, inFlight[sendId]?.after ?: saidAfter(), again = retry != null)
                     inFlight[sendId] = sent
+                    keep()
                     sendBoundJob?.cancel()
                     sendBoundJob = scope.launch {
                         delay(SEND_BOUND_MILLIS)
@@ -1649,11 +1713,13 @@ class ChatThreadModel internal constructor(
                 }
                 if (ownsPending()) sendBoundJob?.cancel()
                 val flight = inFlight[id]?.takeIf { it.gen == gen }
+                flight?.lost = true
                 if (flight != null && !flight.again && isRefusal(e)) {
                     inFlight.remove(id)
-                    if (ownsPending()) clearPending()
-                } else {
-                    flight?.lost = true
+                    if (ownsPending()) {
+                        clearPending()
+                        keep()
+                    }
                 }
             } finally {
                 if (gen == sendGen) setState { it.copy(sending = false) }

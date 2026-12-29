@@ -25,6 +25,7 @@ object PaidCopy {
     val UNKNOWN: String get() = L.native.paid.unknown
     val PENDING: String get() = L.native.paid.pending
     val RESTORED: String get() = L.native.paid.restored
+    val KEPT: String get() = L.native.paid.kept
     val GIVE_UP_CONFIRM: String get() = L.native.paid.giveUpConfirm
     val NOT_STORED: String get() = L.native.paid.notStored
     val SIGN_IN_AGAIN: String get() = L.native.paid.signInAgain
@@ -42,11 +43,13 @@ internal class PaidFlow<T>(
     private val env: AppEnvironment,
     val owner: String,
     private val kind: String,
-    /** The editor the request belongs to ([EditorModel.paidScope]). */
-    private val scope: String,
+    /** The editor the request belongs to, as it is now ([AiTextTarget.paidScope]). */
+    private val scope: () -> String,
     private val runner: PaidRunner<T>,
     /** Which answers end the intent; by default [endsIntent]. */
     private val ends: (PaidOutcome<*>) -> Boolean = ::endsIntent,
+    /** The answer is kept with the intent until [used]: a sheet that closes under it shows it again, paid once. */
+    private val keepsAnswer: Boolean = false,
 ) {
     var intent: PaidIntent? = null
         private set
@@ -57,8 +60,25 @@ internal class PaidFlow<T>(
 
     /** The unfinished intent from an earlier run of the app, if any. */
     suspend fun restore(): PaidIntent? {
-        if (intent == null) intent = env.paidIntents.load(owner, kind, scope)
+        if (intent == null) intent = env.paidIntents.load(owner, kind, scope())
+        intent?.takeIf { it.answer != null && answer() == null }?.let { unreadable ->
+            // what was kept cannot be used any more (the image is not on this image host): asked for again while that is free
+            val again = unreadable.copy(answer = null)
+            intent = again.takeIf { it.isFresh(env.nowMillis()) }
+            if (intent == null) env.paidIntents.finish(unreadable, scope())
+        }
         return intent
+    }
+
+    /** The answer that is here and was not used yet. */
+    fun answer(): T? = intent?.answer?.let(runner.parse)
+
+    /** The user did something with the answer (applied, copied, or asked for another): it is not offered again. */
+    fun used() {
+        val done = intent ?: return
+        intent = null
+        stored = true
+        env.paidIntents.finishLater(done, scope())
     }
 
     /**
@@ -66,16 +86,37 @@ internal class PaidFlow<T>(
      * unfinished intent is never replaced: its key is bound to what was asked the first time.
      */
     suspend fun ask(payload: () -> JsonObject, onPending: () -> Unit = {}): PaidOutcome<T> {
-        val current = intent ?: env.paidIntents.begin(owner, kind, scope, payload()).let { (created, ok) ->
+        val current = intent?.let { if (it.held == null) it else asked(it) } ?: env.paidIntents.begin(owner, kind, scope(), payload()).let { (created, ok) ->
             stored = ok
             intent = created
             created
         }
+        answer()?.let { return PaidOutcome.Delivered(it) }
         val outcome = runner.ask(current, onPending)
+        if (keepsAnswer && outcome is PaidOutcome.Delivered) {
+            // the payer may be away by now (another account): theirs all the same when they are back
+            val answered = current.copy(answer = outcome.json)
+            intent = answered
+            stored = env.paidIntents.save(answered, scope())
+            return outcome
+        }
         // A result that came back after the payer switched away is not settled: the intent stays stored, so the
         // payer finds "Check again" on return and fetches the same answer with the same key.
         if (ends(outcome) && !(outcome is PaidOutcome.Delivered && !ownerSignedIn())) settle()
         return outcome
+    }
+
+    /** [waiting] goes out now: from here on it may have been charged, and its age counts. */
+    private suspend fun asked(waiting: PaidIntent): PaidIntent {
+        val now = waiting.copy(held = null, createdMillis = env.nowMillis())
+        intent = now
+        stored = env.paidIntents.save(now, scope())
+        return now
+    }
+
+    /** A new intent that waits unsent, for [reason], until [ask] sends it ([PaidIntent.held]). */
+    fun hold(payload: JsonObject, reason: String) {
+        intent = env.paidIntents.hold(owner, kind, scope(), payload, reason)
     }
 
     /** The account that pays for this intent is the one signed in now. */
@@ -86,7 +127,7 @@ internal class PaidFlow<T>(
         val done = intent ?: return
         intent = null
         stored = true
-        env.paidIntents.finish(done, scope)
+        env.paidIntents.finish(done, scope())
     }
 
     companion object {
@@ -103,7 +144,14 @@ internal class PaidFlow<T>(
 }
 
 /** What an assist run gave back, read as RN's `parsedResult`. */
-data class AiAssistResult(val action: String, val output: String, val titles: List<String> = emptyList(), val tags: List<String> = emptyList()) {
+data class AiAssistResult(
+    val action: String,
+    val output: String,
+    val titles: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    /** The text [output] was made from, as it was sent. */
+    val sent: String = "",
+) {
     val isTitles: Boolean get() = titles.isNotEmpty()
     val isTags: Boolean get() = tags.isNotEmpty()
 
@@ -112,6 +160,17 @@ data class AiAssistResult(val action: String, val output: String, val titles: Li
      * whole body with the summary (#3599), which loses the post.
      */
     val canApply: Boolean get() = action != AiAssistModel.RECAP_ACTION
+
+    /**
+     * [text] with [output] in the place of what was [sent]; everything around it stays (a text longer than one run
+     * takes, one paragraph of it). RN replaced the whole text, and the rest was lost. Null when [text] does not hold
+     * what was sent: nothing says which part the output stands for.
+     */
+    fun within(text: String): String? {
+        if (Js.trim(text).isEmpty()) return output
+        val at = if (sent.isEmpty()) -1 else text.indexOf(sent)
+        return if (at < 0) null else text.replaceRange(at, at + sent.length, output)
+    }
 
     companion object {
         /** The longest output this app takes in (the server stores 10000 characters). */
@@ -170,6 +229,10 @@ data class AiAssistState(
     val alert: String? = null,
     val result: AiAssistResult? = null,
     val selectedTitle: Int = 0,
+    /** The editor's text is longer than one run takes: [text] is its first part, the rest stays as it is. */
+    val partOnly: Boolean = false,
+    /** The text is no longer the one that was sent: the UI asks before the result replaces all of it ([AiAssistModel.replaceAll]). */
+    val asksReplace: Boolean = false,
     /** The actions offered, in RN's order: every one for a post, improve, grammar and summary for a wave (RN supportedActions). */
     val actions: List<String> = AiAssistModel.ACTIONS,
 ) {
@@ -226,7 +289,7 @@ interface AiTextTarget {
     /** The account that opened the editor or composer; null: nothing paid can start. */
     val aiOwner: String?
 
-    /** Which editor or composer a paid request belongs to ([PaidFlow]); it does not change while the target lives. */
+    /** Which editor or composer a paid request belongs to ([PaidFlow]); it changes only when a new post becomes a saved draft. */
     val paidScope: String
 
     /** The text AI assist starts from. */
@@ -234,6 +297,9 @@ interface AiTextTarget {
 
     /** RN supportedActions: the AI assist actions this target offers (a subset of [AiAssistModel.ACTIONS], in its order). */
     val aiActions: List<String>
+
+    /** The target takes no more tags: the suggested ones stay on the sheet, with the reason. */
+    val tagsFull: Boolean get() = false
 
     /** RN onApply. False when the target cannot change now or belongs to another account than the one signed in. */
     fun applyAiResult(action: String, text: String, tags: List<String> = emptyList()): Boolean
@@ -261,13 +327,18 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         if (started) return
         started = true
         val owner = editor.aiOwner ?: return
-        val f = PaidFlow(env, owner, KIND, editor.paidScope, PaidRunner(env, { i -> env.aiApi.assist(i.owner, i.payload.str("action").orEmpty(), i.payload.str("text").orEmpty(), i.key) }, ::parse))
+        val f = PaidFlow(env, owner, KIND, editor::paidScope, PaidRunner(env, { i -> env.aiApi.assist(i.owner, i.payload.str("action").orEmpty(), i.payload.str("text").orEmpty(), i.key) }, ::parse), keepsAnswer = true)
         flow = f
-        // RN: the body as it is when the sheet opens, 10000 characters at most
-        setState { it.copy(owner = owner, text = editor.aiText.take(MAX_ASSIST_INPUT), actions = ACTIONS.filter { a -> a in editor.aiActions }) }
+        // RN: the body as it is when the sheet opens, 10000 characters at most (here never cut inside a word)
+        val whole = editor.aiText
+        val first = firstPart(whole)
+        setState { it.copy(owner = owner, text = first, partOnly = first.length < whole.length, actions = ACTIONS.filter { a -> a in editor.aiActions }) }
         scope.launch {
             val earlier = f.restore()
-            if (earlier != null) {
+            val kept = f.answer()
+            if (kept != null) {
+                setState { it.copy(action = kept.action, result = kept, notice = PaidCopy.KEPT) }
+            } else if (earlier != null) {
                 setState { it.copy(action = earlier.payload.str("action"), text = earlier.payload.str("text").orEmpty(), unresolved = true, notice = PaidCopy.RESTORED) }
             }
             refresh(owner)
@@ -315,9 +386,10 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
     private fun parse(json: JsonElement): AiAssistResult? {
         val o = json.obj() ?: return null
         val output = (o["output"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() && it.length <= AiAssistResult.MAX_OUTPUT } ?: return null
-        val asked = flow?.intent?.payload?.str("action") ?: return null
+        val payload = flow?.intent?.payload
+        val asked = payload?.str("action") ?: return null
         // RN: the action the server names when it is a known one, else the one that was asked for
-        return AiAssistResult.of(o.str("action")?.takeIf { it in ACTIONS } ?: asked, output)
+        return AiAssistResult.of(o.str("action")?.takeIf { it in ACTIONS } ?: asked, output).copy(sent = payload.str("text").orEmpty())
     }
 
     fun selectAction(action: String) {
@@ -401,28 +473,63 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         }
     }
 
-    /** RN _handleApply. False when the editor did not take it (another account is signed in, or it is sending). */
+    /**
+     * RN _handleApply. Taken, the result is used ([PaidFlow.used]). False when the editor did not take it (another account is signed in, or it is sending), and when
+     * its text is no longer the one that was sent: [AiAssistState.asksReplace] asks first.
+     */
     fun apply(): Boolean {
         val r = current.result ?: return false
         if (!r.canApply) return false
-        return when {
+        return taken(when {
             r.isTitles -> editor.applyAiResult("generate_title", current.chosenTitle.orEmpty(), emptyList())
-            r.isTags -> editor.applyAiResult("suggest_tags", "", r.tags)
+            r.isTags -> addTags(r.tags)
             // RN's fallback for tags that did not come as a list: split on commas
-            r.action == "suggest_tags" -> editor.applyAiResult("suggest_tags", "", r.output.split(',').map { Js.trim(it) }.filter { it.isNotEmpty() })
-            else -> editor.applyAiResult(r.action, r.output, emptyList())
-        }
+            r.action == "suggest_tags" -> addTags(r.output.split(',').map { Js.trim(it) }.filter { it.isNotEmpty() })
+            r.action == "generate_title" -> editor.applyAiResult(r.action, r.output, emptyList())
+            else -> {
+                val whole = r.within(editor.aiText)
+                if (whole == null) setState { it.copy(asksReplace = true) }
+                whole != null && editor.applyAiResult(r.action, whole, emptyList())
+            }
+        })
     }
+
+    private fun taken(yes: Boolean): Boolean = yes.also { if (it) flow?.used() }
+
+    private fun addTags(tags: List<String>): Boolean {
+        if (editor.tagsFull) setState { it.copy(alert = L.editor.limitedTags) }
+        return editor.applyAiResult("suggest_tags", "", tags)
+    }
+
+    /** "Replace the whole text?" answered yes (SwiftUI may have closed the question before). */
+    fun replaceAll(): Boolean {
+        val r = current.result ?: return false
+        dismissReplace()
+        return taken(editor.applyAiResult(r.action, r.output, emptyList()))
+    }
+
+    fun dismissReplace() = setState { it.copy(asksReplace = false) }
 
     /** RN _handleCopy's value. */
     val copyValue: String?
         get() = current.result?.let { r -> if (r.isTags) r.tags.joinToString(", ") else if (r.isTitles) current.chosenTitle else r.output }
 
+    /** [copyValue] is in the clipboard: the result is used. It stays on screen, and is not offered again later. */
+    fun copied() {
+        flow?.used()
+    }
+
     /** RN "Try again": back to the form with the same action. The next run is a new one, with a new key. */
-    fun tryAgain() = setState { it.copy(result = null) }
+    fun tryAgain() {
+        flow?.used()
+        setState { it.copy(result = null, notice = null) }
+    }
 
     /** RN "Try another". */
-    fun tryAnother() = setState { it.copy(result = null, action = null) }
+    fun tryAnother() {
+        flow?.used()
+        setState { it.copy(result = null, action = null, notice = null) }
+    }
 
     companion object {
         const val KIND = "assist"
@@ -434,11 +541,23 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         const val PRICE_MAX_AGE_MILLIS = 60_000L
         const val MAX_ASSIST_INPUT = 10_000
 
+        /** What one run takes of [text]: up to its last line, or word, that fits (of the last quarter), never half a character. */
+        internal fun firstPart(text: String): String {
+            if (text.length <= MAX_ASSIST_INPUT) return text
+            val last = (MAX_ASSIST_INPUT downTo MAX_ASSIST_INPUT * 3 / 4)
+            val end = last.firstOrNull { text[it] == '\n' } ?: last.firstOrNull { Js.isSpace(text[it]) }
+            return text.take(end ?: if (text[MAX_ASSIST_INPUT - 1].isHighSurrogate()) MAX_ASSIST_INPUT - 1 else MAX_ASSIST_INPUT)
+        }
+
         /** RN ACTIONS, in its order. */
         val ACTIONS = listOf("improve", "suggest_tags", "generate_title", "summarize", "check_grammar")
 
         val TITLE: String get() = L.aiAssist.title
         val HINT: String get() = L.aiAssist.hint
+        val PART_ONLY: String get() = L.native.ai.partOnly
+        val REPLACE_TITLE: String get() = L.native.ai.replaceTitle
+        val REPLACE_BODY: String get() = L.native.ai.replaceBody
+        val REPLACE: String get() = L.native.ai.replace
 
         fun actionName(action: String): String = when (action) {
             "improve" -> L.aiAssist.actionImprove
@@ -551,23 +670,25 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
 
     private fun begin(owner: String) {
         val f = PaidFlow(
-            env, owner, KIND, editor?.paidScope ?: STANDALONE_SCOPE,
+            env, owner, KIND, { editor?.paidScope ?: STANDALONE_SCOPE },
             PaidRunner(
                 env,
                 { i -> env.aiApi.generateImage(i.owner, i.payload.str("prompt").orEmpty(), i.payload.str("aspect_ratio") ?: DEFAULT_RATIO, i.payload.int("power") ?: 1, i.key) },
                 // a 200 without a usable address says nothing reliable: it stays "unknown" and can be asked again
                 { json -> (json.obj()?.get("url") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { UploadNames.isSafeUrl(it, env.imageHost) } },
             ),
+            keepsAnswer = true,
         )
         flow = f
         setState { it.copy(owner = owner, canInsert = editor != null, suggestedPrompt = editor?.let { e -> Js.trim(e.current.title).takeIf { t -> t.isNotEmpty() } }) }
         scope.launch {
             val earlier = f.restore()
+            val kept = f.answer()
             if (earlier != null) {
                 setState {
                     it.copy(
                         prompt = earlier.payload.str("prompt").orEmpty(), aspectRatio = earlier.payload.str("aspect_ratio")?.takeIf { r -> r in RATIOS } ?: it.aspectRatio,
-                        power = earlier.payload.int("power") ?: 1, unresolved = true, notice = PaidCopy.RESTORED,
+                        power = earlier.payload.int("power") ?: 1, unresolved = kept == null, resultUrl = kept, notice = if (kept == null) PaidCopy.RESTORED else PaidCopy.KEPT,
                     )
                 }
             }
@@ -679,10 +800,17 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
     }
 
     /** RN _handleInsert: the image goes into the editor that opened this screen, if its account is still signed in. */
-    fun insert(): Boolean = current.resultUrl?.let { editor?.insertAiImage(it) } ?: false
+    fun insert(): Boolean {
+        val inserted = current.resultUrl?.let { editor?.insertAiImage(it) } ?: false
+        if (inserted) flow?.used()
+        return inserted
+    }
 
     /** RN "Generate Again": back to the form. The next image is a new one, with a new key. */
-    fun generateAgain() = setState { it.copy(resultUrl = null) }
+    fun generateAgain() {
+        flow?.used()
+        setState { it.copy(resultUrl = null, notice = null) }
+    }
 
     companion object {
         const val KIND = "image"

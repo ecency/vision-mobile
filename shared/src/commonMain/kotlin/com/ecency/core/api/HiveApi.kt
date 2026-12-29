@@ -1,5 +1,6 @@
 package com.ecency.core.api
 
+import com.ecency.core.api.ecency.Takedowns
 import com.ecency.core.api.model.Account
 import com.ecency.core.api.model.FollowCount
 import com.ecency.core.api.model.RcAccount
@@ -66,6 +67,14 @@ data class ChainHead(
  * viewer's own votes).
  */
 class HiveApi(val client: HiveRpcClient) {
+    /**
+     * What is taken down, set by the app: every post read here is shown as its rules say, and its tags' and accounts'
+     * lists are empty without a request. Not [content], the chain's own state behind a publish.
+     */
+    internal var takedowns: Takedowns? = null
+
+    /** [post] by the rules of now, also one read before ([com.ecency.core.api.repository.PostRepository] keeps some). */
+    internal fun shown(post: Post): Post = takedowns?.shown(post) ?: post
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun rankedPosts(
@@ -74,7 +83,7 @@ class HiveApi(val client: HiveRpcClient) {
         cursor: PageCursor? = null,
         limit: Int = 20,
         observer: String? = null,
-    ): List<Post> = posts(
+    ): List<Post> = if (takedowns?.hidesTag(tag) == true) emptyList() else posts(
         bridgeV2(
             "get_ranked_posts",
             buildJsonObject {
@@ -98,7 +107,7 @@ class HiveApi(val client: HiveRpcClient) {
         cursor: PageCursor? = null,
         limit: Int = 20,
         observer: String? = null,
-    ): List<Post> = posts(
+    ): List<Post> = if (takedowns?.hidesAccount(account) == true) emptyList() else posts(
         bridgeV2(
             "get_account_posts",
             buildJsonObject {
@@ -194,8 +203,8 @@ class HiveApi(val client: HiveRpcClient) {
         )
         withContext(client.parseOn) {
             when (result) {
-                is JsonObject -> result.values.mapNotNull { Post.fromJson(it, observer) }
-                is JsonArray -> result.mapNotNull { Post.fromJson(it, observer) }
+                is JsonObject -> result.values.mapNotNull { Post.fromJson(it, observer)?.let(::shown) }
+                is JsonArray -> result.mapNotNull { Post.fromJson(it, observer)?.let(::shown) }
                 else -> emptyList()
             }
         }
@@ -419,12 +428,12 @@ class HiveApi(val client: HiveRpcClient) {
 
     private suspend fun posts(result: JsonElement, observer: String?): List<Post> = withContext(client.parseOn) {
         when (result) {
-            is JsonArray -> result.mapNotNull { Post.fromJson(it, observer?.takeIf { o -> o.isNotBlank() }.orEmpty()) }
+            is JsonArray -> result.mapNotNull { Post.fromJson(it, observer?.takeIf { o -> o.isNotBlank() }.orEmpty())?.let(::shown) }
             else -> emptyList() // null or a non-array: the SDK reads that as "no results"
         }
     }
 
-    private suspend fun readPost(result: JsonElement, viewer: String): Post? = withContext(client.parseOn) { Post.fromJson(result, viewer) }
+    private suspend fun readPost(result: JsonElement, viewer: String): Post? = withContext(client.parseOn) { Post.fromJson(result, viewer)?.let(::shown) }
 
     private inline fun <T> notFoundAsNull(block: () -> T?): T? = try {
         block()

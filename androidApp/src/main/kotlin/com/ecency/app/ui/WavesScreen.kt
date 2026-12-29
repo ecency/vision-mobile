@@ -167,7 +167,8 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var picker by remember { mutableStateOf(false) }
-    var composer by remember { mutableStateOf<WaveComposeModel?>(null) }
+    val openComposer = remember(entry) { entry.get("waves:composer") { OpenComposer<WaveComposeModel>() } }
+    var composer by openComposer
     val user by rememberUpdatedState(username)
     val feedx = LocalFeedx.current
 
@@ -196,7 +197,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     }
     // a composer belongs to the account that opened it: on any account change the sheet goes
     LaunchedEffect(username) {
-        composer = null
+        if (composer?.owner != username) composer = null
         if (username != null) openShared()
     }
     LaunchedEffect(env) {
@@ -286,7 +287,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     if (picker) WavesPickerSheet(model, tabs, onDismiss = { picker = false })
     composer?.let { c ->
         // never draw a composer of another account, even for the frame before the effect above clears it
-        if (c.owner == user) WaveComposerSheet(env, c, onDismiss = { composer = null })
+        if (c.owner == user) WaveComposerSheet(env, c, openComposer.sheet, onDismiss = { composer = null })
     }
 }
 
@@ -618,7 +619,6 @@ private fun PickerChip(label: String, active: Boolean, tag: String, onClick: () 
 @Composable
 internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app.WaveUploadAttacher) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     // this composer's own offer: a result that lands after it left reaches no other composer's pick
     val offer = remember { arrayOfNulls<com.ecency.core.app.WavePickerOffer>(1) }
     fun picked(image: com.ecency.core.app.PickedImage?) { offer[0]?.picked(image) }
@@ -628,11 +628,7 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
             return
         }
         val appContext = context.applicationContext
-        scope.launch {
-            val image = com.ecency.app.EditorImages.prepare(appContext, uri, 0)
-            if (image == null) env.ui.toast(UiCopy.INVALID_IMAGE)
-            picked(image)
-        }
+        offer[0]?.chosen { com.ecency.app.EditorImages.prepare(appContext, uri, 0).also { if (it == null) env.ui.toast(UiCopy.INVALID_IMAGE) } }
     }
     // the one media picking layer (MediaPicker.kt): an unsupported file ends the attach with its message
     val gallery = com.ecency.app.rememberMediaPicker(com.ecency.core.app.MediaSurface.WAVE, onRejected = { env.ui.toast(it) }) { done(it.firstOrNull()) }
@@ -719,11 +715,10 @@ private fun FillColumn(minFill: androidx.compose.ui.unit.Dp, modifier: Modifier,
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: () -> Unit) {
+fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenSheet, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val state by model.state.collectAsState()
     val busy by rememberUpdatedState(state.isSending)
-    var pollSheet by remember { mutableStateOf(false) }
     LaunchedEffect(state.sent) { if (state.sent != null) onDismiss() }
     // RN autoFocus: the keyboard is up when the composer opens
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -733,8 +728,8 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
     // RN SpeakUploaderModal isShort: the editor's upload sheet over the composer's own upload model
     var showVideo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    // RN quick post: dictation and AI assist, the editor's sheets over this composer
-    var aiSheet by remember { mutableStateOf<String?>(null) }
+    // RN quick post: dictation, AI assist and the poll, the editor's sheets over this composer
+    var aiSheet by tools
     var uploadsSheet by remember { mutableStateOf(false) }
     // RN hasClipboardImage: checked when the composer opens and whenever the app comes back to the front
     ClipboardImageWatch(model) { model.setClipboardHasImage(it) }
@@ -806,7 +801,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
                     onDictate = { aiSheet = "dictation" }, onAiAssist = { aiSheet = "aiAssist" }, modifier = Modifier.weight(1f),
                     middle = {
                         // RN's poll button (the editor's poll wizard); blue once a poll is attached
-                        QuickTool(AppIcon.CHART_BAR, if (state.poll != null) com.ecency.core.app.WaveComposeCopy.EDIT_POLL else com.ecency.core.app.WaveComposeCopy.ADD_POLL, "wavePoll", enabled = !state.isSending, color = if (state.poll != null) colors.blueText else null) { pollSheet = true }
+                        QuickTool(AppIcon.CHART_BAR, if (state.poll != null) com.ecency.core.app.WaveComposeCopy.EDIT_POLL else com.ecency.core.app.WaveComposeCopy.ADD_POLL, "wavePoll", enabled = !state.isSending, color = if (state.poll != null) colors.blueText else null) { aiSheet = "poll" }
                         // RN video-outline: blue and off while a video is attached or on its way
                         QuickTool(AppIcon.VIDEO, com.ecency.core.app.WaveComposeCopy.ADD_VIDEO, "waveVideoButton", enabled = state.canAddVideo, color = if (state.videoEmbedUrl != null) colors.blueText else null) { showVideo = true }
                     },
@@ -824,16 +819,16 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
             }
         }
     }
-    if (pollSheet) {
-        PollSheet(state.poll, onAttach = { model.setPoll(it); pollSheet = false }, onReset = { model.setPoll(null); pollSheet = false }, onDismiss = { pollSheet = false })
+    if (aiSheet == "poll") {
+        PollSheet(state.poll?.renewed(System.currentTimeMillis()), tools, onAttach = { model.setPoll(it); aiSheet = null }, onReset = { model.setPoll(null); aiSheet = null }, onDismiss = { aiSheet = null })
     }
-    QuickComposeAiSheet(env, model, aiSheet) { aiSheet = null }
+    QuickComposeAiSheet(env, model, tools)
     if (uploadsSheet) QuickUploadsSheet(env, onPick = model::pickUploaded, onSource = model::attachFrom) { uploadsSheet = false }
-    val recordVideo = rememberVideoRecord(env, model.owner, "wave") { uri ->
+    val recordVideo = rememberVideoRecord(env, model.owner, "wave") { uri -> // one wave composer for the account
         val appContext = context.applicationContext
         val video = model.video()
         video.launch {
-            if (video.refusal() != null) com.ecency.app.EditorImages.deleteIfCapture(appContext, uri) else com.ecency.app.EditorVideos.adopt(appContext, video, uri)
+            if (video.refusal() != null) com.ecency.app.EditorImages.deleteIfCapture(appContext, uri) else com.ecency.app.EditorVideos.adopt(appContext, video, uri, recorded = true)
         }
         if (video.refusal() == null) showVideo = true
     }
@@ -842,10 +837,14 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, onDismiss: (
     if (state.authorityPrompt) PostingAuthorityDialog(onAnswer = model::answerAuthorityPrompt, onDismiss = { model.answerAuthorityPrompt(false) })
     state.error?.let { error ->
         AlertDialog(
-            onDismissRequest = model::clearError,
+            // a tap beside it must not give a picture up
+            onDismissRequest = { if (!state.canRetryImage) model.clearError() },
             title = { Text(state.errorTitle) },
             text = { Text(error.text, modifier = Modifier.testTag("waveError")) },
-            confirmButton = { TextButton(onClick = model::clearError) { Text(UiCopy.OK) } },
+            confirmButton = {
+                if (state.canRetryImage) TextButton(onClick = model::retryImage, modifier = Modifier.testTag("waveImageRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = model::clearError) { Text(UiCopy.OK) }
+            },
+            dismissButton = if (state.canRetryImage) ({ TextButton(onClick = model::clearError) { Text(UiCopy.CANCEL) } }) else null,
         )
     }
 }
@@ -1099,21 +1098,13 @@ internal fun QuickTool(icon: AppIcon, name: String, tag: String, enabled: Boolea
     ) { Glyph(icon, color ?: if (enabled) colors.text else colors.icon, 24.dp) }
 }
 
-/** RN quick post: dictation ("dictation") or AI assist ("aiAssist"), the editor's sheets over [target]. */
+/** RN quick post: dictation ("dictation") or AI assist ("aiAssist"), the editor's sheets over [target], as [tools] has it open. */
 @Composable
-internal fun QuickComposeAiSheet(env: AppEnvironment, target: com.ecency.core.app.AiTextTarget, which: String?, onDismiss: () -> Unit) {
-    when (which) {
-        "aiAssist" -> {
-            val assist = remember(target) { env.aiAssistModel(target) }
-            DisposableEffect(assist) { onDispose { assist.close() } }
-            AiAssistSheet(assist, onDismiss = onDismiss)
-        }
-        "dictation" -> {
-            // leaving composition (the sheet closed, the composer gone, the app lock) closes the model, which stops the microphone
-            val dictation = remember(target) { env.dictationModel(target) }
-            DisposableEffect(dictation) { onDispose { dictation.close() } }
-            DictationSheet(dictation, onDismiss = onDismiss)
-        }
+internal fun QuickComposeAiSheet(env: AppEnvironment, target: com.ecency.core.app.AiTextTarget, tools: OpenSheet) {
+    var open by tools
+    when (open) {
+        "aiAssist" -> AiAssistSheet(tools.model { env.aiAssistModel(target) }) { open = null }
+        "dictation" -> DictationSheet(tools.model { env.dictationModel(target) }) { open = null }
     }
 }
 

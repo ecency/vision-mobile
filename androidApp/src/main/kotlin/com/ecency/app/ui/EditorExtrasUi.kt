@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -201,6 +202,8 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
             Text(AiAssistModel.TITLE, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() }.padding(bottom = 8.dp))
             val result = state.result
             if (result != null) {
+                // the last run's result, opened again
+                UnresolvedNotice(state.notice, unresolved = false, state.running, "ai", onGiveUp = {})
                 Text(EditorUiCopy.RESULT, color = colors.darkGray, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 when {
                     result.isTitles -> result.titles.forEachIndexed { i, title ->
@@ -220,7 +223,7 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
                     if (result.canApply) {
                         Button(onClick = { if (model.apply()) onDismiss() }, colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue), modifier = Modifier.padding(end = 8.dp).testTag("aiApply")) { Text(EditorUiCopy.APPLY_TO_POST) }
                     }
-                    TextButton(onClick = { model.copyValue?.let { clipboard.setText(AnnotatedString(it)) } }, modifier = Modifier.testTag("aiCopy")) { Text(EditorUiCopy.COPY, color = colors.blueText) }
+                    TextButton(onClick = { model.copyValue?.let { clipboard.setText(AnnotatedString(it)); model.copied() } }, modifier = Modifier.testTag("aiCopy")) { Text(EditorUiCopy.COPY, color = colors.blueText) }
                     TextButton(onClick = model::tryAgain, modifier = Modifier.testTag("aiTryAgain")) { Text(UiCopy.TRY_AGAIN, color = colors.blueText) }
                     TextButton(onClick = model::tryAnother, modifier = Modifier.testTag("aiTryAnother")) { Text(EditorUiCopy.TRY_ANOTHER, color = colors.blueText) }
                 }
@@ -264,6 +267,7 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
                         modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 220.dp).testTag("aiText"),
                     )
                     Text(state.countText, color = if (state.text.length < state.minInput) colors.redText else colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("aiCount"))
+                    if (state.partOnly) Text(AiAssistModel.PART_ONLY, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp).testTag("aiPartOnly"))
                 }
                 state.insufficientText?.let { Text(it, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 4.dp).testTag("aiInsufficient")) }
                 UnresolvedNotice(state.notice, state.unresolved, state.running, "ai", onGiveUp = model::giveUp)
@@ -274,6 +278,13 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
         }
     }
     FailAlert(state.alert, "aiAlert", model::clearAlert)
+    if (state.asksReplace) {
+        AlertDialog(
+            onDismissRequest = model::dismissReplace, title = { Text(AiAssistModel.REPLACE_TITLE) }, text = { Text(AiAssistModel.REPLACE_BODY, Modifier.testTag("aiReplaceText")) },
+            confirmButton = { TextButton(destructive = true, onClick = { if (model.replaceAll()) onDismiss() }, modifier = Modifier.testTag("aiReplaceYes")) { Text(AiAssistModel.REPLACE) } },
+            dismissButton = { TextButton(onClick = model::dismissReplace, modifier = Modifier.testTag("aiReplaceNo")) { Text(UiCopy.CANCEL) } },
+        )
+    }
 }
 
 /** An AI hub row that opens another AI tool: the chevron says it leaves the sheet, unlike the actions above it. */
@@ -322,6 +333,7 @@ internal fun AiImageBody(model: AiImageModel, showTitle: Boolean = true, onDismi
             if (state.loadFailed) LoadFailedRow(model::reload, "aiImage")
             val url = state.resultUrl
             if (url != null) {
+                UnresolvedNotice(state.notice, unresolved = false, state.running, "aiImage", onGiveUp = {})
                 AsyncImage(
                     model = url, contentDescription = EditorUiCopy.AI_GENERATED_IMAGE, contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).aspectRatio(state.ratioNumber.toFloat()).clip(RoundedCornerShape(8.dp)).background(colors.lightBackground).testTag("aiImageResult"),
@@ -388,7 +400,7 @@ internal fun AiImageSheet(model: AiImageModel, onDismiss: () -> Unit) {
  * RN dictationModal: record, stop, and the transcript goes into the post; the sheet stays open for more, and a
  * swipe down or back closes it (no Done button: it had nothing left to do). Stop is
  * the tap that spends points, and says how many. The microphone is asked for on the first Record, and a
- * recording goes on in the background and ends when this sheet goes away.
+ * recording goes on in the background; when this sheet goes away it stops, and waits unsent for the next one.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -402,8 +414,11 @@ internal fun DictationSheet(model: DictationModel, onDismiss: () -> Unit) {
     LaunchedEffect(state.askPermission) {
         if (state.askPermission) runCatching { permission.launch(android.Manifest.permission.RECORD_AUDIO) }.onFailure { model.permissionAnswered(false) }
     }
-    // a recording goes on in the background (the microphone foreground service, README "Background media"); it ends
-    // with the sheet or its composer, on logout, an account change and the wipe, and is held when the lock engages
+    // a recording goes on in the background (the microphone foreground service, README "Background media"), and while the
+    // activity is built again (a turned tablet, dark mode). It never goes on under another screen that took the sheet's
+    // place: it stops there and is kept
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(model) { onDispose { if (activity?.isChangingConfigurations != true) model.sheetHidden() } }
     val busy = state.busy
     // swipe, back and the scrim all close it (there is no Done), and none of them while a paid transcription runs:
     // they hide the sheet before asking onDismissRequest, so the guard sits in confirmValueChange (add-sheet)
@@ -512,17 +527,15 @@ private object ExoVideoPreview : VideoPreviewPlayer {
 /**
  * What a screen with a video upload does about "Record Video": [record] opens the camera for [owner]
  * ([com.ecency.app.VideoCaptures.Start]), and a finished recording for this screen is handed to [onRecorded]
- * once the owner is known and signed in. The recording is tagged with [kind] plus an id of this editor or
- * composer instance (saved with the screen, so it survives the lock and a new process): it never lands in
- * another editor of the same account. The launcher lives with the activity.
+ * once the owner is known and signed in. The recording carries this screen's [tag] (an editor's has its entry's id,
+ * which stays through the lock and in a new process): it never lands in another editor of the same account. The
+ * launcher lives with the activity.
  */
 @Composable
 internal fun rememberVideoRecord(
-    env: com.ecency.core.app.AppEnvironment, owner: String?, kind: String, onRecorded: (android.net.Uri) -> Unit,
+    env: com.ecency.core.app.AppEnvironment, owner: String?, tag: String, onRecorded: (android.net.Uri) -> Unit,
 ): () -> com.ecency.app.VideoCaptures.Start {
     val captures = LocalVideoCaptures.current
-    val instance = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
-    val tag = "$kind:$instance"
     val waiting = captures?.captured?.collectAsState()?.value
     val deliver by androidx.compose.runtime.rememberUpdatedState(onRecorded)
     LaunchedEffect(waiting, owner) {
@@ -560,6 +573,7 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
     val picker = com.ecency.app.rememberMediaPicker(MediaSurface.VIDEO, onRejected = { notice = it }) { uris ->
         val uri = uris.firstOrNull()
         if (uri != null) {
+            val asked = model.asked
             scope.launch {
                 copying = true
                 val copy = try {
@@ -567,7 +581,7 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
                 } finally {
                     copying = false
                 }
-                if (copy == null) model.pickFailed() else com.ecency.app.EditorVideos.adopt(context, model, copy)
+                if (copy == null) model.pickFailed() else com.ecency.app.EditorVideos.adopt(context, model, copy, asked = asked)
             }
         }
     }
@@ -585,35 +599,43 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
     }
     fun choose() = picker.pickFromLibrary()
     fun close() {
-        // a video that was picked or recorded and never sent goes with the sheet (and its temporary file)
+        // a picked video that was never sent goes with the sheet (and its copy); a recording stays
         model.dismissed()
         onDismiss()
     }
     val lifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val inFront = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     LaunchedEffect(state.done) { if (state.done) onDismiss() }
-    ModalBottomSheet(onDismissRequest = { if (!state.uploading) close() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
+    // where a video comes from; again under a recording that was not sent, which another video may replace
+    val sources: @Composable () -> Unit = {
+        TextButton(
+            onClick = {
+                notice = when (onRecord?.invoke()) {
+                    com.ecency.app.VideoCaptures.Start.OPENED -> null
+                    com.ecency.app.VideoCaptures.Start.BUSY -> RECORDING_BUSY
+                    else -> VideoUploadModel.NO_CAMERA
+                }
+            },
+            modifier = Modifier.testTag("videoRecord"),
+        ) { Text(VideoUploadModel.RECORD, color = colors.blueText) }
+        TextButton(onClick = ::choose, modifier = Modifier.testTag("videoChoose")) { Text(VideoUploadModel.CHOOSE, color = colors.blueText) }
+        TextButton(onClick = picker::pickFromFiles, modifier = Modifier.testTag("videoFiles")) { Text(MediaPickCopy.FILES, color = colors.blueText) }
+        if (copying) {
+            Row(Modifier.padding(vertical = 8.dp).testTag("videoCopying"), verticalAlignment = Alignment.CenterVertically) {
+                Spinner(size = 18.dp)
+                Text(MediaPickCopy.PREPARING_VIDEO, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+    // a swipe, Back or a tap beside the sheet hides it before asking onDismissRequest: refused while the video uploads,
+    // or its empty window stays over the screen and takes every touch (as the dictation sheet)
+    val uploading by androidx.compose.runtime.rememberUpdatedState(state.uploading)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden || !uploading })
+    ModalBottomSheet(onDismissRequest = { if (!state.uploading) close() }, sheetState = sheetState, containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().testTag("videoSheet")) {
             Text(VideoUploadModel.SELECT_SOURCE, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.text, modifier = Modifier.semantics { heading() }.padding(bottom = 8.dp))
             if (!state.hasVideo) {
-                TextButton(
-                    onClick = {
-                        notice = when (onRecord?.invoke()) {
-                            com.ecency.app.VideoCaptures.Start.OPENED -> null
-                            com.ecency.app.VideoCaptures.Start.BUSY -> RECORDING_BUSY
-                            else -> VideoUploadModel.NO_CAMERA
-                        }
-                    },
-                    modifier = Modifier.testTag("videoRecord"),
-                ) { Text(VideoUploadModel.RECORD, color = colors.blueText) }
-                TextButton(onClick = ::choose, modifier = Modifier.testTag("videoChoose")) { Text(VideoUploadModel.CHOOSE, color = colors.blueText) }
-                TextButton(onClick = picker::pickFromFiles, modifier = Modifier.testTag("videoFiles")) { Text(MediaPickCopy.FILES, color = colors.blueText) }
-                if (copying) {
-                    Row(Modifier.padding(vertical = 8.dp).testTag("videoCopying"), verticalAlignment = Alignment.CenterVertically) {
-                        Spinner(size = 18.dp)
-                        Text(MediaPickCopy.PREPARING_VIDEO, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
+                sources()
                 // a video that cannot be used (RN's notice: a short over 60 seconds) is said here
                 state.error?.let { Text(it, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 8.dp).testTag("videoError")) }
             } else {
@@ -654,6 +676,7 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("videoProgress"),
                 )
                 state.error?.let { Text(it, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(bottom = 8.dp).testTag("videoError")) }
+                if (state.offersSources) sources()
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { if (state.uploading) model.cancel() else close() }, modifier = Modifier.testTag("videoClose")) { Text(if (state.uploading) UiCopy.CANCEL else UiCopy.CLOSE, color = colors.darkGray) }

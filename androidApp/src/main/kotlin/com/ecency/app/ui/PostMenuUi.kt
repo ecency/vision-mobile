@@ -90,18 +90,18 @@ class FeedxUi(
     private val push: (AppScreen) -> Unit,
     private val reply: (root: PostKey, post: Post) -> Unit,
     private val login: () -> Unit,
+    /** What is open; it outlives this holder, which belongs to one activity. */
+    internal val sheets: FeedxSheets = FeedxSheets(),
 ) {
-    var menu by mutableStateOf<MenuRequest?>(null)
-    var confirm by mutableStateOf<PostMenuEffect.Confirm?>(null)
-    var notes by mutableStateOf<PostMenuEffect.AskNotes?>(null)
-    var crossPost by mutableStateOf<Post?>(null)
-    var translate by mutableStateOf<Post?>(null)
-    /** Text selected in a body, in the translation sheet (#3699). */
-    var translateText by mutableStateOf<String?>(null)
-    /** The post menu's Select text (#3699): the post and the discussion its Quote replies in. */
-    var selectText by mutableStateOf<MenuRequest?>(null)
-    var quickProfile by mutableStateOf<String?>(null)
-    var customise by mutableStateOf(false)
+    var menu by sheets::menu
+    var confirm by sheets::confirm
+    var notes by sheets.notes
+    var crossPost by sheets.crossPost
+    var translate by sheets::translate
+    var translateText by sheets::translateText
+    var selectText by sheets::selectText
+    var quickProfile by sheets::quickProfile
+    var customise by sheets::customise
 
     /** The app's haptics (set by the root; Motion.kt): copy, bookmark and reblog confirm with a light tap. */
     var haptics: (com.ecency.core.app.HapticEvent) -> Unit = {}
@@ -245,6 +245,7 @@ fun FeedxOverlays(ui: FeedxUi) {
             },
             onDismiss = { ui.notes = null },
             title = n.title, description = n.description, placeholder = n.placeholder, confirmLabel = n.confirmLabel,
+            typed = ui.sheets.notesText,
         )
     }
 
@@ -270,8 +271,7 @@ fun FeedxOverlays(ui: FeedxUi) {
 @Composable
 private fun CrossPostSheet(ui: FeedxUi, post: Post) {
     val colors = LocalEcencyColors.current
-    val model = remember(post) { ui.env.crossPostModel(post, ui.host.appVersion()) }
-    DisposableEffect(model) { onDispose { model.close() } }
+    val model = remember(post) { ui.sheets.crossPost.model { ui.env.crossPostModel(post, ui.host.appVersion()) } }
     LaunchedEffect(model) { model.start() }
     val state by model.state.collectAsState()
     LaunchedEffect(state.published) {

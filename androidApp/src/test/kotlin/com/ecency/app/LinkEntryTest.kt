@@ -353,6 +353,130 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** A share, a tapped notification and what a link asked for were answered the first time; only a page to read opens again. */
+    @Test
+    fun nothingIsDoneTwiceWhenTheAppIsReopenedFromTheRecentApps() {
+        node.signIn()
+        fun again(intent: Intent) = intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val shared = Intent(Intent.ACTION_SEND).setClass(app, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Shared before")
+        val pushed = Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java)
+            .putExtra("google.message_id", "m1").putExtra("type", "mention").putExtra("source", "bob").putExtra("target", "tester").putExtra("permlink1", "a-post")
+        val scenario = ActivityScenario.launch<MainActivity>(again(Intent(shared)))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        scenario.onActivity { activity ->
+            activity.handlePush(again(Intent(pushed)))
+            activity.handleLink(again(link(com.ecency.core.app.AppShortcuts.WRITE)))
+            activity.handleLink(again(link("https://ecency.com/waves?text=Shared%20before")))
+            activity.handleLink(again(link("ecency://transfer?to=bob&amount=1.000%20HIVE")))
+            shadowOf(activity).clearNextStartedActivities()
+            activity.handleLink(again(link("https://ecency.com/faq")))
+            assertEquals(null, shadowOf(activity).nextStartedActivity)
+        }
+        repeat(20) { idle(); compose.waitForIdle() }
+        assertFalse("the share is not offered again", env.share.current.choosing)
+        assertEquals("no screen, no tab", com.ecency.core.app.NavState(), nav.state)
+        assertEquals(null, env.authLinks.current.prompt)
+        assertEquals("the wave's text is not asked for", null, env.waves.pendingComposeText)
+
+        // the same ones, opened by somebody
+        scenario.onActivity { it.handlePush(pushed) }
+        compose.await("the notification's post") { idle(); nav.screens == listOf<AppScreen>(AppScreen.Post("bob", "a-post")) }
+        scenario.onActivity { it.handleShare(shared) }
+        compose.await("the share's question") { idle(); env.share.current.choosing }
+        scenario.close()
+    }
+
+    /** What is opened from outside would otherwise open unseen, behind the picture or the video in front. */
+    @Test
+    fun aLinkANotificationOrAShareTakesThePlaceOfAnOpenSheet() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        val sheets = nav.sheets
+        var reply by sheets.reply
+        var tip by sheets.tip
+        fun shows(what: AppScreen) = compose.await("$what") { idle(); nav.screens.lastOrNull() == what }
+
+        scenario.onActivity { activity ->
+            sheets.gallery = listOf("https://images.example/one.jpg") to 0
+            sheets.reading.quickProfile = "bob"
+            sheets.link = "https://example.com"
+            activity.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one"))
+        }
+        shows(post)
+        assertEquals(listOf(null, null, null), listOf(sheets.gallery, sheets.reading.quickProfile, sheets.link))
+
+        scenario.onActivity { activity ->
+            sheets.accounts = true
+            tip = post.let { com.ecency.core.api.model.PostKey(it.author, it.permlink) }
+            activity.handlePush(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java)
+                .putExtra("google.message_id", "m1").putExtra("type", "mention").putExtra("source", "bob").putExtra("target", "tester").putExtra("permlink1", "a-post"))
+        }
+        shows(AppScreen.Post("bob", "a-post"))
+        assertEquals(false to null, sheets.accounts to tip)
+
+        scenario.onActivity { activity ->
+            sheets.confirmLogout = true
+            activity.handleShare(Intent(Intent.ACTION_SEND).setClass(app, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Shared"))
+        }
+        compose.await("the share's question") { idle(); env.share.current.choosing && !sheets.confirmLogout }
+        scenario.onActivity { env.share.choose(com.ecency.core.app.ShareTarget.WAVE) }
+
+        // a text nobody sent, and a tip that is being confirmed, stay in front
+        val parent = com.ecency.core.api.model.Post("alice", "trending-one")
+        scenario.onActivity { reply = env.replyModel(parent.key, parent).also { it.setText("Half an answer") }; tip = parent.key }
+        compose.await("the tip's account") { idle(); sheets.tip.peekModel<com.ecency.core.app.TipModel>()?.current?.user == "tester" }
+        scenario.onActivity { activity ->
+            sheets.tip.peekModel<com.ecency.core.app.TipModel>()!!.apply { setAmount("1"); send() }
+            activity.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one"))
+        }
+        shows(post)
+        assertEquals("Half an answer", reply?.current?.text)
+        assertEquals(parent.key, tip)
+        scenario.close()
+    }
+
+    /** Signed out, a share asks for the sign-in: also that shows in front. */
+    @Test
+    fun aShareThatNeedsASignInTakesThePlaceOfAnOpenSheet() {
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") }
+        val nav = navigator(scenario)
+        scenario.onActivity { activity ->
+            nav.sheets.gallery = listOf("https://images.example/one.jpg") to 0
+            activity.handleShare(Intent(Intent.ACTION_SEND).setClass(app, MainActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Shared"))
+        }
+        compose.await("the login") { idle(); nav.screens.lastOrNull() == AppScreen.Login }
+        assertEquals(null, nav.sheets.gallery)
+        scenario.close()
+    }
+
+    /** The saved navigation is this app's own: the activity is exported, and an intent's extras are whoever started it. */
+    @Test
+    fun whatAnotherAppPutsIntoTheLaunchIsNeverTheNavigation() {
+        node.signIn()
+        fun launch() = Intent(Intent.ACTION_MAIN).setClass(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+        val screens = arrayListOf("tab\u001FWALLET", "pending\u001FDAPP_BROWSER\u001Fhttps://page.example", "transfer\u001Ftransfer\u001FHIVE\u001Fhive\u001Fbob")
+        val scenario = ActivityScenario.launch<MainActivity>(launch().putStringArrayListExtra(NavigationViewModel.KEY, screens).putExtra(NavigationViewModel.KEY_OWNER, "tester"))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        assertEquals(com.ecency.core.app.NavState(), navigator(scenario).state)
+        // its own is still there after the process ended
+        scenario.onActivity { navigator(scenario).push(post) }
+        val handle = androidx.lifecycle.SavedStateHandle(mapOf(NavigationViewModel.KEY to ArrayList(navigator(scenario).state.encode()), NavigationViewModel.KEY_OWNER to "tester"))
+        assertEquals(listOf<AppScreen>(post), NavigationViewModel(handle).navigator.screens)
+        scenario.close()
+
+        // a text under the same name does not end the app
+        ActivityScenario.launch<MainActivity>(launch().putExtra(NavigationViewModel.KEY, "text")).use { again ->
+            assertEquals(com.ecency.core.app.NavState(), navigator(again).state)
+        }
+    }
+
     /** With a `state` it is the website's own HiveSigner answer: its page reads it, in the browser. */
     @Test
     fun theWebsitesOwnAnswerOnTheLoginPathGoesOnInTheBrowser() {

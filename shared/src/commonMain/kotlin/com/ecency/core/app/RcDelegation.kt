@@ -107,6 +107,9 @@ data class RcDelegateState(
     /** The sheet may go ([maySheetClose]). */
     val closable: Boolean get() = maySheetClose(phase)
 
+    /** As [TipState.unsent]. */
+    val unsent: Boolean get() = amount.isNotEmpty() || prompt != null || !closable
+
     private val ready: Boolean get() = from != null && available != null && !busy && actionId == null
 
     val reviewEnabled: Boolean get() = ready && amountRc != null && problem == null

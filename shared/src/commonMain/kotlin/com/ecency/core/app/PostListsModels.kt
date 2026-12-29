@@ -307,6 +307,9 @@ data class CrossPostState(
 ) {
     val canPublish: Boolean get() = selected != null && !isPublishing
 
+    /** As [TipState.unsent]. */
+    val unsent: Boolean get() = message.isNotEmpty() || isPublishing
+
     val filtered: List<SubscribedCommunity>
         get() = if (query.isEmpty()) communities else communities.filter { it.title.lowercase().contains(query.lowercase()) }
 }

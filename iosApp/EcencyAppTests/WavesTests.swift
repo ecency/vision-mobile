@@ -17,25 +17,25 @@ final class WavesTests: XCTestCase {
     }
 
     func testComposerStateDrivesTheSheet() {
-        let empty = WaveComposeState(text: "", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false)
+        let empty = WaveComposeState(text: "", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false, unsentImage: nil)
         XCTAssertEqual(empty.counter, "0/250")
         XCTAssertFalse(empty.showsShortHint)
         XCTAssertTrue(empty.canPublish)
         XCTAssertFalse(empty.publishEnabled, "nothing to publish: PUBLISH is off and looks it")
-        let long = empty.doCopy(text: String(repeating: "x", count: 251), imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false)
+        let long = empty.doCopy(text: String(repeating: "x", count: 251), imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false, unsentImage: nil)
         XCTAssertTrue(long.lengthExceeded)
         XCTAssertFalse(long.canPublish)
-        let short = empty.doCopy(text: "Thank you", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false)
+        let short = empty.doCopy(text: "Thank you", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil, videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false, unsentImage: nil)
         XCTAssertTrue(short.showsShortHint)
         XCTAssertTrue(short.publishEnabled)
         // RN quick post video: PUBLISH waits for the upload, and the video button is off with a video attached
         XCTAssertTrue(empty.canAddVideo)
         let uploading = empty.doCopy(text: "A short", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil,
-                                     videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: true, authorityPrompt: false)
+                                     videoEmbedUrl: nil, videoThumbUrl: nil, isVideoUploading: true, authorityPrompt: false, unsentImage: nil)
         XCTAssertFalse(uploading.canPublish)
         XCTAssertFalse(uploading.canAddVideo)
         let attached = empty.doCopy(text: "A short", imageUrl: nil, isAttaching: false, isSending: false, error: nil, errorTitle: "", sent: nil, username: "spike-alice", prefillSeq: 0, clipboardChip: false, poll: nil,
-                                    videoEmbedUrl: "https://play.3speak.tv/embed?v=spike-alice/vid123", videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false)
+                                    videoEmbedUrl: "https://play.3speak.tv/embed?v=spike-alice/vid123", videoThumbUrl: nil, isVideoUploading: false, authorityPrompt: false, unsentImage: nil)
         XCTAssertTrue(attached.canPublish)
         XCTAssertFalse(attached.canAddVideo)
         XCTAssertEqual(WavePublish.shared.body(text: "A short", imageUrl: "https://images.ecency.com/a.png", videoEmbedUrl: attached.videoEmbedUrl),

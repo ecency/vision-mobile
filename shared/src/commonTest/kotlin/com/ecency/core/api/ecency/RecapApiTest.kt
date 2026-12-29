@@ -2,6 +2,7 @@ package com.ecency.core.api.ecency
 
 import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.app.InMemoryPrefs
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.EcencyPrivateApi
@@ -42,7 +43,11 @@ class RecapApiTest {
         http,
         EcencyPrivateApi(http, { "the-code" }, "https://ecency.com"),
         "https://ecency.com",
-    ) { RECAP_DMCA_POSTS.toSet() }
+        takedowns = Takedowns(http, { prefs }) { 0 },
+    )
+
+    /** The posts taken down, as the phone kept them. */
+    private val prefs = InMemoryPrefs().also { it.putString("takedowns.posts", RECAP_DMCA_POSTS.joinToString("\n")) }
 
     @Test
     fun everyCaseMatchesTheSdk() = runTest {
@@ -87,15 +92,6 @@ class RecapApiTest {
         val deep = v.body!!.dropLast(1) + ""","extra":""" + "[".repeat(300) + "]".repeat(300) + "}"
         val error = runCatching { api(Recorder(200, deep)).account(2026, "recap-writer") }.exceptionOrNull()
         assertTrue(error is EcencyHttpException, "refused before parsing (SafeJson), not read: $error")
-    }
-
-    @Test
-    fun aDmcaListThatCannotBeReadLeavesTopPostsAsTheyAre() = runTest {
-        val v = RECAP_VECTORS.first { it.name == "account_ok" }
-        val http = Recorder(v.status, v.body)
-        val api = RecapApi(http, EcencyPrivateApi(http, { "c" }, "https://ecency.com"), "https://ecency.com") { throw IllegalStateException("offline") }
-        val ok = api.account(2026, "recap-writer") as AccountRecapResult.Ok
-        assertTrue(ok.recap.topPosts.any { it.permlink == "listed-post" })
     }
 
     // ---- the SDK's shapes ----

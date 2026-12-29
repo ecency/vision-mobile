@@ -79,8 +79,7 @@ class AnswerParsingTest {
             "messages" to (chat to { env.chat.api.posts("token", "1", before = null, viewerId = null).posts.size }),
             "pinned messages" to (chat to { env.chat.api.pinned("token", "1").size }),
             "digests" to ("""{"subscriptions":[{"id":"1","type":"own","target":"a"}]}""" to { env.digest.api.subscriptions(user).size }),
-            // read once, before the recap that leaves its posts out
-            "posts not shown" to ("""{"posts":["@a/p"]}""" to { env.dmcaPosts.posts().size }),
+            "posts not shown" to ("""{"posts":["@a/p"]}""" to { env.takedowns.check(); if (env.takedowns.hidesPost("a", "p")) 1 else 0 }),
             "recap" to (recap.body!! to { (env.recapApi.account(2026, "recap-writer") as AccountRecapResult.Ok).recap.supporters.size }),
         )
         val onMain = reads.filter { (name, asked) ->

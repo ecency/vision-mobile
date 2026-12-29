@@ -175,7 +175,6 @@ struct VoteWeightSheet: View {
     @State private var measured: CGFloat?
     @ScaledMetric(relativeTo: .body) private var estimate: CGFloat = 400
     @Environment(\.appTheme) private var theme
-    @Environment(\.layoutDirection) private var layout
 
     init(isVoted: Bool, start: VoteSheetState, onDone: @escaping (VoteSheetState?) -> Void) {
         self.isVoted = isVoted
@@ -281,16 +280,15 @@ struct VoteWeightSheet: View {
             .background(alignment: .bottom) { ticks.frame(height: 6) }
     }
 
-    /// Marks under the track at 25, 50 and 75 percent, mirrored right to left.
+    /// Marks under the track at 25, 50 and 75 percent, mirrored right to left by SwiftUI.
     private var ticks: some View {
         GeometryReader { g in
             // the thumb's half width insets the track at both ends
             let inset: CGFloat = 14
             let track = g.size.width - 2 * inset
             ForEach([25, 50, 75], id: \.self) { p in
-                let f = CGFloat(p - 1) / 99
                 Capsule().fill(theme.secondary).frame(width: 2, height: 6)
-                    .position(x: inset + track * (layout == .rightToLeft ? 1 - f : f), y: 3)
+                    .position(x: inset + track * CGFloat(p - 1) / 99, y: 3)
             }
         }
         .accessibilityHidden(true)

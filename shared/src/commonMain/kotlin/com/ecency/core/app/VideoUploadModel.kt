@@ -23,7 +23,12 @@ import kotlin.coroutines.cancellation.CancellationException
  * every leftover video, so "Continue upload" is an offer of this run only. A file that is gone all the same ends
  * the upload with [VideoUploadModel.SOURCE_GONE] instead of an offer that can never work.
  */
-class PickedVideo(val source: TusSource, val durationMillis: Long? = null, val ref: String? = null, private val release: (() -> Unit)? = null) {
+class PickedVideo(
+    val source: TusSource, val durationMillis: Long? = null, val ref: String? = null,
+    /** Made with "Record Video": it is nowhere else (a picked one is still in the library or the files). */
+    val recorded: Boolean = false,
+    private val release: (() -> Unit)? = null,
+) {
     private var released = false
 
     /** Runs [release] the first time only. */
@@ -60,8 +65,16 @@ data class VideoUploadState(
     val canResume: Boolean = false,
     val error: String? = null,
     val done: Boolean = false,
+    /** The video was recorded here ([PickedVideo.recorded]): it stays until it is sent, replaced, or its editor is left. */
+    val recorded: Boolean = false,
 ) {
+    /** "Record Video", "Choose from Library", "Choose from Files": no video yet, or a recording that another may replace. */
+    val offersSources: Boolean get() = !hasVideo || (recorded && !uploading && !done)
+
     val hasVideo: Boolean get() = fileName.isNotEmpty()
+
+    /** A recording that was not sent, or an upload that stopped on its way: gone when the editor is left. */
+    val leavingLosesIt: Boolean get() = hasVideo && !done && (recorded || canResume)
 
     /** RN _effectiveThumb. */
     val effectiveThumb: Int? get() = if (customThumb) null else selectedThumb ?: (thumbCount / 2).takeIf { thumbCount > 0 }
@@ -166,11 +179,19 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
         setState { VideoUploadState(locked = it.locked) }
     }
 
+    /** Read when a picker closes and given to [pick] with its answer, which may take minutes (a video downloaded first). */
+    val asked: Int get() = generation
+
     /**
      * The picker answered. False (with [VideoUploadState.error]) when the video cannot be used. The platform
      * then cuts [THUMBS] frames off the main thread and reports them with [setThumbs] and the number this returns.
+     * A video [asked] for before the recording shown now was made does not take its place: that one is nowhere else.
      */
-    fun pick(picked: PickedVideo): Int? {
+    fun pick(picked: PickedVideo, asked: Int = generation): Int? {
+        if (asked != generation && current.recorded) {
+            picked.letGo()
+            return null
+        }
         // a video that is not taken is let go at once: a recording's temporary file does not stay behind
         if (current.uploading) {
             picked.letGo()
@@ -195,7 +216,7 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
         setState {
             it.copy(
                 fileName = picked.source.name, sizeBytes = picked.source.size, generatingThumbs = true, thumbCount = 0, selectedThumb = null, customThumb = false,
-                previewRef = picked.ref, progress = 0.0, canResume = false, error = null, done = false,
+                previewRef = picked.ref, progress = 0.0, canResume = false, error = null, done = false, recorded = picked.recorded,
             )
         }
         return ++generation
@@ -209,9 +230,9 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
         scope.launch { block() }
     }
 
-    /** The picked or recorded video could not be read at all. */
-    fun pickFailed() {
-        if (!current.uploading) setState { it.copy(error = GENERIC) }
+    /** The picked or recorded video could not be read at all, or [why] it did not even arrive (a download that failed). */
+    fun pickFailed(why: String? = null) {
+        if (!current.uploading) setState { it.copy(error = why ?: GENERIC) }
     }
 
     /** RN _generateThumbs' result for the pick numbered [forPick]; a slower batch for an earlier video is dropped. */
@@ -346,12 +367,13 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
     }
 
     /**
-     * The sheet was closed. A video that was picked or recorded and never sent is forgotten with it (its temporary
-     * file goes); a running upload goes on, and a failed one keeps its place for "Continue upload".
+     * The sheet was closed. A picked video that was never sent is forgotten with it (its copy goes); a recording stays,
+     * it is nowhere else; a running upload goes on, and a failed one keeps its place for "Continue upload". Under the
+     * app lock nobody closed anything: the sheet went with its screen.
      */
     fun dismissed() {
         val s = current
-        if (s.uploading || s.canResume || s.done || !s.hasVideo) return
+        if (s.uploading || s.canResume || s.done || s.recorded || !s.hasVideo || env.appLock.current.hidesContent) return
         video?.letGo()
         video = null
         thumbs = emptyList()

@@ -78,7 +78,6 @@ import com.ecency.core.app.AppEnvironment
 import com.ecency.core.app.AppEvent
 import com.ecency.core.app.AppLockState
 import com.ecency.core.app.PinPrompt
-import com.ecency.core.app.ComposeReplyModel
 import com.ecency.core.app.LinkRouter
 import com.ecency.core.app.PerfEvent
 import com.ecency.core.app.PerfMarks
@@ -205,7 +204,7 @@ interface AppHost {
 
 /** Root of the app: lock gate, the shell (drawer, tabs, back stack), sheets and the routes every screen shares. */
 @Composable
-fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remember { Navigator() }, startVideo: String? = null) {
+fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remember { Navigator() }) {
     // the saved settings apply before the first frame (theme, image server); the RN import follows in the background
     remember(env) {
         env.settings.start(host.deviceLocale())
@@ -249,7 +248,7 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                     val width = maxWidth.value
                     remember(width) { navigator.fit(width); width }
-                    EcencyRoot(env, oneImageShare, navigator, startVideo)
+                    EcencyRoot(env, oneImageShare, navigator)
                 }
             }
         }
@@ -260,7 +259,7 @@ fun EcencyApp(env: AppEnvironment, host: AppHost, navigator: Navigator = remembe
 private data class AccountNow(val username: String?)
 
 @Composable
-private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator, startVideo: String?) {
+private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator) {
     val colors = LocalEcencyColors.current
     val session by env.session.state.collectAsState()
     val lock by env.appLock.state.collectAsState()
@@ -274,14 +273,15 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             value = env.nowMillis()
         }
     }
-    var voteTarget by remember { mutableStateOf<PostCard?>(null) }
-    var tip by remember { mutableStateOf<PostKey?>(null) }
-    var reply by remember { mutableStateOf<ComposeReplyModel?>(null) }
-    var video by remember { mutableStateOf(startVideo) }
-    var gallery by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
-    var linkSheet by remember { mutableStateOf<String?>(null) }
-    var confirmLogout by remember { mutableStateOf(false) }
-    var accounts by remember { mutableStateOf(DebugLaunch.openAccounts.also { DebugLaunch.openAccounts = false }) }
+    val sheets = navigator.sheets
+    var voteTarget by sheets.vote
+    var tip by sheets.tip
+    var reply by sheets.reply
+    var video by sheets::video
+    var gallery by sheets::gallery
+    var linkSheet by sheets::link
+    var confirmLogout by sheets::confirmLogout
+    var accounts by sheets::accounts
     // the reply editor's account tile: the accounts sheet, and the reply again for the account switched to
     androidx.compose.runtime.SideEffect { navigator.reopenAfterChange = env.replyHandoff::reopen }
     val replyHandoff by env.replyHandoff.state.collectAsState()
@@ -353,7 +353,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         env.push.state.collect { p ->
             val entry = p.open ?: return@collect
             env.push.consumeOpen()
-            navigator.open(entry, env.session.current.isLoggedIn)
+            navigator.openArrived(entry, env.session.current.isLoggedIn)
         }
     }
 
@@ -383,7 +383,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             fun open(route: Route) {
                 when (route) {
                     is Route.ExternalBrowser -> host.openExternal(route.url)
-                    is Route.VideoPlayer -> video = route.embedUrl
+                    is Route.VideoPlayer -> video = route
                     // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)
                     is Route.AppLink -> if (!env.authLinks.handleFromContent(route.uri)) env.ui.toast(LinkCopy.UNSUPPORTED)
                     is Route.Unsupported -> env.ui.toast(LinkCopy.UNSUPPORTED)
@@ -445,6 +445,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             push = { routes.push(it) },
             reply = { root, post -> routes.requireLogin { reply = env.replyModel(root, post) } },
             login = { navigator.push(AppScreen.Login) },
+            sheets = sheets.reading,
         )
     }
     val haptics = rememberHaptics()
@@ -776,7 +777,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
                         AppScreen.QrScan -> QrScanScreen(env, entry, host, onClose = { navigator.pop() }, onOpen = { navigator.open(it, loggedIn) })
                         // ---- editor and publishing (EditorScreens.kt) ----
                         is AppScreen.Editor, is AppScreen.Drafts, AppScreen.AiImageGenerator ->
-                            EditorAndDraftsScreen(screen, env, entry, ScreenNav(routes::push, { navigator.pop() }, { navigator.push(AppScreen.Login) }), bodyActions)
+                            EditorAndDraftsScreen(
+                                screen, env, entry,
+                                ScreenNav(routes::push, { navigator.pop() }, { navigator.push(AppScreen.Login) }, reopens = { navigator.editorIs(entry.id, it) }), bodyActions,
+                            )
                         // ---- wallet (WalletScreens.kt, TransferScreens.kt) ----
                         is AppScreen.AssetDetails -> Guarded({ entry.get("asset") { env.assetDetailsModel(screen.symbol) } }) { model ->
                             AssetDetailsScreen(env, host, model, entry.get("list") { LazyListState() }, onBack = { navigator.pop() }, push = routes::push)
@@ -861,13 +865,14 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
             )
         }
 
-        MessagesLayer(env, onOpen = routes::push, onEntry = { navigator.open(it, loggedIn) })
+        MessagesLayer(env, onOpen = { sheets.giveWay(); routes.push(it) }, onEntry = { navigator.openArrived(it, loggedIn) })
         FeedxOverlays(feedx)
 
         voteTarget?.let { card ->
             val preview by produceState<com.ecency.core.app.VotePreview?>(null, session.username) { value = env.votePreview() }
             // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
-            VoteSheet(card, preview = preview, initialPercent = env.voteWeights.percentFor(card).toFloat(), onVote = { weight ->
+            val chosen = sheets.vote.field("weight") { com.ecency.core.app.VoteSheetState.open(env.voteWeights.percentFor(card), card.votedByMe, card.downvotedByMe) }
+            VoteSheet(card, preview = preview, weight = chosen, onVote = { weight ->
                 voteTarget = null
                 haptics(com.ecency.core.app.HapticEvent.VOTE)
                 if (weight != 0) env.voteWeights.remember(card, kotlin.math.abs(weight) / 100.0)
@@ -880,23 +885,26 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator,
         OwnerKeySheetHost(env, host)
         // RN ShareIntentSheet: content another app shared, once the app is unlocked and the accounts were read
         val share by env.share.state.collectAsState()
+        LaunchedEffect(share.choosing) { if (share.choosing) sheets.giveWay() }
         if (share.choosing) ShareChooserSheet(onChoose = env.share::choose)
         LaunchedEffect(share.navigation) {
             when (val target = share.navigation) {
-                com.ecency.core.app.ShareNavigation.Login -> navigator.push(AppScreen.Login)
+                com.ecency.core.app.ShareNavigation.Login -> {
+                    sheets.giveWay() // signed out there was no question before it
+                    navigator.push(AppScreen.Login)
+                }
                 is com.ecency.core.app.ShareNavigation.Editor -> navigator.pushGated(target.screen, loggedIn)
                 com.ecency.core.app.ShareNavigation.Wave -> navigator.selectTab(AppTab.WAVES)
                 null -> return@LaunchedEffect
             }
             env.share.consumeNavigation()
         }
-        reply?.let { model -> ReplySheet(env, model, onSent = { reply = null }, onDismiss = { reply = null }, onExpand = { args -> reply = null; navigator.push(AppScreen.Editor(args)) }) }
+        reply?.let { model -> ReplySheet(env, model, sheets.reply.sheet, onSent = { reply = null }, onDismiss = { reply = null }, onExpand = { args -> reply = null; navigator.push(AppScreen.Editor(args)) }) }
         tip?.let { key ->
-            val model = remember(key) { env.tipModel(key.author, key.permlink) }
-            androidx.compose.runtime.DisposableEffect(model) { onDispose { model.close() } }
+            val model = remember(key) { sheets.tip.model { env.tipModel(key.author, key.permlink) } }
             TipSheet(model, onDismiss = { tip = null })
         }
-        video?.let { url -> VideoPlayerSheet(url, onDismiss = { video = null }) }
+        video?.let { VideoPlayerSheet(it, onDismiss = { video = null }) }
         gallery?.let { (urls, index) -> GallerySheet(urls, index, onDismiss = { gallery = null }) }
         linkSheet?.let { url ->
             LinkActionSheet(
@@ -1032,7 +1040,7 @@ private fun TabsRoot(
                     Column(Modifier.fillMaxSize()) {
                         // RN feedScreen: the WavesOnboardingChecklist above the feed for signed-in readers (it shows
                         // nothing for established accounts)
-                        if (username != null) FeedWavesCard(env, username, onCheckIn = { push(AppScreen.of(RouteName.PERKS)) })
+                        if (username != null) FeedWavesCard(env, root, username, onCheckIn = { push(AppScreen.of(RouteName.PERKS)) })
                         // the year recap's offer in its season (#3811), one model for the tabs; it heads each filter's
                         // feed and scrolls away with the posts (fixed above them, at large text it left them no room)
                         val recapBanner: (@Composable () -> Unit)? = if (username != null) {

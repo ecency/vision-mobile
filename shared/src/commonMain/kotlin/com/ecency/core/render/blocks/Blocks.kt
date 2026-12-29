@@ -135,7 +135,8 @@ sealed interface LinkTarget {
     data class Community(val community: String, val filter: String?) : LinkTarget
     data class Post(val author: String, val permlink: String) : LinkTarget
     data class Youtube(val videoId: String, val startSeconds: Int) : LinkTarget
-    data class Video(val embedUrl: String) : LinkTarget
+    /** [thumbnail]: the picture its card shows, which tells how tall the video is ([com.ecency.core.app.VideoBox]). */
+    data class Video(val embedUrl: String, val thumbnail: String? = null) : LinkTarget
 
     /** An http(s) URL: opens the link sheet (copy, in-app browser, external). */
     data class External(val url: String) : LinkTarget

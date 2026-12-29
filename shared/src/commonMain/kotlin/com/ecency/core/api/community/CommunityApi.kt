@@ -26,7 +26,7 @@ data class ActivityPage(val items: List<CommunityActivity>, val next: String?)
  * The community and account lookup reads the RN app makes through @ecency/sdk, with the SDK's parameters:
  * `getCommunitiesQueryOptions`, `getCommunityQueryOptions`, `getAccountSubscriptionsQueryOptions`,
  * `getCommunitySubscribersInfiniteQueryOptions`, `getAccountNotificationsInfiniteQueryOptions`,
- * `lookupAccountsQueryOptions` and `getTrendingTagsQueryOptions`.
+ * `lookupAccountsQueryOptions` and `getTrendingTagsQueryOptions`. A list without pages has each name once.
  */
 class CommunityApi(private val client: HiveRpcClient) {
 
@@ -48,7 +48,7 @@ class CommunityApi(private val client: HiveRpcClient) {
                 observer?.takeIf { it.isNotEmpty() }?.let { put("observer", it) }
             },
         )
-        result.arr().orEmpty().mapNotNull(Community::fromJson)
+        result.arr().orEmpty().mapNotNull(Community::fromJson).distinctBy { it.name }
     }
 
     /** `bridge.get_community`; null when it does not exist. The SDK always sends an observer ("" for none). */
@@ -79,7 +79,7 @@ class CommunityApi(private val client: HiveRpcClient) {
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun subscriptions(account: String): List<Subscription> = guarded {
         client.call("bridge.list_all_subscriptions", buildJsonObject { put("account", account) })
-            .arr().orEmpty().mapNotNull(Subscription::fromJson)
+            .arr().orEmpty().mapNotNull(Subscription::fromJson).distinctBy { it.community }
     }
 
     /**
@@ -127,7 +127,7 @@ class CommunityApi(private val client: HiveRpcClient) {
         client.call("condenser_api.lookup_accounts", buildJsonArray { add(JsonPrimitive(prefix)); add(JsonPrimitive(limit)) }, validate = { r ->
             r is kotlinx.serialization.json.JsonArray && r.all { (it as? JsonPrimitive)?.isString == true }
         })
-            .arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.distinct()
     }
 
     /** `condenser_api.get_trending_tags` from [afterTag]: tag names without "" and community names (SDK). */
@@ -136,7 +136,7 @@ class CommunityApi(private val client: HiveRpcClient) {
         client.call("condenser_api.get_trending_tags", buildJsonArray { add(JsonPrimitive(afterTag)); add(JsonPrimitive(limit)) })
             .arr().orEmpty()
             .mapNotNull { (it as? JsonObject)?.get("name")?.let { n -> (n as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } }
-            .filter { it.isNotEmpty() && !it.startsWith("hive-") }
+            .filter { it.isNotEmpty() && !it.startsWith("hive-") }.distinct()
     }
 
     companion object {

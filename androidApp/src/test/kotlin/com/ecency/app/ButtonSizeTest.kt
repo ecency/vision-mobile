@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.ecency.app.ui.AlertDialog
 import com.ecency.app.ui.Button
@@ -55,6 +56,25 @@ class ButtonSizeTest {
         assertEquals(48f, heightDp("filled"), 0.5f)
         assertEquals(48f, heightDp("outlined"), 0.5f)
         assertEquals("a height the screen sets wins", 32f, heightDp("compact"), 0.5f)
+    }
+
+    /** Two actions too wide for one line go below each other: two pills with a space, not one shape. */
+    @Test
+    fun aDialogsActionsBelowEachOtherKeepASpace() {
+        compose.setContent {
+            EcencyTheme(dark = false) {
+                AlertDialog(
+                    onDismissRequest = {},
+                    confirmButton = { TextButton(onClick = {}) { Text("Publish it without the picture") } },
+                    dismissButton = { TextButton(onClick = {}) { Text("Keep editing the post") } },
+                )
+            }
+        }
+        compose.waitForIdle()
+        val (confirm, dismiss) = listOf("Publish it without the picture", "Keep editing the post")
+            .map { compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.y }
+        val apart = with(compose.density) { kotlin.math.abs(confirm - dismiss).toDp().value }
+        assertTrue("the centres are $apart dp apart", apart >= 48f + 8f - 0.5f)
     }
 
     @Test

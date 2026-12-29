@@ -177,12 +177,6 @@ sealed class CommunityRecapResult {
     data class Unavailable(val reason: RecapUnavailableReason, val posts: Long?) : CommunityRecapResult()
 }
 
-/** The `@author/permlink` paths on Ecency's DMCA list. */
-fun interface DmcaPosts {
-    @Throws(Exception::class)
-    suspend fun posts(): Set<String>
-}
-
 /**
  * Client for the year recap routes of the private API (SDK `api.ts`). The public reads take no identity. The owner's
  * read and the hide switch carry the session's access token as `code` ([EcencyPrivateApi]); the API derives the
@@ -195,12 +189,13 @@ class RecapApi(
     private val host: String,
     /** Where answers are parsed ([com.ecency.core.api.rpc.HiveRpcClient.parseOn]). */
     private val parseOn: CoroutineContext = EmptyCoroutineContext,
-    private val dmca: DmcaPosts,
+    private val takedowns: Takedowns,
 ) {
     /** A year recap of an account, as anyone may see it (no rewards, no Points). */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun account(year: Int, account: String): AccountRecapResult = guarded {
         val name = normalize(account)
+        if (takedowns.hidesAccount(name)) return@guarded AccountRecapResult.Unavailable(RecapUnavailableReason.NOT_FOUND, null)
         val answer = getPublic("$year/${encode(name)}")
         val unavailable = unavailable(answer)
         if (unavailable != null) {
@@ -224,8 +219,7 @@ class RecapApi(
         } else {
             val (meta, raw) = ok(answer, year)
             val parsed = RecapParse.community(raw, name, year) ?: throw EcencyHttpException(answer.status, "Unexpected recap answer")
-            val listed = listed()
-            CommunityRecapResult.Ok(meta, parsed.copy(topPosts = parsed.topPosts.filter { "@${it.author}/${it.permlink}" !in listed }))
+            CommunityRecapResult.Ok(meta, parsed.copy(topPosts = parsed.topPosts.filterNot { takedowns.hidesPost(it.author, it.permlink) }))
         }
     }
 
@@ -233,6 +227,7 @@ class RecapApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun owner(year: Int, account: String): OwnerRecapResult = guarded {
         val name = normalize(account)
+        if (takedowns.hidesAccount(name)) return@guarded OwnerRecapResult.Unavailable(RecapUnavailableReason.NOT_FOUND, null)
         val answer = privateApi.post("recap/owner", name, buildJsonObject { put("year", year) })
         // the owner's hidden recap is a 200 with the switch: "hidden" here would leave them unable to show it again
         unavailable(answer)?.takeIf { it.first != RecapUnavailableReason.HIDDEN }?.let { (reason, posts) -> return@guarded OwnerRecapResult.Unavailable(reason, posts) }
@@ -289,23 +284,10 @@ class RecapApi(
     }
 
     /**
-     * A post on the DMCA list is left out of a recap's top posts: unlike a feed, a recap (and its share card and
-     * generated post) has no place for the notice that stands in for a listed post elsewhere. A list that cannot be
-     * read leaves them as they are (the RN app went on without the lists as well).
+     * A post that is taken down is left out of a recap's top posts: unlike a feed, a recap (and its share card and
+     * generated post) has no place for the notice that stands in for it elsewhere.
      */
-    private suspend fun listed(): Set<String> = try {
-        dmca.posts()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        // not reported: the list reader reports its own failures; the recap shows without the filter
-        emptySet()
-    }
-
-    private suspend fun withoutListed(recap: AccountRecap, name: String): AccountRecap {
-        val listed = listed()
-        return recap.copy(topPosts = recap.topPosts.filter { "@$name/${it.permlink}" !in listed })
-    }
+    private fun withoutListed(recap: AccountRecap, name: String) = recap.copy(topPosts = recap.topPosts.filterNot { takedowns.hidesPost(name, it.permlink) })
 
     /** Never parsed past [SafeJson]'s depth: such an answer reads as none. */
     private suspend fun parse(body: String): JsonElement? = withContext(parseOn) { SafeJson.parseOrNull(body) }

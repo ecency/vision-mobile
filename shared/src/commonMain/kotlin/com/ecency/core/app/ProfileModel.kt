@@ -344,6 +344,10 @@ class ProfileModel internal constructor(
     /** [quiet]: a failure keeps the header on screen and says nothing (README "Foreground refresh"). */
     private fun load(refresh: Boolean, quiet: Boolean = false) {
         job?.cancel()
+        if (env.takedowns.hidesAccount(username)) {
+            // the website's one page for everything under the name, in place of the profile and its tabs
+            return setState { it.copy(header = null, isLoading = false, loaded = true, notFound = true, error = AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false)) }
+        }
         val stamp = env.freshness.stamp()
         setState { it.copy(isLoading = it.header == null, error = if (quiet) it.error else null) }
         job = scope.launch {

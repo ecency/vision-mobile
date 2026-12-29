@@ -13,6 +13,7 @@ import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.api.model.stringList
 import com.ecency.core.editor.BeneficiaryRoute
+import com.ecency.core.editor.BodyMerge
 import com.ecency.core.editor.EditorFormats
 import com.ecency.core.editor.EditorMeta
 import com.ecency.core.editor.EditorTags
@@ -101,7 +102,8 @@ data class EditorState(
     val beneficiaries: List<BeneficiaryRoute> = emptyList(),
     /** The author set the list (RN: a key in beneficiariesMap); only then is it published as is. */
     val beneficiariesExplicit: Boolean = false,
-    val supportPercent: Double = 0.0,
+    /** The account's saved "Support Ecency" percent; null while it is not known (not read yet, or the read failed). */
+    val supportPercent: Double? = null,
     val poll: PollDraft? = null,
     val draftId: String? = null,
     val isDraftSaved: Boolean = false,
@@ -145,6 +147,13 @@ data class EditorState(
      * posting authority; answered with [EditorModel.answerAuthorityPrompt].
      */
     val authorityPrompt: Boolean = false,
+    /**
+     * The poll would be over when the post goes out (a template's or an old draft's, or one planned for later): nothing
+     * is sent, the UI says so and opens the poll sheet with [pollToEdit].
+     */
+    val pollEnded: Boolean = false,
+    /** Nothing uploads any more, but the text still holds an "Uploading..." where a picture was to go: publishing asks. */
+    val uploadUnfinished: Boolean = false,
     /** An edit has an unsaved copy made from an older version of the post: the UI asks "Restore unsaved changes?". */
     val recoveryAvailable: Boolean = false,
     /** The device refused to store the local draft: the text only lives in memory right now. */
@@ -173,6 +182,15 @@ data class EditorState(
 
     val canSubmit: Boolean get() = isFormValid && !isSending && !isDraftSaving && uploading == 0 && !loading && owner != null
 
+    /** When the post goes out: the planned time, else [nowMillis]. */
+    private fun publishMillis(nowMillis: Long): Long = scheduledFor?.let(EditorMeta::isoMillis) ?: nowMillis
+
+    /** The attached poll (one without a question is not published) would be over when the post goes out. */
+    internal fun pollIsOver(nowMillis: Long): Boolean = poll?.let { it.title.isNotEmpty() && it.isOverAt(publishMillis(nowMillis)) } == true
+
+    /** What the poll sheet opens with: the attached poll, with a new end when it would be over by the time the post goes out. */
+    fun pollToEdit(nowMillis: Long): PollDraft? = poll?.renewed(publishMillis(nowMillis))
+
     /** RN basic_header.update / reply / schedule / publish. */
     val submitLabel: String
         get() = when {
@@ -184,8 +202,23 @@ data class EditorState(
             else -> L.editor.publish
         }
 
+    /**
+     * Who gets a share of the reward beside the author: what Post options shows, prices and publishes. [beneficiaries]
+     * with the video service's share of a body with its video, and the saved Ecency support while the author set no list
+     * (RN showed only the list and added the two when publishing).
+     */
+    val routes: List<BeneficiaryRoute>
+        get() {
+            val list = EditorMeta.enforceThreeSpeakBeneficiary(beneficiaries, body)
+            return if (beneficiariesExplicit || owner == EditorMeta.ECENCY_SUPPORT_ACCOUNT) list else EditorMeta.injectEcencySupport(list, supportPercent ?: 0.0)
+        }
+
+    /** The list the author's own change starts from: what is shown, without a share that only the video in the body asks for. */
+    internal val ownRoutes: List<BeneficiaryRoute>
+        get() = routes.filter { it.account != EditorMeta.THREESPEAK_ACCOUNT || beneficiaries.any { own -> own.account == it.account } }
+
     /** 10000 minus the others (RN's "weight correction"). */
-    val authorWeight: Int get() = EditorMeta.MAX_TOTAL_WEIGHT - beneficiaries.sumOf { it.weight }
+    val authorWeight: Int get() = (EditorMeta.MAX_TOTAL_WEIGHT - routes.sumOf { it.weight }).coerceAtLeast(0)
 
     /** Image urls of the body, for the thumbnail row. */
     val images: List<String> get() = (EditorMeta.extractImageUrls(body) + videoThumbUrls).distinct()
@@ -196,7 +229,7 @@ data class EditorState(
     /** RN collectVideoThumbUrls: thumbnails of the videos that are still in the body. */
     val videoThumbUrls: List<String> get() = EditorMeta.collectVideoThumbUrls(videoThumbs, body)
 
-    val supportsEcency: Boolean get() = beneficiaries.any { EditorMeta.isEcencySupport(it.account) }
+    val supportsEcency: Boolean get() = routes.any { EditorMeta.isEcencySupport(it.account) }
 
     /** RN: a reply (not an edit) too short to earn points shows the hint under the field. */
     val showsShortReplyHint: Boolean get() = kind == EditorKind.REPLY && Quests.showsShortHint(owner, false, body)
@@ -251,6 +284,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     override val aiActions: List<String> get() = AiAssistModel.ACTIONS
 
+    override val tagsFull: Boolean get() = current.tags.size >= EditorTags.MAX_TAGS
+
 
     /** The post being edited, or a reply's parent. */
     private var post: Post? = null
@@ -286,16 +321,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     }
 
     /**
-     * Which editor a paid request belongs to: the draft, reply or edit this editor was opened for. It does not
-     * change while the editor lives, and the same draft opened again finds its own unanswered request.
+     * Which editor a paid request belongs to: the place of its text (a staged post's is its own). When a new post
+     * becomes a saved draft its requests go along ([PaidIntents.move]), so the draft opened again finds them.
      */
-    override val paidScope: String
-        get() = when (args.kind) {
-            // a staged post's own scope, as its own slot: a request of one is never restored in the other
-            EditorKind.NEW_POST -> if (args.draftId.isNotEmpty()) LocalDrafts.draft(args.draftId) else newSlot
-            EditorKind.REPLY -> LocalDrafts.reply(args.author, args.permlink)
-            EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> LocalDrafts.edit(args.author, args.permlink)
-        }
+    override val paidScope: String get() = slot
+
+    /** What opens this editor again where it is now, after the process ended: a new post that was saved opens as its draft. */
+    val reopenArgs: EditorArgs
+        get() = current.draftId?.takeIf { it != args.draftId }?.let { EditorArgs(EditorKind.NEW_POST, draftId = it) } ?: args
 
     /** RN _handleAiToolUsed. */
     private fun aiToolUsed(key: String) {
@@ -314,6 +347,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** A staged editor that opened its slot's unconfirmed publish instead of the staged content ([loadNewPost]). */
     private var stagedReopened = false
 
+    /** [edits] once the staged content was in: while they are the same, the author changed nothing ([LocalDraft.asStaged]). */
+    private var stagedEdits = -1
+
     /** [start] took staged content now (false: a staged editor restored after process death, nothing staged any more). */
     private var took = false
 
@@ -323,8 +359,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** [start] asked for staged content: Retry asks no more, so it never takes what was staged for another editor. */
     private var prefillAsked = false
 
-    /** The id-less new post's slot: the unfinished post's, or the staged post's own. */
-    private val newSlot: String get() = if (staged) LocalDrafts.STAGED else LocalDrafts.NEW_POST
+    /**
+     * The id-less new post's slot: the unfinished post's, or its own of a staged post, one started from a template, or
+     * one written after [clear] emptied the editor of a saved draft.
+     */
+    private val newSlot: String
+        get() = when {
+            staged -> LocalDrafts.STAGED
+            args.templateId.isNotEmpty() -> LocalDrafts.template(args.templateId)
+            args.draftId.isNotEmpty() -> LocalDrafts.cleared(args.draftId)
+            else -> LocalDrafts.NEW_POST
+        }
 
     private val slot: String
         get() = when (args.kind) {
@@ -371,7 +416,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 when (args.kind) {
                     EditorKind.NEW_POST -> {
                         loadNewPost(owner)
-                        if (!stagedReopened) prefill?.takeIf { it.owner == owner }?.let(::applyPrefill)
+                        if (!stagedReopened) prefill?.takeIf { it.owner == owner }?.let {
+                            applyPrefill(it)
+                            stagedEdits = edits
+                        }
                     }
                     EditorKind.EDIT_POST, EditorKind.EDIT_REPLY -> loadEdit(owner)
                     EditorKind.REPLY -> loadReply(owner)
@@ -410,7 +458,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             pending = local?.pending
             val body = local?.let { com.ecency.core.api.waves.WavePublish.body(it.body, it.replyImage) }.orEmpty()
             if (body == current.body) return@launch
-            setState { it.copy(body = body, selection = TextSelection(body.length), bodyRevision = it.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(body)) }
+            setState { it.copy(body = body, selection = TextSelection(body.length), bodyRevision = rewriting(it), wordsCount = EditorMeta.wordsCount(body)) }
             if (current.isPreview) setPreview(true)
         }
     }
@@ -447,6 +495,16 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }?.let(LocalDraft::decode)
 
     private suspend fun loadNewPost(owner: String) {
+        if (args.draftId.isNotEmpty() || args.templateId.isNotEmpty()) {
+            // what was written from the template, or after the draft's editor was cleared, and is not saved online yet
+            // comes first: the screen was built again (the app lock, a new process), or that post was left without a
+            // connection. RN and web start over
+            val written = readOrFail(owner, newSlot)?.takeIf { it.hasContent }
+            if (written != null) {
+                applyLocal(written)
+                return
+            }
+        }
         if (args.draftId.isNotEmpty()) {
             setState { it.copy(draftId = args.draftId) }
             // a device copy the storage could not read may hold a publish record: the load error with Retry, never the
@@ -482,16 +540,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             }
             if (template != null) {
                 // a template starts a NEW post: no draft id, and its template marks stay behind
+                // not kept on the device before something is changed: until then it is the template, not a post
                 applyRemote(template, owner, asTemplate = true)
                 env.ui.toast(L.templates.applied)
-                markChanged()
             } else {
                 env.ui.toast(L.alert.fail)
             }
             return
         }
         // staged content starts clean: no unfinished post restored, no recent draft offered. Unless its own slot holds a
-        // publish that may have gone out: that post opens again, so a retry finds it instead of sending it twice
+        // publish that may have gone out: that post opens again, so a retry finds it instead of sending it twice; or a
+        // text its author worked on that never reached the server: that is what goes on
         // A staged editor restored after process death (nothing staged now) opens its slot as it was left.
         if (staged) {
             // a read the storage refused is no empty slot: the load error with Retry, never the staged text (and its
@@ -499,8 +558,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             // staged text replaces it, or Retry would fail the same way for good.
             val own = readOrFail(owner, LocalDrafts.STAGED)?.takeIf { it.hasContent }
             val unconfirmed = own?.pending?.isFresh(env.nowMillis()) == true
-            if (own != null && (!took || unconfirmed)) {
+            val unsaved = own != null && own.pending == null && !own.asStaged
+            if (own != null && (!took || unconfirmed || unsaved)) {
                 applyLocal(own)
+                if (own.asStaged) stagedEdits = edits
                 stagedReopened = true
             } else if (!took) {
                 // restored with its slot gone (it was saved as a draft, and the route has no draft id): the latest draft
@@ -588,7 +649,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         setState { s ->
             s.copy(
                 title = local.title, body = body, tags = local.tags, selection = TextSelection((caret ?: body.length).coerceIn(0, body.length)),
-                bodyRevision = s.bodyRevision + 1, reward = local.reward ?: s.reward, description = local.description, thumbUrl = local.thumbUrl,
+                bodyRevision = rewriting(s), reward = local.reward ?: s.reward, description = local.description, thumbUrl = local.thumbUrl,
                 beneficiaries = local.beneficiaries.orEmpty(), beneficiariesExplicit = local.beneficiaries != null, poll = local.poll,
                 scheduledFor = local.scheduledFor, reblog = local.reblog, draftId = local.draftId ?: s.draftId, videoThumbs = local.videoThumbs,
             )
@@ -608,13 +669,15 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val routes = meta?.get("beneficiaries").arr()?.let(LocalDraft::routes).orEmpty().filter { it.account != owner && it.weight in 1..EditorMeta.MAX_TOTAL_WEIGHT }.distinctBy { it.account }
         setState { s ->
             s.copy(
-                title = draft.title, body = body, tags = draft.tags, selection = TextSelection(body.length), bodyRevision = s.bodyRevision + 1,
+                title = draft.title, body = body, tags = draft.tags, selection = TextSelection(body.length), bodyRevision = rewriting(s),
                 draftId = if (asTemplate) null else draft.id,
                 thumbUrl = meta?.get("image").stringList().firstOrNull().orEmpty(),
                 reward = meta?.str("rewardType")?.let(RewardType::ofKey) ?: s.reward,
                 description = meta?.str("description").orEmpty(),
                 beneficiaries = routes, beneficiariesExplicit = routes.isNotEmpty(),
-                poll = meta?.get("poll").obj()?.let(LocalDraft::pollOf),
+                poll = meta?.get("poll").obj()?.let(LocalDraft::pollOf)?.let { poll ->
+                    if (asTemplate) poll.startedAgain(EditorMeta.isoMillis(draft.created) ?: EditorMeta.isoMillis(draft.created + "Z"), env.nowMillis()) else poll
+                },
                 isDraftSaved = !asTemplate,
                 videoThumbs = EditorMeta.restoreVideoThumbs(body, meta?.get("image").stringList()),
             )
@@ -629,6 +692,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val p = env.api.posts.getPost(args.author, args.permlink, owner, refresh = true)
             ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
         if (p.author != owner) throw AppException(AppError(ErrorKind.AUTH, L.native.editor.youCanOnlyEdit, false))
+        // the notice that stands for its text would be saved over it
+        if (p.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
         post = p
         openedFromLocal = env.api.posts.localPost(p.key)?.let { it.updated == p.updated } == true
         if (p.depth > 0) setState { it.copy(kind = EditorKind.EDIT_REPLY) }
@@ -636,7 +701,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         originalBody = p.body
         setState { s ->
             s.copy(
-                title = p.title, body = p.body, tags = p.metadata.tags, selection = TextSelection(p.body.length), bodyRevision = s.bodyRevision + 1,
+                title = p.title, body = p.body, tags = p.metadata.tags, selection = TextSelection(p.body.length), bodyRevision = rewriting(s),
                 thumbUrl = p.metadata.images.firstOrNull().orEmpty(),
             )
         }
@@ -655,7 +720,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         change { s ->
             s.copy(
                 title = if (s.kind == EditorKind.EDIT_POST) copy.title else s.title, body = copy.body, tags = copy.tags.ifEmpty { s.tags },
-                selection = TextSelection(copy.body.length), bodyRevision = s.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(copy.body), recoveryAvailable = false,
+                selection = TextSelection(copy.body.length), bodyRevision = rewriting(s), wordsCount = EditorMeta.wordsCount(copy.body), recoveryAvailable = false,
             )
         }
     }
@@ -693,7 +758,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         carried = null
         // the quick reply's image (kept apart in the shared slot) continues in the body, as its expand writes it
         val body = handed ?: local?.let { com.ecency.core.api.waves.WavePublish.body(it.body, it.replyImage) }.orEmpty()
-        setState { s -> s.copy(parentSummary = summary, body = body, selection = TextSelection(body.length), bodyRevision = s.bodyRevision + 1) }
+        setState { s -> s.copy(parentSummary = summary, body = body, selection = TextSelection(body.length), bodyRevision = rewriting(s)) }
         if (handed != null) markChanged()
     }
 
@@ -854,7 +919,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 postType = (old?.get("type") as? JsValue.Str)?.value, contentType = (old?.get("content_type") as? JsValue.Str)?.value, linkedPost = ::linkedPost,
             )
             aiToolsValue(old?.get("ai_tools"))?.let { meta["ai_tools"] = it }
-            val json = EditorMeta.makeJsonMetadataForUpdate(old, meta, tags) ?: EditorMeta.makeJsonMetadata(meta, tags)
+            val json = EditorMeta.makeJsonMetadataForUpdate(old?.let { EditorMeta.withoutRemovedImages(it, p.body, s.body) }, meta, tags) ?: EditorMeta.makeJsonMetadata(meta, tags)
             val isReply = !p.parentAuthor.isNullOrEmpty()
             return com.ecency.core.hive.RcComment(owner, p.permlink, p.parentAuthor.orEmpty(), p.parentPermlink.orEmpty(), if (isReply) "" else s.title, EditorMeta.editBody(p.body, s.body), EditorMeta.stringify(json)) to null
         }
@@ -871,11 +936,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         aiToolsValue(draftMeta?.get("ai_tools")?.let(JsValue::from))?.let { meta["ai_tools"] = it }
         val permlink = Slug.generatePermlink(s.title, false, env.randomString)
         val json = EditorMeta.makeJsonMetadata(meta, tags)
-        // RN resolveSubmitBeneficiaries: the rows the submit adds (3Speak, the saved Ecency support) are priced too
-        var routes = EditorMeta.enforceThreeSpeakBeneficiary(s.beneficiaries, s.body)
-        if (!s.beneficiariesExplicit && owner != EditorMeta.ECENCY_SUPPORT_ACCOUNT && s.supportPercent > 0) routes = EditorMeta.injectEcencySupport(routes, s.supportPercent)
         // a post always sends comment_options beside the comment; RN's makeOptions gives none without a permlink
-        val options = if (permlink.isEmpty()) null else com.ecency.core.hive.RcCommentOptions(routes.takeIf { it.isNotEmpty() }?.map { it.account to it.weight })
+        val options = if (permlink.isEmpty()) null else com.ecency.core.hive.RcCommentOptions(s.routes.takeIf { it.isNotEmpty() }?.map { it.account to it.weight })
         return com.ecency.core.hive.RcComment(owner, permlink, "", tags.firstOrNull() ?: EditorMeta.DEFAULT_PARENT_PERMLINK, s.title, s.body, EditorMeta.stringify(json)) to options
     }
 
@@ -899,10 +961,40 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** RN _handleChangeTitle: the first newline becomes a space; 250 characters at most. */
     fun setTitle(text: String) = change { it.copy(title = text.replaceFirst("\n", " ").take(MAX_TITLE_LENGTH)) }
 
-    /** The text field changed (typing, cut, paste). */
-    fun setBody(text: String, selection: TextSelection) {
+    /**
+     * For a field that is behind, by the [EditorState.bodyRevision] it shows: its text, then the body after every change
+     * the model made since, without the last one (that is [EditorState.body]).
+     */
+    private val shownBodies = mutableMapOf<Int, List<String>>()
+
+    /** The revision the field showed at its last change: it never shows an earlier one again. */
+    private var fieldRevision = 0
+
+    /** The revision of a body the model writes over [s]; what the field shows until it took it over is kept ([setBody]). */
+    private fun rewriting(s: EditorState): Int {
+        shownBodies.keys.toList().forEach { shownBodies[it] = shownBodies.getValue(it) + s.body }
+        shownBodies[s.bodyRevision] = listOf(s.body)
+        shownBodies.keys.filter { it < fieldRevision || (it <= s.bodyRevision - SHOWN_BODIES && it != fieldRevision) }.forEach(shownBodies::remove)
+        return s.bodyRevision + 1
+    }
+
+    /**
+     * The text field changed (typing, cut, paste) or its caret moved. [revision] is the [EditorState.bodyRevision] it
+     * shows: a key can come before the field took over what the model just wrote (a finished upload), and then both
+     * changes stay. Each change of the model is merged on its own: what is typed between two pictures stays there.
+     */
+    fun setBody(text: String, selection: TextSelection, revision: Int = current.bodyRevision) {
         if (current.isSending) return
         val s = current
+        fieldRevision = revision
+        if (revision != s.bodyRevision) {
+            val steps = (shownBodies[revision] ?: return) + s.body
+            val typed = steps.zipWithNext().runningFold(TextEdit(text, selection)) { own, (before, after) -> BodyMerge.merge(before, own.text, own.selection, after) }
+            val both = typed.last()
+            if (both.text != s.body) applyEdit(both) else if (both.selection != s.selection) setState { it.copy(selection = both.selection, bodyRevision = rewriting(it)) }
+            shownBodies[revision] = typed.dropLast(1).map { it.text }
+            return
+        }
         if (s.body == text) {
             if (s.selection != selection) setState { it.copy(selection = selection.clamped(text.length)) }
             return
@@ -914,7 +1006,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     private fun applyEdit(edit: TextEdit?) {
         val e = edit?.clamped ?: return
-        change { it.copy(body = e.text, selection = e.selection, bodyRevision = it.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(e.text)) }
+        change { it.copy(body = e.text, selection = e.selection, bodyRevision = rewriting(it), wordsCount = EditorMeta.wordsCount(e.text)) }
     }
 
     fun bold() = applyEdit(EditorFormats.wrap(current.body, current.selection, EditorFormats.BOLD))
@@ -943,7 +1035,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         change { s ->
             val body = s.body + appendix
             s.copy(
-                body = body, selection = TextSelection(body.length), bodyRevision = s.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(body),
+                body = body, selection = TextSelection(body.length), bodyRevision = rewriting(s), wordsCount = EditorMeta.wordsCount(body),
                 title = if (titleMarker != null) (s.title + titleMarker).take(MAX_TITLE_LENGTH) else s.title,
             )
         }
@@ -952,7 +1044,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /**
      * RN _handleAiAssistResult: a body action replaces the whole body and sets the `writing_edit` disclosure,
-     * a title is set, tags replace the tags (through the tag field's own rules, the answer is not trusted).
+     * a title is set, tags join the ones there (through the tag field's own rules, the answer is not trusted).
+     * RN replaced the tags, which took a community's post out of its community.
      * A Recap is never applied (RN replaced the body with it, #3599; it is copy only here).
      * False when the editor cannot change right now or belongs to another account than the one signed in.
      */
@@ -961,18 +1054,20 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         when (action) {
             "improve", "check_grammar" -> {
                 aiToolUsed("writing_edit")
-                change { it.copy(body = text, selection = TextSelection(text.length), bodyRevision = it.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(text)) }
+                change { it.copy(body = text, selection = TextSelection(text.length), bodyRevision = rewriting(it), wordsCount = EditorMeta.wordsCount(text)) }
             }
             "generate_title" -> setTitle(text)
             "suggest_tags" -> if (tags.isNotEmpty()) {
-                // one tag at a time through the field's rules (lowercase, no separators inside, no duplicates), ten at most
-                var result = com.ecency.core.editor.TagInputResult(emptyList(), current.tagInput)
+                if (tagsFull) return false
+                // one tag at a time through the field's rules (lowercase, no separators inside, no duplicates), ten at
+                // most; which community a post goes to is the author's choice
+                var all = current.tags
                 for (tag in tags.take(50)) {
-                    if (result.tags.size >= EditorTags.MAX_TAGS) break
-                    val r = EditorTags.input(result.tags, tag.take(EditorTags.MAX_INPUT_LENGTH - 1) + " ")
-                    result = com.ecency.core.editor.TagInputResult(r.tags.take(EditorTags.MAX_TAGS), result.rest, communitySelected = r.communitySelected ?: result.communitySelected)
+                    if (all.size >= EditorTags.MAX_TAGS) break
+                    val more = EditorTags.input(all, tag.take(EditorTags.MAX_INPUT_LENGTH - 1) + " ").tags - all.toSet()
+                    all = (all + more.filterNot(EditorTags::isCommunity)).take(EditorTags.MAX_TAGS)
                 }
-                applyTags(result)
+                applyTags(com.ecency.core.editor.TagInputResult(all, current.tagInput))
             }
             else -> return false
         }
@@ -999,7 +1094,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             val insertion = (if (before.isEmpty() || Js.isSpace(before.last())) "" else " ") + text
             val body = before + insertion + s.body.substring(sel.end)
             val caret = sel.start + insertion.length
-            s.copy(body = body, selection = TextSelection(caret), bodyRevision = s.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(body))
+            s.copy(body = body, selection = TextSelection(caret), bodyRevision = rewriting(s), wordsCount = EditorMeta.wordsCount(body))
         }
         return true
     }
@@ -1030,7 +1125,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private fun applyPrefill(p: PostPrefill) {
         if (current.title.isBlank()) setTitle(p.title)
         if (current.body.isBlank()) {
-            change { it.copy(body = p.body, selection = TextSelection(p.body.length), bodyRevision = it.bodyRevision + 1, wordsCount = EditorMeta.wordsCount(p.body)) }
+            change { it.copy(body = p.body, selection = TextSelection(p.body.length), bodyRevision = rewriting(it), wordsCount = EditorMeta.wordsCount(p.body)) }
         } else {
             insertSnippet(p.body)
         }
@@ -1067,19 +1162,34 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     internal fun uploadsChanged(delta: Int) = setState { it.copy(uploading = (it.uploading + delta).coerceAtLeast(0)) }
 
-    /** RN's trash button, after its confirm: an empty editor and no local draft. */
+    /**
+     * RN's trash button, after its confirm: the editor as a new one opens, and no local draft. RN emptied the title, the
+     * text and the tags only, so the next post went out with the old one's beneficiaries, poll, time and reward; and it
+     * wrote the next post over a saved draft that was open. That draft stays as it was saved ([newSlot]).
+     */
     fun clear() {
         if (current.isSending) return
         val owner = current.owner ?: return
+        val old = listOfNotNull(slot, staleSlot)
         consumedTagText = ""
-        setState { it.copy(title = "", body = "", tags = emptyList(), tagInput = "", selection = TextSelection(0), bodyRevision = it.bodyRevision + 1, wordsCount = 0, tagWarning = null, community = null) }
+        setState {
+            EditorState(
+                kind = it.kind, owner = it.owner, loading = it.loading, bodyRevision = rewriting(it), reward = defaultReward() ?: RewardType.DEFAULT,
+                isDefaultReward = defaultReward() != null, supportPercent = it.supportPercent, uploading = it.uploading, parentSummary = it.parentSummary, questChip = it.questChip,
+            )
+        }
         dirty = false
         saveJob?.cancel()
-        // what is written next is a new post, whatever was sent from here before
+        previewJob?.cancel()
+        // what is written next is a new post, whatever was sent or saved from here before (a save still running too)
         pending = null
         conflictChoice = null
         aiTools = emptySet()
-        scope.launch { env.localDrafts.delete(owner, slot) }
+        draftMeta = null
+        aheadOfServer = false
+        staleSlot = null
+        remoteSaveSent = null
+        scope.launch { old.forEach { env.localDrafts.delete(owner, it) } }
     }
 
     // ---- tags and community ----
@@ -1161,18 +1271,19 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
      */
     suspend fun addBeneficiary(account: String, percent: Int): String? {
         val name = account.trim().removePrefix("@").lowercase()
-        val s = current
         val weight = percent * 100
-        return when {
+        fun problem(s: EditorState): String? = when {
             name.isEmpty() -> L.auth.invalidUsername
             percent < 1 || weight > s.authorWeight -> L.native.editor.invalidPercent
-            name == s.owner || s.beneficiaries.any { it.account == name } -> L.native.editor.beneficiaryExistsAlready
-            !accountExists(name) -> L.auth.invalidUsername
-            else -> {
-                change { it.copy(beneficiaries = it.beneficiaries + BeneficiaryRoute(name, weight), beneficiariesExplicit = true) }
-                null
-            }
+            name == s.owner || s.routes.any { it.account == name } -> L.native.editor.beneficiaryExistsAlready
+            else -> null
         }
+        problem(current)?.let { return it }
+        if (!accountExists(name)) return L.auth.invalidUsername
+        // the list may have changed while the account was looked up (the button tapped twice)
+        problem(current)?.let { return it }
+        change { it.copy(beneficiaries = it.ownRoutes + BeneficiaryRoute(name, weight), beneficiariesExplicit = true) }
+        return null
     }
 
     private suspend fun accountExists(name: String): Boolean = try {
@@ -1187,13 +1298,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** Removing a row makes the list the author's own, even when it ends up empty (RN: `[]` is an explicit "none"). */
     fun removeBeneficiary(account: String) {
         if (account == EditorMeta.THREESPEAK_ACCOUNT && EditorMeta.hasThreeSpeakEmbed(current.body)) return
-        change { it.copy(beneficiaries = it.beneficiaries.filter { b -> b.account != account }, beneficiariesExplicit = true) }
+        change { it.copy(beneficiaries = it.ownRoutes.filter { b -> b.account != account }, beneficiariesExplicit = true) }
     }
 
     /** RN's "Support Ecency {percent}%" chip. */
     val supportChipPercent: Int
-        get() = current.beneficiaries.firstOrNull { EditorMeta.isEcencySupport(it.account) }?.let { it.weight / 100 }
-            ?: current.supportPercent.toInt().takeIf { it > 0 } ?: EditorMeta.DEFAULT_SUPPORT_PERCENT
+        get() = current.routes.firstOrNull { EditorMeta.isEcencySupport(it.account) }?.let { it.weight / 100 }
+            ?: (current.supportPercent ?: 0.0).toInt().takeIf { it > 0 } ?: EditorMeta.DEFAULT_SUPPORT_PERCENT
 
     fun toggleSupport() {
         val s = current
@@ -1204,13 +1315,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val percent = supportChipPercent
         if (on) {
             val weight = percent * 100
-            if (s.authorWeight < weight || s.beneficiaries.size >= EditorMeta.MAX_BENEFICIARY_ROUTES) {
+            if (s.authorWeight < weight || s.routes.size >= EditorMeta.MAX_BENEFICIARY_ROUTES) {
                 env.ui.toast(L.alert.fail)
                 return
             }
-            change { it.copy(beneficiaries = it.beneficiaries + BeneficiaryRoute(EditorMeta.ECENCY_SUPPORT_ACCOUNT, weight), beneficiariesExplicit = true) }
+            change { it.copy(beneficiaries = it.ownRoutes + BeneficiaryRoute(EditorMeta.ECENCY_SUPPORT_ACCOUNT, weight), beneficiariesExplicit = true) }
         } else {
-            change { it.copy(beneficiaries = it.beneficiaries.filterNot { b -> EditorMeta.isEcencySupport(b.account) }, beneficiariesExplicit = true) }
+            change { it.copy(beneficiaries = it.ownRoutes.filterNot { b -> EditorMeta.isEcencySupport(b.account) }, beneficiariesExplicit = true) }
         }
         // the preference follows the chip (RN _persistSupportPreference), best effort
         env.background.launch {
@@ -1259,7 +1370,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         title = s.title, body = s.body, tags = draftTags(s), updated = env.nowMillis(), aheadOfServer = aheadOfServer, caret = s.selection.start, reward = s.reward,
         description = s.description, thumbUrl = s.thumbUrl, beneficiaries = s.beneficiaries.takeIf { s.beneficiariesExplicit }, poll = s.poll,
         scheduledFor = s.scheduledFor, reblog = s.reblog, draftId = s.draftId, pending = pending,
-        baseUpdated = post?.updated?.takeIf { s.isEdit }, aiTools = aiTools.toList(), videoThumbs = s.videoThumbs,
+        // what the opened draft or template disclosed too: this copy may be all the next editor reads
+        baseUpdated = post?.updated?.takeIf { s.isEdit }, aiTools = aiToolsValue(draftMeta?.get("ai_tools")?.let(JsValue::from))?.keys.orEmpty().toList(), videoThumbs = s.videoThumbs,
+        asStaged = edits == stagedEdits,
     )
 
     private suspend fun saveLocal() {
@@ -1321,6 +1434,17 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         get() = current.isEdit && !published && !current.loading && (current.body != originalBody || (current.kind == EditorKind.EDIT_POST && current.title != originalTitle))
 
     /**
+     * What is not in the text yet and goes with the editor: the question to ask before leaving, or null. [uploads] and
+     * [video] are this editor's. RN left at once and let a running upload finish in the background.
+     */
+    fun leavingQuestion(uploads: UploadsModel, video: VideoUploadModel): String? = when {
+        published || current.isSending -> null
+        current.uploading > 0 -> L.native.ui.editor.leaveUploading
+        uploads.current.canRetry || video.current.leavingLosesIt -> L.native.ui.editor.leaveNotUploaded
+        else -> null
+    }
+
+    /**
      * The user left the editor (RN componentWillUnmount). A new post with a title or body is saved as a server
      * draft, as RN does; a reply stays a local draft; an edit's recovery copy is dropped.
      */
@@ -1347,12 +1471,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                         inFlight.join()
                         val sent = remoteSaveSent
                         val (id, saved) = withContext(dispatchers.main) { current.draftId to current.isDraftSaved }
+                        // cleared meanwhile, or never saved, and nothing written since: no empty draft
+                        if (id == null && nothingToSave(s)) return@launch
                         // the save failed (nothing on the server yet), or the text changed after it was sent
                         if (!published && (!saved || sent == null || draftPayload(sent) != draftPayload(s))) {
                             saveRemote(owner, s.copy(draftId = id ?: s.draftId), saveAsNew = false, fromModel = false)
                         }
                     }
-                } else if ((s.body.isNotEmpty() || s.title.isNotEmpty()) && !s.isDraftSaved && !s.loading && !s.isSending) {
+                } else if (!nothingToSave(s) && !s.isDraftSaved && !s.loading && !s.isSending) {
                     env.background.launch { saveRemote(owner, s, saveAsNew = false, fromModel = false) }
                 }
             }
@@ -1361,19 +1487,29 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     // ---- server draft ----
 
+    /** The body a server draft stores: "Uploading..." is this editor's own, the web and the next opening would show it. */
+    private fun savedBody(s: EditorState): String = EditorFormats.sweepPlaceholders(s.body).first
+
+    /** No title and no body, or nothing in the body but a placeholder and the blanks around it. */
+    private fun nothingToSave(s: EditorState): Boolean {
+        val body = savedBody(s)
+        return s.title.isEmpty() && (body.isEmpty() || body != s.body && body.isBlank())
+    }
+
     /** RN's save button: update the open draft, or (with [saveAsNew], or without one) create a draft. */
     fun saveDraft(saveAsNew: Boolean = false) {
         val s = current
         val owner = s.owner ?: return
-        if (s.isReply || s.isEdit || s.isDraftSaving || s.isSending || (s.body.isEmpty() && s.title.isEmpty())) return
+        if (s.isReply || s.isEdit || s.isDraftSaving || s.isSending || nothingToSave(s)) return
         setState { it.copy(isDraftSaving = true) }
         // in the environment's scope, and known to [leave]: leaving while it runs never starts a second save that
         // would create a second server draft (review M4)
         remoteSave = env.background.launch {
             val sent = withContext(dispatchers.main) {
                 saveLocal()
-                current.also { remoteSaveSent = it }
-            }
+                // cleared before the save began: nothing is left to save
+                current.takeIf { it.isDraftSaving }?.also { remoteSaveSent = it }
+            } ?: return@launch
             saveRemote(owner, sent, saveAsNew, fromModel = true)
         }
     }
@@ -1384,7 +1520,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         s.thumbUrl, s.videoThumbs, s.videoThumbUrls,
     )
 
-    /** The explicit save running now, and what it sent. */
+    /** The explicit save running now, and what it sent (null once [clear] made the editor another post). */
     private var remoteSave: Job? = null
     private var remoteSaveSent: EditorState? = null
 
@@ -1392,11 +1528,11 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     fun saveAsTemplate(name: String) {
         val s = current
         val owner = s.owner ?: return
-        if (s.isReply || s.isEdit || (s.title.isEmpty() && s.body.isEmpty()) || name.isBlank()) return
+        if (s.isReply || s.isEdit || nothingToSave(s) || name.isBlank()) return
         env.background.launch {
             val ok = try {
                 val meta = draftMetaJson(s, owner, template = name.trim())
-                env.editorApi.addDraft(owner, s.title, s.body, draftTags(s).joinToString(" "), meta)
+                env.editorApi.addDraft(owner, s.title, savedBody(s), draftTags(s).joinToString(" "), meta)
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -1411,8 +1547,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /** RN _saveDraftToDB's meta: the extracted metadata plus tags (as one string), beneficiaries, poll, reward and description. */
     private suspend fun draftMetaJson(s: EditorState, owner: String, template: String? = null): JsonElement {
         val tagString = draftTags(s).joinToString(" ")
-        val summary = withContext(dispatchers.render) { RenderHelper(env.proxyBase).postBodySummary(s.body, 200) }
-        val meta = EditorMeta.extractMetadata(s.body, s.thumbUrl, videoThumbUrls = s.videoThumbUrls, fetchRatios = false, linkedPost = ::linkedPost)
+        val body = savedBody(s)
+        val summary = withContext(dispatchers.render) { RenderHelper(env.proxyBase).postBodySummary(body, 200) }
+        val meta = EditorMeta.extractMetadata(body, s.thumbUrl, videoThumbUrls = s.videoThumbUrls, fetchRatios = false, linkedPost = ::linkedPost)
         meta["tags"] = JsValue.Str(tagString)
         meta["beneficiaries"] = JsValue.Arr(
             s.beneficiaries.filter { it.account != owner }.map { b ->
@@ -1438,6 +1575,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     private suspend fun saveRemote(owner: String, s: EditorState, saveAsNew: Boolean, fromModel: Boolean) {
         suspend fun onMain(block: () -> Unit) = withContext(dispatchers.main) { block() }
+        // cleared while it ran: the draft holds what was sent, and the editor, its flags and its device copy are another post's
+        fun cleared() = fromModel && remoteSaveSent !== s
         try {
             if (published) return
             val meta = draftMetaJson(s, owner)
@@ -1449,7 +1588,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             // 404 every time; the text is saved as a new draft instead (RN only failed). Any other failure stays one,
             // and a failed replacement is tried again by the next save (the id stays the gone one until it succeeds).
             val updated = id != null && !saveAsNew && try {
-                env.editorApi.updateDraft(owner, id, s.title, s.body, tags, meta)
+                env.editorApi.updateDraft(owner, id, s.title, savedBody(s), tags, meta)
                 true
             } catch (e: EcencyHttpException) {
                 // a 404 names no cause: replace the draft only when the drafts list confirms it is gone (a broken
@@ -1462,6 +1601,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             // the delete run in one step on the main thread, where the autosave runs: a later autosave writes after it.
             if (updated) {
                 withContext(dispatchers.main) {
+                    if (cleared()) return@withContext
                     val same = draftPayload(current) == draftPayload(s)
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false) }
                     if (same) {
@@ -1486,8 +1626,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 }
             } else {
                 if (published) return
-                val created = env.editorApi.addDraft(owner, s.title, s.body, tags, meta) ?: throw IllegalStateException("newly saved draft not returned in response")
+                val created = env.editorApi.addDraft(owner, s.title, savedBody(s), tags, meta) ?: throw IllegalStateException("newly saved draft not returned in response")
                 withContext(dispatchers.main) {
+                    if (cleared()) return@withContext
                     val same = draftPayload(current) == draftPayload(s)
                     if (fromModel) setState { it.copy(isDraftSaved = same || it.isDraftSaved, isDraftSaving = false, draftId = created.id) }
                     aheadOfServer = fromModel && !same
@@ -1502,6 +1643,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                         else -> env.localDrafts.save(owner, LocalDrafts.draft(created.id), localDraft(s.copy(draftId = created.id)))
                     }
                     if (moved) env.localDrafts.delete(owner, oldSlot) else staleSlot = oldSlot
+                    env.paidIntents.move(owner, oldSlot, LocalDrafts.draft(created.id))
                 }
             }
             onMain {
@@ -1512,7 +1654,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             throw e
         } catch (e: Exception) {
             onMain {
-                if (fromModel) setState { it.copy(isDraftSaved = false, isDraftSaving = false) }
+                if (fromModel && !cleared()) setState { it.copy(isDraftSaved = false, isDraftSaving = false) }
                 // the account left the device (logout) while it ran: the teardown at work, not a failure to report
                 if (!env.localDrafts.hasLeft(owner)) {
                     ErrorReports.handled(e, "editor.saveDraft")
@@ -1593,6 +1735,16 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             env.ui.toast(L.editor.limitedCharacters)
             return
         }
+        // an upload's placeholder that nothing resolves any more would go out as a broken picture (RN sent it)
+        if (EditorFormats.placeholderNames(s.body).isNotEmpty()) {
+            setState { it.copy(uploadUnfinished = true) }
+            return
+        }
+        // nor a poll that is over by then: nobody could vote, and an edit cannot give it a new end (RN published it)
+        if (!s.isEdit && !s.isReply && (pending == null || s.scheduledFor != null) && s.pollIsOver(env.nowMillis())) {
+            setState { it.copy(pollEnded = true) }
+            return
+        }
         saveJob?.cancel()
         sendsStarted++
         setState { it.copy(isSending = true, publishConflict = false, conflictChangedElsewhere = false, grantPrompt = false) }
@@ -1611,7 +1763,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 }
                 published = true
                 env.localDrafts.delete(owner, slot)
-                if (s.kind == EditorKind.NEW_POST) env.localDrafts.delete(owner, newSlot)
+                // a post saved as a draft from here leaves nothing in its first slot. The unfinished new post is not this
+                // editor's when it was opened with a saved draft (RN deleted it)
+                if (s.kind == EditorKind.NEW_POST) {
+                    env.localDrafts.delete(owner, newSlot)
+                    // a recording or a paid answer that was not used is offered in the next new post, never lost with this one
+                    env.paidIntents.move(owner, slot, LocalDrafts.NEW_POST)
+                }
                 setState { it.copy(isSending = false, done = done) }
             } catch (e: CancellationException) {
                 setState { it.copy(isSending = false) }
@@ -1623,6 +1781,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             } catch (e: FirstTagRefused) {
                 setState { it.copy(isSending = false) }
                 env.ui.toast(L.editor.limitedCharacters)
+            } catch (e: PollIsOver) {
+                setState { it.copy(isSending = false, pollEnded = true) }
             } catch (e: PublishConflict) {
                 // already published, and the text changed since: nothing is sent until the user chose
                 env.localDrafts.save(owner, slot, localDraft(current))
@@ -1666,6 +1826,19 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         submit()
     }
 
+    /** The question about the poll's end was closed: everything stays as it is. */
+    fun dismissPollEnded() = setState { it.copy(pollEnded = false) }
+
+    fun dismissUploadUnfinished() = setState { it.copy(uploadUnfinished = false) }
+
+    /** "Publish without it": the leftover goes out of the text, and the text goes out. */
+    fun publishWithoutUpload() {
+        dismissUploadUnfinished()
+        val (body, caret) = EditorFormats.sweepPlaceholders(current.body, current.selection.start)
+        applyEdit(TextEdit(body, TextSelection(caret ?: body.length)))
+        submit()
+    }
+
     fun dismissPostingGrant() = setState { it.copy(grantPrompt = false) }
 
     /** The guarded grant ([PostingAuthorityFlow.grant]), shared with the quick post surfaces. */
@@ -1691,11 +1864,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         env.pointActivities.recordBroadcast(owner, activity, signed)
     }
 
-    /** RN _submitPost's beneficiaries: the 3Speak route, then the saved Ecency support unless the author set the list. */
+    /** RN _submitPost's beneficiaries: what Post options shows ([EditorState.routes]). */
     private suspend fun publishBeneficiaries(owner: String, s: EditorState): List<BeneficiaryRoute> {
-        var list = EditorMeta.enforceThreeSpeakBeneficiary(s.beneficiaries, s.body)
-        if (!s.beneficiariesExplicit && owner != EditorMeta.ECENCY_SUPPORT_ACCOUNT) {
-            // fails open: a slow or failed lookup publishes without the route
+        var list = s.routes
+        if (s.supportPercent == null && !s.beneficiariesExplicit && owner != EditorMeta.ECENCY_SUPPORT_ACCOUNT) {
+            // the saved support could not be read so far: asked now, as RN does on every publish. Fails open: a slow or
+            // failed lookup publishes without the route
             val percent = withTimeoutOrNull(SUPPORT_SETTINGS_TIMEOUT_MILLIS) {
                 try {
                     env.editorApi.supportSettings(owner)?.beneficiaryPercent
@@ -1730,13 +1904,12 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     /**
      * A permlink for a new post from [title] (RN: the slug, with a random suffix when the author already has that
      * permlink). Taken is decided by the chain itself, never by hivemind, which lags behind a post that just
-     * landed; and it is never [avoid], the permlink of a pending publish the user chose not to touch.
+     * landed; and it is never [avoid], the permlink of a pending publish the user chose not to touch. A [scheduled]
+     * post always gets the suffix (RN did not): neither the chain nor this device knows what the account's other
+     * planned posts are called, or what it publishes before the planned time.
      */
-    /** [permlink] of [owner] was deleted from this device lately: hivemind and this device still show the deleted post. */
-    private fun deletedHere(owner: String, permlink: String) = PostKey(owner, permlink) in env.api.posts.deletedRecently()
-
-    private suspend fun newPermlink(owner: String, title: String, avoid: String?): String {
-        var permlink = Slug.generatePermlink(title, false, env.randomString)
+    private suspend fun newPermlink(owner: String, title: String, avoid: String?, scheduled: Boolean = false): String {
+        var permlink = Slug.generatePermlink(title, scheduled, env.randomString)
         var tries = 0
         // a permlink that is taken is never returned: publishing under it would edit the post that has it. One deleted
         // here a moment ago counts as taken too: hivemind and this device still show the deleted post under it. Read
@@ -1747,6 +1920,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         return permlink
     }
+
+    /** [permlink] of [owner] was deleted from this device lately: hivemind and this device still show the deleted post. */
+    private fun deletedHere(owner: String, permlink: String) = PostKey(owner, permlink) in env.api.posts.deletedRecently()
 
     /** The owner's post count before this editor's first publish attempt (RN's cached `post_count`); read once. */
     private var postCountBefore: Int? = null
@@ -1768,6 +1944,15 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** A new post's first tag is one the chain refuses as a parent_permlink: nothing is signed. */
     private class FirstTagRefused : Exception()
+
+    /** A new post's poll would be over already: nothing is signed ([EditorState.pollEnded]). */
+    private class PollIsOver : Exception()
+
+    /** What [submit] leaves to a publish that may be out already: checked once the chain said that a post is still to be made. */
+    private fun refuseUnfit(s: EditorState) {
+        if (!firstTagFits(s)) throw FirstTagRefused()
+        if (s.pollIsOver(env.nowMillis())) throw PollIsOver()
+    }
 
     private suspend fun submitPost(owner: String, s: EditorState): EditorDone {
         // RN first publish digest offer: whether this is the account's first post is asked before anything is sent
@@ -1812,7 +1997,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 false -> {
                     // a new post: checked, and its grant asked for, while the post already out is still known, so a
                     // submit the grant prompt runs again avoids that permlink too
-                    if (!firstTagFits(s)) throw FirstTagRefused()
+                    refuseUnfit(s)
                     authorityStepKeeping(owner, choice)
                     authorized = true
                     pending = null // a new permlink below
@@ -1825,7 +2010,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         }
         // a resend with other content than was sent before, while the first transaction can still land
         val racing = permlink != null && was != null && hash !in was.hashes
-        if (!firstTagFits(s)) throw FirstTagRefused()
+        refuseUnfit(s)
         if (!authorized) authorityStepKeeping(owner, choice)
         if (permlink == null) permlink = newPermlink(owner, s.title, avoid = was?.permlink)
         remember(owner, permlink, hash)
@@ -1898,7 +2083,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         grantApproved = false
         val beneficiaries = publishBeneficiaries(owner, s)
         val meta = postMetadata(s)
-        val permlink = newPermlink(owner, s.title, avoid = null)
+        val permlink = newPermlink(owner, s.title, avoid = null, scheduled = true)
         val options = OperationJson.encode(EditorMeta.commentOptions(owner, permlink, s.reward, beneficiaries))[1]
         env.editorApi.addSchedule(owner, permlink, s.title, s.body, Json.parseToJsonElement(EditorMeta.stringify(meta)), options, s.scheduledFor.orEmpty())
         env.emit(AppEvent.DraftsChanged(owner))
@@ -1914,7 +2099,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             linkedPost = ::linkedPost, imageRatio = ::imageRatio,
         )
         aiToolsValue(old?.get("ai_tools"))?.let { meta["ai_tools"] = it }
-        val json = EditorMeta.makeJsonMetadataForUpdate(old, meta, s.tags) ?: EditorMeta.makeJsonMetadata(meta, s.tags)
+        val json = EditorMeta.makeJsonMetadataForUpdate(old?.let { EditorMeta.withoutRemovedImages(it, p.body, s.body) }, meta, s.tags) ?: EditorMeta.makeJsonMetadata(meta, s.tags)
         val title = if (s.kind == EditorKind.EDIT_REPLY) "" else s.title
         val parentPermlink = p.parentPermlink.orEmpty().ifEmpty { p.category }
         val jsonText = EditorMeta.stringify(json)
@@ -1994,6 +2179,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     companion object {
         /** RN's form timer: the local draft is written this long after the last change. */
         const val LOCAL_SAVE_DELAY_MILLIS = 300L
+
+        /** How many of the model's own edits the text field may be behind: one a frame at most, a burst of uploads. */
+        private const val SHOWN_BODIES = 16
         const val MAX_TITLE_LENGTH = 250
         const val MAX_DESCRIPTION_LENGTH = 255
 

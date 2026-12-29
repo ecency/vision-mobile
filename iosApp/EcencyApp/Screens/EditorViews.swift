@@ -30,7 +30,8 @@ struct BodyTextView: UIViewRepresentable {
     var minHeight: CGFloat = 0
     /// Goes up when the body comes back (the preview closed): the caret is scrolled into view again.
     var revealToken: Int = 0
-    let onChange: (String, NSRange) -> Void
+    /// Every edit and caret move, with the revision the view shows: a key can come before it took over the model's latest.
+    let onChange: (String, NSRange, Int32) -> Void
 
     static let growsUpTo = 10_000
     static let scrollsDownTo = 8_000
@@ -224,12 +225,12 @@ struct BodyTextView: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) {
             guard !applying else { return }
             textChanged()
-            parent.onChange(view.text ?? "", view.selectedRange)
+            parent.onChange(view.text ?? "", view.selectedRange, revision)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
             guard !applying else { return }
-            parent.onChange(view.text ?? "", view.selectedRange)
+            parent.onChange(view.text ?? "", view.selectedRange, revision)
         }
 
         /// A long body scrolls itself: a drag that reaches its top or bottom goes on in the editor's scroll view.
@@ -337,11 +338,6 @@ struct BodyTextView: UIViewRepresentable {
             return nil
         }
     }
-}
-
-private enum EditorSheet: String, Identifiable {
-    case link, snippets, poll, options, community, uploads, photos, addPhotos, camera, translate, aiAssist, aiImage, dictation, video
-    var id: String { rawValue }
 }
 
 /// The time "Later" schedules for until one is picked: an hour from now, to the minute (Android: laterDefault).
@@ -468,6 +464,8 @@ struct TagField: UIViewRepresentable {
 }
 
 struct EditorScreen: View {
+    /// The editor's models and its open sheet live with the app, not here (EditorWork).
+    @StateObject private var work: EditorWork
     @StateObject private var editor: Observed<EditorState>
     @StateObject private var uploads: Observed<UploadsState>
     @StateObject private var video: Observed<VideoUploadState>
@@ -475,12 +473,13 @@ struct EditorScreen: View {
     @EnvironmentObject private var app: AppContainer
     @Environment(\.appTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
-    @State private var sheet: EditorSheet?
     @State private var showFormats = false
     /// Goes up when the preview closes: the body that comes back shows its caret again.
     @State private var bodyReveal = 0
     @State private var confirmSubmit = false
     @State private var confirmDiscard = false
+    /// Why leaving asks: what would not be in the post.
+    @State private var confirmLeave: String?
     @State private var confirmClear = false
     @State private var saveChoice = false
     @State private var draftPrompt: EditorDonePublished?
@@ -488,18 +487,27 @@ struct EditorScreen: View {
     @State private var mentions: [String] = []
     @State private var mentionTask: Task<Void, Never>?
     @State private var handledDone = false
+    @StateObject private var share: Observed<ShareState>
     private let env: AppEnvironment
+    private let item: Int64
 
-    init(args: EditorArgs, env: AppEnvironment) {
-        self.env = env
-        let model = env.editorModel(args: args)
-        _editor = StateObject(wrappedValue: Observed(model, ownsModel: true))
-        _uploads = StateObject(wrappedValue: Observed(env.uploadsModel(editor: model), ownsModel: true))
-        _video = StateObject(wrappedValue: Observed(env.videoUploadModel(editor: model), ownsModel: true))
+    /// The editor at place [item] of the navigation, as the app holds it (asked for once per view).
+    init(item: Int64, args: EditorArgs, app: AppContainer) {
+        env = app.env
+        self.item = item
+        _share = StateObject(wrappedValue: Observed(app.env.share, ownsModel: false))
+        _work = StateObject(wrappedValue: app.editorWork(item, args: args))
+        _editor = StateObject(wrappedValue: app.editorWork(item, args: args).editor)
+        _uploads = StateObject(wrappedValue: app.editorWork(item, args: args).uploads)
+        _video = StateObject(wrappedValue: app.editorWork(item, args: args).video)
     }
 
-    private var model: EditorModel { editor.model as! EditorModel }
-    private var uploader: UploadsModel { uploads.model as! UploadsModel }
+    private var model: EditorModel { work.model }
+    private var uploader: UploadsModel { work.uploader }
+    private var sheet: EditorSheet? {
+        get { work.sheet }
+        nonmutating set { work.sheet = newValue }
+    }
 
     private func pop() { app.path = Array(app.path.dropLast()) }
 
@@ -512,36 +520,33 @@ struct EditorScreen: View {
         if editor.state.isSending { return }
         if model.leavingLosesChanges {
             confirmDiscard = true
+        } else if let question = model.leavingQuestion(uploads: uploader, video: work.uploadedVideo) {
+            confirmLeave = question
         } else {
             model.leave()
             pop()
         }
     }
 
-    private func upload(_ images: [PickedImage], insert: Bool = true) {
-        if images.isEmpty {
-            env.ui.toast(text: UiCopy.shared.INVALID_IMAGE)
-        } else {
-            uploader.upload(files: images, insert: insert)
-        }
-    }
-
     var body: some View {
         sheets(alerts(content(editor.state), editor.state), editor.state)
             .task(id: editor.state.loading) { await takeShared() }
+            // not a task(id:): the next share would end the one whose pictures are still being prepared
+            .onChange(of: share.state.forEditor) { Task { await takeShared() } }
     }
 
     /// RN hasSharedIntent: content shared into the app lands in a new post once it loaded (text at the caret,
-    /// images prepared like picked ones and uploaded).
+    /// images prepared like picked ones and uploaded), also in the one in front that is open already.
     private func takeShared() async {
         let state = editor.state
+        guard (app.nav.stack.last ?? app.nav.pane.last)?.id == item else { return }
         guard !state.loading, model.args.kind == EditorKind.theNewPost, let shared = env.share.takeForEditor(owner: state.owner) else { return }
         if !shared.text.isEmpty { model.insertSnippet(text: shared.text) }
         var images: [PickedImage] = []
         for (index, handle) in shared.images.enumerated() {
             if let image = await ShareInbox.prepare(handle, index: index) { images.append(image) }
         }
-        if !shared.images.isEmpty { upload(images) }
+        if !shared.images.isEmpty { work.upload(images) }
     }
 
     private func content(_ state: EditorState) -> some View {
@@ -572,15 +577,16 @@ struct EditorScreen: View {
         .onAppear { model.start() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.flush() } }
         .onChange(of: state.isPreview) { was, now in if was, !now { bodyReveal += 1 } }
+        // a new post that was saved comes back as its draft when the system ended the app (AppContainer.savedNavigation)
+        .onChange(of: state.draftId) { app.saveNavigation() }
         .onReceive(editor.$state) { done($0.done) }
         .onReceive(uploads.$state) { _ in }
     }
 
     private func alerts<V: View>(_ view: V, _ state: EditorState) -> some View {
         view
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { uploads.state.alert != nil }, set: { if !$0 { uploader.clearAlert() } })) {
-            Button(UiCopy.shared.OK) { uploader.clearAlert() }
-        } message: { Text(uploads.state.alert ?? "") }
+        // under an open sheet nobody would see it: the sheet shows it then (`sheets`)
+        .modifier(UploadFailedAlert(uploads: uploads, shown: work.sheet == nil))
         .alert(state.isEdit ? EditorUiCopy.shared.PUBLISHING_EDITS : EditorUiCopy.shared.PUBLISHING_NEW_POST, isPresented: $confirmSubmit) {
             Button(EditorUiCopy.shared.NO_BUTTON, role: .cancel) {}
             Button(EditorUiCopy.shared.YES_BUTTON) { model.submit() }
@@ -589,6 +595,10 @@ struct EditorScreen: View {
             Button(EditorUiCopy.shared.KEEP_EDITING, role: .cancel) {}
             Button(EditorUiCopy.shared.DISCARD, role: .destructive) { model.leave(); pop() }
         } message: { Text(EditorUiCopy.shared.YOUR_EDITS_WERE_NOT) }
+        .alert(EditorUiCopy.shared.LEAVE_TITLE, isPresented: Binding(get: { confirmLeave != nil }, set: { if !$0 { confirmLeave = nil } })) {
+            Button(EditorUiCopy.shared.KEEP_EDITING, role: .cancel) {}
+            Button(EditorUiCopy.shared.LEAVE_YES, role: .destructive) { model.leave(); pop() }
+        } message: { Text(confirmLeave ?? "") }
         .alert(UiCopy.shared.CLEAR, isPresented: $confirmClear) {
             Button(UiCopy.shared.CANCEL, role: .cancel) {}
             Button(UiCopy.shared.CLEAR, role: .destructive) { model.clear() }
@@ -615,6 +625,14 @@ struct EditorScreen: View {
             Button(UiCopy.shared.CANCEL, role: .cancel) { model.dismissPostingGrant() }
             Button(EditorUiCopy.shared.GRANT) { model.confirmPostingGrant() }
         } message: { Text(EditorUiCopy.shared.A_SCHEDULED_POST_IS) }
+        .alert(EditorUiCopy.shared.POLL_ENDED_TITLE, isPresented: Binding(get: { editor.state.pollEnded }, set: { if !$0 { model.dismissPollEnded() } })) {
+            Button(UiCopy.shared.CANCEL, role: .cancel) { model.dismissPollEnded() }
+            Button(EditorUiCopy.shared.POLL_ENDED_CHANGE) { model.dismissPollEnded(); sheet = .poll }
+        } message: { Text(EditorUiCopy.shared.POLL_ENDED_BODY) }
+        .alert(EditorUiCopy.shared.UPLOAD_UNFINISHED_TITLE, isPresented: Binding(get: { editor.state.uploadUnfinished }, set: { if !$0 { model.dismissUploadUnfinished() } })) {
+            Button(EditorUiCopy.shared.KEEP_EDITING, role: .cancel) { model.dismissUploadUnfinished() }
+            Button(EditorUiCopy.shared.UPLOAD_UNFINISHED_PUBLISH) { model.publishWithoutUpload() }
+        } message: { Text(EditorUiCopy.shared.UPLOAD_UNFINISHED_BODY) }
         .alert(EditorUiCopy.shared.RESTORE_UNSAVED_CHANGES, isPresented: Binding(get: { editor.state.recoveryAvailable }, set: { _ in })) {
             Button(EditorUiCopy.shared.DISCARD, role: .destructive) { model.discardRecovery() }
             Button(EditorUiCopy.shared.RESTORE) { model.restoreRecovery() }
@@ -631,7 +649,7 @@ struct EditorScreen: View {
         .alert(EditorUiCopy.shared.NOTICE, isPresented: Binding(get: { videoNotice != nil }, set: { if !$0 { videoNotice = nil } })) {
             Button(UiCopy.shared.OK, role: .cancel) { videoNotice = nil }
         } message: { Text(videoNotice ?? "") }
-        .themedSheet(item: $sheet) { which in sheetView(which, state: editor.state) }
+        .themedSheet(item: work.openSheet) { which in sheetView(which, state: editor.state).modifier(UploadFailedAlert(uploads: uploads)) }
         #if DEBUG
         // -editorSheet aiAssist | aiImage | dictation | translate | video (screenshots of fake-data runs)
         .task {
@@ -649,7 +667,7 @@ struct EditorScreen: View {
         Binding(get: { importingFiles ? MediaSurface.editor : nil }, set: { importingFiles = $0 != nil })
     }
 
-    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { upload(images) }
+    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { work.upload(images) }
 
     private func finishPublished() {
         guard let done = draftPrompt else { return }
@@ -839,8 +857,8 @@ struct EditorScreen: View {
                 text: state.body, selection: state.selection, revision: state.bodyRevision, editable: !state.isSending,
                 placeholder: state.isReply ? EditorUiCopy.shared.ADD_YOUR_REPLY : EditorUiCopy.shared.TELL_US_SOMETHING,
                 minHeight: minHeight, revealToken: bodyReveal
-            ) { text, range in
-                model.setBody(text: text, selection: CoreTextSelection(start: Int32(range.location), end: Int32(range.location + range.length)))
+            ) { text, range, revision in
+                model.setBody(text: text, selection: CoreTextSelection(start: Int32(range.location), end: Int32(range.location + range.length)), revision: revision)
                 lookUpMentions()
             }
             if state.body.isEmpty {
@@ -1002,10 +1020,15 @@ struct EditorScreen: View {
 
     @ViewBuilder
     private func sheetView(_ which: EditorSheet, state: EditorState) -> some View {
+        // the pickers answer late (a photo that is in iCloud only): by then their sheet is closed, and the answer only uploads
+        let work = self.work
         switch which {
-        case .link: LinkSheet(state: state) { label, url, type in model.insertLink(label: label, url: url, type: type) }
-        case .snippets: SnippetsSheet(env: env) { text in model.insertSnippet(text: text); sheet = nil }
-        case .poll: PollSheet(current: state.poll, onAttach: { model.setPoll(poll: $0); sheet = nil }, onReset: { model.setPoll(poll: nil) })
+        case .link:
+            LinkSheet(form: work.hold { SheetForm(LinkForm(state)) }) { label, url, type in model.insertLink(label: label, url: url, type: type) }
+        case .snippets: SnippetsSheet(env: env, form: work.hold { SheetForm(SnippetForm()) }) { text in model.insertSnippet(text: text); sheet = nil }
+        case .poll:
+            let current = state.pollToEdit(nowMillis: Int64(Date().timeIntervalSince1970 * 1000))
+            PollSheet(current: current, form: work.hold { SheetForm(PollForm(current)) }, onAttach: { model.setPoll(poll: $0); sheet = nil }, onReset: { model.setPoll(poll: nil) })
         case .options: OptionsSheet(editor: editor, env: env)
         case .community: CommunitySheet(env: env) { choice in model.selectCommunity(community: choice); sheet = nil }
         case .uploads:
@@ -1019,58 +1042,68 @@ struct EditorScreen: View {
                     guard let image = UIPasteboard.general.image else { env.ui.toast(text: EditorUiCopy.shared.CLIPBOARD_NO_IMAGE); return }
                     Task.detached(priority: .userInitiated) {
                         let picked = image.jpegData(compressionQuality: 0.95).flatMap { EditorImages.prepare(data: $0, name: nil, index: 0) }
-                        await MainActor.run { upload(picked.map { [$0] } ?? []) }
+                        await MainActor.run { work.upload(picked.map { [$0] } ?? []) }
                     }
                 },
                 onInsert: { urls in uploader.insert(urls: urls); sheet = nil },
                 onAdd: { sheet = .addPhotos }
             )
-        case .photos: PhotoPicker { images in sheet = nil; upload(images) }.ignoresSafeArea()
+        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
         // RN uploads gallery "+": the picked images only join the gallery, and the gallery comes back to show them
-        case .addPhotos: PhotoPicker { images in sheet = .uploads; upload(images, insert: false) }.ignoresSafeArea()
-        case .translate: ComposeTranslateSheet(editor: model, env: env, language: app.readerLanguage)
+        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea()
+        case .translate:
+            ComposeTranslateSheet(work.hold { Observed(env.composeTranslateModel(editor: model, appLanguage: app.readerLanguage), ownsModel: true) })
         // the AI hub: the image generator and dictation take its place, each as it opened from the toolbar before
-        case .aiAssist: AiAssistSheet(editor: model, env: env, onImage: { sheet = .aiImage }, onDictate: { sheet = .dictation })
-        case .dictation: DictationSheet(editor: model, env: env)
+        case .aiAssist:
+            AiAssistSheet(work.hold { Observed(env.aiAssistModel(editor: model), ownsModel: true) }, onImage: { sheet = .aiImage }, onDictate: { sheet = .dictation })
+        case .dictation: DictationSheet(work.hold { Observed(env.dictationModel(editor: model), ownsModel: true) })
         case .video: VideoUploadSheet(video: video)
-        case .aiImage: AiImageSheet(editor: model, env: env)
-        case .camera: CameraPicker { images in sheet = nil; upload(images) }.ignoresSafeArea()
+        case .aiImage: AiImageSheet(work.hold { Observed(env.aiImageModel(editor: model), ownsModel: true) })
+        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
         }
     }
 }
 
 /// RN insertLinkModal.
-private struct LinkSheet: View {
-    let onInsert: (String, String, EditorFormats.LinkType) -> Bool
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.appTheme) private var theme
-    @State private var label: String
-    @State private var url: String
-    @State private var type = 0
-    @State private var invalid = false
+private struct LinkForm {
+    var label: String
+    var url: String
+    var type = 0
 
-    init(state: EditorState, onInsert: @escaping (String, String, EditorFormats.LinkType) -> Bool) {
-        self.onInsert = onInsert
+    init(_ state: EditorState) {
         let body = state.body as NSString
         let start = min(max(Int(state.selection.start), 0), body.length)
         let end = min(max(Int(state.selection.end), start), body.length)
         let selected = body.substring(with: NSRange(location: start, length: end - start))
         let isLink = EditorFormats.shared.isWebLink(text: selected)
-        _label = State(initialValue: isLink ? "" : selected)
-        _url = State(initialValue: isLink ? selected : "")
+        label = isLink ? "" : selected
+        url = isLink ? selected : ""
+    }
+}
+
+private struct LinkSheet: View {
+    @StateObject private var form: SheetForm<LinkForm>
+    private let onInsert: (String, String, EditorFormats.LinkType) -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
+    @State private var invalid = false
+
+    init(form: @autoclosure @escaping () -> SheetForm<LinkForm>, onInsert: @escaping (String, String, EditorFormats.LinkType) -> Bool) {
+        _form = StateObject(wrappedValue: form())
+        self.onInsert = onInsert
     }
 
     var body: some View {
         NavigationStack {
             ThemedForm {
-                Picker(L.Editor.linkTypeText, selection: $type) {
+                Picker(L.Editor.linkTypeText, selection: $form.value.type) {
                     Text(EditorUiCopy.shared.PLAIN).tag(0)
                     Text(UiCopy.shared.VIDEO).tag(1)
                     Text(UiCopy.shared.IMAGE).tag(2)
                 }
                 .pickerStyle(.segmented).accessibilityIdentifier("link-type")
-                TextField(EditorUiCopy.shared.ENTER_LABEL_OPTIONAL, text: $label).disabled(type != 0).accessibilityIdentifier("link-label")
-                TextField(EditorUiCopy.shared.ENTER_URL, text: $url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().leftToRightField().accessibilityIdentifier("link-url")
+                TextField(EditorUiCopy.shared.ENTER_LABEL_OPTIONAL, text: $form.value.label).disabled(form.value.type != 0).accessibilityIdentifier("link-label")
+                TextField(EditorUiCopy.shared.ENTER_URL, text: $form.value.url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().leftToRightField().accessibilityIdentifier("link-url")
                 if invalid { Text(EditorUiCopy.shared.PLEASE_INSERT_VALID_URL).font(.footnote).foregroundStyle(theme.dangerText).announces(EditorUiCopy.shared.PLEASE_INSERT_VALID_URL, debounce: true).accessibilityIdentifier("link-invalid") }
             }
             .navigationTitle(EditorUiCopy.shared.INSERT_LINK).navigationBarTitleDisplayMode(.inline)
@@ -1078,8 +1111,8 @@ private struct LinkSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CANCEL) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(EditorUiCopy.shared.INSERT_LINK) {
-                        let kind: EditorFormats.LinkType = type == 2 ? .image : type == 1 ? .video : .plain
-                        if onInsert(label, url.trimmingCharacters(in: .whitespaces), kind) { dismiss() } else { invalid = true }
+                        let kind: EditorFormats.LinkType = form.value.type == 2 ? .image : form.value.type == 1 ? .video : .plain
+                        if onInsert(form.value.label, form.value.url.trimmingCharacters(in: .whitespaces), kind) { dismiss() } else { invalid = true }
                     }
                     .accessibilityIdentifier("link-insert")
                 }
@@ -1090,20 +1123,26 @@ private struct LinkSheet: View {
     }
 }
 
+/// The snippet being written over the list ([shown]), a new one without [id].
+private struct SnippetForm {
+    var shown = false
+    var id: String?
+    var title = ""
+    var text = ""
+}
+
 /// RN snippetsModal.
 private struct SnippetsSheet: View {
     @StateObject private var snippets: Observed<SnippetsState>
+    @StateObject private var form: SheetForm<SnippetForm>
     let onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
-    @State private var editingId: String?
-    @State private var editorShown = false
-    @State private var title = ""
-    @State private var text = ""
     @State private var incomplete = false
     @State private var deleting: String?
 
-    init(env: AppEnvironment, onPick: @escaping (String) -> Void) {
+    init(env: AppEnvironment, form: @autoclosure @escaping () -> SheetForm<SnippetForm>, onPick: @escaping (String) -> Void) {
+        _form = StateObject(wrappedValue: form())
         _snippets = StateObject(wrappedValue: Observed(env.snippetsModel(), ownsModel: true))
         self.onPick = onPick
     }
@@ -1127,7 +1166,7 @@ private struct SnippetsSheet: View {
                     .swipeActions {
                         if !snippet.id.isEmpty {
                             Button(UiCopy.shared.DELETE, role: .destructive) { deleting = snippet.id }
-                            Button(UiCopy.shared.EDIT) { editingId = snippet.id; title = snippet.title; text = snippet.body; incomplete = false; editorShown = true }
+                            Button(UiCopy.shared.EDIT) { incomplete = false; form.value = SnippetForm(shown: true, id: snippet.id, title: snippet.title, text: snippet.body) }
                         }
                     }
                 }
@@ -1140,22 +1179,22 @@ private struct SnippetsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { editingId = nil; title = ""; text = ""; incomplete = false; editorShown = true } label: { Label(L.Snippets.btnAdd, appIcon: .add) }.accessibilityIdentifier("snippet-add")
+                    Button { incomplete = false; form.value = SnippetForm(shown: true) } label: { Label(L.Snippets.btnAdd, appIcon: .add) }.accessibilityIdentifier("snippet-add")
                 }
             }
             .onAppear { model.start() }
-            .themedSheet(isPresented: $editorShown) {
+            .themedSheet(isPresented: $form.value.shown) {
                 NavigationStack {
                     ThemedForm {
-                        TextField(EditorUiCopy.shared.SNIPPET_TITLE, text: $title, axis: .vertical).accessibilityIdentifier("snippet-title")
-                        TextField(EditorUiCopy.shared.ADD_SNIPPET_BODY_HERE, text: $text, axis: .vertical).lineLimit(5...).accessibilityIdentifier("snippet-body")
+                        TextField(EditorUiCopy.shared.SNIPPET_TITLE, text: $form.value.title, axis: .vertical).accessibilityIdentifier("snippet-title")
+                        TextField(EditorUiCopy.shared.ADD_SNIPPET_BODY_HERE, text: $form.value.text, axis: .vertical).lineLimit(5...).accessibilityIdentifier("snippet-body")
                         if incomplete { Text(EditorUiCopy.shared.SNIPPET_INCOMPLETE).font(.footnote).foregroundStyle(theme.dangerText).announces(EditorUiCopy.shared.SNIPPET_INCOMPLETE, debounce: true) }
                     }
-                    .navigationTitle(editingId == nil ? EditorUiCopy.shared.ADD_SNIPPET : EditorUiCopy.shared.EDIT_SNIPPET).navigationBarTitleDisplayMode(.inline)
+                    .navigationTitle(form.value.id == nil ? EditorUiCopy.shared.ADD_SNIPPET : EditorUiCopy.shared.EDIT_SNIPPET).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE_CAPS) { editorShown = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE_CAPS) { form.value.shown = false } }
                         ToolbarItem(placement: .confirmationAction) {
-                            Button(UiCopy.shared.SAVE_CAPS) { if model.save(id: editingId, title: String(title.prefix(250)), body: text) { editorShown = false } else { incomplete = true } }.accessibilityIdentifier("snippet-save")
+                            Button(UiCopy.shared.SAVE_CAPS) { if model.save(id: form.value.id, title: String(form.value.title.prefix(250)), body: form.value.text) { form.value.shown = false } else { incomplete = true } }.accessibilityIdentifier("snippet-save")
                         }
                     }
                 }
@@ -1168,71 +1207,82 @@ private struct SnippetsSheet: View {
     }
 }
 
+/// What the poll sheet holds, from the poll [current] when the post has one.
+struct PollForm {
+    var title = ""
+    var choices = ["", ""]
+    var end = Date().addingTimeInterval(Double(PollDraft.companion.DEFAULT_DAYS) * 86400)
+    var age = 100
+    var maxChoices = 1
+    var tokens = false
+    var hideResults = true
+    var showVoters = true
+    var voteChange = false
+
+    init(_ current: PollDraft? = nil) {
+        guard let current else { return }
+        title = current.title
+        choices = current.choices
+        if let end = date(iso: current.endTime) { self.end = end }
+        age = Int(current.accountAge)
+        maxChoices = Int(current.maxChoicesVoted)
+        tokens = current.interpretation == PollDraft.companion.TOKENS
+        hideResults = current.hideResults
+        showVoters = !current.hideVotes
+        voteChange = current.voteChange
+    }
+}
+
 /// RN pollsWizardContent (also the wave composer's poll button).
 struct PollSheet: View {
-    let current: PollDraft?
-    let onAttach: (PollDraft) -> Void
-    let onReset: () -> Void
+    private let current: PollDraft?
+    private let onAttach: (PollDraft) -> Void
+    private let onReset: () -> Void
+    @StateObject private var form: SheetForm<PollForm>
     @Environment(\.dismiss) private var dismiss
-    @State private var title: String
-    @State private var choices: [String]
-    @State private var end: Date
-    @State private var age: Int
-    @State private var maxChoices: Int
-    @State private var tokens: Bool
-    @State private var hideResults: Bool
-    @State private var showVoters: Bool
-    @State private var voteChange: Bool
     @State private var more = false
 
-    init(current: PollDraft?, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
+    init(current: PollDraft?, form: @autoclosure @escaping () -> SheetForm<PollForm>, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
         self.current = current
         self.onAttach = onAttach
         self.onReset = onReset
-        _title = State(initialValue: current?.title ?? "")
-        _choices = State(initialValue: current?.choices ?? ["", ""])
-        _end = State(initialValue: current.flatMap { date(iso: $0.endTime) } ?? Date().addingTimeInterval(Double(PollDraft.companion.DEFAULT_DAYS) * 86400))
-        _age = State(initialValue: Int(current?.accountAge ?? 100))
-        _maxChoices = State(initialValue: Int(current?.maxChoicesVoted ?? 1))
-        _tokens = State(initialValue: current?.interpretation == PollDraft.companion.TOKENS)
-        _hideResults = State(initialValue: current?.hideResults ?? true)
-        _showVoters = State(initialValue: !(current?.hideVotes ?? false))
-        _voteChange = State(initialValue: current?.voteChange ?? false)
+        _form = StateObject(wrappedValue: form())
     }
 
     private var draft: PollDraft {
-        PollDraft(
-            title: title, choices: choices, endTime: isoString(end), voteChange: voteChange, hideVotes: !showVoters, hideResults: hideResults,
-            interpretation: tokens ? PollDraft.companion.TOKENS : PollDraft.companion.NUMBER_OF_VOTES, maxChoicesVoted: Int32(maxChoices),
-            token: tokens ? PollDraft.companion.HP_TOKEN : nil, communityMembership: current?.communityMembership ?? [], accountAge: Int32(age)
+        let f = form.value
+        return PollDraft(
+            title: f.title, choices: f.choices, endTime: isoString(f.end), voteChange: f.voteChange, hideVotes: !f.showVoters, hideResults: f.hideResults,
+            interpretation: f.tokens ? PollDraft.companion.TOKENS : PollDraft.companion.NUMBER_OF_VOTES, maxChoicesVoted: Int32(f.maxChoices),
+            token: f.tokens ? PollDraft.companion.HP_TOKEN : nil, communityMembership: current?.communityMembership ?? [], accountAge: Int32(f.age)
         )
     }
 
     var body: some View {
         NavigationStack {
             ThemedForm {
-                Section(EditorUiCopy.shared.POLL_QUESTION) { TextField(EditorUiCopy.shared.ADD_POLL_QUESTION, text: $title, axis: .vertical).accessibilityIdentifier("poll-question") }
+                Section(EditorUiCopy.shared.POLL_QUESTION) { TextField(EditorUiCopy.shared.ADD_POLL_QUESTION, text: $form.value.title, axis: .vertical).accessibilityIdentifier("poll-question") }
                 Section(EditorUiCopy.shared.CHOICES) {
-                    ForEach(choices.indices, id: \.self) { i in
+                    ForEach(form.value.choices.indices, id: \.self) { i in
                         HStack {
-                            TextField(EditorUiCopy.shared.choice(number: Int32(i + 1)), text: Binding(get: { i < choices.count ? choices[i] : "" }, set: { if i < choices.count { choices[i] = $0 } })).accessibilityIdentifier("poll-choice-\(i)")
-                            if i > 1 { Button { choices.remove(at: i) } label: { Image(appIcon: .clear) }.buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.REMOVE) }
+                            TextField(EditorUiCopy.shared.choice(number: Int32(i + 1)), text: Binding(get: { i < form.value.choices.count ? form.value.choices[i] : "" }, set: { if i < form.value.choices.count { form.value.choices[i] = $0 } })).accessibilityIdentifier("poll-choice-\(i)")
+                            if i > 1 { Button { form.value.choices.remove(at: i) } label: { Image(appIcon: .clear) }.buttonStyle(.borderless).accessibilityLabel(UiCopy.shared.REMOVE) }
                         }
                     }
-                    Button(EditorUiCopy.shared.ADD_CHOICE) { choices.append("") }.accessibilityIdentifier("poll-add-choice")
+                    Button(EditorUiCopy.shared.ADD_CHOICE) { form.value.choices.append("") }.accessibilityIdentifier("poll-add-choice")
                 }
-                Section { DatePicker(EditorUiCopy.shared.END_TIME, selection: $end, in: Date()...).accessibilityIdentifier("poll-end") }
+                Section { DatePicker(EditorUiCopy.shared.END_TIME, selection: $form.value.end, in: Date()...).accessibilityIdentifier("poll-end") }
                 if more {
                     Section {
-                        Stepper(L.Native.Ios.Editor.pollMinAge(days: Fmt.int(age)), value: $age, in: 0 ... 10000)
-                        Stepper(L.Native.Ios.Editor.pollMaxOptions(count: Fmt.int(maxChoices)), value: $maxChoices, in: 0 ... 100)
-                        Picker(EditorUiCopy.shared.INTERPRETATION, selection: $tokens) {
+                        Stepper(L.Native.Ios.Editor.pollMinAge(days: Fmt.int(form.value.age)), value: $form.value.age, in: 0 ... 10000)
+                        Stepper(L.Native.Ios.Editor.pollMaxOptions(count: Fmt.int(form.value.maxChoices)), value: $form.value.maxChoices, in: 0 ... 100)
+                        Picker(EditorUiCopy.shared.INTERPRETATION, selection: $form.value.tokens) {
                             Text(EditorUiCopy.shared.NUMBER_OF_VOTES).tag(false)
                             Text(EditorUiCopy.shared.TOKEN_HIVE_POWER).tag(true)
                         }
-                        Toggle(EditorUiCopy.shared.HIDE_RESULTS_UNTIL_VOTED, isOn: $hideResults)
-                        Toggle(EditorUiCopy.shared.SHOW_VOTERS, isOn: $showVoters)
-                        Toggle(EditorUiCopy.shared.ALLOW_VOTE_CHANGE, isOn: $voteChange)
+                        Toggle(EditorUiCopy.shared.HIDE_RESULTS_UNTIL_VOTED, isOn: $form.value.hideResults)
+                        Toggle(EditorUiCopy.shared.SHOW_VOTERS, isOn: $form.value.showVoters)
+                        Toggle(EditorUiCopy.shared.ALLOW_VOTE_CHANGE, isOn: $form.value.voteChange)
                     }
                 } else {
                     Button(EditorUiCopy.shared.SHOW_MORE_CONFIGURATION) { more = true }.accessibilityIdentifier("poll-more")
@@ -1240,8 +1290,7 @@ struct PollSheet: View {
                 Section {
                     Button(current?.title.isEmpty == false ? EditorUiCopy.shared.UPDATE_POLL : EditorUiCopy.shared.ATTACH_POLL) { onAttach(draft) }.disabled(!draft.isValid).accessibilityIdentifier("poll-attach")
                     Button(EditorUiCopy.shared.RESET_POLL, role: .destructive) {
-                        title = ""; choices = ["", ""]; end = Date().addingTimeInterval(Double(PollDraft.companion.DEFAULT_DAYS) * 86400)
-                        age = 100; maxChoices = 1; tokens = false; hideResults = true; showVoters = true; voteChange = false
+                        form.value = PollForm()
                         onReset()
                     }
                     .accessibilityIdentifier("poll-reset")
@@ -1338,7 +1387,7 @@ private struct OptionsSheet: View {
                     Section(EditorUiCopy.shared.BENEFICIARIES) {
                         row(state.owner ?? "", weight: state.authorWeight, removable: false)
                         let locked = EditorMeta.shared.hasThreeSpeakEmbed(text: state.body)
-                        ForEach(state.beneficiaries, id: \.account) { b in
+                        ForEach(state.routes, id: \.account) { b in
                             row(b.account, weight: b.weight, removable: !(locked && b.account == EditorMeta.shared.THREESPEAK_ACCOUNT))
                         }
                         // stacked at accessibility sizes: the two fields and the button do not fit one line
@@ -1439,6 +1488,22 @@ private struct CommunitySheet: View {
     }
 }
 
+/// "Fail!" for pictures that did not get through, where the user is: over the editor or the sheet that is open.
+struct UploadFailedAlert: ViewModifier {
+    @ObservedObject var uploads: Observed<UploadsState>
+    var shown = true
+
+    private var model: UploadsModel { uploads.model as! UploadsModel }
+
+    func body(content: Content) -> some View {
+        content.alert(UiCopy.shared.FAIL, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
+            // closing the message gives the pictures up, so only its own buttons do
+            if uploads.state.canRetry { Button(UiCopy.shared.TRY_AGAIN) { model.retry() } }
+            Button(uploads.state.canRetry ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
+        } message: { Text(uploads.state.alert ?? "") }
+    }
+}
+
 /// RN uploadsGalleryModal: where an image comes from, and the account's uploaded images; the editor's and the quick
 /// composers' (`QuickUploadsSheet`) one image flow. Without the source handlers it is the gallery alone, without
 /// `onAdd` there is no "+".
@@ -1517,6 +1582,8 @@ struct UploadsSheet: View {
                 }
                 .padding(16)
             }
+            // pictures for the gallery ("+") load while it is open again
+            .overlay(alignment: .bottom) { MediaLoadingNotice().padding(16) }
             .navigationTitle(UiCopy.shared.IMAGE).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { model.clearSelection(); dismiss() } } }
             .onAppear { model.start() }
@@ -1562,9 +1629,10 @@ struct DraftsScreen: View {
             List {
                 switch state.tab {
                 case 0:
-                    if let local = state.localDraft {
+                    ForEach(state.unsynced, id: \.slot) { entry in
+                        let local = entry.draft
                         card(id: "", title: local.title.isEmpty ? EditorUiCopy.shared.UNTITLED : local.title, body: local.body, tag: local.tags.first, date: "", selected: false) {
-                            app.push(AppScreenEditor())
+                            app.push(AppScreenEditor(args: entry.args))
                         } trailing: {
                             Button { unsynced = true } label: { Image(appIcon: .warning).tapTarget() }.buttonStyle(.borderless).accessibilityLabel(EditorUiCopy.shared.UNSYNCED_DRAFT).accessibilityIdentifier("unsynced-info")
                         }

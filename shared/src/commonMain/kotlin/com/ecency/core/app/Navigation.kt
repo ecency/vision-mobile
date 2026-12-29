@@ -631,6 +631,15 @@ data class NavState(
         else -> null
     }
 
+    /**
+     * The editor with [id] works on [args] now ([EditorModel.reopenArgs]: a new post became a saved draft). It keeps its
+     * place and its id, so its models stay; restored after process death it opens on that draft.
+     */
+    fun withEditor(id: Long, args: EditorArgs): NavState {
+        fun List<NavItem>.changed() = map { if (it.id == id && it.screen is AppScreen.Editor) it.copy(screen = AppScreen.Editor(args)) else it }
+        return copy(stack = stack.changed(), pane = pane.changed())
+    }
+
     /** Pops down to [size] screens (an iOS swipe back or a back button that removed several). */
     fun popTo(size: Int): NavState = if (size >= stack.size) this else copy(stack = stack.take(size.coerceAtLeast(0)))
 
@@ -705,10 +714,15 @@ data class NavState(
     fun reset(): NavState = NavState(nextId = nextId)
 
     /**
-     * One line for the tab, then one per pushed screen. Ids are not saved (they are given again on restore). The pane
-     * is saved as the screens under the pushed ones ([fitTo] narrow); a wide window moves them back on restore.
+     * One line for the tab, one per pushed screen, then their ids: what the platform saved of a screen (the photo its
+     * camera app was opened for) is filed under its entry's id. The pane is saved as the screens under the pushed ones
+     * ([fitTo] narrow); a wide window moves them back on restore.
      */
-    fun encode(): List<String> = listOf(join("tab", tab.name)) + (pane + stack).map { encodeScreen(it.screen) }
+    fun encode(): List<String> {
+        val items = pane + stack
+        val ids = if (items.isEmpty()) emptyList() else listOf(join("ids", nextId.toString(), *items.map { it.id.toString() }.toTypedArray()))
+        return listOf(join("tab", tab.name)) + items.map { encodeScreen(it.screen) } + ids
+    }
 
     companion object {
         private const val SEP = '\u001F'
@@ -798,8 +812,8 @@ data class NavState(
                 "reblogs" -> AppScreen.Reblogs(f[1], f[2])
                 "editHistory" -> AppScreen.EditHistory(f[1], f[2])
                 "botComments" -> AppScreen.BotComments(f[1], f[2])
-                // a pending line naming the keys screen is refused too (never restored, however it was written)
-                "pending" -> RouteName.valueOf(f[1]).takeIf { it != RouteName.BACKUP_KEYS }?.let { AppScreen.of(it, f[2]) }
+                // nor through a pending line, and the browser's own line names no page
+                "pending" -> RouteName.valueOf(f[1]).takeIf { it != RouteName.BACKUP_KEYS && it != RouteName.QR_SCAN && it != RouteName.DAPP_BROWSER }?.let { AppScreen.of(it, f[2]) }
                 "ranked" -> AppScreen.Feed(FeedSource.Ranked(RankedSort.valueOf(f[1]), f[2]), f[3])
                 "account" -> AppScreen.Feed(FeedSource.Account(f[1], AccountPostsSort.valueOf(f[2])), f[3])
                 "drafts" -> AppScreen.Drafts(f[1].toInt())
@@ -835,16 +849,24 @@ data class NavState(
         /** The state [encode] saved; unknown lines are skipped, an unknown tab is the Feed tab. */
         fun decode(lines: List<String>): NavState {
             var tab = AppTab.INITIAL
-            var state = NavState()
+            var ids = emptyList<Long>()
+            val saved = mutableListOf<String>()
             for (line in lines) {
                 val f = line.split(SEP)
-                if (f[0] == "tab") {
-                    tab = AppTab.entries.firstOrNull { it.name == f.getOrNull(1) } ?: AppTab.INITIAL
-                } else {
-                    decodeScreen(line)?.let { state = state.push(it) }
+                when (f[0]) {
+                    "tab" -> tab = AppTab.entries.firstOrNull { it.name == f.getOrNull(1) } ?: AppTab.INITIAL
+                    "ids" -> ids = f.drop(1).map { it.toLongOrNull() ?: 0 }
+                    else -> saved += line
                 }
             }
-            return state.copy(tab = tab)
+            // the next id first, then one per line; ids of another version, or that make no sense, are given again
+            val next = ids.firstOrNull() ?: 0
+            val known = ids.drop(1).takeIf { it.isNotEmpty() && it.size == saved.size && it.toSet().size == it.size && it.all { id -> id in 1 until next } }
+            var state = NavState()
+            saved.forEachIndexed { i, line ->
+                decodeScreen(line)?.let { state = (if (known == null) state else state.copy(nextId = known[i])).push(it) }
+            }
+            return state.copy(tab = tab, nextId = if (known == null) state.nextId else next)
         }
 
         /** One string for platforms that save a single value (iOS UserDefaults). */

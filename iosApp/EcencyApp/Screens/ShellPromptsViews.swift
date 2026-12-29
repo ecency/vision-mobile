@@ -1,8 +1,8 @@
 import EcencyCore
 import SwiftUI
 
-/// The shell's prompts: RN's "Confirm Delete" for the account deletion request, the update prompt and the
-/// announcement. Their rules live in the shared models; each alert hangs on its own empty view so none of them
+/// The shell's prompts: RN's "Confirm Delete" for the account deletion request, the expired session, the update prompt
+/// and the announcement. Their rules live in the shared models; each alert hangs on its own empty view so none of them
 /// competes with the root's other alerts. They sit in the app window, under the lock window.
 struct ShellPromptsHost: View {
     @EnvironmentObject private var app: AppContainer
@@ -25,12 +25,20 @@ struct ShellPromptsHost: View {
 
     var body: some View {
         let copy = DeleteAccountCopy.shared
-        // one prompt at a time, in the shared order: the notice about the user's keys, the update, the announcement
+        // one prompt at a time, in the shared order
         let turn = root.state.prompt
+        let expired = turn == .sessionExpired ? app.session.state.expiredSession : nil
         let notice = turn == .accountNotice ? notices.state.notice : nil
         let update = turn == .update ? updates.state.prompt : nil
         let announcement = turn == .announcement ? announcements.state.prompt : nil
         ZStack {
+            Color.clear.alert(AccountCopy.shared.WARNING, isPresented: Binding(get: { expired != nil }, set: { if !$0 { env.session.dismissExpiredSession() } })) {
+                Button(UiCopy.shared.CANCEL, role: .cancel) { env.session.dismissExpiredSession() }
+                Button(AccountCopy.shared.VERIFY) {
+                    env.session.requestLogin(username: expired)
+                    app.sheet = .login
+                }
+            } message: { Text(AccountCopy.shared.AUTH_EXPIRED) }
             // notices about an account's keys on this device (AccountNoticesModel), one at a time
             Color.clear.alert(notice?.title ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0, let id = notice?.id { env.accountNotices.dismiss(id: id) } })) {
                 Button(UiCopy.shared.OK, role: .cancel) {}.accessibilityIdentifier("account-notice-ok")

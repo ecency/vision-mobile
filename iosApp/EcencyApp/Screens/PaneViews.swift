@@ -109,7 +109,7 @@ private struct PaneRowInsets: ViewModifier {
 
 /// A tab's list with one column beside it (NavState.menuBesideList): the user menu before it while nothing is open,
 /// then the list and the pane with what it opened, the menu closed. The account button or the pane's sidebar
-/// button brings the menu back over the pane, which keeps its screen.
+/// button brings the menu back in the pane's place; its screens stay behind, hidden, as they were left.
 struct PanedTab<List: View>: View {
     let tab: AppTab
     @ViewBuilder let list: () -> List
@@ -136,15 +136,31 @@ struct PanedTab<List: View>: View {
             list().frame(minWidth: pane ? width : 0, maxWidth: pane ? width : .infinity)
             if pane {
                 separator
-                DetailPane(tab: tab)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
+            }
+        }
+        // over the room the list leaves it, at that size under the menu too: a hidden post is not laid out anew
+        .overlay {
+            if pane || (selected && !app.nav.pane.isEmpty) {
+                DetailPane(tab: tab, behindMenu: menu)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, width + Self.separatorWidth)
+                    .offset(x: menu && motion.pops ? max(0, (viewport?.width ?? 0) - width) : 0)
+                    .opacity(menu ? 0 : 1)
+                    .allowsHitTesting(!menu)
+                    .accessibilityHidden(menu)
                     .transition(motion.pops ? .move(edge: .trailing) : .opacity)
             }
         }
         .animation(motion.isOff ? nil : .easeOut(duration: 0.25), value: menu)
+        .onChange(of: menu) { _, menu in
+            // a field that is hidden, not gone, would keep the keyboard over the menu
+            if menu { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        }
     }
 
-    private var separator: some View { Rectangle().fill(theme.border).frame(width: 1 / 3).accessibilityHidden(true) }
+    private static var separatorWidth: CGFloat { 1 / 3 }
+    private var separator: some View { Rectangle().fill(theme.border).frame(width: Self.separatorWidth).accessibilityHidden(true) }
 
     /// The list's width beside the pane: at least a 6.3-inch iPhone's column (402 pt), as RN laid its cards and
     /// filter bar out for one, a little wider on a larger window.
@@ -157,6 +173,8 @@ struct PanedTab<List: View>: View {
 /// the tab's icon, faint (only for a moment: an empty pane gives its place to the user menu).
 private struct DetailPane: View {
     let tab: AppTab
+    /// The user menu has its place: nothing of it is seen, touched or read, and its top screen is as good as covered.
+    let behindMenu: Bool
     @EnvironmentObject private var app: AppContainer
     @EnvironmentObject private var session: Observed<SessionState>
     @Environment(\.appTheme) private var theme
@@ -170,8 +188,8 @@ private struct DetailPane: View {
             // (its scroll, its narration), as a navigation stack keeps it
             ZStack {
                 ForEach(app.nav.pane, id: \.id) { item in
-                    let isTop = item.id == top.id
-                    DestinationView(screen: item.screen)
+                    let isTop = item.id == top.id && !behindMenu
+                    DestinationView(item: item)
                         .environment(\.isInPane, true)
                         .environment(\.isPaneTop, isTop)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

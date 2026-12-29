@@ -606,6 +606,7 @@
   "post.posted_by": "Posted by {username} via {appname} ",
   "post.promoted": "PROMOTED",
   "post.reading": "Reading",
+  "post.removed_hint": "Content is not available",
   "post.save_to_local": "Download to device",
   "post.source_ecency": "Published with Ecency",
   "post.tap_to_load_image": "Tap to load image",

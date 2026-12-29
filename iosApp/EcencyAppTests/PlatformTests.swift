@@ -1,4 +1,5 @@
 import EcencyCore
+import UniformTypeIdentifiers
 import XCTest
 import WebKit
 @testable import EcencyApp
@@ -24,6 +25,34 @@ final class PlatformTests: XCTestCase {
         for (name, data) in files { try data.write(to: folder.appendingPathComponent(name)) }
         try JSONSerialization.data(withJSONObject: ["texts": texts, "images": images]).write(to: folder.appendingPathComponent("share.json"))
         return id
+    }
+
+    /// RN eshare: an app that holds a picture in memory (its code names the screenshot sheet) hands over the object, not a file.
+    func testAPictureHeldInMemoryIsSavedAsAPicture() throws {
+        func image(_ orientation: UIImage.Orientation) throws -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let drawn = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 4), format: format).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 4)) }
+            return UIImage(cgImage: try XCTUnwrap(drawn.cgImage), scale: 1, orientation: orientation)
+        }
+        func saved(_ provider: NSItemProvider) -> String? {
+            var name: String?
+            let answered = expectation(description: "answered")
+            SharedPicture.save(from: provider, into: root) { name = $0; answered.fulfill() }
+            wait(for: [answered], timeout: 10)
+            return name
+        }
+        // as the app reads it for the upload
+        func size(_ name: String?) throws -> [Int32] {
+            let picture = try XCTUnwrap(EditorImages.prepare(file: root.appendingPathComponent(XCTUnwrap(name)), name: nil, index: 0))
+            return [picture.width, picture.height]
+        }
+        XCTAssertEqual(try size(saved(NSItemProvider(item: image(.up), typeIdentifier: UTType.image.identifier))), [8, 4])
+        XCTAssertEqual(try size(saved(NSItemProvider(item: image(.right), typeIdentifier: UTType.image.identifier))), [4, 8], "a photo held upright stays upright")
+        let file = root.appendingPathComponent("source.png")
+        try XCTUnwrap(image(.up).pngData()).write(to: file)
+        XCTAssertEqual(try size(saved(XCTUnwrap(NSItemProvider(contentsOf: file)))), [8, 4])
+        XCTAssertNil(saved(NSItemProvider(item: "text" as NSString, typeIdentifier: UTType.image.identifier)), "no picture")
     }
 
     func testAShareFolderIsReadWithItsTextsAndImages() throws {

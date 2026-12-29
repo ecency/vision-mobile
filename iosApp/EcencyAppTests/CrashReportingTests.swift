@@ -16,6 +16,18 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertEqual(CrashReporting.tracesSampleRate, 0.05)
     }
 
+    /// What was read or searched for before an error is no part of its report.
+    func testAReportListsNoRequestsAndNoScreenTitles() {
+        let options = Options()
+        CrashReporting.configure(options, dsn: "", bundleId: "app", version: "1", build: "1", debug: false)
+        XCTAssertFalse(options.enableNetworkBreadcrumbs)
+        XCTAssertFalse(options.enableNetworkTracking)
+        XCTAssertFalse(options.sendDefaultPii)
+        let screen = Breadcrumb(level: .info, category: "ui.lifecycle")
+        screen.data = ["screen": "HostingController", "title": "@tester"]
+        XCTAssertEqual(CrashReporting.scrub(screen).data as? [String: String], ["screen": "HostingController"])
+    }
+
     func testSpansWithUrlsPathsOrQueriesAreDroppedAndTheRestScrubbed() {
         // Bitcoin wiki example key, controls nothing
         let wif = "5JdeC9P7Pbd1uGdFVEsJ41EkEnADbbHGq6p1BwFxm6txNBsQnsw"

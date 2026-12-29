@@ -23,12 +23,15 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import platform.Foundation.NSMutableData
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLCache
+import platform.Foundation.NSURLRequest
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSURLSessionTaskStateSuspended
 import platform.Foundation.dataTaskWithURL
@@ -56,6 +59,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The real Ktor/NSURLSession transport against a local socket (no external network), as TransportJvmTest for OkHttp. */
@@ -144,6 +148,15 @@ class TransportDarwinTest {
         assertEquals(Triple(200, body, "a"), Triple(result.status, result.body, result.headers["x-test"]))
         val moved = localServer { send -> send("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\n\r\n".encodeToByteArray()) }
         assertEquals(302, assertIs<EcencyHttpException>(runCatching { KtorAuthHttp().send(AuthHttpRequest("GET", moved)) }.exceptionOrNull()).status)
+    }
+
+    @Test
+    fun anAnswerIsNotKeptByTheSystem() = runBlocking<Unit> {
+        val url = localServer { send -> send("HTTP/1.1 200 OK\r\nCache-Control: max-age=600\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray()) }
+        assertEquals("{}", KtorAuthHttp().send(AuthHttpRequest("GET", url)).body)
+        // the system writes an answer to its store a moment after it came
+        delay(1_000)
+        assertNull(NSURLCache.sharedURLCache.cachedResponseForRequest(NSURLRequest(uRL = NSURL(string = url))))
     }
 
     @Test

@@ -226,7 +226,8 @@ fun PostScreen(
         androidx.compose.runtime.DisposableEffect(listen) { onDispose { listen.second.close(); listen.first.close() } }
     }
     val listenPost = state.post
-    LaunchedEffect(listen, listenPost?.updated, listenPost?.body) { listenPost?.let { listen?.first?.start(it) } }
+    LaunchedEffect(listen, listenPost?.updated, listenPost?.body, listenPost?.isTakenDown) { listenPost?.let { listen?.first?.start(it) } }
+    LaunchedEffect(listen, state.takenDown) { if (state.takenDown) listen?.first?.takenDown() }
     val me = env?.session?.state?.collectAsState()?.value?.username
     // RN commentsSection: replies under a top-level comment start collapsed (kept with the screen's entry)
     val expanded = remember(entry) { entry?.get("expandedThreads") { androidx.compose.runtime.mutableStateOf(emptySet<com.ecency.core.api.model.PostKey>()) } ?: androidx.compose.runtime.mutableStateOf(emptySet()) }
@@ -237,7 +238,7 @@ fun PostScreen(
             val p = state.post
             if (p != null && feedx != null) {
                 // RN header edit icon: own content only
-                if (me != null && me == p.author) {
+                if (me != null && me == p.author && !p.isTakenDown) {
                     androidx.compose.foundation.layout.Box(
                         Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { actions.onScreen(AppScreen.of(com.ecency.core.app.RouteName.EDITOR, "${p.author}/${p.permlink}")) }.padding(12.dp).testTag("editPost"),
                     ) { Glyph(AppIcon.EDIT, colors.darkGray, 22.dp, description = UiCopy.EDIT) }
@@ -258,7 +259,7 @@ fun PostScreen(
                 val counted = CountingListScope(this)
                 with(counted) {
                 when {
-                    state.notFound -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, ReadingUiCopy.THIS_POST_DOES_NOT, Modifier.padding(top = 48.dp)) }
+                    state.notFound -> item { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, state.missingText, Modifier.padding(top = 48.dp)) }
                     state.post == null && state.error != null -> item {
                         ErrorBlock(state.error!!, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry)
                     }
@@ -266,7 +267,7 @@ fun PostScreen(
                 }
                 val card = state.card
                 if (card != null) {
-                    item(key = "title") {
+                    if (card.title.isNotEmpty()) item(key = "title") {
                         Text(
                             card.title, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, color = colors.text,
                             modifier = Modifier.padding(top = 8.dp, bottom = 8.dp).testTag("postTitle"),

@@ -90,6 +90,53 @@ final class LockOverlayTests: XCTestCase {
         XCTAssertFalse(overlay.isCoverShowing)
     }
 
+    /// The app's scene went while the app ran on in the background: in its next scene the lock has a window again, which
+    /// covers the app from the start and asks for the PIN.
+    func testTheLockFollowsTheAppIntoItsNextScene() throws {
+        let scene = try XCTUnwrap(overlay.window?.windowScene)
+        env.appLock.start()
+        wait { $0.isLocked }
+        for d in "1234" { env.appLock.enterDigit(digit: Int32(String(d))!) }
+        wait { $0.loaded && !$0.hidesContent }
+        let first = overlay.window
+        overlay.overlay.style = .dark
+        overlay.sceneEnteredBackground()
+        overlay.overlay.disconnected(scene)
+        XCTAssertNil(overlay.window)
+        clock += 60_000
+
+        overlay.overlay.entersForeground(scene)
+        XCTAssertFalse(overlay.window === first)
+        XCTAssertEqual(overlay.window?.overrideUserInterfaceStyle, .dark)
+        XCTAssertTrue(overlay.isCoverShowing, "nothing of the app shows before the lock decided")
+        overlay.overlay.activated(scene)
+        XCTAssertTrue(env.appLock.current.isLocked)
+        XCTAssertTrue(overlay.isShowingLock)
+        XCTAssertFalse(overlay.isCoverShowing)
+    }
+
+    /// How a payment ended is told to someone who can read it: a message waits under the PIN pad and while the app is away.
+    func testAMessageWaitsUntilTheContentShows() throws {
+        let toasts = ToastOverlay(ui: env.ui, lock: env.appLock)
+        toasts.attach(to: try XCTUnwrap(overlay.window?.windowScene))
+        defer { toasts.window?.isHidden = true }
+        env.appLock.start()
+        wait { $0.isLocked }
+        env.ui.toast(text: "Operation successful")
+        XCTAssertFalse(toasts.isShowing)
+        for d in "1234" { env.appLock.enterDigit(digit: Int32(String(d))!) }
+        wait { $0.loaded && !$0.hidesContent }
+        XCTAssertTrue(toasts.isShowing)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3)) // its time runs
+
+        toasts.overlay.onEvent(.background)
+        XCTAssertFalse(toasts.isShowing)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3)) // off the screen, its clock stops
+        XCTAssertEqual(env.ui.current.toast?.text, "Operation successful")
+        toasts.overlay.onEvent(.activated)
+        XCTAssertTrue(toasts.isShowing)
+    }
+
     func testThePinPadHoldsVoiceOverAndTheKeyWindowGoesBackToItsOwner() {
         let scene = overlay.window!.windowScene!
         // two app windows; the second one is key, so "the first visible window" would be the wrong owner

@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -83,6 +84,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.contentDescription
+import com.ecency.core.app.Route
 import com.ecency.core.app.VoteSheetState
 
 /**
@@ -96,13 +98,13 @@ fun VoteSheet(
     card: PostCard,
     onVote: (Int) -> Unit,
     onDismiss: () -> Unit,
-    initialPercent: Float = 100f,
+    /** The chosen direction and weight; opens at the last weight used, in downvote mode for a post the reader downvoted. */
+    weight: MutableState<VoteSheetState>,
     /** RN's `$` estimate for the signed-in account; null shows none. */
     preview: com.ecency.core.app.VotePreview? = null,
 ) {
     val colors = LocalEcencyColors.current
-    // starts at the last weight used, in downvote mode for a post the reader downvoted
-    var sheet by remember { mutableStateOf(VoteSheetState.open(initialPercent.toDouble(), card.votedByMe, card.downvotedByMe)) }
+    var sheet by weight
     // text, ticks, slider and outlines in the AA text colours; the fills only under white text
     val tint = if (sheet.down) colors.redText else colors.blueText
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
@@ -219,7 +221,7 @@ private fun VoteTicks(color: Color, modifier: Modifier) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel, onSent: () -> Unit, onDismiss: () -> Unit, onExpand: ((com.ecency.core.app.EditorArgs) -> Unit)? = null) {
+fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel, tools: OpenSheet, onSent: () -> Unit, onDismiss: () -> Unit, onExpand: ((com.ecency.core.app.EditorArgs) -> Unit)? = null) {
     val colors = LocalEcencyColors.current
     val state by model.state.collectAsState()
     val sending by rememberUpdatedState(state.isSending)
@@ -227,7 +229,7 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
     // RN quick reply's image button: the app's pickers behind the shared attach (as the wave composer)
     (env.waves.attacher as? com.ecency.core.app.WaveUploadAttacher)?.let { WaveImagePickers(env, it) }
     ClipboardImageWatch(model) { model.setClipboardHasImage(it) }
-    var aiSheet by remember { mutableStateOf<String?>(null) }
+    var aiSheet by tools
     var uploadsSheet by remember { mutableStateOf(false) }
     // RN: a reply HiveSigner refused for the missing ecency.app authority offers the grant; closing it is a skip
     if (state.authorityPrompt) PostingAuthorityDialog(onAnswer = model::answerAuthorityPrompt, onDismiss = { model.answerAuthorityPrompt(false) })
@@ -276,6 +278,7 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
             )
             state.error?.let {
                 Text(it.message, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 6.dp).testTag("replyError"))
+                if (state.canRetryImage) TextButton(onClick = model::retryImage, modifier = Modifier.testTag("replyImageRetry")) { Text(UiCopy.TRY_AGAIN, color = colors.blueText) }
             }
             // RN quick post: too short to earn points
             if (com.ecency.core.app.Quests.showsShortHint("me", false, state.text)) {
@@ -305,13 +308,13 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
                     modifier = Modifier.testTag("replySend"),
                 ) {
                     SendContent(phase, Color.White, 18.dp) {
-                        Text(if (state.error?.retryable == true) UiCopy.RETRY else ReadingUiCopy.REPLY, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(if (state.error?.retryable == true && !state.canRetryImage) UiCopy.RETRY else ReadingUiCopy.REPLY, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
     }
-    QuickComposeAiSheet(env, model, aiSheet) { aiSheet = null }
+    QuickComposeAiSheet(env, model, tools)
     if (uploadsSheet) QuickUploadsSheet(env, onPick = model::pickUploaded, onSource = model::attachFrom) { uploadsSheet = false }
 }
 
@@ -327,13 +330,28 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VideoPlayerSheet(embedUrl: String, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.Black) {
-        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("videoSheet")) {
-            PlayerWebView(embedUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black))
+fun VideoPlayerSheet(video: Route.VideoPlayer, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumbnail by androidx.compose.runtime.produceState(0 to 0, video.thumbnail) {
+        val url = video.thumbnail ?: return@produceState
+        coil3.SingletonImageLoader.get(context).execute(coil3.request.ImageRequest.Builder(context).data(url).size(THUMBNAIL_PIXELS).build())
+            .image?.let { value = it.width to it.height }
+    }
+    val ratio = com.ecency.core.app.VideoBox.ratio(video.embedUrl, thumbnail.first, thumbnail.second).toFloat()
+    // a tall box fits the screen, also on a tablet held sideways
+    val tallest = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color.Black, properties = blackSheetProperties(),
+    ) {
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("videoSheet"), contentAlignment = Alignment.Center) {
+            PlayerWebView(video.embedUrl, Modifier.heightIn(max = tallest).aspectRatio(1f / ratio).background(Color.Black).testTag("videoBox"))
         }
     }
 }
+
+/** Enough of a thumbnail to read its shape. */
+private const val THUMBNAIL_PIXELS = 256
 
 /** The Referer every player request starts with. */
 internal const val EMBED_REFERER = "https://ecency.com/"
@@ -374,7 +392,7 @@ internal fun mediaFilePage(url: String): String {
 
 /** The player web view's settings and navigation rule ([playerNavigationAllowed]) for [embedUrl]. */
 @SuppressLint("SetJavaScriptEnabled")
-internal fun WebView.setUpPlayer(embedUrl: String, onGone: () -> Unit = {}) {
+internal fun WebView.setUpPlayer(embedUrl: String, fullScreen: FullScreenVideo = FullScreenVideo(context.findActivity()), onGone: () -> Unit = {}) {
     // players need script; a video file the post links directly plays without it
     settings.javaScriptEnabled = SafeTarget.playerAllowsScript(embedUrl)
     settings.domStorageEnabled = true
@@ -386,6 +404,7 @@ internal fun WebView.setUpPlayer(embedUrl: String, onGone: () -> Unit = {}) {
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     settings.setGeolocationEnabled(false)
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+    webChromeClient = fullScreen
     webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             // true = blocked: no frame leaves the embed's host
@@ -412,15 +431,18 @@ internal fun PlayerWebView(embedUrl: String, modifier: Modifier) {
         WebPageFailed(onRetry = { gone = false }, modifier = modifier)
         return
     }
+    val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
+    val fullScreen = remember(activity) { FullScreenVideo(activity) }
     AndroidView(
         modifier = modifier,
         factory = { context ->
             WebView(context).fillsItsBox().apply {
-                setUpPlayer(embedUrl) { gone = true }
+                setUpPlayer(embedUrl, fullScreen) { gone = true }
                 loadEmbed(embedUrl)
             }
         },
         onRelease = { view ->
+            fullScreen.close()
             if (!RenderGone.isGone(view)) {
                 view.stopLoading()
                 view.clearHistory()
@@ -450,6 +472,7 @@ fun GallerySheet(urls: List<String>, index: Int, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color.Black,
+        properties = blackSheetProperties(),
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp).testTag("gallery")) {
             val url = urls.getOrNull(pager.currentPage).orEmpty()

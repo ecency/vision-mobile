@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -100,6 +101,7 @@ import com.ecency.core.app.CommunitySettingsState
 import com.ecency.core.app.CommunityTab
 import com.ecency.core.app.JoinedRow
 import com.ecency.core.app.MemberRow
+import com.ecency.core.app.EditorArgs
 import com.ecency.core.app.ModNotes
 import com.ecency.core.app.PostCard
 import com.ecency.core.app.TimeAgo
@@ -111,6 +113,8 @@ class ScreenNav(
     val pop: () -> Unit,
     /** Signed out: the login screen. */
     val login: () -> Unit,
+    /** The editor's own: what opens it again at its place, once its post became a saved draft. */
+    val reopens: (EditorArgs) -> Unit = {},
 )
 
 /**
@@ -814,9 +818,10 @@ fun ModNotesSheet(
     description: String? = null,
     placeholder: String = ModNotes.DEFAULT_PLACEHOLDER,
     confirmLabel: String = UiCopy.CONFIRM,
+    typed: MutableState<String> = remember { mutableStateOf("") },
 ) {
     val colors = LocalEcencyColors.current
-    var value by remember { mutableStateOf("") }
+    var value by typed
     val notes = ModNotes.notes(value)
     ModerationSheet(title, subtitle = description, tag = "modNotes", cancelTag = "modNotesCancel", onDismiss = onDismiss) {
         OutlinedTextField(

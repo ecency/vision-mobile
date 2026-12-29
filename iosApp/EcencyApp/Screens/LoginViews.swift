@@ -16,6 +16,8 @@ struct LoginSheet: View {
     @State private var failure: String?
     @State private var hiveSigner = false
     @State private var hiveAuth = false
+    /// The terms over the form, which stays as it is filled in (WelcomeView does the same).
+    @State private var terms = false
 
     private var canSubmit: Bool {
         !session.state.isSigningIn && KeyLogin.shared.formFilled(usernameInput: username, secret: secret)
@@ -48,7 +50,7 @@ struct LoginSheet: View {
                         .leftToRightField()
                         .padding(12).overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.border))
                         .accessibilityIdentifier("login-key")
-                    Button { app.sheetURL(URL(string: LoginCopy.shared.TERMS_URL)!) } label: {
+                    Button { terms = true } label: {
                         Text(LoginCopy.shared.TERMS).font(.footnote).foregroundStyle(theme.secondary).multilineTextAlignment(.leading)
                     }
                     Button(action: signIn) {
@@ -102,6 +104,7 @@ struct LoginSheet: View {
                 }
             }
         }
+        .themedSheet(isPresented: $terms) { SafariView(url: URL(string: LoginCopy.shared.TERMS_URL)!).ignoresSafeArea() }
         .themedSheet(isPresented: $hiveAuth) {
             HiveAuthLoginView(initialUsername: username) { hiveAuth = false; dismiss() }
                 .environmentObject(app).environmentObject(session)

@@ -57,6 +57,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -443,8 +445,8 @@ private fun SharePage(page: RecapPage.Share, state: YearRecapState, ui: RecapUi)
 
 /**
  * The story over the whole window (web recap-story.tsx): one page at a time under progress segments, close at the
- * top, back / position / forward at the bottom. A tap on the right third turns forward, on the left third back
- * (not on a link or a button); it never turns by itself. Back and a pull down close it.
+ * top, back / position / forward at the bottom. A tap on the third at the end turns forward, on the one at the start
+ * back, as the buttons under them (not on a link or a button); it never turns by itself. Back and a pull down close it.
  */
 @Composable
 fun RecapStoryWindow(model: YearRecapModel, ui: RecapUi, onClose: () -> Unit) {
@@ -459,6 +461,7 @@ fun RecapStoryWindow(model: YearRecapModel, ui: RecapUi, onClose: () -> Unit) {
     val i = RecapStory.clamp(index, count)
     val next = { index = RecapStory.next(i, count) }
     val previous = { index = RecapStory.previous(i, count) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pullPx = with(LocalDensity.current) { 96.dp.toPx() }
     val pullToClose = remember(pullPx) {
         object : NestedScrollConnection {
@@ -493,11 +496,12 @@ fun RecapStoryWindow(model: YearRecapModel, ui: RecapUi, onClose: () -> Unit) {
                 }
                 Box(
                     Modifier.weight(1f).fillMaxWidth()
-                        .pointerInput(count, i) {
+                        .pointerInput(count, i, rtl) {
                             detectTapGestures { at ->
+                                val fromStart = if (rtl) size.width - at.x else at.x
                                 when {
-                                    at.x > size.width * 2f / 3f -> next()
-                                    at.x < size.width / 3f -> previous()
+                                    fromStart > size.width * 2f / 3f -> next()
+                                    fromStart < size.width / 3f -> previous()
                                 }
                             }
                         }

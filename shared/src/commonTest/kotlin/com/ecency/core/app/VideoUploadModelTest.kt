@@ -33,7 +33,7 @@ class VideoUploadModelTest {
     private val file = ByteArray(5000) { (it % 97).toByte() }
     private val embed = "https://play.3speak.tv/embed?v=$user/vid123"
 
-    private inner class World(val scope: TestScope) {
+    private inner class World(val scope: TestScope, pin: String? = null) {
         val server = FakeTusServer()
         val proxy = mutableListOf<Pair<String, JsonObject>>()
         val images = mutableListOf<String>()
@@ -54,7 +54,10 @@ class VideoUploadModelTest {
                 KeyVault(app.store).save(VaultAccount(name, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$name"))
             }
             KeyVault(app.store).setCurrentUsername(user)
+            pin?.let { com.ecency.core.secure.PinLock(KeyVault(app.store), 16).setPin(it) }
             app.env.session.start()
+            // the content shows once the lock was read
+            app.env.appLock.start()
         }
 
         private fun answer(r: AuthHttpRequest): HttpResult {
@@ -361,8 +364,89 @@ class VideoUploadModelTest {
 
     // ---- a recording's temporary file, another image as the thumbnail, the preview ----
 
-    private fun picked(released: MutableList<String>, name: String, millis: Long? = 20_000, bytes: ByteArray = file) =
-        PickedVideo(BytesSource(bytes, name), millis, "ref:$name") { released += name }
+    private fun picked(released: MutableList<String>, name: String, millis: Long? = 20_000, bytes: ByteArray = file, recorded: Boolean = false) =
+        PickedVideo(BytesSource(bytes, name), millis, "ref:$name", recorded) { released += name }
+
+    /** The app lock takes the screen away, and its sheets with it: nobody closed them. */
+    @Test
+    fun aVideoThatWasNotSentYetIsStillThereAfterTheAppLock() = runTest {
+        val w = World(this, pin = "1234")
+        w.idle()
+        "1234".forEach { w.app.env.appLock.enterDigit(it.digitToInt()) }
+        w.idle()
+        val m = w.app.env.videoUploadModel(w.editor())
+        val released = mutableListOf<String>()
+        m.setThumbs(m.pick(picked(released, "holiday.mp4"))!!, listOf(PickedImage(byteArrayOf(1), "frame1.jpg", "image/jpeg", 16, 9)))
+        w.app.env.appLock.lockIfEnabled()
+        m.dismissed()
+        w.idle()
+        assertTrue(w.app.env.appLock.current.hidesContent)
+        assertTrue(m.current.hasVideo)
+        assertEquals(emptyList(), released)
+        "1234".forEach { w.app.env.appLock.enterDigit(it.digitToInt()) }
+        w.idle()
+        assertTrue(m.current.canStart)
+        m.dismissed()
+        assertEquals(listOf("holiday.mp4"), released, "closed by the user, it goes: it is still in the library")
+    }
+
+    /** A video that had to be downloaded first arrives when another one was recorded: the recording stays. */
+    @Test
+    fun aVideoThatArrivesLateDoesNotReplaceARecording() = runTest {
+        val w = World(this)
+        val m = w.app.env.videoUploadModel(w.editor())
+        val released = mutableListOf<String>()
+        val asked = m.asked
+        m.setThumbs(m.pick(picked(released, "capture.mp4", recorded = true))!!, emptyList())
+        assertEquals(null, m.pick(picked(released, "holiday.mp4"), asked))
+        assertEquals("capture.mp4", m.current.fileName)
+        assertEquals(listOf("holiday.mp4"), released)
+        // chosen under the recording: that one may go
+        assertTrue(m.pick(picked(released, "holiday.mp4"), m.asked) != null)
+        assertEquals("holiday.mp4", m.current.fileName)
+    }
+
+    @Test
+    fun aRecordingIsNotLostWithAClosedSheet() = runTest {
+        val w = World(this)
+        val m = w.app.env.videoUploadModel(w.editor())
+        val released = mutableListOf<String>()
+        assertTrue(m.current.offersSources)
+        m.setThumbs(m.pick(picked(released, "capture.mp4", recorded = true))!!, emptyList())
+        m.dismissed()
+        assertTrue(m.current.hasVideo, "it is nowhere else")
+        assertEquals(emptyList(), released)
+        assertTrue(m.current.offersSources, "another video may take its place")
+        m.setThumbs(m.pick(picked(released, "holiday.mp4"))!!, emptyList())
+        assertEquals(listOf("capture.mp4"), released)
+        assertFalse(m.current.offersSources)
+        m.dismissed()
+        assertFalse(m.current.hasVideo)
+    }
+
+    @Test
+    fun leavingAsksForAVideoThatIsNotInThePostYet() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        val m = w.app.env.videoUploadModel(editor)
+        val uploads = w.app.env.uploadsModel(editor)
+        assertEquals(null, editor.leavingQuestion(uploads, m))
+        m.setThumbs(m.pick(picked(mutableListOf(), "holiday.mp4"))!!, emptyList())
+        assertEquals(null, editor.leavingQuestion(uploads, m), "it is still in the library")
+        w.server.onPatch = { _, _ -> HttpResult(503, "") }
+        m.start()
+        w.idle()
+        assertTrue(m.current.canResume)
+        val question = editor.leavingQuestion(uploads, m)
+        assertTrue(question != null)
+        w.server.onPatch = null
+        m.setThumbs(m.pick(picked(mutableListOf(), "capture.mp4", recorded = true))!!, emptyList())
+        assertEquals(question, editor.leavingQuestion(uploads, m))
+        m.start()
+        w.idle()
+        assertTrue(m.current.done)
+        assertEquals(null, editor.leavingQuestion(uploads, m))
+    }
 
     @Test
     fun aRecordingsFileIsLetGoOnceItIsUploadedAndNotBefore() = runTest {
