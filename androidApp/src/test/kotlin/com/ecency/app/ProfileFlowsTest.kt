@@ -81,6 +81,9 @@ class ProfileNode {
     /** Bookmarks, favourites and followed tags have a second page. */
     @Volatile var moreSaved = false
 
+    /** Set, the first page of bookmarks has a row for each. */
+    @Volatile var bookmarked = emptyList<String>()
+
     /** Pages after the first of bookmarks, favourites and followed tags do not load. */
     @Volatile var moreFails = false
 
@@ -161,7 +164,7 @@ class ProfileNode {
                 HttpResult(200, """{"username":"tester","access_token":"access-tester","refresh_token":"refresh-tester","expires_in":604800}""")
             path.startsWith("pro-members") -> HttpResult(200, """{"members":["alice"],"count":1}""")
             path.startsWith("favorites-check") -> HttpResult(200, "false")
-            path.startsWith("bookmarks?") -> saved(path, """{"_id":"b1","author":"alice","permlink":"saved","timestamp":1}""", """{"_id":"b2","author":"carol","permlink":"older","timestamp":0}""")
+            path.startsWith("bookmarks?") -> saved(path, bookmarked.joinToString(",") { """{"_id":"$it","author":"$it","permlink":"saved","timestamp":1}""" }.ifEmpty { """{"_id":"b1","author":"alice","permlink":"saved","timestamp":1}""" }, """{"_id":"b2","author":"carol","permlink":"older","timestamp":0}""")
             path.startsWith("favorites?") -> saved(path, """{"_id":"f1","account":"bob","timestamp":1}""", """{"_id":"f2","account":"dave","timestamp":0}""")
             path.startsWith("favorite-tags?") -> saved(path, """{"tag":"photography"}""", """{"tag":"travel"}""")
             path.isNotEmpty() -> HttpResult(200, "{}")
@@ -1233,6 +1236,28 @@ class ProfileFlowsTest {
             assertFalse(exists("retry"))
             assertEquals(3, node.privateCalls(path).size)
         }
+    }
+
+    /** Another tab, or a post opened from the list, and back: the list stands where it was. */
+    @Test
+    fun theBookmarksKeepTheirPlaceBehindAnotherTabAndAScreen() {
+        node.signIn()
+        node.bookmarked = List(20) { "saved-${('a' + it)}" }
+        launch(AppScreen.Bookmarks(0))
+        waitFor("user:saved-a")
+        compose.onNodeWithTag("blist:BOOKMARKS").performScrollToIndex(12)
+        waitFor("user:saved-m")
+        assertFalse(exists("user:saved-a"))
+        compose.onNodeWithTag("btab:FAVORITES").performClick()
+        waitFor("user:bob")
+        compose.onNodeWithTag("btab:BOOKMARKS").performClick()
+        waitFor("user:saved-m")
+        assertFalse("back at its top after another tab", exists("user:saved-a"))
+        compose.runOnUiThread { navigator.push(AppScreen.TagResult("photography")) }
+        compose.await("the tag screen") { idleMain(); !exists("bookmarks") }
+        compose.runOnUiThread { navigator.pop() }
+        waitFor("user:saved-m")
+        assertFalse("back at its top after another screen", exists("user:saved-a"))
     }
 
     @Test

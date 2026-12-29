@@ -625,7 +625,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                         }
                         is AppScreen.Bookmarks -> Guarded({ entry.get("bookmarks") { env.bookmarksModel(screen.tab) } }) { model ->
                             BookmarksScreen(
-                                env, model, onBack = { navigator.pop() },
+                                env, model, { tab -> entry.get("list:${tab.name}") { LazyListState() } }, onBack = { navigator.pop() },
                                 onPost = { a, p -> navigator.push(AppScreen.Post(a, p)) },
                                 onUser = { navigator.push(AppScreen.Profile(it)) },
                                 onTag = { navigator.push(AppScreen.TagResult(it)) },

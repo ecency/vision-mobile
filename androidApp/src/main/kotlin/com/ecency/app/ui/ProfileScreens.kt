@@ -1045,6 +1045,8 @@ private fun EditBadge(modifier: Modifier = Modifier) {
 fun BookmarksScreen(
     env: AppEnvironment,
     model: BookmarksModel,
+    /** Where each tab's list stands, kept with the screen. */
+    listStates: (BookmarksTab) -> LazyListState,
     onBack: () -> Unit,
     onPost: (author: String, permlink: String) -> Unit,
     onUser: (String) -> Unit,
@@ -1065,7 +1067,7 @@ fun BookmarksScreen(
             }
         }
         val tab = state.tab
-        val listState = remember(tab) { LazyListState() }
+        val listState = listStates(tab)
         val list = when (tab) {
             BookmarksTab.BOOKMARKS -> state.bookmarks
             BookmarksTab.FAVORITES -> state.favorites
