@@ -60,7 +60,7 @@ user acts again, the account changes or the reply is not what it seems. Each ite
 
 - [ ] **Late answer, same account.** Two reads of one thing (refresh, reload on `PostChanged`, reconnect catch-up,
       paging) can land out of order. An older one landing late must never override a newer one: cancel the older job,
-      run them one at a time, or number them (`ChatThreadModel`'s `rightsAsked` / `rightsHeld`); a read sent before a write landed never undoes that write; a quiet refresh merges, it does not
+      run them one at a time, or number them (`ChatThreadModel`'s `PageRead.asked` / `rightsHeld`); a read sent before a write landed never undoes that write; a quiet refresh merges, it does not
       drop items an earlier refresh added.
 - [ ] **In-flight work and new input.** `if (job?.isActive == true) return` is right when the job serves one
       resource (one tab's page load). When one job serves many items, it silently drops a tap on a different item

@@ -20,7 +20,7 @@ mismatches only.
 
 WebView is used only for third-party video players after the user taps a thumbnail.
 
-## Custom rules in the 2.6.0 port
+## Custom rules in the 2.6.5 port
 
 Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port has it
 (`render/methods` unless noted). Goldens: `TransformGoldenTest`; real content: the corpus run.
@@ -31,7 +31,7 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | The `---` separator right before a scrobble.life, Lumen or (2.5.42) 3Speak byline | `CleanReply.removeBylineSeparator` |
 | Ad and banner removal: D.Buzz promo link, hive.engage banners (two forms), Actifit app badges | `CleanReply.TAIL_REMOVALS` |
 | Internal link rewriting for whitelisted Hive frontends (posts, profiles, topics, communities, `ccc`), author and tag chips, inert chips, external profile base | `AMethod`, `Traverse`, `Consts.WHITE_LIST` |
-| Video and audio links to embeds or thumbnails: YouTube (shorts, start time), 3Speak video and audio, Vimeo, Twitch, DTube, Spotify, SoundCloud, Loom, BitChute, Rumble, Brighteon, Odysee (watch and embed), LBRY, archive.org, Skatehive, Skatehype, Dapplr, Truvvl, Aureal, VIMM, BrandNewTube, Liketu audio, Twitter | `AMethod`, `IframeMethod`, `Consts` |
+| Video and audio links to embeds or thumbnails: YouTube (shorts, start time), 3Speak video and audio, Vimeo, Twitch, Spotify, SoundCloud, Loom, BitChute, Rumble, Brighteon, Odysee (watch and embed), LBRY, archive.org, Skatehive, Skatehype, Truvvl, Aureal, BrandNewTube, Liketu audio, Twitter | `AMethod`, `IframeMethod`, `Consts` |
 | Iframe allowlist with per-host embed paths | `sanitize/EmbedSrc`, `IframeMethod` |
 | Image proxy (`/p/` base58, legacy sized URLs, srcset, format), image links promoted to images, IPFS | `ImageProxy`, `ImgMethod`, `AMethod` |
 | Bare URL, `@mention` and `#tag` linkify, section anchors | `Linkify`, `Scanners` |
@@ -51,7 +51,7 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | (2.5.47, #2099, #2107) `tel:` and `web+` links kept as written; an href keeps only the schemes `a()` writes | `Consts.EXTERNAL_SCHEME`, `sanitize/SanitizeHtml` |
 | (2.5.50) Chip classes only as whole tokens on in-site hrefs, author `rel`/`target` dropped, exact `html`/`head` wrapper strip | `AMethod`, `RenderBodyParser` |
 | (2.5.53, #2154) Angle-bracket destinations (`[x](<url>)`, `[r]: <url>`) decoded once, as the plain form | `InlineRules.undecodedAngleDestination`, `CoreRules` |
-| (2.5.53, #2155) A refused iframe on the sanitize-only path dropped with its fallback text and close; a bare image URL with a query drops an unbalanced trailing `)`; Dapplr frames any label chain and the allow list requires the same | `sanitize/SanitizeHtml`, `Helper.imageUrlEnd`, `Consts.DAPPLR_REGEX`, `sanitize/EmbedSrc` |
+| (2.5.53, #2155) A refused iframe on the sanitize-only path dropped with its fallback text and close; a bare image URL with a query drops an unbalanced trailing `)` | `sanitize/SanitizeHtml`, `Helper.imageUrlEnd` |
 | (2.5.54, #2165) The in-site path guard rejects a zero-width space and only the delimiter this render chose | `AMethod`, `RenderContext.placeholderDelimiter` |
 | (2.5.55, #2156 to #2160) A lone surrogate reads as U+FFFD; angle destinations and autolinks keep the author's spelling (plain form); app linkify reads the text its entities decode to; `HTTP://` hrefs kept, scheme lower-cased; the card reads angle image destinations and bare URLs with parentheses as the render does | `MarkdownToHtml`, `Helper.plainDestination`, `markdown/DecodedLinkify`, `sanitize/SanitizeHtml`, `CatchPostImage` |
 | (2.5.55, #2167, #2169, #2170, #2174) WorldMapPin user and post links internal; card and body proxy the same percent-decoded image, escaped delimiters and `%25` stay escaped (legacy sized proxy paths still unwrapped); a refused iframe nested only in iframes and text dropped whole on the sanitize-only path | `Consts.WHITE_LIST`, `Helper.decodeDomImageSrc`, `CatchPostImage`, `sanitize/SanitizeHtml` |
@@ -60,6 +60,11 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | (2.5.58, #2180, #2182, #2183, #2185, #2191, #2194) Every card lookup names the image the body shows, or defers to the render: one reading of a candidate (`candidateSource`) and of its proxy URL (`proxifySource`, a src already on the proxy kept as written); the `<img` scan reads the tag grammar in one pass (the first `src` decides, a dashed `src` or a tag across a line that ends its paragraph defers); a URL after a `](` that closes no label the scans read, an image the render drops for its length, anything unread before the first image, and a bare URL or poster in a context the page shows as text defer; the full lookup's regex tier takes only a markdown or HTML image with no poster before it. The body: `img` and `createImageHTML` share `bodyImageSources` (a bare and a markdown proxy URL render alike, a legacy `/p/` gets a sized srcset), an image link the proxy refuses stays a link, the legacy host swap escapes whitespace again, `decodeDomImageSrc` trims first, the summary reads a lone surrogate as U+FFFD. Upstream's `linear-linkify` wrapper has no port: the native linkify was already linear (`manyLinkedTokensInOneParagraphStayLinear`) | `CatchPostImage`, `ImgMethod.bodyImageSources`, `AMethod`, `ImageProxy`, `Helper.decodeDomImageSrc`, `PostBodySummary` |
 | (2.5.59, #2195) An `<img` inside another tag's attribute is text the card leaves to the render; the render tier reads the rendered src once (no second entity decode) | `CatchPostImage.markInsideTags`, `matchHtmlImage`, `fromRender` |
 | (2.6.0, vision-web#2232) A 3Speak video's thumbnail when the body has none: its `<author>/<permlink>` from the player address, the `json_metadata.image` choice (permlink match, then a 3Speak CDN image, then the first), the watch API address in its info form and the https thumbnail of its answer | `render/ThreeSpeakThumbnail` (`ThreeSpeakThumbnailTest`, fixtures from `generate-three-speak-fixtures.mjs`) |
+| (2.6.1, vision-web#2291) A `<picture>`'s AVIF source asks the proxy with `format=match`, which may answer a size's first view in WebP; the WebP source stays pinned | `ImageProxy.pictureSources`, `bodyVariant` |
+| (2.6.2) A `<video>` or `<audio>` file on the author's host asks nothing of it before play (`preload="none"`, with controls). The apps have no player for such a file: only its fallback text shows (`BlockBuilderTest.aMediaFileOnTheAuthorsHostLeavesOnlyItsText`) | `sanitize/SanitizeHtml.holdThirdPartyMedia` |
+| (2.6.3) One render has a budget for marks and inline notes; the lines of a long paragraph are replaced in place | `markdown/InlineRules.bounded`, `dom/Dom.kt` `replaceChild` |
+| (2.6.4, vision-web#2317) A definition stands in the block of its term. A line without `>` goes on with the quote's paragraph and starts nothing, wherever it stands in the text. The quotes of one render share a budget (`BlockRules.MAX_LINES_AHEAD`) | `markdown/BlockRules.deflist`, `BlockRules.blockquote` |
+| (2.6.5, vision-web#2324) Frames of the players `GONE_PLAYER_REGEX` names are links to the address their author wrote (`https:` before one that starts with `//`), read as every other link; a link to a DTube video stays a link with the text or picture it has. Links to Hive posts on `dapplr.in` open the post as before | `Scanners.isGonePlayer`, `IframeMethod`, `AMethod`, `sanitize/EmbedSrc` |
 
 RN app rules outside render-helper (`src/components/postHtmlRenderer`): `<center>` to `text-center`
 and span flattening are in `BlockBuilder`; the waves image grid is `BuildOptions.waves`; the waves
@@ -95,13 +100,13 @@ on the post, waves and demo screens). A playing clip keeps playing while its row
 as RN keeps the body mounted; Android polls progress only while the row is on screen and catches up on
 return. Everything stops, keeping its place, when the app pauses (Android `ON_PAUSE`, iOS scene not
 active; RN `playInBackground={false}`), when the system pauses playback (audio focus lost, headphones
-unplugged, an iOS interruption) and when the screen leaves: popped, covered by a pushed screen (after
+unplugged, an iOS interruption), when a dictation starts and when the screen leaves: popped, covered by a pushed screen (after
 the pop the clip resumes from where it paused; RN would keep a covered screen playing) or left by a tab
 switch. Bodies without a screen scope (editor preview) own their player per row.
 
 The body cleanup is linear: the anchor scanner builds its "next `>`, quote, host, extension, `</a>`"
 tables once, so a hostile body cannot make it slow (V8 runs the same expressions in milliseconds;
-`SpeakAudioTest.stripStaysFastOnPathologicalBodies`).
+`SpeakAudioPerfTest.stripStaysFastOnPathologicalBodies`).
 
 Android: Media3 ExoPlayer with speech audio attributes, audio focus and pause on headphones unplugged
 (`SpeakAudioPlayer.kt`, tests `SpeakPlayerTest`). iOS: AVPlayer with the `.playback` session in
@@ -141,6 +146,8 @@ Images
 Tables
 - Header cells bold 14pt on `$darkIconColor`, body cells on `$tableTrColor` with 0.5 `$tableBorderColor` borders, padding 10, centered.
 - More than 3 header columns: horizontal scroll, each column at least content width / 3 - 12.
+- A row is as tall as its tallest cell is drawn, whatever that height is, and a small picture keeps it low (Android
+  `TableRow` measures each cell once and draws the boxes over the row; iOS `Grid`).
 - Beyond RN, as the web: every column is at least as wide as its longest word plus the padding (a browser's min-content),
   so a word never breaks in the middle ("Infrastructur e"); capped at the content width, so a long link still wraps. A
   narrower table gives that column its width and shares the rest; one whose words need more than the content width
@@ -151,12 +158,16 @@ Tables
   or Korean character (closing punctuation stays with the character before it, opening with the one after). A long
   link in a spanning cell wraps there and needs only the room of the cell's other words. A word in a quote or list also needs the 45 or 30 per level they take from the cell, a details
   summary its chevron (24) and bold. A cell with
-  an image, code, a video or a nested table needs at least content width / 3 - 12. A short row's last cell spans the
-  columns it lacks, and its words need those columns together, not the first one alone.
+  an image, code, a video or a nested table needs at least content width / 3 - 12 (code and a post card at least 90, a
+  nested table 130), and the same 45 or 30 per level around it. A short row's last cell spans the
+  columns it lacks, and its words need those columns together, not the first one alone; a picture or table in it is
+  still no wider than the body.
+- A table in a place narrower than 110 (a readable column, its padding) is laid out for 110 and scrolls.
+- A table of more than `BlockBuilder.MAX_COLUMNS` (50) columns goes on in another one below it.
 - Shared `TableLayout.layout` picks the widths from the words each platform measures as drawn (header 14 bold, headings
   at their size, a word partly in code with each part in its font, `@user` / `#tag` as their pill): every distinct word
   of a column up to 40 and the 16 longest of each style beyond (`candidates`), plus 2 so pixel rounding never leaves a
-  word 1 px short; iOS keeps the result per table. Tests: shared `TableLayoutTest`, Android
+  word 1 px short; iOS keeps the result per table (one for all parts of a long one). Tests: shared `TableLayoutTest`, Android
   `PostBodyTest.aTableColumnIsAtLeastAsWideAsItsLongestWord`, iOS
   `RendererDemoUITests.testAWideTableShowsItsRowsWholeAndFitsItsLongestWord` (which also checks the sideways table
   is as tall as its rows: iOS clipped the header and last rows when a cell wrapped).
@@ -166,6 +177,20 @@ Embeds and audio
 - Speak audio (`metadata.speak.audio_url`): native player row with waveform, seek on tap, one active player at a time; inline audio tags are dropped.
 
 Comments differ only in width (`window - 68`, minus 44 past depth 2), video thumbnails instead of inline players, a paragraph tap that toggles the comment menu, and low-rated comments hidden behind a reveal button.
+
+### Room for text (`BodyRoom`)
+
+Text in a post, a comment or a wave keeps at least 90 dp or points (`BodyRoom.LEAST`), whatever it stands in. Both apps ask
+the shared `BodyRoom`:
+- A quote (45) or a list's marker box (30, a number of three digits or more takes what it needs) is drawn as long as 90 is
+  left inside. If not, what it holds stands in the room around it: a quote without its bar, a list item with its marker in
+  front of its text. In a body 328 wide that is the sixth quote or the eighth list, in one 196 wide the third quote.
+- A table's columns are as wide as what is in them needs, so in a cell the frames go by the width of the page, less the
+  padding (`TableLayout.Result.room`).
+- A reply is moved in by its level only as far as its text keeps that width (`BodyRoom.indent`): in a narrow window by less.
+
+Tests: shared `BodyRoomTest`, `TableLayoutTest`, and `NestedBodiesTest` / iOS `NestedBodiesTests`, which draw everything a
+body holds inside each other at the widths of a post, a wave and a third level reply.
 
 ## HTML to blocks (`BlockBuilder`)
 
@@ -187,7 +212,9 @@ Rules:
 - Paragraphs with no visible text are dropped; trailing line breaks are trimmed.
 - Unknown tags contribute their children. Past an element depth of 120 the walk goes on
   iteratively without adding marks or styles, still keeping text, breaks, block boundaries, links,
-  images, preview cards and embeds.
+  images, preview cards and embeds. So does what lies in more than `MAX_LEVELS` (20) quotes, lists,
+  tables, `<details>` or aligned parts inside each other: each level is a view inside a view, and
+  Markdown nests 10 at most.
 - Top-level containers are flattened so the lazy list stays lazy: their text blocks already carry
   the style, other blocks keep a one-block `Container` only when they need its alignment.
 - `waves = true`: two or more consecutive image-only `<p>` (whitespace between) become one
@@ -196,6 +223,33 @@ Rules:
   for iframes and for `<video>`: the first metadata image, as the RN app uses; a 3Speak player the one
   render-helper 2.6.0 `pickThreeSpeakThumbnail` picks (`ThreeSpeakThumbnail.pick`), the first when the proxy
   refuses that one.
+
+### Long blocks in parts (`BlockParts`)
+
+A body's top-level blocks are drawn as they come on screen, but each of them in one go. `BlockParts.of(blocks)`
+therefore cuts a quote, list, table or wrapper that holds more than about 120 lines (`MAX_WHOLE`; a picture, video or
+card counts 16, a chip 1) into parts of about 40 (`PART`), each a top-level block of its own. It runs where a body is made
+for a screen (`AppEnvironment.renderBody`, the editor's preview); Select text and the card texts read the whole blocks.
+Nobody sees the parts:
+- `Block.Cut` names the edges where a quote, list or table goes on in the part before or after it: no margin there. The
+  numbers go on (`ListBlock.start`), and an item that is cut itself (text, lists and quotes in it) keeps one marker.
+- The parts of a table share a `Table.Whole`: the columns of the whole table (`TableLayout.columns`, found on the render
+  thread) and one sideways scroll (Android one `ScrollState`, iOS `TableParts`, which moves their scroll views together).
+- A table row is never cut below 300 (`MAX_ROW`). A longer one, such as a whole post in one row of a layout table, goes on
+  in rows below it.
+- An `#id` link jumps to the part that holds the place.
+- Tests: `BlockPartsTest`, `LongBodyTest`, Android `BodyPartsTest` and iOS `BodyPartsTests` (a block in parts is drawn
+  pixel by pixel like the whole one).
+
+What is not lazy draws at most `BlockParts.PORTION` at once: 600 lines, or 37 pictures (an ordinary comment has a few dozen
+lines).
+- Android: a comment or a wave is one row of its list. A longer one shows its start and "More", which opens its own page
+  (`PostBody(onMore)`), where the body is lazy. iOS draws both as they are scrolled.
+- An opened spoiler (`DetailsView`): on Android each "More" adds a portion, on iOS a longer one is lazy.
+- The editor's preview is lazy like the post screen.
+- Tests: `BodyPartsTest`, `Gaps2FlowsTest.aVeryLongCommentShowsItsStartAndMoreOpensItsPage`,
+  `WavesFlowsTest.aVeryLongWaveShowsItsStartAndMoreOpensItsThread`, `EditorFlowsTest.aLongPostIsPreviewedToItsEnd`, iOS
+  `BodyPartsTests.testALongSpoilerIsDrawnAsItIsScrolled`.
 
 ### Safety (`SafeTarget`)
 
@@ -209,14 +263,16 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
   hashtags as `#[-a-z\d]+`). Filter: `[a-z_]{1,24}`, else dropped. Community: `hive-` + digits.
   Permlink: `[a-z0-9-]{1,256}`. YouTube id: `[A-Za-z0-9_-]{11}`; start time clamped to >= 0.
 - Post preview cards (`data-is-inline="true"`) need a valid author and permlink (after the
-  anchored `#@a/p` and `?query` handling); `href` kept only when http(s).
+  anchored `#@a/p`, read from `data-href` too since render-helper cuts it, and `?query` handling);
+  `href` kept only when http(s).
 - Embeds (iframes, video links, `<video>`): the player URL must pass render-helper's
   `EmbedSrc.isAllowedEmbedSrc`. A video link with neither an allowed player nor a valid YouTube id
   shows its label text only. `<video>` with a non-allowlisted source is dropped as in the RN app
   (its fallback text shows).
 - Images: `http`/`https` only. Thumbnails and posters must already be served by the image proxy
   (`images.ecency.com`, `i.ecency.com` or `proxyBase`); others are dropped for the metadata
-  fallback, so the reader's device never fetches an author-chosen tracking URL.
+  fallback, so the reader's device never fetches an author-chosen tracking URL. The address the apps
+  load for an image block (`ImageProxy.bodyVariant`) is one address on the image server that serves it.
 
 | HTML | Block / Inline | LinkTarget on tap |
 |---|---|---|
@@ -230,7 +286,7 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
 | `a.markdown-tag-link` whose text is `#data-tag` (any case) | `Tag(tag, data-filter)` chip | (chip) `Tag` |
 | `a.markdown-tag-link` with other text | `Link` | `Tag(data-tag, data-filter)` |
 | `a.markdown-community-link` | `Link` | `Community(data-community, data-filter)` |
-| `a.markdown-post-link` `data-is-inline="true"` (no image inside) | `PostPreview(author, permlink, data-href, card)` (`card`: `links_meta` text) | `Post` (card) |
+| `a.markdown-post-link` `data-is-inline="true"` (no image inside) | `PostPreview(author, permlink, data-href, card)` (`card`: `links_meta` text); after `MAX_CARDS` in a body a `Link` | `Post` (card) |
 | `a.markdown-post-link` otherwise | `Link` | `Post(author, permlink)`; anchored `#@a/p` and `?query` handled as linkDataParser; invalid: `External(data-href)` |
 | `a.markdown-external-link` with `data-youtube` | `Link` | `Youtube(id, parseInt(data-start-time) or 0)` |
 | `a.markdown-external-link`, `a.markdown-witnesses-link`, `a.markdown-proposal-link` | `Link` | `External(data-href)` or `AppUri` |
@@ -248,7 +304,7 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
 | `div.pull-left`, `div.pull-right`, plain `div` | transparent (not honoured, as in the RN app) | |
 | `blockquote` | `Quote` | |
 | `ul` / `ol` (`start`), `li` | `ListBlock(ordered, start, items)`; content between items joins the item above; a lone `li` is a one-item list | |
-| `table`, `thead`/`tbody`/`tfoot`, `tr`, `th`/`td` | `Table(rows)`, `Cell(header = th)`; stray content in a row becomes a cell; outside rows it ends the table and later rows start a new one (document order kept) | |
+| `table`, `thead`/`tbody`/`tfoot`, `tr`, `th`/`td` | `Table(rows)`, `Cell(header = th)`, one more for each `MAX_COLUMNS` columns; stray content in a row becomes a cell; outside rows it ends the table and later rows start a new one (document order kept) | |
 | `details` / `summary` | `Details(summary, blocks)` (summary only as first child; render-helper's sanitizer strips both today) | |
 | `pre` | `Code(textContent)` | |
 | `hr` | `Rule` | |
@@ -299,6 +355,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | `@user` chip: hairline `$iconColor` pill, 18 high, 12pt link label, round small avatar | Done | Done | Placeholder disc until the avatar loads. iOS draws the chip into an `NSTextAttachment` image and redraws once `AvatarCache` has the avatar. PostBodyTest, PostRenderTests. |
 | `#tag` chip | Done | Done | |
 | More than 100 chips in one paragraph | Links | Links | Beyond RN: past `MAX_PARAGRAPH_CHIPS` (shared `chipsCapped`) every `@user` / `#tag` of the paragraph draws as a link with its text and still opens its target. A post tagging 2,257 accounts in one paragraph held the iOS main thread for seconds laying out the chip attachments (2.4 s in `PostRenderTests.testAParagraphTaggingThousandsDrawsThemAsLinks`, 58 ms as links; 100 chips take 7 ms). Tests: shared `ChipCapTest`, Android `SelectTextFlowsTest.aParagraphTaggingThousandsDrawsThemAsLinks`. |
+| More than 500 styled pieces in one paragraph | First 500 | First 500 | Past `MAX_PARAGRAPH_STYLES` (shared `drawnInlines`, which both apps ask) the later bold, italic, code or otherwise marked pieces of the paragraph draw as plain text; links stay links. Tests: shared `ChipCapTest`, Android `SelectTextFlowsTest.aParagraphDrawsALimitedNumberOfStyles`. |
 | More than 100 links in one paragraph | Tap handler | n/a | Past `MAX_PARAGRAPH_LINKS` (`InlineText.kt`) a paragraph's (or `<details>` summary's) links are link-coloured text with a plain `link` annotation, and `linkTaps` opens the one under a tap through the text layout: only inside that character's box (no link from a centred line's margin or the next link's edge), not after a long press, and any other tap still reaches the paragraph tap or clears a selection. Compose restyles the whole text and measures each `LinkAnnotation`'s shape once per link on the main thread, so the links past the chip cap froze 4.0.2 on such posts (#3809). These links are not separate TalkBack nodes. iOS links are text attributes and need no cap. Tests: Android `SelectTextFlowsTest.aParagraphTaggingThousandsDrawsThemAsLinks`, `PostBodyTest.pastTheLinkCapATapOpensTheTappedLink*`. |
 | Link taps map to `LinkTarget` | Done | Done | iOS resolves taps itself (TextKit hit test, custom attribute), never via UIKit link handling. |
 | Paragraph long-press gives plain text | Done | Done | Shared `plainText()`. PostBodyTest, RendererDemoUITests. |
@@ -314,6 +371,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | Video thumbnail 16:9 (3Speak 4:3), play button | Done | Done | Inline YouTube player in posts: not yet. |
 | Post preview card | Done | Done | Title, summary and thumbnail of the linked post, read when the card shows (`PostLinkCards`, #3705); the linking post's `links_meta` text until then. See README "Post link cards". |
 | Details / spoiler | Done | Done | iOS summary is plain text (chips not separately tappable). |
+| Very long comment or wave | Start and "More" | Done | Beyond RN, which drew all of it at once: see "Long blocks in parts". |
 | Waves image grid | Done | Done | Switched on for wave bodies in #3787 (it had been ported but never used), drawn as a carousel; hidden mode: one placeholder for the set. |
 | Speak audio player | Done | Done | See "Speak voice posts". The renderer demo ends with a sample player (no stream). |
 | Comment mode (narrower width, paragraph tap toggles menu, low-rated reveal) | Not started | Not started | |
@@ -326,4 +384,4 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 
 Preview app switches: Android `adb shell am start -n app.esteem.mobile.android/com.ecency.app.MainActivity --ez showImages false`;
 iOS `xcrun simctl launch <udid> app.esteem.mobile.ios -showImages NO` (and `-skipBlocks N` to start lower in the sample).
-Extra sample blocks for these checks live in `RendererSamples.extras` (GIF, five-column table, justified text, chips).
+Extra sample blocks for these checks live in `RendererSamples.extras` (GIF, five-column table, justified text, chips, spoiler).

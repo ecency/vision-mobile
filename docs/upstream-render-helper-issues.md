@@ -1,7 +1,7 @@
 # Upstream issues found while porting @ecency/render-helper
 
 Found during the native port (oracle: `@ecency/render-helper` 2.5.41). Each item says what the
-native port does instead, so the deviation is deliberate and tested. Status as of 2.6.0 under each.
+native port does instead, so the deviation is deliberate and tested. Status as of 2.6.5 under each.
 
 ## Iframe allow list is skipped by the sanitize-only fallback
 
@@ -87,10 +87,8 @@ allow list accept what `iframe()` emits (and normalize case in `iframe()`).
 **What happens.** `text()` replaces a text node by a wrapper span holding the linkified HTML, and
 `traverse()` then recurses into that span. When linkify only changes the start of the text (a run
 of `#a#a#a...` links one tag per pass), the remainder becomes a new text node inside the new
-span, so every tag adds a nesting level and re-processes the rest of the body: quadratic work, and
-recursion one frame per level. Around 5,000 levels V8 overflows its stack, `markdownToHTML` catches
-the RangeError, retries on the repaired body, overflows again and returns the sanitized markdown.
-A 60 KB body of tags takes several seconds before that happens.
+span, so every tag adds a nesting level. Around 5,000 levels `markdownToHTML` returns the sanitized
+markdown.
 
 **Suggested upstream fix.** Linkify the whole text node in one pass (or loop over the remainder
 instead of recursing), and give `traverse()` an explicit depth limit.
@@ -103,13 +101,12 @@ but linkified in Node; Hermes has its own limit. Tested in `PathologicalRenderTe
 
 **Status (2.5.45, #1920): fixed upstream.** Adjacent tag and mention runs are linked in one pass and traverse has a 2,000-level cap that flattens deeper subtrees to text. Ported (`Traverse.MAX_DEPTH` is now 2,000, no sanitize-only fallback).
 
-## Deep nesting overflows the stack in the repair step
+## Deep nesting in the repair step
 
-**Where.** The htmlparser2 repair path of `markdownToHTML` (dom-serializer is recursive).
+**Where.** The htmlparser2 repair path of `markdownToHTML`.
 
-**What happens.** Bodies nested a few thousand elements deep (around 2,500 to 5,000 in Node)
-overflow the stack while serializing the repaired tree, and the result falls back to
-sanitize-only output (with the iframe gap above). Not a security issue on its own.
+**What happens.** A body nested a few thousand elements deep comes back as sanitize-only output. Not a security
+issue: the sanitizer runs last on every path.
 
 **Native port.** Repairs iteratively and returns the repaired body with every element closed
 (`DomGoldenTest.deepNestingPastTheJsStackIsRepaired`).
@@ -147,9 +144,10 @@ entities back from the parser's own code tokens (`Markdown.restoreCodeEntities`;
 destinations keep their source undecoded (`InlineRules.undecodedAngleDestination`, read where the native links and
 reference rules parse them instead of re-walking the source as upstream's wrappers do), refused iframes go whole
 (`HtmlSanitizer.dropRefusedIframes`), `Helper.imageUrlEnd` drops an unbalanced trailing `)`, `DAPPLR_REGEX` takes any
-label chain and the allow list also requires it. 2.5.54 rejects only the render's chosen delimiter (and a zero-width
-space) in an in-site path (`RenderContext.placeholderDelimiter`, per render instead of upstream's module global, so
-concurrent renders never share it). Goldens: `rules2554` in `generate-transform-fixtures.mjs`, the untransformed
+label chain and the allow list also requires it (since 2.6.5 a frame of that player is a link and both rules are gone).
+2.5.54 rejects only the render's chosen delimiter (and a zero-width space) in an in-site path
+(`RenderContext.placeholderDelimiter`, per render instead of upstream's module global, so concurrent renders never
+share it). Goldens: `rules2554` in `generate-transform-fixtures.mjs`, the untransformed
 cases in `generate-dom-fixtures.mjs`.
 
 ## Follow-ups to the entity and render edges (#2156 to #2160, #2167, #2169, #2170, #2174)
