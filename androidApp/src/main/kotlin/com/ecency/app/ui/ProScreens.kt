@@ -121,12 +121,12 @@ private fun ProSheet(model: ProModel, onOpenUrl: (String) -> Unit) {
                     if (s.buying) Spinner(Modifier.testTag("proBuying"), size = 18.dp, color = Color.White)
                     else Text(s.buyLabel.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold)
                 }
-                s.loadingPrice -> Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
+                s.isLoading -> Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
                     Spinner(size = 24.dp)
                 }
                 s.unavailable && !s.purchased -> Text(ProCopy.UNAVAILABLE, color = colors.darkGray, modifier = Modifier.padding(top = 16.dp).testTag("proUnavailable"))
-                // the store could not be asked: the failure and a retry (#3703)
-                s.priceFailed && !s.purchased -> LoadFailedRow(model::loadPrice, "proPrice")
+                // the store or the membership could not be asked: the failure and a retry (#3703)
+                s.loadFailed && !s.purchased -> LoadFailedRow(model::reload, "proPrice")
             }
             TextButton(onClick = model::dismiss, modifier = Modifier.align(Alignment.End).padding(top = 8.dp).heightIn(min = 48.dp).testTag("proClose")) {
                 Text(ProCopy.CLOSE, color = colors.blueText)

@@ -885,7 +885,7 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             val o = prefs.getString(PRO_PAID)?.let { SafeJson.parseOrNull(it, 3) }.obj() ?: return emptyMap()
             return o.entries.mapNotNull { (user, v) ->
                 val e = v.obj() ?: return@mapNotNull null
-                user to ProPurchase(ProProgress.DELIVERED, extending = e.long("x") == 1L, e.long("t") ?: 0)
+                user to ProPurchase(ProProgress.DELIVERED, extending = e.long("x") == 1L, e.long("t") ?: 0, endedBefore = e.long("e"))
             }.toMap()
         }
 
@@ -894,7 +894,9 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
             val before = proPaid(prefs)
             val all = if (paid == null) before - user else before + (user to paid)
             if (all == before) return
-            val json = buildJsonObject { all.forEach { (u, p) -> put(u, buildJsonObject { put("t", p.atMillis); if (p.extending) put("x", 1) }) } }
+            val json = buildJsonObject {
+                all.forEach { (u, p) -> put(u, buildJsonObject { put("t", p.atMillis); if (p.extending) put("x", 1); p.endedBefore?.let { put("e", it) } }) }
+            }
             prefs.putString(PRO_PAID, if (all.isEmpty()) null else json.toString())
         }
 

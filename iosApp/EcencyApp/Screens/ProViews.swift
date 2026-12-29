@@ -120,13 +120,13 @@ struct ProSheet: View {
                         .disabled(!s.canBuy)
                         .padding(.top, 8)
                         .accessibilityIdentifier("pro-buy")
-                    } else if s.loadingPrice {
+                    } else if s.isLoading {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 8)
                     } else if s.unavailable && !s.purchased {
                         Text(copy.UNAVAILABLE).scaledFont(14).foregroundStyle(theme.secondary).accessibilityIdentifier("pro-unavailable")
-                    } else if s.priceFailed && !s.purchased {
-                        // the store could not be asked: the failure and a retry (#3703)
-                        LoadFailedRow(id: "pro-price") { model.loadPrice() }
+                    } else if s.loadFailed && !s.purchased {
+                        // the store or the membership could not be asked: the failure and a retry (#3703)
+                        LoadFailedRow(id: "pro-price") { model.reload() }
                     }
                 }
                 .padding(16)

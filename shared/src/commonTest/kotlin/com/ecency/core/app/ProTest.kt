@@ -658,6 +658,85 @@ class ProTest {
         m.close()
     }
 
+    private fun ends(year: Int) = """{"active":true,"expires":"$year-07-27T00:00:00+00:00"}"""
+    private fun millis(year: Int) = kotlin.time.Instant.parse("$year-07-27T00:00:00Z").toEpochMilliseconds()
+
+    /** Ecency adds the paid year from a queue, some seconds after it took the order. */
+    @Test
+    fun anExtensionShowsItsNewEndDateOnceEcencyAddedIt() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.open()
+        m.buy()
+        testScheduler.runCurrent()
+        assertTrue(m.current.succeeded)
+        testScheduler.advanceTimeBy(6_000)
+        assertEquals(millis(2027), m.current.expiresMillis, "not added yet")
+        // the buyer closes the sheet: the card shows the date as well
+        m.dismiss()
+        testScheduler.runCurrent()
+        assertEquals(millis(2027), m.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        testScheduler.advanceTimeBy(30_000)
+        assertEquals(millis(2028), m.current.expiresMillis)
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice), "nothing more is asked once it moved")
+        m.close()
+    }
+
+    /** The date did not move in any of the looks: the next opening of the sheet looks again, also after a restart. */
+    @Test
+    fun anExtensionThatIsAddedLateShowsWhenTheSheetOpensAgain() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val prefs = InMemoryPrefs()
+        val r = rig(prefs = prefs)
+        val m = pro(r)
+        m.buy()
+        testScheduler.advanceUntilIdle()
+        assertEquals(millis(2027), m.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        m.open()
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        m.close()
+        proStatus[alice] = ends(2027)
+        val again = pro(rig(prefs = prefs))
+        assertEquals(millis(2027), again.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        again.open()
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), again.current.expiresMillis)
+        again.close()
+    }
+
+    /** Neither the list nor the account's own status answered: a member is not sold a second membership by mistake. */
+    @Test
+    fun nothingIsOfferedWhileNobodyKnowsWhetherTheAccountIsAMember() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        statusDown = true
+        val r = rig()
+        val served = r.app.authBackend.rest!!
+        r.app.authBackend.rest = { req -> if (req.url.endsWith("/private-api/pro-members")) HttpResult(503, "") else served(req) }
+        val m = pro(r)
+        assertFalse(m.current.member)
+        assertFalse(m.current.showBuy)
+        assertEquals(ProCopy.CARD_PLAIN, m.current.cardText)
+        assertTrue(m.current.loadFailed, "the sheet says so, with a retry")
+        statusDown = false
+        m.open()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.member)
+        assertFalse(m.current.loadFailed)
+        assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+        assertTrue(m.current.canBuy)
+        m.close()
+    }
+
     /** Ecency took it and the account closed the welcome. The store, which could not finish it then, lists it at the next look. */
     @Test
     fun aPurchaseTheAccountSawIsFinishedWithoutAnotherWord() = runTest {

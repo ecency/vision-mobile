@@ -2,6 +2,11 @@ package com.ecency.core.app
 
 import com.ecency.core.api.wallet.ProMembership
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -27,7 +32,17 @@ class AvatarStamps internal constructor(dispatchers: AppDispatchers) : StateMode
  */
 class ProMembersModel internal constructor(private val env: AppEnvironment) : StateModel<Set<String>>(emptySet(), env.dispatchers) {
     private var job: Job? = null
-    private var loaded = false
+    private val mutableLoaded = MutableStateFlow(false)
+    private var loaded by mutableLoaded::value
+
+    /** What each account's own status said last: when its membership ends, null without one. No entry: it did not answer yet. */
+    private val mutableEnds = MutableStateFlow<Map<String, Long?>>(emptyMap())
+    internal val ends: StateFlow<Map<String, Long?>> = mutableEnds.asStateFlow()
+    private var reads = 0
+    private val landed = mutableMapOf<String, Int>()
+
+    /** Emits when [isPro], [isKnown] or [endsAt] may say something else. */
+    internal val changes: Flow<Unit> = combine(state, mutableLoaded, ends) { _, _, _ -> }
 
     /** When the last read failed (0: none), so a failure is not retried by every row that appears. */
     private var failedAt = 0L
@@ -53,9 +68,27 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
 
     fun isPro(username: String): Boolean = username.lowercase() in current
 
-    /** [username]'s own membership, which no cache holds back: an active one is a member everywhere from now on. Main thread. */
-    internal suspend fun membership(username: String): ProMembership? =
-        env.walletApi.proMembership(username)?.also { m -> if (m.active) setState { it + username.lowercase() } }
+    /** Whether the list or the account's own status said if [username] is a member. */
+    internal fun isKnown(username: String): Boolean = loaded || username.lowercase() in ends.value
+
+    /** When [username]'s membership ends, by its own status. */
+    internal fun endsAt(username: String): Long? = ends.value[username.lowercase()]
+
+    /**
+     * [username]'s own membership, which no cache holds back: an active one is a member everywhere from now on. An answer
+     * that a later read overtook moves no date back. Main thread.
+     */
+    internal suspend fun membership(username: String): ProMembership? {
+        val user = username.lowercase()
+        val read = ++reads
+        val m = env.walletApi.proMembership(username)
+        if (read > (landed[user] ?: 0)) {
+            landed[user] = read
+            mutableEnds.value += user to m?.takeIf { it.active }?.expiresMillis
+        }
+        if (m?.active == true) setState { it + user }
+        return m
+    }
 
     companion object {
         /** After a failed read, the roster is asked again only after this pause (not by every row that appears). */
