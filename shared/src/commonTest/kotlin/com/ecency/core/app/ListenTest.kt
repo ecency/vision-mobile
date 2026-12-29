@@ -180,6 +180,27 @@ class ListenTest {
         listOf(comment, empty, thai, analysed, short).forEach { it.close() }
     }
 
+    /** The audio is made of the text that was taken down: no bar, and nothing is asked. An open bar goes the same way. */
+    @Test
+    fun aPostThatWasTakenDownHasNoAudio() = runTest {
+        val w = World(this)
+        w.status = { HttpResult(200, READY) }
+        val listed = w.post().copy(title = "", body = "Content is not available", updated = "", isTakenDown = true)
+        val m = w.model(listed)
+        assertTrue(m.current.hidden)
+        assertFalse(m.current.showsPlayer)
+        assertTrue(w.statusCalls().isEmpty(), "nothing is asked for it")
+        val open = w.model()
+        assertTrue(open.current.showsPlayer)
+        val asked = w.statusCalls().size
+        open.start(listed)
+        w.idle()
+        assertTrue(open.current.hidden)
+        assertNull(open.current.status, "its tracks go with it")
+        assertEquals(asked, w.statusCalls().size)
+        listOf(m, open).forEach { it.close() }
+    }
+
     @Test
     fun theReaderSendsTheTokenAndThePlaceInLineThenProgressThenTheTracks() = runTest {
         val w = World(this)

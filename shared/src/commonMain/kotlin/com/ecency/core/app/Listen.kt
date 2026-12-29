@@ -445,7 +445,9 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
 
     /** The script guess for the current body is in (the bar stays hidden until it is). */
     private var guessed = false
-    private var comment = false
+
+    /** A comment (as RN), or a post that was taken down: its audio is the text that went. No bar, and nothing is asked. */
+    private var noAudio = false
     private var statusJob: Job? = null
 
     /** The reader's unlock key for this post while its outcome is unknown ([ListenUnlocks]), else null (tests). */
@@ -474,7 +476,11 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         val previous = this.post
         if (previous != null && previous.updated == post.updated && previous.body == post.body) return
         this.post = post
-        comment = !post.parentAuthor.isNullOrEmpty() || post.depth > 0
+        noAudio = !post.parentAuthor.isNullOrEmpty() || post.depth > 0 || post.isTakenDown
+        if (post.isTakenDown) {
+            statusJob?.cancel()
+            setState { it.copy(status = null) }
+        }
         if (previous?.body != post.body) guessed = false
         setState { it.withHidden() }
         scope.launch {
@@ -517,7 +523,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
         val p = post
         val s = status
         val analysedSupported = s != null && s.status != ListenStatus.UNSUPPORTED && s.languages.isNotEmpty()
-        val hide = p == null || !guessed || comment || p.body.isEmpty() || s?.status == ListenStatus.UNSUPPORTED || (unreadable && !analysedSupported)
+        val hide = p == null || !guessed || noAudio || p.body.isEmpty() || s?.status == ListenStatus.UNSUPPORTED || (unreadable && !analysedSupported)
         return copy(hidden = hide)
     }
 
@@ -553,7 +559,7 @@ class ListenModel internal constructor(private val env: AppEnvironment, val key:
     /** (Re)starts the status loop: ask, then ask again every [POLL_MILLIS] while the audio is made. */
     private fun loadStatus(afterMillis: Long = 0) {
         // RN asks nothing for a comment (the query is disabled)
-        val p = post?.takeIf { !comment } ?: return
+        val p = post?.takeIf { !noAudio } ?: return
         statusJob?.cancel()
         if (renewalJob?.isActive == true) {
             // the renewal brings the status itself; anything else waits for its end
