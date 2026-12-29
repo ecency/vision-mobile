@@ -55,6 +55,8 @@ class CopyCatalogTest {
             "OwnerKeyCopy.note(${question.kind})" to { OwnerKeyCopy.note(question) },
             "OwnerKeyCopy.removeBody(${question.kind})" to { OwnerKeyCopy.removeBody(question) },
         )
+    } + (JournalOutcome.entries + null).map {
+        "JournalEntry.message($it)" to { JournalEntry(account = "7", actionId = "7", txId = "7", expiration = "7", operation = "transfer", outcome = it).message }
     } + listOf(
         "PaidCopy.POINTS" to { PaidCopy.POINTS },
         "PaidCopy.CHECK_AGAIN" to { PaidCopy.CHECK_AGAIN },

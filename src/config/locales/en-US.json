@@ -3375,6 +3375,7 @@
     "send_journal": {
       "your_from_went_through": "Your {label} from @{account} went through.",
       "not_sent": "Your {label} from @{account} did not go through. Nothing was sent; you can start it again.",
+      "unconfirmed": "Could not confirm whether your {label} from @{account} went through. Please check your wallet or history; start it again only if it is not there.",
       "checking_whether_your_from": "Checking whether your {label} from @{account} went through. Please check your wallet before sending it again."
     },
     "signing": {

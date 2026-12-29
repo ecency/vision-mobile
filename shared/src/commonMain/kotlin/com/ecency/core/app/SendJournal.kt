@@ -58,7 +58,7 @@ data class JournalEntry(
         get() = when (outcome) {
             JournalOutcome.WENT_THROUGH -> L.native.sendJournal.yourFromWentThrough(label = label, account = account)
             JournalOutcome.NOT_SENT -> L.native.sendJournal.notSent(label = label, account = account)
-            JournalOutcome.UNCONFIRMED -> "Could not confirm whether your $label from @$account went through. Please check your wallet or history; start it again only if it is not there."
+            JournalOutcome.UNCONFIRMED -> L.native.sendJournal.unconfirmed(label = label, account = account)
             null -> L.native.sendJournal.checkingWhetherYourFrom(label = label, account = account)
         }
 }
