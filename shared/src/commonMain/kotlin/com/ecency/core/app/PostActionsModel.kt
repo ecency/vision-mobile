@@ -342,7 +342,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 val parent = env.api.posts.getPost(post.parentAuthor.orEmpty(), post.parentPermlink.orEmpty(), user, true)
                     ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.postActions.parentPostNotFound, false))
                 // the pin writes the parent again: the notice that stands for its text would be saved over it
-                if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
+                if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.reading.postTakenDown, false))
                 broadcast(user, PostActionOps.pinReply(parent, if (item == PostMenuItem.PIN_REPLY) post else null))
                 env.ui.toast(SUCCESSFUL)
                 changed(parent.key)

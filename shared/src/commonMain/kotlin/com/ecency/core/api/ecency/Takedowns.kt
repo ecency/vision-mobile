@@ -77,7 +77,7 @@ class Takedowns(
      */
     fun shown(post: Post): Post {
         if (hidesPost(post.author, post.permlink)) {
-            return post.copy(title = "", body = L.post.removedHint, metadata = PostMetadata(), updated = "", crossPostOriginal = null, isTakenDown = true)
+            return post.copy(title = "", body = L.native.reading.postTakenDown, metadata = PostMetadata(), updated = "", crossPostOriginal = null, isTakenDown = true)
         }
         val quoted = post.crossPostOriginal ?: return post
         val shown = shown(quoted)

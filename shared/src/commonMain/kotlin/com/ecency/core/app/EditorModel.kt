@@ -693,7 +693,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
         if (p.author != owner) throw AppException(AppError(ErrorKind.AUTH, L.native.editor.youCanOnlyEdit, false))
         // the notice that stands for its text would be saved over it
-        if (p.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
+        if (p.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.reading.postTakenDown, false))
         post = p
         openedFromLocal = env.api.posts.localPost(p.key)?.let { it.updated == p.updated } == true
         if (p.depth > 0) setState { it.copy(kind = EditorKind.EDIT_REPLY) }

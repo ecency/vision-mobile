@@ -68,7 +68,7 @@ data class PostState(
     val bodyCover: PostCard? = null,
 ) {
     /** What a screen without a post says ([notFound]). */
-    val missingText: String get() = if (takenDown) L.post.removedHint else ReadingUiCopy.THIS_POST_DOES_NOT
+    val missingText: String get() = if (takenDown) L.native.reading.postTakenDown else ReadingUiCopy.THIS_POST_DOES_NOT
 }
 
 /**

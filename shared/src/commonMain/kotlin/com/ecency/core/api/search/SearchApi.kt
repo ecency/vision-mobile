@@ -127,7 +127,7 @@ class SearchApi(
 
     /** A hit that is taken down keeps its place, with the notice for its text (SDK maskDmcaSearchResult). */
     private fun shown(hit: SearchHit): SearchHit =
-        if (takedowns?.hidesPost(hit.author, hit.permlink) == true) hit.copy(title = "", snippet = L.post.removedHint, imageUrl = "") else hit
+        if (takedowns?.hidesPost(hit.author, hit.permlink) == true) hit.copy(title = "", snippet = L.native.reading.postTakenDown, imageUrl = "") else hit
 
     /**
      * @ecency/sdk getSearchPathQueryOptions: `POST {host}/search-api/search-path` with `{q}`, the `author/permlink`
