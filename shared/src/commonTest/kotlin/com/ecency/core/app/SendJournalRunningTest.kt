@@ -7,6 +7,7 @@ import com.ecency.core.hive.ChainTime
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.InMemorySecureStore
 import com.ecency.core.secure.SecureStoreException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -323,6 +324,26 @@ class SendJournalRunningTest {
         pass(1_000)
         assertNull(w.asked())
         assertIs<SendPhase.Done>(w.env.walletSends.phase("a2"))
+    }
+
+    /** A send still asking the chain writes what it hears; the logout stops it before it clears what is kept of the account. */
+    @Test
+    fun aLogoutLeavesNothingOfASendInTheJournal() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = lost
+        w.statusAnswer = { "\"unknown\"" }
+        send(w)
+        pass(100_000)
+        assertIs<SendPhase.Checking>(w.env.walletSends.phase("a1"))
+        val asked = CompletableDeferred<Unit>()
+        w.gates["transaction_status_api.find_transaction"] = asked
+        pass(30_000)
+        w.app.store.beforeGet = { if (it == SendJournal.ENTRY) asked.complete(Unit) }
+        w.env.session.logout(w.user)
+        pass(1_000)
+        w.app.store.beforeGet = null
+        assertNull(w.app.store.getString(SendJournal.ENTRY))
+        assertEquals(emptyList(), w.env.sendJournal.current.entries)
     }
 
     /** The screen stops waiting after a quarter of an hour, and nobody knows more than before. */

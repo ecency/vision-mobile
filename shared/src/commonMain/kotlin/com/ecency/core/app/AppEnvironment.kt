@@ -704,18 +704,19 @@ class AppEnvironment(
         guardedStep { if (drafts == null) localDrafts.clearAll() else drafts.forEach { localDrafts.clear(it) } }
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { paidIntents.forget(drafts) } }
         guardedStep { dictationRecorder?.let { DictationClips.purgeLeft(it, drafts) } }
-        // the restart journal names the account: it leaves with it (a wipe clears the store, this the memory)
+        // nothing signs again for an account that left (a pending holds its key in memory)
+        guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { walletSends.accountsLeft(drafts) } }
+        // nor does a broadcast retry the broadcaster keeps after a network error (it holds the key too)
+        guardedStep { if (drafts == null) api.broadcaster.clear() else drafts.forEach { api.broadcaster.forgetAccount(it) } }
+        // the restart journal names the account: it leaves with it (a wipe clears the store, this the memory), after its
+        // sends stopped: one still asking the chain would write its entry back
         guardedStep { sendJournal.forget(drafts) }
         // the exchange deposit memos it sent go with it
         guardedStep { exchangeMemos.forget(drafts) }
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { pointActivities.forget(drafts) } }
-        // nothing signs again for an account that left (a pending holds its key in memory)
-        guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { walletSends.accountsLeft(drafts) } }
-        // so do its pending swaps (WalletModel saves them across restarts), after its sends stopped: a send's outcome
+        // its pending swaps too (WalletModel saves them across restarts), after its sends stopped: a send's outcome
         // can no longer record one
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { wallet.forgetSwaps(drafts) } }
-        // nor does a broadcast retry the broadcaster keeps after a network error (it holds the key too)
-        guardedStep { if (drafts == null) api.broadcaster.clear() else drafts.forEach { api.broadcaster.forgetAccount(it) } }
         // a chat token never outlives its account (RN setChatApiToken(null) + clearMattermostBootstrapCache on logout)
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { chat.forget(drafts) } }
         // no Listen audio, lock screen card, media notification or dictation outlives the account that was current
