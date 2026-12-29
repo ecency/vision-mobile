@@ -1272,12 +1272,25 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
+    /**
+     * Reads the newest reels again, until a page holds one of the list (as [WavesFeedModel]'s refetch, and as many pages
+     * at most), so that none posted in between is left out.
+     */
     private suspend fun refetchFirstPage() {
         if (!current.loaded || job?.isActive == true) return
         val user = env.session.current.username
         val startedIn = generation
+        val newest = WavesPager { cursor -> env.waves.api.shorts(WavesFeedParams(observer = user), cursor) }
+        val shown = current.items.map { it.key }.toHashSet()
         val fresh = try {
-            build(visible(env.waves.api.shorts(WavesFeedParams(observer = user)).entries), user)
+            val read = mutableListOf<WaveEntry>()
+            var pages = 0
+            do {
+                val page = newest.loadMore()
+                read += page
+                pages++
+            } while (shown.isNotEmpty() && page.none { it.post.key in shown } && !newest.isEndReached && pages < WavesFeedModel.MAX_REFETCH_PAGES)
+            build(visible(read), user)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

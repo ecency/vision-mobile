@@ -1721,6 +1721,78 @@ class WavesModelsTest {
         shorts.close()
     }
 
+    /** Back after a while: the reels posted meanwhile all come, below the ones that are there, so that the one on screen stays. */
+    @Test
+    fun noReelIsLeftOutBetweenTheNewestAndTheOnesReadBefore() = runTest {
+        val backend = Backend()
+        var newest = 30
+        var fails: (String) -> Boolean = { false }
+        backend.shorts = { url ->
+            if (fails(url)) error("no connection")
+            val from = Regex("cursor=c-s(\\d+)").find(url)?.let { it.groupValues[1].toInt() - 1 } ?: newest
+            (from downTo maxOf(1, from - 19)).joinToString(",", "[", "]") { short("a", "s$it") }
+        }
+        fun calls() = backend.sent.count { it.contains("/waves/shorts") }
+        val shorts = ShortsModel(app(backend).env)
+        fun minute() {
+            testScheduler.advanceTimeBy(WavesFeedModel.REFETCH_MILLIS)
+            testScheduler.runCurrent()
+        }
+        fun shown() = shorts.current.items.map { it.key.permlink.drop(1).toInt() }
+        try {
+            shorts.start()
+            shorts.setFocused(true)
+            testScheduler.runCurrent()
+            assertEquals((30 downTo 11).toList(), shown())
+            minute()
+            assertEquals(2, calls(), "one page is enough")
+            newest = 72
+            minute()
+            assertEquals((30 downTo 11) + (72 downTo 31), shown())
+            assertEquals(5, calls(), "read on until they meet")
+            // half of them did not arrive: the next minute brings all
+            newest = 100
+            fails = { "cursor=" in it }
+            minute()
+            assertEquals(62, shown().size)
+            fails = { false }
+            minute()
+            assertEquals((11..100).toSet(), shown().toSet())
+            assertEquals(90, shown().size)
+            // far apart: as many pages as a wave list reads, no more
+            newest = 300
+            val before = calls()
+            minute()
+            assertEquals(before + WavesFeedModel.MAX_REFETCH_PAGES, calls())
+        } finally {
+            shorts.close()
+        }
+    }
+
+    /** With no reel to show there is none to meet: the newest page alone is asked for. */
+    @Test
+    fun withoutAReelOnlyTheNewestPageIsReadAgain() = runTest {
+        val backend = Backend()
+        val app = app(backend)
+        backend.shorts = { url ->
+            val from = Regex("cursor=c-s(\\d+)").find(url)?.let { it.groupValues[1].toInt() - 1 } ?: 90
+            (from downTo from - 19).joinToString(",", "[", "]") { short("a", "s$it", video = false) }
+        }
+        val shorts = ShortsModel(app.env)
+        try {
+            shorts.start()
+            shorts.setFocused(true)
+            testScheduler.runCurrent()
+            assertEquals(emptyList(), shorts.current.items)
+            val asked = backend.sent.count { it.contains("/waves/shorts") }
+            testScheduler.advanceTimeBy(WavesFeedModel.REFETCH_MILLIS)
+            testScheduler.runCurrent()
+            assertEquals(asked + 1, backend.sent.count { it.contains("/waves/shorts") })
+        } finally {
+            shorts.close()
+        }
+    }
+
     @Test
     fun theReelsStartOverForAnotherAccount() = runTest {
         val backend = Backend()
