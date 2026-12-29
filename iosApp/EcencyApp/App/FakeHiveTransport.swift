@@ -251,12 +251,24 @@ final class FakeHiveTransport: NSObject, RpcTransport {
 
     /// Debug `-fakeFeedSize N`: a first page of N posts (at least 6), for the scroll tests that need a long list.
     static func feed(tag: String? = nil, author: String? = nil) -> [[String: Any]] {
-        (1...max(6, UserDefaults.standard.integer(forKey: "fakeFeedSize"))).map { i in
+        var posts: [[String: Any]] = (1...max(6, UserDefaults.standard.integer(forKey: "fakeFeedSize"))).map { i in
             let a = author ?? authors[(i - 1) % authors.count]
             // the second post lists three images: its card is a carousel (#3787)
             return entry(author: a, permlink: "fake-post-\(i)", title: "Fixture post number \(i)", children: 4, votes: i * 3,
                          images: i == 2 ? FakeHiveTransport.carouselImages : [])
         }
+        if author == nil, UserDefaults.standard.bool(forKey: "demoCrossPost") { posts.insert(crossPost(), at: 0) }
+        return posts
+    }
+
+    /// `-demoCrossPost YES`: the feeds start with `spike-erin` sharing `spike-bob/fake-post-2`, the post that
+    /// `-demoTakedowns YES` takes down (as DemoHiveTransport).
+    static func crossPost() -> [String: Any] {
+        var e = entry(author: "spike-erin", permlink: "fake-cross-post", title: "Fixture cross post", body: "Shared by spike-erin.", votes: 1)
+        e["json_metadata"] = ["tags": ["cross-post", "hive-100001"], "app": "ecency/4.0.0-mobile", "format": "markdown+html",
+                              "original_author": "spike-bob", "original_permlink": "fake-post-2"] as [String: Any]
+        e["max_accepted_payout"] = "0.000 HBD"
+        return e
     }
 
     /// A profile's Comments tab (the account's comments on others' posts) or Replies tab (others' replies to its posts).

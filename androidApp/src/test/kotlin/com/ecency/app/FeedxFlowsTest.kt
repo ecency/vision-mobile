@@ -398,6 +398,35 @@ class FeedxFlowsTest {
         assertTrue(compose.onAllNodes(hasText("@alice")).fetchSemanticsNodes().isNotEmpty())
     }
 
+    /** A cross-post's card is its original's: name, tap and voters go there; its label leads to who shared it. */
+    @Test
+    fun aCrossPostCardLeadsToTheOriginalAndItsLabelToTheSharer() {
+        val original = node.entry("alice", "article", votes = listOf("x", "y"))
+        val share = node.entry("bob", "share").replace("\"tags\":[\"test\"]", "\"tags\":[\"cross-post\"],\"original_author\":\"alice\",\"original_permlink\":\"article\"")
+        node.extra = { method, _ ->
+            when (method) {
+                "bridge.get_ranked_posts" -> "[$share]"
+                "bridge.get_post" -> original
+                else -> null
+            }
+        }
+        launch()
+        waitFor("card:bob/share")
+        val inCard = hasAnyAncestor(hasTestTag("card:bob/share"))
+        assertTrue(hasTextNode("Title article"))
+        // read to TalkBack with the row: who shared it, and the original's author
+        assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("cross post by bob in Test Community", substring = true) and hasTestTag("card:bob/share")).fetchSemanticsNodes().isNotEmpty())
+        node.sent.clear()
+        compose.onAllNodes(hasTestTag("open:bob/share"), useUnmergedTree = true)[0].performClick()
+        compose.await("the original's page") { node.sent.any { "get_discussion" in it } }
+        assertTrue(node.sent.filter { "get_discussion" in it }.all { "\"article\"" in it && "\"share\"" !in it })
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("card:bob/share")
+        compose.onAllNodes(hasTestTag("crossPost") and inCard, useUnmergedTree = true)[0].performClick()
+        waitFor("quickProfile")
+        assertTrue(compose.onAllNodes(hasText("@bob")).fetchSemanticsNodes().isNotEmpty())
+    }
+
     // A short window (a phone with the keyboard up, or larger text): a sheet's last control must stay reachable by a
     // real tap (performScrollTo, then performClick).
 

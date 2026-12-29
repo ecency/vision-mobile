@@ -380,9 +380,9 @@ class FeedModelTest {
         assertTrue("ad" in shown, "the promoted entries are in: $shown")
         assertFalse("gone" in shown, "$shown")
         // deleted while shown: the card goes, and its menu can no longer find the post
-        val ad = PostKey("promo", "ad")
+        val ad = feed.current.items.single { it.key.permlink == "ad" }
         assertNotNull(feed.post(ad))
-        app.env.emit(AppEvent.PostDeleted(ad))
+        app.env.emit(AppEvent.PostDeleted(ad.key))
         testScheduler.advanceUntilIdle()
         assertFalse("ad" in feed.current.items.map { it.key.permlink })
         assertNull(feed.post(ad))

@@ -415,7 +415,7 @@ fun ProfileScreen(
                                 }
                             }
                         }
-                        items(feedState.items, key = { "${tab.key}:${it.key}" }, contentType = { if (tab.isComments) "comment" else "card" }) { card ->
+                        items(feedState.items, key = { "${tab.key}:${it.rowKey}" }, contentType = { if (tab.isComments) "comment" else "card" }) { card ->
                             if (tab.isComments) {
                                 CommentRow(card, nowMillis, voteInFlight(votes, card.key), rememberCardActions(feedActions, feed))
                             } else {

@@ -366,13 +366,13 @@ private struct ProfileTabFeed: View {
                     PageLoading()
                 }
             }
-            ForEach(state.items, id: \.key) { card in
+            ForEach(state.items, id: \.rowKey) { card in
                 Group {
                     if tab.isComments {
-                        ProfileCommentRow(card: card, width: width, payoutPost: { model.post(key: card.key) })
+                        ProfileCommentRow(card: card, width: width, payoutPost: { model.payoutPost(card: card) })
                     } else {
                         // the payout breakdown, as in a feed (user report: none on a profile)
-                        PostCardView(card: card, width: width, payoutPost: { model.post(key: card.key) })
+                        PostCardView(card: card, width: width, payoutPost: { model.payoutPost(card: card) })
                         Rectangle().fill(theme.lightBackground).frame(height: 4)
                     }
                 }

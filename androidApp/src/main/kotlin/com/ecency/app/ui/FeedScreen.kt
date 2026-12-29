@@ -197,9 +197,9 @@ fun rememberCardActions(actions: FeedActions, model: FeedModel?): FeedActions {
     return remember(actions, model, feedx) {
         if (feedx == null || model == null) actions else FeedActions(
             actions.onOpen, actions.onAuthor, actions.onCommunity, actions.onVote,
-            onMenu = { card -> model.post(card.key)?.let { feedx.openMenu(it) } },
+            onMenu = { card -> model.post(card)?.let { feedx.openMenu(it) } },
             onVoters = actions.onVoters, onReblogs = actions.onReblogs, onTip = actions.onTip,
-            payoutPost = { card -> model.post(card.key) },
+            payoutPost = model::payoutPost,
         )
     }
 }
@@ -244,7 +244,7 @@ fun FeedList(
     val motion = LocalMotion.current
     val pinnedIndex = if (pinned == null) -1 else if (header != null) 1 else 0
     FirstPageAnchor(listState, hasItems = state.items.isNotEmpty(), key = model, pinnedIndex = pinnedIndex)
-    NewCardsOnTop(listState, state.items.firstOrNull()?.key, firstCardIndex = (if (header != null) 1 else 0) + (if (pinned != null) 1 else 0), pinnedIndex = pinnedIndex)
+    NewCardsOnTop(listState, state.items.firstOrNull()?.rowKey, firstCardIndex = (if (header != null) 1 else 0) + (if (pinned != null) 1 else 0), pinnedIndex = pinnedIndex)
     val filler = rememberPinFiller(listState)
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
@@ -273,7 +273,7 @@ fun FeedList(
                     }
                 }
             }
-            items(state.items, key = { it.key.toString() }, contentType = { "card" }) { card ->
+            items(state.items, key = { it.rowKey.toString() }, contentType = { "card" }) { card ->
                 // cards fade in as they replace the skeleton or a page lands; opacity only, no placement animation
                 val fadeIn = Modifier.animateItem(fadeInSpec = motion.fade(MotionTokens.MEDIUM_MS), placementSpec = null, fadeOutSpec = null)
                 PostCardView(
@@ -357,6 +357,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             add(a11yAction(com.ecency.core.app.UiCopy.UPVOTE) { actions.onVote(card) })
             add(a11yAction(com.ecency.core.l10n.L.post.a11yCommentsHint) { actions.onOpen(card) })
             add(a11yAction(com.ecency.core.app.UiCopy.profileOf(card.author)) { actions.onAuthor(card.author) })
+            card.crossPostAuthor?.takeIf { it != card.author }?.let { add(a11yAction(com.ecency.core.app.UiCopy.profileOf(it)) { actions.onAuthor(it) }) }
             if ((card.communityTitle ?: card.category).isNotEmpty()) {
                 add(a11yAction(ReadingUiCopy.inTopic(card.communityTitle ?: card.category)) { actions.onCommunity(card) })
             }
@@ -382,7 +383,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
                 onClick { actions.onOpen(card); true }
                 customActions = a11yActions
             }
-            .testTag("card:${card.key}"),
+            .testTag("card:${card.rowKey}"),
     ) {
       androidx.compose.runtime.CompositionLocalProvider(LocalMergedRow provides true) {
         if (card.rebloggedBy.isNotEmpty()) {
@@ -393,7 +394,12 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
             )
         }
         card.crossPostLabel?.let {
-            Text(it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(start = 12.dp, top = 8.dp).testTag("crossPost"))
+            // the header names the original's author: the label leads to who shared it (RN crossPostLabel)
+            Text(
+                it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.darkGray,
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp).clickable(role = Role.Button) { card.crossPostAuthor?.let(actions.onAuthor) }
+                    .then(HiddenFromA11y).testTag("crossPost"),
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             PostHeader(
@@ -409,7 +415,7 @@ fun PostCardView(card: PostCard, nowMillis: Long, voteInFlight: Boolean, actions
         }
         // the card's merged summary carries the reveal as a custom action, so its hint is hidden from TalkBack
         if (dimmed) MutedHint(card, Modifier.padding(horizontal = 12.dp), hiddenFromA11y = true) { reveals?.reveal(card.key) }
-        Column(Modifier.alpha(if (dimmed) 0.3f else 1f).clickable(role = Role.Button) { actions.onOpen(card) }.then(HiddenFromA11y).testTag("open:${card.key}")) {
+        Column(Modifier.alpha(if (dimmed) 0.3f else 1f).clickable(role = Role.Button) { actions.onOpen(card) }.then(HiddenFromA11y).testTag("open:${card.rowKey}")) {
             card.featuredText?.let {
                 Text(it, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(start = 17.dp, bottom = 6.dp).testTag("featured"))
             }

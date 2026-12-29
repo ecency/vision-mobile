@@ -131,11 +131,19 @@ data class Post(
 
     /**
      * A cross-post wrapper: its body is a link to [PostMetadata.originalAuthor]/[PostMetadata.originalPermlink]. Anyone can
-     * write any original into a post: one that names itself is a post of its own (SDK resolvePost).
+     * write any original into a post: one that names itself is a post of its own (SDK resolvePost), and a reply is the
+     * reply it is (RN parseComment swaps nothing in).
      */
     val isCrossPost: Boolean
-        get() = metadata.originalAuthor != null && metadata.originalPermlink != null &&
+        get() = depth == 0 && parentAuthor.isNullOrEmpty() && metadata.originalAuthor != null && metadata.originalPermlink != null &&
             metadata.tags.firstOrNull() == "cross-post" && (metadata.originalAuthor != author || metadata.originalPermlink != permlink)
+
+    /**
+     * The post a list's row stands for: what its card shows and what a vote, a tip, a reply, the counts and a tap go to. A
+     * cross-post's original once it was read (RN parsePost swaps it in), else this entry itself; this entry too when the
+     * original was taken down, so nothing is done with that one through the card that quotes its notice.
+     */
+    val subject: Post get() = crossPostOriginal?.takeUnless { it.isTakenDown } ?: this
 
     val isDownvoted: Boolean get() = netRshares < 0
 

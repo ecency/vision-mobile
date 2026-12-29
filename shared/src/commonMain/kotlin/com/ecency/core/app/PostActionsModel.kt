@@ -242,7 +242,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 PostMenuItem.DELETE -> canDelete
                 // an own reply or wave (a top post has the Edit button of its screen); the chain takes edits at any time
                 PostMenuItem.EDIT -> PostFooter.canEdit(shown, user)
-                PostMenuItem.CROSS_POST -> community != null && !post.isTakenDown
+                PostMenuItem.CROSS_POST -> community != null && !(shown.crossPostOriginal ?: shown).isTakenDown
                 else -> true
             }
         }
@@ -258,8 +258,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         return (profile["pinned"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }
 
-    /** The entry the menu acts on: a cross-post's original (RN parsePost swaps it in). */
-    private fun target(post: Post): Post = post.crossPostOriginal ?: post
+    /** The entry the menu acts on: the one its card shows, a cross-post's original (RN parsePost swaps it in). */
+    private fun target(post: Post): Post = post.subject
 
     /** A menu tap. Effects the UI performs come back; broadcasts start here. Call on the main thread. */
     @Throws(CancellationException::class)

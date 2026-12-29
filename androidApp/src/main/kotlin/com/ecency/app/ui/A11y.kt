@@ -30,12 +30,13 @@ fun Modifier.inMergedRow(merged: Boolean): Modifier = if (merged) this.then(Hidd
 fun a11yAction(label: String, run: () -> Unit) = CustomAccessibilityAction(label) { run(); true }
 
 /**
- * What TalkBack reads for a post card: who reblogged it, the title, the author, the community, the age, the source
+ * What TalkBack reads for a post card: who reblogged or cross-posted it, the title, the author, the community, the age, the source
  * and AI badges, the summary, the votes, the comments and the payout, each part localized on its own.
  */
 /** [imagesShown]: the card's images show (not held back by "Show Images" off): only then the count is said. */
 fun postCardSummary(card: PostCard, nowMillis: Long, pro: Boolean = false, imagesShown: Boolean = true): String = buildList {
     card.rebloggedBy.firstOrNull()?.let { add(ReadingUiCopy.rebloggedBy(it)) }
+    card.crossPostLabel?.let(::add)
     if (card.title.isNotEmpty()) add(card.title)
     add(card.author)
     // the Pro badge beside the name, which the merged card hides

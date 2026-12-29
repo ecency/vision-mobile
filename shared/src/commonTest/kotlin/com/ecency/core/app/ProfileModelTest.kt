@@ -934,7 +934,7 @@ class ProfileModelTest {
         assertEquals(listOf("my-post", "newest"), feed.current.items.map { it.key.permlink })
         assertTrue(pinGets >= 2, "fetched again on refresh")
         // the menu reads the pinned copy (Unpin, not Pin)
-        assertEquals(true, feed.post(feed.current.items.first().key)?.stats?.isPinnedBlog)
+        assertEquals(true, feed.post(feed.current.items.first())?.stats?.isPinnedBlog)
         // another pin: the old one goes at once, the new one leads once it arrived
         feed.pin("newest")
         assertTrue(feed.current.items.none { it.isPinnedBlog && it.key.permlink == "my-post" })
@@ -942,10 +942,11 @@ class ProfileModelTest {
         assertEquals("newest", feed.current.items.first().key.permlink)
         assertTrue(feed.current.items.first().isPinnedBlog)
         // deleted on this device: gone, pinned copy included
-        app.env.emit(AppEvent.PostDeleted(com.ecency.core.api.model.PostKey("alice", "newest")))
+        val gone = feed.current.items.first()
+        app.env.emit(AppEvent.PostDeleted(gone.key))
         testScheduler.advanceUntilIdle()
         assertTrue(feed.current.items.none { it.key.permlink == "newest" })
-        assertNull(feed.post(com.ecency.core.api.model.PostKey("alice", "newest")))
+        assertNull(feed.post(gone))
         model.close()
     }
 

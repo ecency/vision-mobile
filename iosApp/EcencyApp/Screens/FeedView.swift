@@ -58,18 +58,18 @@ struct FeedListView: View {
                             FeedSkeleton().accessibilityIdentifier("feed-loading")
                         }
                     }
-                    // Identity is the post key: a card whose votes changed is the same row, updated in place
+                    // Identity is the row's own post key: a card whose votes changed is the same row, updated in place
                     // (hashing whole Kotlin data classes would walk every field on the main thread).
-                    ForEach(state.items, id: \.key) { card in
+                    ForEach(state.items, id: \.rowKey) { card in
                         PostCardView(card: card, width: geo.size.width, onAppearWithContent: {
                             // The first card drawn with content: the feed's first meaningful paint.
                             _ = PerfMarks.shared.markOnce(event: PerfEvent.shared.FEED_FIRST_CONTENT)
-                        }, payoutPost: { model.post(key: card.key) })
+                        }, payoutPost: { model.payoutPost(card: card) })
                         .onAppear { if FeedPaging.shouldLoadMore(appearing: card, in: state) { model.loadMore() } }
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("feed-scroll")).minY } action: { y in
-                            if let dy = frames.drawn(card.key, at: y, firstKey: feed.state.items.first?.key, atTop: momentum.isAtTop) { momentum.shift(by: dy) }
+                            if let dy = frames.drawn(card.rowKey, at: y, firstKey: feed.state.items.first?.rowKey, atTop: momentum.isAtTop) { momentum.shift(by: dy) }
                         }
-                        .onDisappear { frames.gone(card.key) }
+                        .onDisappear { frames.gone(card.rowKey) }
                         Rectangle().fill(theme.lightBackground).frame(height: 4)
                     }
                     if !state.items.isEmpty {
@@ -96,7 +96,7 @@ struct FeedListView: View {
                 .tracksScrollMomentum(momentum)
             }
             // new cards on top: shown at the top; further down the card being read is kept in place (CardFrames)
-            .onChange(of: state.items.first?.key) { _, _ in if momentum.isAtTop { proxy.scrollTo("feed-top", anchor: .top) } }
+            .onChange(of: state.items.first?.rowKey) { _, _ in if momentum.isAtTop { proxy.scrollTo("feed-top", anchor: .top) } }
             .accessibilityIdentifier("feed-list")
             .refreshable { await refresh() }
             // RN postsTabContent's ScrollTopPopup (feed, tag and community lists)
@@ -144,8 +144,8 @@ enum FeedPaging {
     static func shouldLoadMore(appearing card: PostCard, in state: FeedState) -> Bool {
         guard canLoadMore(state) else { return false }
         // compared by key: equality of whole cards would compare every field of every card
-        let key = card.key
-        guard let index = state.items.lastIndex(where: { $0.key == key }) else { return false }
+        let key = card.rowKey
+        guard let index = state.items.lastIndex(where: { $0.rowKey == key }) else { return false }
         return index >= state.items.count - threshold
     }
 

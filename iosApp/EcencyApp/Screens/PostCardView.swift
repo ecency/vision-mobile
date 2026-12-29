@@ -41,12 +41,22 @@ struct PostCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let label = card.crossPostLabel {
-                Label(label, appIcon: .crossPost)
-                    .scaledFont(11, weight: .bold, relativeTo: .caption)
-                    .foregroundStyle(theme.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
+            if let label = card.crossPostLabel, let sharer = card.crossPostAuthor {
+                // the header names the original's author: the label leads to who shared it (RN crossPostLabel)
+                Button { app.openQuickProfile(sharer) } label: {
+                    Label(label, appIcon: .crossPost)
+                        .scaledFont(11, weight: .bold, relativeTo: .caption)
+                        .foregroundStyle(theme.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fillsTouchArea()
+                }
+                .buttonStyle(.plain)
+                // the author's line follows closely
+                .touchArea(maxVertical: 10)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+                .accessibilityHint(UiCopy.shared.profileOf(username: sharer))
+                .accessibilityIdentifier("card-cross-post")
             }
             if let reblogger = card.rebloggedBy.first {
                 Label(ReadingUiCopy.shared.rebloggedBy(username: reblogger), appIcon: .reblog)

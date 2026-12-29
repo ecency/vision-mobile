@@ -63,7 +63,8 @@ class FeedRepository(
             else -> PageCursor(last.author, last.permlink)
         }
         val posts = if (resolveCrossPosts) resolve(raw, observer) else raw
-        postCache?.remember(posts, observer)
+        // a cross-post and its original each as the node has them: opened by its own address, a cross-post is itself
+        postCache?.remember(raw + posts.mapNotNull { it.crossPostOriginal }, observer)
         FeedPage(posts, next)
     }
 

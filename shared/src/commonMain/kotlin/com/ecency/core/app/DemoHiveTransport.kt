@@ -210,11 +210,21 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
         }
     }
 
-    private fun feed(author: String?) = JsonArray((1..6).map { i ->
+    private fun feed(author: String?) = JsonArray((if (demoCrossPost && author == null) listOf(crossPost()) else emptyList()) + (1..6).map { i ->
         // the second post lists three images: its card is a carousel (#3787)
         entry(author ?: AUTHORS[(i - 1) % AUTHORS.size], "fake-post-$i", title = "Fixture post number $i", children = 4, votes = i * 3,
             images = if (i == 2) CAROUSEL_IMAGES else emptyList())
     })
+
+    /** `spike-erin` shares `spike-bob/fake-post-2`, the post that `demoTakedowns` takes down. */
+    private fun crossPost(): JsonObject {
+        val share = entry("spike-erin", "fake-cross-post", title = "Fixture cross post", body = "Shared by spike-erin.", votes = 1)
+        val data = (share["json_metadata"] as JsonObject) + buildJsonObject {
+            putJsonArray("tags") { add("cross-post"); add(COMMUNITY) }
+            put("original_author", "spike-bob"); put("original_permlink", "fake-post-2")
+        }
+        return JsonObject(share + ("json_metadata" to JsonObject(data)) + ("max_accepted_payout" to JsonPrimitive("0.000 HBD")))
+    }
 
     /** A profile's Comments tab (the account's comments on others' posts) or Replies tab (others' replies to its posts). */
     private fun comments(account: String, replies: Boolean): JsonArray {
@@ -323,6 +333,9 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
 
         /** Debug launch flag: 50 posts, an established account (no Getting started card, the proposal card at once; #3728). */
         var demoEstablished: Boolean = false
+
+        /** Debug launch flag: the feeds start with a cross-post (README "Feed, posts and reading"). */
+        var demoCrossPost: Boolean = false
 
         val AUTHORS = listOf("spike-alice", "spike-bob", "spike-carol", "spike-dave", "spike-erin", "spike-frank")
         const val COMMUNITY = "hive-100001"
