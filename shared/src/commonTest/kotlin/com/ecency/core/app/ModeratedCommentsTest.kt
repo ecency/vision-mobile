@@ -232,10 +232,7 @@ class ModeratedCommentsTest {
         model.close()
     }
 
-    /**
-     * Review (ecency/vision-web#2256, a deliberate difference from SDK 2.11.0, which keeps every earlier name): a failed
-     * list keeps only its own earlier names; an account the answering list took off shows normally.
-     */
+    /** A failed list keeps only its own earlier names (SDK 2.12.1); an account the answering list took off shows normally. */
     @Test
     fun aFailedListKeepsOnlyItsOwnEarlierNames() = runTest {
         val lists = Lists(ecency = names("bob"), hiveio = names("dave"))
@@ -439,6 +436,21 @@ class ModeratedCommentsTest {
         model.start()
         testScheduler.advanceUntilIdle()
         assertTrue(model.flagged("bob"), "${lists.asked}")
+        model.close()
+    }
+
+    /** A name counts without the spaces around it, and nothing but spaces is no name: a bad answer, like a number. */
+    @Test
+    fun aListedNameIsReadWithoutItsSpaces() = runTest {
+        val lists = Lists(ecency = names(" bob "))
+        lists.ecencyBadAnswers = 1
+        lists.ecencyBadAnswer = names("carol", " ")
+        val app = app(this, lists)
+        val model = app.env.postModel("alice", "root")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.flagged("bob"), "${lists.asked}")
+        assertFalse(model.flagged("carol"), "${lists.asked}")
         model.close()
     }
 
