@@ -755,6 +755,14 @@ class OwnerKeysModelTest {
         app.keys.later(asked.id)
         assertTrue("@spike-alice" in app.keys.logoutMessage(null, listOf(alice)).orEmpty())
         assertEquals(key(alice), app.stored().postingKey)
+        assertEquals(StoredOwnerKey.NONE, app.keys.stored(app.stored(), emptyList()), "the keys screen shows the owner key of today")
+        // looked at again, and nobody tells of the time before: what is known stays known
+        val history = formerOwners
+        formerOwners = { _, _ -> null }
+        app.keys.check(alice)
+        idle()
+        assertTrue("@spike-alice" in app.keys.logoutMessage(null, listOf(alice)).orEmpty())
+        formerOwners = history
         // another key takes its place: now it can go
         val next = nextStart(app)
         signInWithAnotherKey(next)

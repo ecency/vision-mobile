@@ -235,21 +235,35 @@ class SavedOwnerKeyTest {
         assertEquals(listOf(active), nextStart(rn, app).stored().privateKeys)
     }
 
-    /** The old entry has a password and not every key it gives. The password goes with the saved owner key, the account's other keys stay. */
+    /** The password does not open in the entry, only beside it, and nothing else gives the account's other keys. It goes with the saved owner key, they stay. */
     @Test
     fun theOtherKeysOfAPasswordThatGoesStay() = runTest {
-        val secrets = mapOf("masterKey" to AppTestKeys.PASSWORD, "postingKey" to wif(alice, KeyRole.POSTING), "ownerKey" to wif(alice, KeyRole.OWNER))
-        val rn = oldStorage(entry(alice, "masterKey", secrets, lost = setOf("postingKey")))
+        val rn = oldStorage(entryWithoutItsPassword())
         val app = start(rn)
-        app.env.session.loginWithKey(alice, wif(alice, KeyRole.POSTING))
-        testScheduler.advanceUntilIdle()
-        assertEquals(wif(alice, KeyRole.POSTING), app.stored().postingKey)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.OWNER).map { wif(alice, it) }, app.stored().privateKeys)
         saveAndRemove(app)
         assertGone(rn)
         assertNull(app.question)
-        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE, KeyRole.MEMO).map { wif(alice, it) }, app.stored().privateKeys)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE, KeyRole.MEMO).map { wif(alice, it) }, app.stored().keysInUse)
         assertEquals(emptyList(), app.stored().keysToCheck)
     }
+
+    /** But for one that its user saved and removed earlier. */
+    @Test
+    fun aPasswordThatGoesBringsNoSavedKeyBack() = runTest {
+        val rn = oldStorage(entryWithoutItsPassword())
+        val app = start(rn)
+        KeyVault(app.store).save(app.stored().copy(savedOwnerKeys = listOf(AppTestKeys.pub(alice, KeyRole.MEMO))))
+        saveAndRemove(app)
+        assertGone(rn)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE).map { wif(alice, it) }, app.stored().privateKeys)
+    }
+
+    private fun entryWithoutItsPassword() = entry(
+        alice, "ownerKey",
+        mapOf("masterKey" to AppTestKeys.PASSWORD, "postingKey" to wif(alice, KeyRole.POSTING), "ownerKey" to wif(alice, KeyRole.OWNER), "accessToken" to "t"),
+        lost = setOf("masterKey"),
+    )
 
     /** The old entry gave nothing to sign in with. Its owner key is asked about as soon as its user signed in again, not only at the next start. */
     @Test
