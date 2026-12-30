@@ -69,7 +69,7 @@ final class ListenTests: XCTestCase {
             auth: DemoAuthServices.shared.create(nowMillis: { KotlinLong(value: 0) }, waitMillis: 1000)
         )
         env.session.start()
-        waitUntil { self.env.session.current.username == "spike-alice" }
+        try await waitAsleep { self.env.session.current.username == "spike-alice" }
     }
 
     override func tearDown() async throws {
@@ -354,5 +354,17 @@ final class ListenTests: XCTestCase {
         waitUntil { bar.state.preparing }
         XCTAssertEqual(bar.state.preparingText, "Waiting in line, 1 ahead…")
         XCTAssertNil(listen.player.state, "no player while the audio is made")
+    }
+}
+
+extension XCTestCase {
+    /// For an async set-up or test: turning the run loop there never gets to the main queue's work, which waits for the
+    /// async function itself, so such a wait always lasted its ten seconds. Not for Objective-C, which the class offers
+    /// its members to: an async one could not take a closure that does not escape.
+    @nonobjc @MainActor func waitAsleep(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
 }
