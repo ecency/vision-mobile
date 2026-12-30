@@ -228,7 +228,6 @@ struct LoopingVideoView: UIViewRepresentable {
         func start(url: URL, in view: PlayerView) {
             let player = AVQueuePlayer()
             player.isMuted = true
-            // the preview must not take the audio session from whatever the user is listening to
             player.preventsDisplaySleepDuringVideoPlayback = false
             looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             view.playerLayer.player = player
@@ -236,7 +235,11 @@ struct LoopingVideoView: UIViewRepresentable {
         }
 
         func set(playing: Bool) {
-            if playing { player?.play() } else { player?.pause() }
+            guard let player else { return }
+            guard playing else { return player.pause() }
+            // whatever the user is listening to goes on
+            if player.rate == 0 { PlaybackAudioSession.mixesWithOthers() }
+            player.play()
         }
 
         func stop() {

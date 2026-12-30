@@ -46,6 +46,13 @@ enum PlaybackAudioSession {
         if last { try? system.setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
+    /// For a player without sound (the preview of a chosen video), which holds nothing: iOS stops other apps' music for
+    /// it too unless the session mixes. While a player or a recording has the session it stays theirs.
+    static func mixesWithOthers() {
+        let free = lock.withLock { holders == 0 && !recording }
+        if free { try? system.setCategory(.ambient, mode: .default, options: []) }
+    }
+
     /// Main thread, as the players. `stopRecording` ends it, also after a failure.
     static func startRecording() throws {
         // first, so that a clip that stops here does not switch the session off

@@ -110,6 +110,24 @@ final class EditorExtrasTests: XCTestCase {
         XCTAssertFalse(audio.active)
     }
 
+    /// Music of another app goes on over the silent preview of a chosen video; the app's own audio keeps its session.
+    func testAPlayerWithoutSoundMixesAndTakesTheSessionFromNobody() throws {
+        let audio = fakeAudio()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .ambient)
+        XCTAssertFalse(audio.active)
+        PlaybackAudioSession.acquire()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .playback, "Listen plays on, also with the screen off")
+        PlaybackAudioSession.release()
+        try PlaybackAudioSession.startRecording()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .playAndRecord, "a recording records on")
+        PlaybackAudioSession.stopRecording()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .ambient)
+    }
+
     func testAfterARecordingAPlayerThatPlaysGoesOnAndOtherAppsGetTheAudioOtherwise() throws {
         let audio = fakeAudio()
         try PlaybackAudioSession.startRecording()
