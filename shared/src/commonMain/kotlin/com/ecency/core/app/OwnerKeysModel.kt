@@ -105,7 +105,7 @@ data class OwnerKeyState(
  * A stored key that is also its account's owner key controls the whole account. The app does not keep such a key, and
  * this phone may hold its only copy, so its user is asked ([RootPrompt.OWNER_KEY]): they look at the key, save it, and only
  * their own last yes, for a key they looked at, removes it. Until then it stays where it is and works as before, and the
- * question comes back: at the next start, after a "Later" at the first one a week later ([putOff]). Beyond RN.
+ * question comes back: at the next start, after a "Later" at the first one a week later ([later]). Beyond RN.
  *
  * Found by the start's check ([start]: what the RN import wrote, names that still wait and entries with
  * [VaultAccount.keysToCheck]), after a sign-in that put other keys in place, and by the keys
@@ -135,6 +135,15 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
 
     /** The [line]s put off in this run: they count to its end, also when they could not be saved in [LATER]. */
     private val putOffNow = mutableSetOf<String>()
+
+    /**
+     * The [line]s that earlier runs put off, less than a week before this one asked: decided once, so that no question comes
+     * in the place of an open one because time passed or the clock was set. A clock set back since a "Later" ends it.
+     */
+    private val putOffBefore by lazy {
+        env.prefs.names(LATER).filter { env.nowMillis() - (it.substringAfterLast('/').toLongOrNull() ?: 0) in 0 until LATER_MILLIS }
+            .mapTo(mutableSetOf()) { it.substringBeforeLast('/') }
+    }
     private var nextId = 1L
     private var opening: Job? = null
     private var removing: Job? = null
@@ -426,7 +435,9 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
             (found.filter { it.kind == OwnerKeyKind.FROM_RN }.map { it.account } + env.prefs.names(CHECK) + unchecked).distinct().map(::fromRnLine)
         }
         putOffNow += lines
-        env.prefs.putNames(LATER, putOff().filter { it.substringBeforeLast('/') !in lines } + lines.map { "$it/${env.nowMillis()}" })
+        // what still counts stays, with its own time
+        val others = env.prefs.names(LATER).filter { it.substringBeforeLast('/').let { line -> line !in lines && (line in putOffNow || line in putOffBefore) } }
+        env.prefs.putNames(LATER, others + lines.map { "$it/${env.nowMillis()}" })
         publish()
     }
 
@@ -438,15 +449,12 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     private fun fromRnLine(account: String) = "$account/${OwnerKeyKind.FROM_RN.name}/"
     private fun accountOf(line: String) = line.substringBefore('/')
 
-    /** What was put off less than a week ago. A clock that was set back since ends it. */
-    private fun putOff(): List<String> =
-        env.prefs.names(LATER).filter { env.nowMillis() - (it.substringAfterLast('/').toLongOrNull() ?: 0) in 0 until LATER_MILLIS }
-
-    private fun isPutOff(key: Found): Boolean = line(key).let { line -> line in putOffNow || putOff().any { it.substringBeforeLast('/') == line } }
+    private fun isPutOff(key: Found): Boolean = line(key).let { it in putOffNow || it in putOffBefore }
 
     /** Ends what was put off, now or earlier, by its [line]. */
     private fun forgetLater(ends: (line: String) -> Boolean) {
         putOffNow.removeAll(ends)
+        putOffBefore.removeAll(ends)
         val lines = env.prefs.names(LATER)
         val kept = lines.filterNot { ends(it.substringBeforeLast('/')) }
         if (kept.size < lines.size) env.prefs.putNames(LATER, kept)

@@ -327,6 +327,27 @@ class OwnerKeysModelTest {
         assertEquals(alice, nextStart(signOut).asked().account, "the app ended before the answer")
     }
 
+    /** The question that is open is the one that is answered, also when the week of another one ends meanwhile, or the clock is set. */
+    @Test
+    fun aWeekThatEndsWhileTheAppIsOpenChangesNoOpenQuestion() = runTest {
+        for (days in listOf(2, -9)) {
+            val earlier = started(alice, bob)
+            earlier.keys.later(earlier.asked().id)
+            val app = nextStart(earlier, 6.0)
+            assertEquals(bob, app.asked().account)
+            val then = app.clock() + days * DAY
+            app.clock = { then }
+            assertEquals(key(bob), show(app), "$days")
+            app.keys.check(alice)
+            idle()
+            assertEquals(bob, app.asked().account)
+            confirm(app)
+            assertEquals(null to key(alice), app.stored(bob).postingKey to app.stored(alice).postingKey)
+            assertNull(app.keys.current.question, "alice's comes at a start")
+            assertEquals(alice, nextStart(app).asked().account)
+        }
+    }
+
     /** An account with two keys to ask about: the keys screen asks about the one that an earlier start put off, not about the one of this start. */
     @Test
     fun theKeysScreenEndsOnlyALaterOfAnEarlierStart() = runTest {

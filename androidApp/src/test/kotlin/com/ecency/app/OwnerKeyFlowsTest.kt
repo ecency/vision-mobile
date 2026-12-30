@@ -192,7 +192,7 @@ class OwnerKeyFlowsTest {
             .performSemanticsAction(SemanticsActions.Dismiss)
         until("closed") { !exists("ownerKeySheet") }
         assertStored("closed without an answer")
-        assertEquals("asked again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
+        assertEquals("looked at again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
         assertTrue(exists("tabBar"))
     }
 
@@ -215,7 +215,7 @@ class OwnerKeyFlowsTest {
         back()
         until("the sheet closed") { !exists("ownerKeySheet") }
         assertStored("went back")
-        assertEquals("asked again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
+        assertEquals("looked at again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
     }
 
     @Test
