@@ -572,9 +572,9 @@ internal fun VideoUploadSheet(model: VideoUploadModel, onRecord: (() -> com.ecen
         if (uri != null) {
             val asked = model.asked
             val appContext = context.applicationContext
-            val name = com.ecency.app.MediaPickers.nameOf(appContext, uri)
             // a large one takes a while: said while it runs (closing the sheet stops it)
             model.launchCopy {
+                val name = com.ecency.app.MediaPickers.nameOf(appContext, uri)
                 val copy = com.ecency.app.MediaPickers.copyVideoToCache(appContext, uri)
                 if (copy == null) model.pickFailed() else com.ecency.app.EditorVideos.adopt(appContext, model, copy, asked = asked, name = name)
             }
