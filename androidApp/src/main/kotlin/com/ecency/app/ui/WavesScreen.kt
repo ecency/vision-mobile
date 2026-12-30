@@ -96,6 +96,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -1007,6 +1009,10 @@ private fun ReelView(env: AppEnvironment, item: ShortItem, state: ShortsState, m
 /**
  * The app's reel player: Media3 ExoPlayer over HLS, looping, filling the frame for portrait clips and fitting
  * landscape ones (RN resizeMode cover / contain). It exists only while composed and is released on dispose.
+ *
+ * With its sound on it follows the rules of the app's other players ([com.ecency.app.render.ExoSpeakEngine]): another
+ * app's sound pauses it, and so do headphones that are pulled out; a reel has no controls, so a play sign goes on. A
+ * silent one leaves the sound of others alone. The screen stays on while a reel plays.
  */
 private object ExoReelPlayer : ReelPlayer {
     // the PlayerView resize modes are Media3 "unstable" API (stable in behaviour, not yet frozen in name)
@@ -1016,6 +1022,7 @@ private object ExoReelPlayer : ReelPlayer {
     val context = LocalContext.current
     val failed by rememberUpdatedState(onError)
     var portrait by remember(url) { mutableStateOf(false) }
+    var paused by remember(url) { mutableStateOf(false) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
@@ -1024,12 +1031,19 @@ private object ExoReelPlayer : ReelPlayer {
             prepare()
         }
     }
-    LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
+    LaunchedEffect(player, muted) {
+        player.volume = if (muted) 0f else 1f
+        player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), /* handleAudioFocus = */ !muted)
+        player.setHandleAudioBecomingNoisy(!muted)
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) = failed()
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 portrait = videoSize.height > videoSize.width
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                paused = !playWhenReady
             }
         }
         player.addListener(listener)
@@ -1038,11 +1052,21 @@ private object ExoReelPlayer : ReelPlayer {
             player.release()
         }
     }
-    AndroidView(
-        factory = { PlayerView(it).apply { useController = false; this.player = player } },
-        update = { it.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT },
-        modifier = modifier.testTag("reel:player"),
-    )
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { PlayerView(it).apply { useController = false; this.player = player } },
+            update = {
+                it.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                it.keepScreenOn = !paused
+            },
+            modifier = Modifier.fillMaxSize().testTag("reel:player"),
+        )
+        if (paused) {
+            Box(Modifier.clip(CircleShape).clickable(role = Role.Button) { player.play() }.padding(16.dp).testTag("reel:resume")) {
+                Glyph(AppIcon.PLAY, Color.White, 56.dp, description = ReadingUiCopy.PLAY, filled = true)
+            }
+        }
+    }
     }
 }
 

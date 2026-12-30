@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -752,6 +754,37 @@ class WavesFlowsTest {
         compose.onNodeWithTag("reel:nsfw").assert(hasText(com.ecency.core.app.UiCopy.NSFW_TAP_TO_REVEAL)).performClick()
         compose.await("the reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s1") }
         assertFalse(exists("reel:nsfw"))
+    }
+
+    private fun views(root: android.view.View): Sequence<android.view.View> = sequence {
+        yield(root)
+        if (root is android.view.ViewGroup) for (i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
+    }
+
+    /** As the app's other players: the sound of others gives way, unless the reel is silent, and pulled out headphones pause it. */
+    @Test
+    fun aReelMindsTheSoundOfOthersAndKeepsTheScreenOnWhileItPlays() {
+        var muted by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { EcencyTheme(dark = false) { LocalReelPlayer.current.Play("https://reels.example/one.m3u8", muted, {}, Modifier) } }
+        val audio = org.robolectric.Shadows.shadowOf(compose.activity.getSystemService(android.media.AudioManager::class.java))
+        fun view() = views(compose.activity.window.decorView).filterIsInstance<androidx.media3.ui.PlayerView>().single()
+        compose.await("the player is there") { views(compose.activity.window.decorView).any { it is androidx.media3.ui.PlayerView } }
+        val player = view().player!!
+        assertEquals(androidx.media3.common.C.USAGE_MEDIA, player.audioAttributes.usage)
+        assertEquals(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE, player.audioAttributes.contentType)
+        assertTrue("the screen stays on", view().keepScreenOn)
+        compose.waitForIdle()
+        assertEquals("a silent reel leaves the sound of others alone", null, audio.lastAudioFocusRequest)
+        compose.runOnUiThread { muted = false }
+        compose.await("it asks for the sound", boundMillis = 15_000) { audio.lastAudioFocusRequest != null }
+        // the headphones are pulled out
+        compose.activity.sendBroadcast(android.content.Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        compose.await("it pauses", boundMillis = 15_000) { !player.playWhenReady }
+        waitFor("reel:resume")
+        assertFalse("and the screen may go off", view().keepScreenOn)
+        click("reel:resume")
+        compose.await("it goes on") { player.playWhenReady && view().keepScreenOn }
+        assertFalse(exists("reel:resume"))
     }
 
     // ---- the system ends the app while a wave is being written ----
