@@ -8,6 +8,7 @@ import com.ecency.core.api.chat.ChatUser
 import com.ecency.core.api.chat.DmPrivacy
 import com.ecency.core.auth.AuthException
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -396,6 +397,14 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     /** The chat list (Chats tab); the tab owns it. */
     fun chatsModel(): ChatsModel = ChatsModel(env)
 
+    /** The choice of who may write that is being saved, by account: Settings closed and opened again meanwhile shows it. */
+    internal val privacySaves = mutableMapOf<String, PrivacySave>()
+
+    /** [value] on its way to the chat; [saved] is what the chat has after it, null when it did not go through. */
+    internal class PrivacySave(val value: DmPrivacy) {
+        val saved = CompletableDeferred<DmPrivacy?>()
+    }
+
     /** RN chatNewGroupSheet. */
     fun newGroupModel(): ChatNewGroupModel = ChatNewGroupModel(env)
 
@@ -438,6 +447,8 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
         if (user != current.account) setState { ChatPrivacyState(account = user) }
         if (user == null || current.saving) return
         job?.cancel()
+        val save = env.chat.privacySaves[user]
+        if (save != null) return follow(user, save)
         setState { it.copy(failed = false) }
         job = scope.launch {
             try {
@@ -452,6 +463,18 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
         }
     }
 
+    /** The account's choice is being saved since these settings were open before: it shows, then what came of it. */
+    private fun follow(user: String, save: ChatService.PrivacySave) {
+        setState { it.copy(value = save.value, loaded = true, failed = false, saving = true) }
+        job = scope.launch {
+            val saved = save.saved.await()
+            if (current.account != user) return@launch
+            setState { it.copy(value = saved ?: it.value, loaded = saved != null, saving = false) }
+            // it did not go through: what was there before is read
+            if (saved == null) start()
+        }
+    }
+
     /** RN DM_PRIVACY: `PUT /me/dm-privacy`, "DM privacy settings updated successfully" or "Failed to update DM privacy settings". */
     fun select(privacy: DmPrivacy) {
         val user = current.account ?: return
@@ -459,10 +482,14 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
         if (!current.loaded || current.saving) return
         // a read on its way says what was there before this choice
         job?.cancel()
+        env.chat.privacySaves[user]?.let { return follow(user, it) }
         setState { it.copy(saving = true, failed = false) }
+        val save = ChatService.PrivacySave(privacy)
+        env.chat.privacySaves[user] = save
         finish(env) {
             try {
                 val saved = env.chat.call(user) { env.chat.api.setDmPrivacy(it.token, privacy) }
+                save.saved.complete(saved)
                 if (current.account == user) setState { it.copy(value = saved, saving = false, loaded = true) }
                 if (env.session.current.username == user) env.ui.toast(UPDATED)
             } catch (e: CancellationException) {
@@ -471,6 +498,9 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
                 ErrorReports.handled(e, "chatPrivacy.save")
                 if (current.account == user) setState { it.copy(saving = false) }
                 if (env.session.current.username == user) env.ui.toast(FAILED)
+            } finally {
+                env.chat.privacySaves -= user
+                save.saved.complete(null)
             }
         }
     }

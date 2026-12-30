@@ -264,7 +264,8 @@ class ChatApi(
     suspend fun dmPrivacy(token: String): DmPrivacy {
         val e = send("GET", "/api/mattermost/me/dm-privacy", token)
         val value = e.obj()?.get("privacy").text() ?: e.text()
-        return DmPrivacy.of(value) ?: DmPrivacy.ALL
+        // the server names one of the three also for an account that never chose: anything else says nothing about it
+        return DmPrivacy.of(value) ?: throw EcencyHttpException(200, "unexpected response")
     }
 
     @Throws(Exception::class)

@@ -82,7 +82,7 @@ class ChatFixture(
         users.forEach { vault.save(VaultAccount(it, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$it")) }
         users.firstOrNull()?.let { vault.setCurrentUsername(it) }
         if (pin != null) PinLock(vault, 16).setPin(pin)
-        app.authBackend.rest = { request -> before?.invoke(request) ?: chat.http(request) ?: HttpResult(503, "{}") }
+        app.authBackend.rest = { request -> before?.invoke(request) ?: chat.http(request)?.let { it.copy(headers = it.headers + ("date" to serverDate())) } ?: HttpResult(503, "{}") }
         app.relay.chat = HasSocketFactory { chat.socket() }
         chat.moderates += moderates
         app.clock = { TestApp.NOW + scope.testScheduler.currentTime }
@@ -113,6 +113,19 @@ class ChatFixture(
         val previous = before
         before = { r -> snapshot?.takeIf { it.first === r }?.second?.also { snapshot = null } ?: previous?.invoke(r) }
         return release
+    }
+
+    /** The server's clock as its answers carry it ("06 Oct 2026 07:28:00 GMT"). */
+    private fun serverDate(): String {
+        val (day, time) = kotlin.time.Instant.fromEpochMilliseconds((app.clock() + serverAhead) / 1000 * 1000).toString().removeSuffix("Z").split("T")
+        val (year, month, date) = day.split("-")
+        val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        return "$date ${names[month.toInt() - 1]} $year $time GMT"
+    }
+
+    /** What the app said since the last look, oldest first. */
+    fun toasts(): List<String> = buildList {
+        while (true) { val t = env.ui.current.toast ?: break; add(t.text); env.ui.dismiss(t.id) }
     }
 
     fun idle() = scope.testScheduler.advanceUntilIdle()
@@ -596,6 +609,100 @@ class ChatsListTest {
         assertFalse(p.current.failed)
         assertEquals(DmPrivacy.NONE, p.current.value)
         p.close()
+    }
+
+    /** An answer that names no choice the app knows is a choice that was not read. */
+    @Test
+    fun anUnknownAnswerAboutWhoMayWriteIsNotEveryone() = runTest {
+        for (answer in listOf("""{"privacy":"x"}""", "{}", "", "<html></html>")) {
+            val f = ChatFixture(this)
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(200, answer) else null }
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            assertTrue(p.current.failed && !p.current.loaded, "$answer: ${p.current}")
+            f.before = null
+            p.start()
+            f.idle()
+            assertTrue(p.current.loaded && !p.current.failed, answer)
+            p.close()
+        }
+    }
+
+    /** Before the choice was read there is nothing to choose from: the row has no value yet. */
+    @Test
+    fun whoMayWriteIsNotChosenBeforeItWasRead() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val read = f.holdNext { it.method == "GET" && it.url.endsWith("/me/dm-privacy") }
+        val p = f.env.chat.privacyModel()
+        p.start()
+        f.run(1)
+        p.select(DmPrivacy.NONE)
+        assertFalse(p.current.saving)
+        read.complete(Unit)
+        f.idle()
+        assertTrue(f.chatRequests().none { it.method == "PUT" })
+        assertEquals(DmPrivacy.ALL, p.current.value)
+        assertTrue(p.current.loaded)
+        p.close()
+    }
+
+    /** Settings closed and opened again while the choice is on its way: it shows that choice, or what is there when it did not go through. */
+    @Test
+    fun settingsOpenedDuringTheSaveShowTheChoice() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this)
+            f.start()
+            val first = f.env.chat.privacyModel()
+            first.start()
+            f.idle()
+            val answer = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { r -> if (r.method == "PUT") answer.await() }
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            first.select(DmPrivacy.NONE)
+            first.close()
+            f.run(1)
+            val again = f.env.chat.privacyModel()
+            again.start()
+            f.run(1)
+            assertEquals(DmPrivacy.NONE to true, again.current.value to again.current.loaded, "$fails: while it is saved")
+            assertTrue(again.current.saving)
+            again.select(DmPrivacy.FOLLOWERS)
+            answer.complete(Unit)
+            f.idle()
+            assertEquals(1, f.app.authBackend.sent.count { it.method == "PUT" }, "$fails: one at a time")
+            assertEquals(if (fails) DmPrivacy.ALL else DmPrivacy.NONE, again.current.value)
+            assertTrue(again.current.loaded && !again.current.saving && !again.current.failed, "$fails: ${again.current}")
+            assertEquals(listOf(if (fails) ChatPrivacyModel.FAILED else ChatPrivacyModel.UPDATED), f.toasts())
+            again.close()
+        }
+    }
+
+    /** What came of one account's choice is not said to the next one. */
+    @Test
+    fun aChoiceOfWhoMayWriteIsNotSaidToAnotherAccount() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
+            f.start()
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            val answer = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { r -> if (r.method == "PUT") answer.await() }
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            p.select(DmPrivacy.NONE)
+            f.run(1)
+            f.env.session.switchTo("spike-yan")
+            f.run(1)
+            f.toasts()
+            answer.complete(Unit)
+            f.run(1_000)
+            assertEquals(emptyList(), f.toasts(), "fails=$fails")
+            assertEquals(if (fails) "all" else "none", f.chat.privacy)
+            p.close()
+        }
     }
 
     /** The answer to a read that was on its way says what was there before the choice. */
@@ -2729,9 +2836,7 @@ class ChatThreadTest {
     private fun writes(f: ChatFixture) = f.chatRequests().filter { it.method != "GET" && "/posts" in it.url }
 
     /** Every toast shown so far, oldest first; they are gone then. */
-    private fun toasts(f: ChatFixture): List<String> = buildList {
-        while (true) { val t = f.env.ui.current.toast ?: break; add(t.text); f.env.ui.dismiss(t.id) }
-    }
+    private fun toasts(f: ChatFixture): List<String> = f.toasts()
 
     /** What can be done to a message, by name: each on a conversation just opened. */
     private val messageWrites: List<Pair<String, (ChatThreadModel) -> Unit>> = listOf(
