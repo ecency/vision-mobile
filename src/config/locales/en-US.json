@@ -2796,6 +2796,7 @@
       "busy": "Please wait, another action is in progress",
       "not_a_community_post": "Not a community post.",
       "parent_post_not_found": "Parent post not found",
+      "post_changed_lately": "This post was changed a moment ago. Try again in a minute.",
       "the_account_changed": "The account changed."
     },
     "dictation": {
