@@ -85,7 +85,7 @@ fun ReferScreen(
                         }
                     }
                 }
-                itemsIndexed(rows, key = { _, r -> r.id }) { _, row ->
+                itemsIndexed(rows, key = { _, r -> "referral:${r.id}" }) { _, row ->
                     ReferralRowView(env, row, onUser = { onUser(row.username) }, onHint = { env.ui.toast(row.rewardHint) }, onDelegate = { onDelegate(row.username) })
                 }
                 item(key = "footer") {

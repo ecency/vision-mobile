@@ -57,6 +57,9 @@ class FollowsModel internal constructor(
     private var job: Job? = null
     private var cursor: String? = null
 
+    /** Every name the pages had since the last reload, those without a profile included. */
+    private val seen = mutableSetOf<String>()
+
     fun start() {
         if (current.loaded || job?.isActive == true) return
         load(reset = true)
@@ -79,31 +82,40 @@ class FollowsModel internal constructor(
 
     private fun load(reset: Boolean) {
         job?.cancel()
-        if (reset) cursor = null
+        if (reset) {
+            cursor = null
+            seen.clear()
+        }
         setState { it.copy(isLoading = reset, isLoadingMore = !reset, error = null, rows = if (reset) emptyList() else it.rows) }
         job = scope.launch {
             try {
                 val s = current
                 var names = emptyList<String>()
                 var rows = emptyList<FriendRow>()
+                // a round with nobody new is the end of the list
+                var news = false
                 for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
                     val start = cursor
                     names = env.api.hive.follows(s.username, s.following, start, PAGE_SIZE)
-                    val fresh = if (start != null && names.firstOrNull() == start) names.drop(1) else names
+                    // without the start row, which the node repeats
+                    val fresh = names.distinct().filter { it !in seen }
                     val profiles = env.api.hive.profiles(fresh).associateBy { it.name }
                     // the node's order; accounts without a profile (deleted or not yet indexed) are left out, as the SDK
                     rows = fresh.mapNotNull { n -> profiles[n]?.let { FriendRow(it.name, it.reputation, it.active) } }
+                    // only now: a page whose profiles did not load is read again
+                    seen += fresh
+                    news = news || fresh.isNotEmpty()
                     cursor = names.lastOrNull() ?: start
-                    // past a page of only those
-                    if (rows.isNotEmpty() || names.size < PAGE_SIZE) break
+                    // past a page of only those, or of only names the list has
+                    if (rows.isNotEmpty() || names.size < PAGE_SIZE || cursor == start) break
                 }
                 setState {
                     it.copy(
-                        rows = ((if (reset) emptyList() else it.rows) + rows).distinctBy { r -> r.name },
+                        rows = (if (reset) emptyList() else it.rows) + rows,
                         isLoading = false,
                         isLoadingMore = false,
                         loaded = true,
-                        endReached = names.size < PAGE_SIZE,
+                        endReached = names.size < PAGE_SIZE || !news,
                         pages = if (reset) 1 else it.pages + 1,
                     )
                 }

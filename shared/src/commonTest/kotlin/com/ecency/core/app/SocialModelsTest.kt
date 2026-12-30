@@ -105,6 +105,56 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** The followers of a node that names [page] from each start; [asked] is every start it was asked for. */
+    private fun TestScope.followers(asked: MutableList<String?>, page: (String?) -> List<String>) = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
+        if (req.method != "condenser_api.get_followers") return@chain null
+        val start = req.params.jsonArray[1].takeIf { it != JsonNull }?.jsonPrimitive?.content
+        asked += start
+        FakeTransport.result(req, page(start).joinToString(",", "[", "]") { """{"follower":"$it","following":"alice","what":["blog"]}""" })
+    })).env.followsModel("alice", following = false, count = 200)
+
+    /** A round with nobody new is the end of the list. */
+    @Test
+    fun aNodeThatStartsOverEndsTheListOfFollowers() = runTest {
+        val same = mutableListOf<String?>()
+        val inTurn = mutableListOf<String?>()
+        val lists = listOf(
+            followers(same) { names("u", 0, 100) },
+            followers(inTurn) { if (it == "u099") names("v", 0, 100) else names("u", 0, 100) },
+        )
+        for (model in lists) {
+            model.start()
+            repeat(20) {
+                testScheduler.advanceUntilIdle()
+                model.loadMore()
+            }
+            testScheduler.advanceUntilIdle()
+        }
+        assertEquals(listOf(100 to true, 200 to true), lists.map { it.current.rows.size to it.current.endReached })
+        assertTrue(same.size <= 3 && inTurn.size <= 10, "asked ${same.size} and ${inTurn.size} times")
+        lists.forEach { it.close() }
+    }
+
+    /** Rows dropped because the list has them already do not end it: the next page is read at once. */
+    @Test
+    fun aPageOfFollowersTheListHasIsReadPast() = runTest {
+        val model = followers(mutableListOf()) { start ->
+            when (start) {
+                null -> names("u", 0, 100)
+                "u099" -> listOf("u099") + names("u", 0, 99)
+                "u098" -> listOf("u098", "u099", "zoe")
+                else -> error("unexpected start $start")
+            }
+        }
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals(names("u", 0, 100) + "zoe", model.current.rows.map { it.name })
+        assertTrue(model.current.endReached)
+        model.close()
+    }
+
     @Test
     fun followsErrorShowsRnFailTextAndRetries() = runTest {
         var fail = true

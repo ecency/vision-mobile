@@ -270,16 +270,16 @@ class NotificationFlowsTest {
         assertTrue(hasTextNode("2 minutes ago"))
         assertEquals("Unread", rowState("n-1"))
         // row by row: the 48 dp touch targets leave fewer rows on Robolectric's small screen
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-2")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-2")
         waitFor("notification:n-2")
         assertTrue(hasTextNode("carol followed you"))
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-3")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-3")
         waitFor("notification:n-3")
         assertTrue(hasTextNode("dave transferred 1.000 HIVE"))
         assertTrue(hasTextNode("3 days ago"))
         assertEquals("Read", rowState("n-3"))
         // older than a week: a date, not "30 days ago"
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-4")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-4")
         waitFor("notification:n-4")
         assertTrue(hasTextNode("erin replied to"))
         assertFalse(hasTextNode("30 days ago"))
@@ -300,13 +300,13 @@ class NotificationFlowsTest {
         navigator.pop()
         waitFor("notification:n-1")
         assertEquals("Read", rowState("n-1"))
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-2")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-2")
         waitFor("notification:n-2")
         compose.onNodeWithTag("notification:n-2").performClick()
         waitUntil { navigator.state.top == AppScreen.Profile("carol") }
         navigator.pop()
         waitFor("notificationRows")
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-3")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-3")
         waitFor("notification:n-3")
         compose.onNodeWithTag("notification:n-3").performClick()
         waitUntil { navigator.state.tab == AppTab.WALLET }
@@ -323,7 +323,7 @@ class NotificationFlowsTest {
         waitFor("notification:n-1")
         fun scrollDown() {
             waitUntil { env.notifications.current.items.size == 24 }
-            compose.onNodeWithTag("notificationRows").performScrollToKey("old-20")
+            compose.onNodeWithTag("notificationRows").performScrollToKey("n:old-20")
             waitFor("notification:old-20")
             assertFalse(exists("notification:n-1"))
         }
@@ -378,7 +378,7 @@ class NotificationFlowsTest {
         assertEquals(null, navigator.state.top)
         assertFalse("a read row has nothing to swipe", exists("swipeToRead:n-1"))
         // the TalkBack equivalent
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-2")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-2")
         waitFor("notification:n-2")
         val actions = compose.onNodeWithTag("notification:n-2", useUnmergedTree = true).fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
@@ -680,7 +680,7 @@ class NotificationFlowsTest {
         waitUntil { !env.notifications.current.showImages }
         compose.runOnUiThread { navigator.pop(); navigator.selectTab(AppTab.NOTIFICATION) }
         waitFor("notification:n-1")
-        compose.onNodeWithTag("notificationRows").performScrollToKey("n-4")
+        compose.onNodeWithTag("notificationRows").performScrollToKey("n:n-4")
         waitFor("notification:n-4")
         assertFalse("the reply row has a parent image, hidden now", exists("notificationImage:n-4"))
         compose.runOnUiThread { env.notifications.setShowImages(true) }
