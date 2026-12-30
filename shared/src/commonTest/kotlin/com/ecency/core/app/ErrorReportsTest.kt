@@ -450,13 +450,45 @@ class ErrorReportsTest {
             "invalid account name: some-author" to "invalid account name: <user>",
             "Assert Exception:invalid account (not specified)" to "Assert Exception:invalid account (not specified)",
             "account: not found" to "account: not found",
-            // two words with a slash that are no post
+            // the chain names an author by a number too
+            "no comment 2615427/re-some-author-20261218t181352792z here" to "no comment <post> here",
+            // two words or numbers with a slash that are no post
             "answered text/html instead of application/json" to "answered text/html instead of application/json",
+            "part 3/4 failed, read/write and/or ssl/tls" to "part 3/4 failed, read/write and/or ssl/tls",
+            "unknown account type" to "unknown account type",
             "no class com/ecency/core/Post, okhttp/4.12.0" to "no class com/ecency/core/Post, okhttp/4.12.0",
         )
         for ((n, t) in texts.withIndex()) AppError.from(IllegalStateException(t.first), "node.text$n")
         assertEquals(texts.map { it.second }, reporter.reports.map { it.message })
         for (r in reporter.reports) assertFalse(Regex("some.author|topic").containsMatchIn(r.fingerprint.joinToString(" ")), "${r.fingerprint}")
+    }
+
+    /** HiveSigner hands the chain's words on as they are: one fault stays one issue. */
+    @Test
+    fun aRefusalThroughHiveSignerIsSentWithoutThePostItNames() {
+        for ((n, post) in listOf("2615427/re-some-author-20261218t181352792z", "2624824/my-topic").withIndex()) {
+            AppError.from(AuthException.HiveSignerApi(500, "server_error", "Comment with `id`/`permlink` $post not found"), "node.hivesigner$n")
+        }
+        assertEquals(List(2) { "HiveSigner error server_error: Comment with `id`/<q> <post> not found" }, reporter.reports.map { it.message })
+        assertEquals(1, reporter.reports.map { it.fingerprint.last() }.distinct().size)
+    }
+
+    /** What no screen showed (a crash, a purchase): the same rule, in the one place every event passes. */
+    @Test
+    fun aFailureNoScreenShowedLosesTheNamesToo() {
+        val ends = " was already used. If you are using LazyColumn/Row please make sure you provide a unique key for each item."
+        val texts = listOf(
+            "Key \"some-author\"$ends" to "Key <q>$ends",
+            "Key \"f:some-author\"$ends" to "Key <q>$ends",
+            "Key \"b:12:some-author/my-topic\"$ends" to "Key <q>$ends",
+            "IAP order failed: unknown account some-author" to "IAP order failed: unknown account <user>",
+            "Index 3 out of bounds for length 3" to "Index 3 out of bounds for length 3",
+        )
+        assertEquals(texts.map { it.second }, texts.map { CrashScrubber.scrubFailure(it.first) })
+        // a second time changes nothing: a shown failure passes here as well
+        assertEquals(texts.map { it.second }, texts.map { CrashScrubber.scrubFailure(it.second) })
+        assertEquals("key <redacted-email>", CrashScrubber.scrubFailure("key some@author.example"))
+        assertEquals(null, CrashScrubber.scrubFailure(null))
     }
 
     @Test

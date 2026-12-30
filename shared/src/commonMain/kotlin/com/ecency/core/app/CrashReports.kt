@@ -131,6 +131,17 @@ object CrashScrubber {
         }
     }
 
+    /**
+     * What an exception says, also one no screen showed (a crash, a purchase, a start that failed): [scrub], then
+     * without the posts and accounts it names ([ErrorReports.withoutNames]). Never throws.
+     */
+    fun scrubFailure(text: String?): String? = try {
+        scrub(text)?.let(ErrorReports::withoutNames)
+    } catch (e: Throwable) {
+        // not reported: scrubber must stay total
+        FAILED
+    }
+
     /** A value of breadcrumb data or a context under [key]: dropped whole when the key names a secret. Never throws. */
     fun scrubValue(key: String, value: String?): String? = try {
         if (key.lowercase().replace("-", "_") in SECRET_KEYS || key.lowercase() in SECRET_KEYS) "<redacted>" else scrub(value)

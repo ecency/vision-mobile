@@ -130,10 +130,10 @@ enum CrashReporting {
             event.message = scrubbed
         }
         event.exceptions?.forEach { e in
-            e.value = scrubber.scrub(text: e.value) ?? ""
+            e.value = scrubber.scrubFailure(text: e.value) ?? ""
             // a captured NSError puts its description and userInfo (a Kotlin exception's text) into the mechanism
             if let mechanism = e.mechanism {
-                mechanism.desc = scrubber.scrub(text: mechanism.desc)
+                mechanism.desc = scrubber.scrubFailure(text: mechanism.desc)
                 mechanism.data = nil
             }
         }

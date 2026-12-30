@@ -103,6 +103,18 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertEqual(context?["memo"] as? String, "<redacted>")
     }
 
+    /// A crash, a purchase and a start that failed name nobody either; the app's own messages stay as they are.
+    func testACrashNamesNoAccount() {
+        func sent(_ message: String) -> String? {
+            let report = CrashReport(type: "IllegalStateException", message: message, tags: [:], fingerprint: [], contextName: "", context: [:], isMessage: false, level: "error")
+            return CrashReporting.beforeSend(CrashReporting.Reporter.event(report))?.exceptions?.first?.value
+        }
+        XCTAssertEqual(sent("IAP order failed: unknown account some-author"), "IAP order failed: unknown account <user>")
+        XCTAssertEqual(sent("Post some-author/my-topic does not exist"), "Post <post> does not exist")
+        let failed = NSError(domain: "Start", code: 1, userInfo: ["KotlinException": KotlinThrowable(message: "Account: some-author has no keys")])
+        XCTAssertEqual(CrashReporting.beforeSend(CrashReporting.startFailureEvent(failed))?.exceptions?.first?.value, "Account: <user> has no keys")
+    }
+
     func testASwiftErrorGoesThroughTheSharedReports() {
         let recorder = RecordingCrashReporter()
         let store = KeychainSecureStore(service: "app.esteem.mobile.ios.tests.reports")
