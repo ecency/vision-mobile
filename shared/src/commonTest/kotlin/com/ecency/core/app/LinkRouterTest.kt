@@ -39,6 +39,55 @@ class LinkRouterTest {
         assertEquals(FeedSource.Account("alice", AccountPostsSort.BLOG), LinkRouter.profileFeed("alice"))
     }
 
+    private fun targets(body: String) = BlockBuilder.build(RenderHelper().renderPostBody(body, forApp = true))
+        .filterIsInstance<Block.Paragraph>().flatMap { it.inlines }.filterIsInstance<Inline.Link>().map { it.target }
+
+    /** RN postInteractionHandler parseWavesUrl: the wave's thread, not the browser. */
+    @Test
+    fun aWavesAddressInABodyOpensTheWave() {
+        val url = "https://ecency.com/waves/alice/wave-2026"
+        assertEquals<List<Route>>(List(2) { Route.Post("alice", "wave-2026") }, targets("[a wave]($url)\n\n$url").map(LinkRouter::route))
+        for (same in listOf("https://www.ecency.com/waves/alice/wave-2026/", "http://ecency.com/waves/alice/wave-2026?referral=bob", "https://ecency.com/waves/Alice/wave-2026#replies")) {
+            assertEquals(Route.Post("alice", "wave-2026"), LinkRouter.route(LinkTarget.External(same)), same)
+        }
+        assertEquals(Route.Post("bob", "re-wave"), LinkRouter.route(LinkTarget.External("$url#@bob/re-wave")), "the reply the address names")
+        for (other in listOf("https://ecency.com/waves", "https://ecency.com/waves/alice", "https://ecency.com/waves/alice/wave/x", "https://evil.example/waves/alice/wave-2026")) {
+            assertEquals(Route.ExternalBrowser(other), LinkRouter.route(LinkTarget.External(other)), other)
+        }
+    }
+
+    /** What follows the topic (a referral, a slash, a fragment) is no part of its name; a page that is no topic stays a page. */
+    @Test
+    fun aTopicLinkWithMoreBehindItStillOpens() {
+        fun opened(url: String) = targets("[a label]($url)").map(LinkRouter::route).single()
+        val community = Route.Feed(FeedSource.Ranked(RankedSort.CREATED, "hive-153850"), "#hive-153850")
+        for (url in listOf("https://ecency.com/created/hive-153850", "https://ecency.com/created/hive-153850/", "https://ecency.com/created/hive-153850?referral=bob", "/created/hive-153850/#top")) {
+            assertEquals<Route>(community, opened(url), url)
+        }
+        for (page in listOf("https://ecency.com/trending/", "https://ecency.com/trending/?referral=bob", "https://ecency.com/created/hive-153850/subscribers", "https://ecency.com/hot/фото")) {
+            assertEquals<Route>(Route.ExternalBrowser(page), opened(page), page)
+        }
+        assertEquals<Route>(Route.ExternalBrowser("https://ecency.com/created/hive-153850/roles"), opened("/created/hive-153850/roles"))
+        // bare: the topic by its name, a page by its address
+        fun text(url: String) = BlockBuilder.build(RenderHelper().renderPostBody(url, forApp = true)).filterIsInstance<Block.Paragraph>()
+            .flatMap { it.inlines }.filterIsInstance<Inline.Link>().single().children.filterIsInstance<Inline.Text>().joinToString("") { it.text }
+        assertEquals("/created/hive-153850", text("https://ecency.com/created/hive-153850?referral=bob"))
+        assertEquals("https://ecency.com/trending/", text("https://ecency.com/trending/"))
+    }
+
+    @Test
+    fun aMailOrPhoneLinkGoesToTheSystem() {
+        assertEquals<List<Route>>(listOf(Route.Contact("mailto:bob@example.com?subject=Hi"), Route.Contact("tel:+1234567")), targets("[mail](mailto:bob@example.com?subject=Hi) or [call](tel:+1234567)").map(LinkRouter::route))
+        assertIs<Route.Unsupported>(LinkRouter.route(LinkTarget.Contact("https://example.com")))
+        assertIs<Route.Unsupported>(LinkRouter.route(LinkTarget.External("mailto:bob@example.com")))
+        assertNull(NavEntry.from(Route.Contact("tel:+1234567")), "never a screen")
+        // the sheet offers no browser for it, and shows all of it
+        assertEquals("mailto:bob@example.com?subject=Hi", LinkSheet.display("mailto:bob@example.com?subject=Hi"))
+        assertNull(LinkSheet.exploreScreen("mailto:bob@example.com"))
+        assertEquals("Open", LinkSheet.openSystem("tel:+1234567"))
+        assertEquals(LinkSheet.OPEN_SYSTEM, LinkSheet.openSystem("https://example.com"))
+    }
+
     @Test
     fun maliciousTargetsAreUnsupported() {
         val bad = listOf(
@@ -51,6 +100,7 @@ class LinkRouterTest {
             LinkTarget.External("https://evil.example\nSet-Cookie: x"),
             LinkTarget.External("https://"),
             LinkTarget.External("https://evil.example:80abc/"),
+            LinkTarget.External("https://example.com\\x"),
             LinkTarget.External("hive://sign/op/transfer"),
             LinkTarget.AppUri("javascript://alert(1)"),
             LinkTarget.AppUri("intent://scan"),

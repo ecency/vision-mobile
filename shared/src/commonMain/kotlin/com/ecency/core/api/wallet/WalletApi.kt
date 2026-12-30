@@ -73,7 +73,9 @@ data class OrderBook(val bids: List<BookOrder>, val asks: List<BookOrder>)
 data class EngineToken(val symbol: String, val name: String, val precision: Int, val stakingEnabled: Boolean, val delegationEnabled: Boolean)
 
 /** What an account holds of a Hive Engine token, each as exact text: free, staked, and lent out of the stake. */
-data class EngineBalance(val liquid: String, val stake: String, val delegationsOut: String)
+data class EngineBalance(val liquid: String, val stake: String, val delegationsOut: String) {
+    val isEmpty: Boolean get() = listOf(liquid, stake, delegationsOut).all { it.toDoubleOrNull() == 0.0 }
+}
 
 /** One Ecency Points history row (`/private-api/point-list`). */
 data class PointTransaction(val id: Long, val type: Int, val amount: String, val sender: String?, val receiver: String?, val memo: String?, val created: String)
@@ -284,13 +286,14 @@ class WalletApi(
     suspend fun expiringDelegations(account: String): List<Delegation> = guarded {
         // an answer without the list is not "none"
         client.call("database_api.find_vesting_delegation_expirations", buildJsonObject { put("account", account) }, validate = { it.obj()?.get("delegations") is JsonArray }).obj()
-            ?.get("delegations").arr().orEmpty().mapNotNull { e ->
-                val o = e.obj() ?: return@mapNotNull null
+            ?.get("delegations").arr().orEmpty().mapIndexedNotNull { i, e ->
+                val o = e.obj() ?: return@mapIndexedNotNull null
                 val v = o["vesting_shares"].obj()
-                val amount = v?.get("amount").asLong() ?: return@mapNotNull null
+                val amount = v?.get("amount").asLong() ?: return@mapIndexedNotNull null
                 val precision = v?.get("precision").asLong()?.toInt() ?: 6
-                Delegation("expiring-${o["id"].asLong() ?: amount}", "${naiText(amount, precision)} VESTS", o.str("expiration"), expiring = true)
-            }
+                // named by the chain's id; a row without one by its place, so that two alike both stay
+                Delegation("expiring-${o["id"].asLong() ?: "row$i"}", "${naiText(amount, precision)} VESTS", o.str("expiration"), expiring = true)
+            }.distinctBy { it.account }
     }
 
     /**
@@ -403,11 +406,13 @@ class WalletApi(
             PointTransaction(o["id"].asLong() ?: return@rowsOrThrow null, o.int("type") ?: 0, o.str("amount").orEmpty(), o.str("sender"), o.str("receiver"), o.str("memo"), o.str("created").orEmpty())
         }.distinctBy { it.id to it.created }
 
-    /** `POST /private-api/points-claim {code}` (claims the unclaimed points). A 406 answers with a body. */
+    /** `POST /private-api/points-claim {code}` (claims the unclaimed points). False on a 406: none were waiting (SDK useClaimPoints). */
     @Throws(Exception::class)
-    suspend fun claimPoints(username: String) {
+    suspend fun claimPoints(username: String): Boolean {
         val result = privateApi.post("points-claim", username)
-        if (result.status !in 200..299 && result.status != 406) throw result.failure(SafeJson.parseOrNull(result.body).obj()?.str("message") ?: "HTTP ${result.status}")
+        if (result.status == 406) return false
+        if (result.status !in 200..299) throw result.failure(SafeJson.parseOrNull(result.body).obj()?.str("message") ?: "HTTP ${result.status}")
+        return true
     }
 
     /** `POST /private-api/boost-plus-price {code}` or `rc-delegation-price`: `[{duration, price}]`. */
@@ -465,6 +470,11 @@ class WalletApi(
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun engineHistory(account: String, symbol: String, limit: Int, offset: Int): List<JsonObject> =
         rest.get("$host/private-api/engine-account-history?account=$account&symbol=$symbol&limit=$limit&offset=$offset").rowsOrThrow { it.obj() }
+
+    /** What [from] has lent to [to] of [symbol] (tokens `delegations`): the most that can be taken back from that account. */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun engineDelegation(from: String, to: String, symbol: String): String =
+        engineFind("tokens", "delegations", buildJsonObject { put("from", from); put("to", to); put("symbol", symbol) }).firstOrNull().obj()?.str("quantity") ?: "0"
 
     private suspend fun engineFind(contract: String, table: String, query: JsonObject): List<JsonElement> {
         val body = rest.post("$host/private-api/engine-api", buildJsonObject {

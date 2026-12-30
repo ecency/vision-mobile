@@ -22,16 +22,8 @@ import java.io.File
 class VideoPlatformTest {
     private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
 
-    /**
-     * FileProvider remembers its folders per authority for the life of the JVM, while Robolectric gives every
-     * test a new data folder: without this the second test's capture uri would point into the first test's.
-     */
     @Before
-    fun forgetFileProviderRoots() {
-        val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null)
-        @Suppress("UNCHECKED_CAST")
-        synchronized(cache as Any) { (cache as MutableMap<String, Any>).clear() }
-    }
+    fun forgetFileProviderRoots() = clearFileProviderRoots()
 
     @Test
     fun aPickedFileIsReadPieceByPiece() {

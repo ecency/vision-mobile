@@ -69,6 +69,18 @@ final class RtlLayoutTests: XCTestCase {
         while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 
+    /// A quote, list or table with a direction of its own (shared `Block.Quote.rtl`) sets it for all that is in it.
+    func testAnArabicPartOfAnEnglishBodyReadsFromTheRight() {
+        func direction(_ rtl: Bool?, in around: LayoutDirection) -> LayoutDirection? {
+            let probe = Probe()
+            render(DirectionProbe(probe: probe).directed(rtl.map { KotlinBoolean(bool: $0) }).environment(\.layoutDirection, around)) { probe.direction != nil }
+            return probe.direction
+        }
+        XCTAssertEqual(direction(true, in: .leftToRight), .rightToLeft)
+        XCTAssertEqual(direction(false, in: .rightToLeft), .leftToRight)
+        XCTAssertEqual(direction(nil, in: .rightToLeft), .rightToLeft, "without one it reads as what is around it")
+    }
+
     func testMachineFieldsStayLeftToRightInAMirroredLayout() {
         let probe = Probe()
         render(DirectionProbe(probe: probe).leftToRightField().environment(\.layoutDirection, .rightToLeft)) { probe.direction != nil }

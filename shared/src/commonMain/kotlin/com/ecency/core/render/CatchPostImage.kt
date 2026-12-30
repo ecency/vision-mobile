@@ -10,7 +10,6 @@ import com.ecency.core.render.sanitize.RenderText
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -52,36 +51,6 @@ internal class CatchPostImage(private val helper: RenderHelper) {
 
     private fun stringOf(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    private fun truthy(e: JsonElement?): Boolean = when (e) {
-        null, JsonNull -> false
-        is JsonPrimitive -> if (e.isString) {
-            e.content.isNotEmpty()
-        } else {
-            when (e.content) {
-                "true" -> true
-                "false" -> false
-                else -> e.content.toDoubleOrNull().let { it != null && it != 0.0 && !it.isNaN() }
-            }
-        }
-        else -> true
-    }
-
-    /** `value.length` as a truthiness test. */
-    private fun lengthTruthy(e: JsonElement?): Boolean = when (e) {
-        is JsonArray -> e.isNotEmpty()
-        is JsonObject -> truthy(e["length"])
-        is JsonPrimitive -> e.isString && e.content.isNotEmpty()
-        else -> false
-    }
-
-    /** `value[0]`. */
-    private fun index0(e: JsonElement?): JsonElement? = when (e) {
-        is JsonArray -> e.getOrNull(0)
-        is JsonObject -> e["0"]
-        is JsonPrimitive -> if (e.isString && e.content.isNotEmpty()) JsonPrimitive(e.content.substring(0, 1)) else null
-        else -> null
-    }
-
     private fun firstMetaUrl(value: JsonElement?): String? {
         stringOf(value)?.let { if (Js.trim(it).isNotEmpty()) return it }
         if (value is JsonArray) {
@@ -92,6 +61,19 @@ internal class CatchPostImage(private val helper: RenderHelper) {
         }
         return null
     }
+
+    /** `metaCover` (2.6.7): the cover the metadata declares, `image`, a string or the first of an array. */
+    private fun metaCover(meta: JsonElement?): String? {
+        val image = prop(meta, "image")
+        return stringOf(if (image is JsonArray) image.firstOrNull() else image)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * `usableMetaUrl` (2.6.7): a picture of the metadata, decoded as the render decodes it, or null for one the proxy does
+     * not take: [getImage] passes over it as well.
+     */
+    private fun usableMetaUrl(url: String?): String? =
+        url?.let(Helper::decodeImageSrc)?.takeIf { proxy.proxify(it).isNotEmpty() }
 
     /** `onProxy` (2.5.58): a src already on the proxy (`/p/`, `/u/`, a sized route), which the body keeps as written. */
     private fun onProxy(src: String): Boolean {
@@ -145,15 +127,11 @@ internal class CatchPostImage(private val helper: RenderHelper) {
             val proxied = proxy.proxify(Helper.decodeEntities(thumbnail), w, h)
             if (proxied.isNotEmpty()) return proxied
         }
-        val image = prop(meta, "image")
-        val imageString = stringOf(image)
-        if (imageString != null && imageString.isNotEmpty()) return proxy.proxify(Helper.decodeEntities(imageString), w, h)
-        if (truthy(image) && lengthTruthy(image)) {
-            val first = index0(image)
-            if (truthy(first)) {
-                val s = stringOf(first) ?: return ""
-                return proxy.proxify(Helper.decodeEntities(s), w, h)
-            }
+        // likewise a cover that is none (`not a url`, a path, an object) must not suppress the picture of the body
+        val cover = metaCover(meta)
+        if (cover != null) {
+            val proxied = proxy.proxify(Helper.decodeEntities(cover), w, h)
+            if (proxied.isNotEmpty()) return proxied
         }
         if (fast) return fastBodyImage(entry.body, w, h)
         regexTierImage(entry.body, w, h)?.let { return it }
@@ -510,23 +488,11 @@ internal class CatchPostImage(private val helper: RenderHelper) {
         return i
     }
 
-    fun entryImageRawUrl(entry: Entry): String? {
-        val meta = parseMeta(entry.jsonMetadata)
-        val image = prop(meta, "image")
-        val imageString = stringOf(image)
-        if (imageString != null && imageString.isNotEmpty()) return Helper.decodeImageSrc(imageString)
-        if (truthy(image) && lengthTruthy(image)) {
-            val first = stringOf(index0(image))
-            if (first != null && first.isNotEmpty()) return Helper.decodeImageSrc(first)
-        }
-        return bodyImageRawUrl(entry.body)
-    }
+    fun entryImageRawUrl(entry: Entry): String? =
+        usableMetaUrl(metaCover(parseMeta(entry.jsonMetadata))) ?: bodyImageRawUrl(entry.body)
 
-    fun cardImageRawUrl(entry: Entry): String? {
-        val thumbnail = firstMetaUrl(prop(parseMeta(entry.jsonMetadata), "thumbnails"))
-        if (thumbnail != null) return Helper.decodeImageSrc(thumbnail)
-        return entryImageRawUrl(entry)
-    }
+    fun cardImageRawUrl(entry: Entry): String? =
+        usableMetaUrl(firstMetaUrl(prop(parseMeta(entry.jsonMetadata), "thumbnails"))) ?: entryImageRawUrl(entry)
 
     // ---- body scans ------------------------------------------------------------------------
 

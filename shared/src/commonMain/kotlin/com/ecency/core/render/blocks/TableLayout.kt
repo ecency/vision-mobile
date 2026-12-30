@@ -36,8 +36,8 @@ object TableLayout {
     data class Held(val inset: Double, val least: Double)
 
     /**
-     * What one cell holds, which starts at column [start] and spans [span] columns (a short row's last cell spans the
-     * columns it lacks): its [words], and what it needs at least a minimum column for ([held]).
+     * What one cell holds, which starts at column [start] and spans [span] columns (`colspan`, and a short row's last cell
+     * the columns it lacks): its [words], and what it needs at least a minimum column for ([held]).
      */
     data class Cell(val start: Int, val span: Int, val words: List<Word>, val held: Set<Held>)
 
@@ -45,26 +45,38 @@ object TableLayout {
     data class Result(val widths: List<Double>, val scroll: Boolean, val room: Double, private val padding: Double) {
         val total: Double get() = widths.sum()
 
-        /** Width of cell [index] in a row of [cells] cells: its column's, and a short row's last cell spans the rest. */
-        fun cellWidth(index: Int, cells: Int): Double =
-            if (index == cells - 1) widths.drop(index).sum() else widths.getOrElse(index) { 0.0 }
+        /** The columns each cell of [row] takes. */
+        fun spans(row: Block.Table.Row): List<Int> = spans(row, widths.size)
 
-        /** Width of what is in that cell. */
-        fun contentWidth(index: Int, cells: Int): Double = minOf(cellWidth(index, cells) - padding, room)
+        /** Width of each cell of [row]: that of its columns together. */
+        fun cellWidths(row: Block.Table.Row): List<Double> {
+            var start = 0
+            return spans(row).map { span -> widths.subList(start, start + span).sum().also { start += span } }
+        }
+
+        /** Width of what is in a cell [cellWidth] wide. */
+        fun contentWidth(cellWidth: Double): Double = minOf(cellWidth - padding, room)
     }
 
-    /** Columns of [table]: the cell count of its widest row. */
-    fun columnCount(table: Block.Table): Int = table.rows.maxOfOrNull { it.cells.size } ?: 0
+    /** Columns of [table]: what the cells of its widest row take. */
+    fun columnCount(table: Block.Table): Int = table.rows.maxOfOrNull { row -> row.cells.sumOf { it.span } } ?: 0
+
+    /** The columns each cell of [row] takes, its last one also those the row lacks of the table's [columns]. */
+    private fun spans(row: Block.Table.Row, columns: Int): List<Int> {
+        val lacks = columns - row.cells.sumOf { it.span }
+        return row.cells.mapIndexed { c, cell -> if (c == row.cells.lastIndex) cell.span + lacks else cell.span }
+    }
 
     /** Every cell of [table] with its words, row by row. */
     fun cells(table: Block.Table): List<Cell> {
         val n = columnCount(table)
         return table.rows.flatMap { row ->
-            row.cells.mapIndexed { c, cell ->
+            var start = 0
+            row.cells.zip(spans(row, n)) { cell, span ->
                 val words = ArrayList<Word>()
                 val collector = WordCollector(words, cell.header)
                 collector.blocks(cell.blocks)
-                Cell(c, if (c == row.cells.size - 1) n - c else 1, words, collector.held)
+                Cell(start, span, words, collector.held).also { start += span }
             }
         }
     }
@@ -141,8 +153,8 @@ object TableLayout {
             oversized[start] = raw.any { it > page }
             fitting[start] = maxOf(floor, raw.filter { it <= page }.maxOrNull()?.plus(slack) ?: 0.0)
         }
-        // a spanning cell needs the columns it covers together; what they lack is shared among them. Spans all end at
-        // the last column, so the narrower ones go first: a wider one then adds only what they still leave it short
+        // a spanning cell needs the columns it covers together; what they lack is shared among them. The narrower ones go
+        // first: a wider one then adds only what they still leave it short
         for ((start, span, cellNeed) in spans.sortedBy { it.second }) {
             val range = start until start + span
             val lack = cellNeed - range.sumOf { need[it] }

@@ -11,11 +11,15 @@ import androidx.compose.ui.semantics.Role
 
 import androidx.compose.ui.text.style.TextDirection
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.MutableContextWrapper
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -25,6 +29,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -95,6 +101,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import coil3.compose.AsyncImage
+import com.ecency.app.ShareIntents
+import com.ecency.app.pickedUris
 import com.ecency.core.app.AppEnvironment
 import com.ecency.core.app.AppIcon
 import com.ecency.core.app.BridgePrompt
@@ -104,6 +112,7 @@ import com.ecency.core.app.BrowserTab
 import com.ecency.core.app.DappBridgeScript
 import com.ecency.core.app.DappBrowserModel
 import com.ecency.core.app.Dapps
+import com.ecency.core.app.ErrorReports
 import com.ecency.core.app.ProposalCopy
 import com.ecency.core.app.ProposalDismiss
 import com.ecency.core.app.QrOutcome
@@ -125,6 +134,7 @@ import com.ecency.core.app.UiCopy
 class DappWebViews : AutoCloseable {
     private val views = mutableMapOf<Int, WebView>()
     private val loaded = mutableMapOf<Int, Int>()
+    internal val files = PageFiles()
 
     fun view(tabId: Int, context: Context, create: (Context) -> WebView): WebView {
         val existing = views[tabId]
@@ -154,6 +164,7 @@ class DappWebViews : AutoCloseable {
 
     /** [tabId]'s view ended with its renderer ([RenderGone]): forgotten, so Retry builds and loads a new one. */
     fun drop(tabId: Int) {
+        files.answer(emptyList())
         views.remove(tabId)
         loaded.remove(tabId)
     }
@@ -170,11 +181,55 @@ class DappWebViews : AutoCloseable {
     }
 
     private fun destroy(view: WebView) {
+        files.answer(emptyList())
         if (RenderGone.isGone(view)) return
         (view.parent as? ViewGroup)?.removeView(view)
         DappWeb.detach(view)
         view.stopLoading()
         view.destroy()
+    }
+}
+
+/**
+ * A page's file button (`<input type=file>`): the phone's document picker, and the page reads only what the user picked
+ * there in another app's files. The web view opens no other picker until the page has its answer, and takes one answer only.
+ */
+internal class PageFiles {
+    /** Opens the picker; set by the browser while it is on screen. */
+    var open: ((Intent) -> Unit)? = null
+    private var waiting: ValueCallback<Array<Uri>>? = null
+
+    /** False: nothing opened, and the web view tells the page "none" itself ([callback] must not be used then). */
+    fun ask(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean {
+        val several = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val open = open ?: return false
+        if (!several && params.mode != WebChromeClient.FileChooserParams.MODE_OPEN) return false
+        answer(emptyList())
+        try {
+            open(picker(params.acceptTypes.orEmpty().toList(), several))
+        } catch (e: ActivityNotFoundException) {
+            // a phone without a document picker
+            ErrorReports.quiet(e, "browser.pickFile")
+            return false
+        }
+        waiting = callback
+        return true
+    }
+
+    fun answer(files: List<Uri>) {
+        val callback = waiting ?: return
+        waiting = null
+        callback.onReceiveValue(files.toTypedArray().takeIf { it.isNotEmpty() })
+    }
+
+    private fun picker(accept: List<String>, several: Boolean) = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        // the page names kinds ("image/*") or endings (".pdf"); one the phone does not know leaves every file to choose
+        val asked = accept.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val kinds = asked.map { if (it.startsWith('.')) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1)) else it.takeIf { '/' in it } }
+        if (kinds.isNotEmpty() && null !in kinds) putExtra(Intent.EXTRA_MIME_TYPES, kinds.filterNotNull().distinct().toTypedArray())
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, several)
     }
 }
 
@@ -194,7 +249,7 @@ internal object DappWeb {
     }
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
-    fun create(context: Context, tabId: Int, model: DappBrowserModel, onGone: () -> Unit): WebView = WebView(context).fillsItsBox().apply {
+    fun create(context: Context, tabId: Int, model: DappBrowserModel, files: PageFiles = PageFiles(), onGone: () -> Unit): WebView = WebView(context).fillsItsBox().apply {
         // the web view's own address: the open page, or the app's own load on its way
         fun report(view: WebView, title: String? = view.title) = model.pageChanged(tabId, view.url, title, view.canGoBack(), view.canGoForward())
         // its own profile, set before anything else touches the view
@@ -259,12 +314,16 @@ internal object DappWeb {
 
             override fun onReceivedTitle(view: WebView, title: String?) = report(view, title)
 
-            // no camera, microphone, location or files for pages (RN's WebView asks for none of them here either)
+            // no camera, microphone or location for pages (RN's WebView asks for none of them here either)
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
 
             override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) = callback.invoke(origin, false, false)
 
-            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<android.net.Uri>>, params: FileChooserParams): Boolean = false
+            // never over the request to sign
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                val now = model.current
+                return tabId == now.activeTabId && now.prompt == null && !now.working && files.ask(callback, params)
+            }
         }
     }
 
@@ -319,6 +378,19 @@ fun DappBrowserScreen(env: AppEnvironment, entry: StackEntry, initialUrl: String
     val context = LocalContext.current
     LaunchedEffect(state.tabs.map { it.id }) { views.retain(state.tabs.map { it.id }.toSet()) }
     LaunchedEffect(state.notice) { state.notice?.let { env.ui.toast(it); model.consumeNotice() } }
+    // under the entry's own name: what was picked while the app was locked or the activity began anew still arrives
+    val registry = LocalActivityResultRegistryOwner.current?.activityResultRegistry
+    DisposableEffect(registry, views) {
+        val launcher = registry?.register("dappFiles:${entry.id}", ActivityResultContracts.StartActivityForResult()) { result ->
+            views.files.answer(pickedUris(result.resultCode, result.data).filter { ShareIntents.acceptable(context, it) })
+        }
+        val open = launcher?.let { l -> { picker: Intent -> l.launch(picker) } }
+        views.files.open = open
+        onDispose {
+            if (views.files.open === open) views.files.open = null
+            launcher?.unregister()
+        }
+    }
     // RN has no back handling (back closes the screen); here a page goes back in its own history first
     ScreenBackHandler {
         val view = views.get(tab.id)
@@ -344,7 +416,7 @@ fun DappBrowserScreen(env: AppEnvironment, entry: StackEntry, initialUrl: String
                 else -> androidx.compose.runtime.key(tab.id) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().testTag("dappPage"),
-                        factory = { ctx -> views.view(tab.id, ctx) { c -> DappWeb.create(c, tab.id, model) { views.drop(tab.id) } }.also { views.loadIfAsked(tab) } },
+                        factory = { ctx -> views.view(tab.id, ctx) { c -> DappWeb.create(c, tab.id, model, views.files) { views.drop(tab.id) } }.also { views.loadIfAsked(tab) } },
                         update = { views.loadIfAsked(tab) },
                         onRelease = { (it.parent as? ViewGroup)?.removeView(it) },
                     )

@@ -72,8 +72,14 @@ data class SearchHit(
     }
 }
 
-/** One page of the search API and the cursor (`scroll_id`) for the next. */
-data class SearchPage(val hits: List<SearchHit>, val total: Long, val scrollId: String?)
+/** One page of the search API and the cursor (`scroll_id`) for the next. [total]: how many posts match, where it says so. */
+data class SearchPage(val hits: List<SearchHit>, val total: Long?, val scrollId: String?) {
+    /**
+     * The answer to a cursor whose place the service no longer has: a success that nothing matches. A list that ended
+     * still says how many do (SDK readSearchPage).
+     */
+    val lostPlace: Boolean get() = total == 0L
+}
 
 /** The search API refused or failed. [status] 0 is a transport failure; a 4xx is a rejected query (not retried). */
 class SearchApiException(val status: Int, val detail: String?) :
@@ -120,7 +126,7 @@ class SearchApi(
         val results = o?.get("results").arr() ?: throw SearchApiException(result.status, "unexpected response")
         return SearchPage(
             hits = results.mapNotNull(SearchHit::fromJson).map(::shown),
-            total = o?.long("hits") ?: 0,
+            total = o?.long("hits"),
             scrollId = o?.str("scroll_id")?.takeIf { it.isNotEmpty() },
         )
     }

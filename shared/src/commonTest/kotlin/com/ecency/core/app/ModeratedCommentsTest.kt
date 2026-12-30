@@ -151,6 +151,31 @@ class ModeratedCommentsTest {
         model.close()
     }
 
+    /** A list that never answered has no names to fall back on: it is asked again a minute later, not after ten. */
+    @Test
+    fun aListThatNeverAnsweredIsAskedAgainAMinuteLater() = runTest {
+        val lists = Lists(ecency = names("bob"), hiveio = null)
+        val app = app(this, lists)
+        fun open() = app.env.postModel("alice", "root").also { it.start(); testScheduler.advanceUntilIdle() }
+        open().close()
+        lists.hiveio = names("dave")
+        app.monotonic += ModeratedAuthors.RETRY_MILLIS + 1
+        val model = open()
+        assertTrue(model.flagged("dave"))
+        assertTrue(model.flagged("bob"))
+        model.close()
+        // both have names now: a failure keeps them for the ten minutes
+        fun asked() = lists.asked.count { it == "ecency/muted" }
+        val before = asked()
+        app.monotonic += ModeratedAuthors.STALE_MILLIS + 1
+        lists.hiveio = null
+        open().close()
+        assertEquals(before + 1, asked())
+        app.monotonic += ModeratedAuthors.RETRY_MILLIS + 1
+        open().close()
+        assertEquals(before + 1, asked())
+    }
+
     @Test
     fun aListAnsweringSomethingElseThanAListCountsAsFailed() = runTest {
         val lists = Lists(ecency = names("bob"))

@@ -132,12 +132,15 @@ class OpenMediaDocuments(private val surface: MediaSurface) : ActivityResultCont
         }
     }
 
-    override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> {
-        if (resultCode != Activity.RESULT_OK || intent == null) return emptyList()
-        val clip = intent.clipData
-        val fromClip = if (clip != null) (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } else emptyList()
-        return fromClip.ifEmpty { listOfNotNull(intent.data) }
-    }
+    override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> = pickedUris(resultCode, intent)
+}
+
+/** Every uri the document picker returned (clip data first), none when it was cancelled. */
+internal fun pickedUris(resultCode: Int, intent: Intent?): List<Uri> {
+    if (resultCode != Activity.RESULT_OK || intent == null) return emptyList()
+    val clip = intent.clipData
+    val fromClip = if (clip != null) (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } else emptyList()
+    return fromClip.ifEmpty { listOfNotNull(intent.data) }
 }
 
 /** The two routes of one surface; launching is safe when no picker app exists (nothing happens). */

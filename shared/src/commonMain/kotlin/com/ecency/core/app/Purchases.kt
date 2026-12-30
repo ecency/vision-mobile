@@ -494,6 +494,8 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         // one (network, store service) keeps them: the purchase may still arrive paid, and needs them then.
         if (productId == PurchaseSkus.ACCOUNT && !error.isTransient) Intents.removeUnbound(env.prefs, PurchaseSkus.ACCOUNT)
         mutableOutcomes.emit(PurchaseOutcome.StoreFailed(productId, buy, error, report))
+        // the store holds one this app did not know of: asked for now, delivered and finished, so the next tap can buy
+        if (error.code == StoreError.ALREADY_OWNED) env.background.launch { recover() }
     }
 
     private suspend fun emit(outcome: PurchaseOutcome) {
@@ -612,8 +614,8 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
         }
         Intents.removeKey(env.prefs, orderKey(p))
         clearHeld(orderKey(p))
-        finish(p)
-        held = held - orderKey(p)
+        // not finished: the store still holds it and sells no other of its kind until it is, so [buy] finishes it first
+        if (finish(p)) held = held - orderKey(p)
         mutableState.update { it.copy(unfinished = it.unfinished - p.productId) }
         emit(PurchaseOutcome.Delivered(p.productId, fromBuy))
     }
@@ -631,9 +633,10 @@ class PurchaseService internal constructor(private val env: AppEnvironment) {
     }
 
     /** RN finishTransaction after the order: never fatal. */
-    private suspend fun finish(p: StorePurchase) {
+    private suspend fun finish(p: StorePurchase): Boolean {
         val (_, error) = connected<Unit> { done -> env.store.finish(p) { e -> done(if (e == null) Unit else null, e) } }
         if (error != null) errors.report(error, IapStage.FINISH, p.productId)
+        return error == null
     }
 
     /** The order for [p], or null when it cannot be placed now (a paid account without its details, nobody to credit). */

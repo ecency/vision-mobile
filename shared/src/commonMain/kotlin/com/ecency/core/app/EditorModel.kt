@@ -542,8 +542,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "editor.loadDraft")
                 // #3802: nothing to show (no device copy with a body): the load error with Retry, never an empty
-                // editor that leaving saves over the draft
-                if (local == null || local.body.isEmpty()) {
+                // editor that leaving saves over the draft; and never a copy that lacks its shares and poll ([applyLocalOver])
+                if (local == null || local.body.isEmpty() || local.draftId == null) {
                     setState { it.copy(draftLoadFailed = true) }
                     throw e
                 }
@@ -551,7 +551,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             }
             // RN _getStorageDraft: the local copy wins when it is newer than the remote draft and has a body
             val remoteMillis = remote?.let { EditorMeta.isoMillis(it.modified) ?: EditorMeta.isoMillis(it.modified + "Z") } ?: 0
-            if (local != null && localWins(local, remoteMillis)) applyLocal(local) else if (remote != null) applyRemoteKeepingPending(remote, owner, local)
+            if (local != null && localWins(local, remoteMillis)) applyLocalOver(remote, owner, local) else if (remote != null) applyRemoteKeepingPending(remote, owner, local)
             return
         }
         if (args.templateId.isNotEmpty()) {
@@ -646,7 +646,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             // that draft's editor from here on (not before: an autosave during the read wrote no copy of it)
             setState { it.copy(draftId = draft.id) }
             val remoteMillis = EditorMeta.isoMillis(draft.modified) ?: EditorMeta.isoMillis(draft.modified + "Z") ?: 0
-            if (local != null && localWins(local, remoteMillis)) applyLocal(local) else applyRemoteKeepingPending(draft, owner, local)
+            if (local != null && localWins(local, remoteMillis)) applyLocalOver(draft, owner, local) else applyRemoteKeepingPending(draft, owner, local)
         }
     }
 
@@ -666,6 +666,22 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     private fun localWins(local: LocalDraft, remoteMillis: Long): Boolean =
         local.aheadOfServer || (local.body.isNotEmpty() && remoteMillis < local.updated)
 
+    /**
+     * The newer device copy over its server draft ([draft], null when it is gone). A copy of the RN app says nothing of
+     * the AI help the draft discloses; one brought over before its shares and poll came along ([LocalDraft.draftId] is
+     * null) nothing of those either: the server draft's stand, or publishing would pay the author alone.
+     */
+    private suspend fun applyLocalOver(draft: RemoteDraft?, owner: String, local: LocalDraft) {
+        val meta = draft?.let(::metaOf)
+        draftMeta = meta
+        applyLocal(
+            if (local.draftId != null) local
+            else local.copy(beneficiaries = local.beneficiaries ?: LocalDraft.routesOf(meta, owner).ifEmpty { null }, poll = local.poll ?: meta?.get("poll").obj()?.let(LocalDraft::pollOf)),
+        )
+    }
+
+    private fun metaOf(draft: RemoteDraft): JsonObject? = runCatching { Json.parseToJsonElement(draft.metaJson) }.getOrNull().obj()
+
     private suspend fun applyLocal(local: LocalDraft) {
         aheadOfServer = local.aheadOfServer
         val (body, caret) = EditorFormats.sweepPlaceholders(local.body, local.caret)
@@ -684,14 +700,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** RN _getStorageDraft + _loadMeta (and _applyTemplateDraft): a server draft into the editor. */
     private suspend fun applyRemote(draft: RemoteDraft, owner: String, asTemplate: Boolean = false, keepPending: PendingPublish? = null) {
-        val meta = runCatching { Json.parseToJsonElement(draft.metaJson) }.getOrNull().obj()
+        val meta = metaOf(draft)
         draftMeta = meta
         // a server draft is other content than whatever was sent from this editor before, unless its device copy kept
         // that record ([applyRemoteKeepingPending]); set before the text shows and anything here waits
         pending = keepPending
         val (body, _) = EditorFormats.sweepPlaceholders(draft.body, null)
-        // RN drops the author from the stored list; an empty list is the saved default, not a choice
-        val routes = meta?.get("beneficiaries").arr()?.let(LocalDraft::routes).orEmpty().filter { it.account != owner && it.weight in 1..EditorMeta.MAX_TOTAL_WEIGHT }.distinctBy { it.account }
+        val routes = LocalDraft.routesOf(meta, owner)
         setState { s ->
             s.copy(
                 title = draft.title, body = body, tags = draft.tags, selection = TextSelection(body.length), bodyRevision = rewriting(s),

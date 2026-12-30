@@ -68,6 +68,8 @@ class QrScanModel internal constructor(private val env: AppEnvironment, val purp
         ContentLinks.entry(text)?.let { return QrOutcome.Open(it) }
         val route = LinkRouter.route(com.ecency.core.render.blocks.LinkTarget.External(text))
         if (route is Route.ExternalBrowser) return QrOutcome.Browser(route.url)
+        // an http address of a wave: [ContentLinks.entry] takes https only
+        NavEntry.from(route)?.let { return QrOutcome.Open(it) }
         return unsupported()
     }
 

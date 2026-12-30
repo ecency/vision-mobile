@@ -154,6 +154,7 @@ class FeedxTest {
             "bridge.get_community" -> FakeTransport.result(req, """{"name":"hive-100001","title":"Test","team":$team}""")
             "condenser_api.get_accounts" -> if (accountsDown) HttpResult(503, "down") else FakeTransport.result(req, """[{"name":"${TestApp.USER}","posting_json_metadata":${Json.encodeToString(nodeMetadata)},"json_metadata":${Json.encodeToString(nodeLegacyMetadata)}}]""")
             "bridge.get_post" -> FakeTransport.result(req, entry("spike-voter", "root", metadata = """{"pinned_reply":"bob/re-1"}"""))
+            "database_api.find_comments" -> TestApp.comments(req, chainRoot)
             "condenser_api.broadcast_transaction" ->
                 if (deleteGone) FakeTransport.error(req, -32000, "Assert Exception:comment_ptr != nullptr: Comment with `id`/`permlink` 2615427/one not found")
                 else FakeTransport.result(req, "null")
@@ -169,6 +170,9 @@ class FeedxTest {
     private var nodeMetadata = """{"profile":{"pinned":"mine"}}"""
     private var nodeLegacyMetadata = ""
     private var hivemindDown = false
+
+    /** The post `spike-voter/root` as the chain has it (null: the node does not have it). */
+    private var chainRoot: String? = null
     private var accountsDown = false
     private var deleteGone = false
     private var ignored = listOf<String>()
@@ -302,6 +306,70 @@ class FeedxTest {
         val items = app.env.postActions.menu(reply, PostMenuContext(translate = true, openThread = true))
         assertTrue(PostMenuItem.UNPIN_REPLY in items, items.toString())
         assertTrue(PostMenuItem.COPY_TEXT in items && PostMenuItem.OPEN_THREAD in items && PostMenuItem.TRANSLATE in items)
+    }
+
+    private fun rootOnChain(body: String, title: String = "New title", updated: String = "2026-10-01T10:05:00", metadata: String = """{"tags":["new"],"pinned_reply":"bob/re-1"}""") =
+        """{"author":"${TestApp.USER}","permlink":"root","parent_author":"","parent_permlink":"hive-100001","title":"$title","body":"$body","json_metadata":${Json.encodeToString(metadata)},"last_update":"$updated"}"""
+
+    /** An own post edited a moment ago, which hivemind does not show yet: the pin writes the post again with that text. */
+    @Test
+    fun aPinnedCommentNeverBringsAnOlderTextBack() = runTest {
+        chainRoot = rootOnChain("New text")
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        app.env.postActions.select(PostMenuItem.PIN_REPLY, post(entry("bob", "re-2", parent = TestApp.USER to "root")))
+        testScheduler.advanceUntilIdle()
+        fun sent() = app.broadcasts().last().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray[1].jsonObject.mapValues { it.value.jsonPrimitive.content }
+        assertEquals(listOf("New title", "New text", "", "hive-100001"), listOf("title", "body", "parent_author", "parent_permlink").map { sent()[it] })
+        assertEquals("""{"tags":["new"],"pinned_reply":"bob/re-2"}""", sent()["json_metadata"])
+        app.env.postActions.select(PostMenuItem.UNPIN_REPLY, post(entry("bob", "re-1", parent = TestApp.USER to "root")))
+        testScheduler.advanceUntilIdle()
+        assertEquals("New text", sent()["body"])
+        assertEquals("""{"tags":["new"]}""", sent()["json_metadata"])
+        assertEquals(2, app.broadcasts().size)
+    }
+
+    /** A pin while the chain answers with [chain]: nothing may be written; what the user is told. */
+    private suspend fun kotlinx.coroutines.test.TestScope.pinRefused(app: TestApp, chain: String?): String? {
+        chainRoot = chain
+        app.env.postActions.select(PostMenuItem.PIN_REPLY, post(entry("bob", "re-2", parent = TestApp.USER to "root")))
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, app.broadcasts().size, "$chain")
+        return app.env.postActions.current.alert?.message.also { app.env.postActions.dismissAlert() }
+    }
+
+    private val changedLately = "This post was changed a moment ago. Try again in a minute."
+
+    @Test
+    fun aPinWaitsForAServerBehindTheTextShown() = runTest {
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        assertEquals(changedLately, pinRefused(app, rootOnChain("Older text", updated = "2026-10-01T09:00:00")))
+        assertEquals(changedLately, pinRefused(app, rootOnChain("Text of an unknown time", updated = "")))
+    }
+
+    @Test
+    fun aPinNeedsThePostsTextFromTheChain() = runTest {
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        assertEquals("Parent post not found", pinRefused(app, null))
+        assertEquals(changedLately, pinRefused(app, rootOnChain("")))
+        assertEquals(changedLately, pinRefused(app, rootOnChain("New text", title = "")))
+    }
+
+    /** Edited on this device, and the server asked does not have that edit yet, whatever its clock says. */
+    @Test
+    fun aPinNeverTakesAnEditMadeHereBack() = runTest {
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val listed = app.env.api.posts.getPost(TestApp.USER, "root")!!
+        app.env.api.posts.edited(listed.copy(body = "Edited here", updated = "2026-10-01T10:00:02"), was = listed)
+        val old = rootOnChain("Body of root", title = "Title of root", updated = listed.updated, metadata = """{"pinned_reply":"bob/re-1"}""")
+        assertEquals(changedLately, pinRefused(app, old))
+        chainRoot = old.replace("Body of root", "Edited here").replace("bob/re-1", "bob/re-9")
+        app.env.postActions.select(PostMenuItem.PIN_REPLY, post(entry("bob", "re-2", parent = TestApp.USER to "root")))
+        testScheduler.advanceUntilIdle()
+        assertTrue("Edited here" in app.broadcasts().single().params.toString(), "once the server has it, whatever is pinned meanwhile")
     }
 
     @Test
@@ -1138,6 +1206,66 @@ class FeedxTest {
         assertEquals(2, app.broadcasts().size, "not refused until a restart")
         val op = app.broadcasts().last().params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray
         assertEquals("""{"profile":{"name":"Legacy","about":"Old about","pinned":"fresh","version":2}}""", op[1].jsonObject["posting_json_metadata"]!!.jsonPrimitive.content)
+    }
+
+    /** The posting_json_metadata of the last write, or of the one at [index]. */
+    private fun written(app: TestApp, index: Int = app.broadcasts().lastIndex): String =
+        app.broadcasts()[index].params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray[1]
+            .jsonObject["posting_json_metadata"]!!.jsonPrimitive.content
+
+    private fun about(metadata: String) = json(metadata).jsonObject["profile"]!!.jsonObject["about"]!!.jsonPrimitive.content
+
+    /** Two changes made shortly after each other are both kept, though the node still has the profile from before them. */
+    @Test
+    fun aSecondChangeKeepsTheOneMadeAMomentBefore() = runTest {
+        nodeMetadata = """{"profile":{"name":"Spike","about":"Old about","tokens":[{"symbol":"LEO"}],"version":2}}"""
+        hivemindProfile = """{"name":"Spike","about":"Old about"}"""
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val mine = post(entry(TestApp.USER, "fresh"))
+        editAbout(app, "New about")
+        app.monotonic += 5_000
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        val pinned = """{"profile":{"name":"Spike","about":"New about","tokens":[{"symbol":"LEO"}],"version":2,"profile_image":null,"pinned":"fresh"}}"""
+        assertEquals(json(pinned), json(written(app)))
+        assertTrue(PostMenuItem.UNPIN_BLOG in app.env.postActions.menu(mine, PostMenuContext()), "the menu knows the pin too")
+
+        // the node has the first of the two by now, and the form shows what the second left
+        nodeMetadata = written(app, 0)
+        app.monotonic += 5_000
+        val edit = app.env.profileEditModel()
+        edit.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("New about", edit.current.value(ProfileField.ABOUT))
+        edit.close()
+        app.env.postActions.select(PostMenuItem.UNPIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals(json(pinned.replace("\"fresh\"", "null")), json(written(app)))
+        assertEquals(3, app.broadcasts().size)
+    }
+
+    /** Only the profile from before the own change is set aside, and only for a moment: any other one is somebody's later change. */
+    @Test
+    fun aProfileChangedElsewhereMeanwhileStands() = runTest {
+        val old = """{"profile":{"name":"Spike","about":"Old about","version":2}}"""
+        nodeMetadata = old
+        hivemindProfile = """{"name":"Spike","about":"Old about"}"""
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val mine = post(entry(TestApp.USER, "fresh"))
+        editAbout(app, "New about")
+        nodeMetadata = """{"profile":{"name":"Spike","about":"From the web","version":2}}"""
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals("From the web", about(written(app)))
+
+        // set back elsewhere, long after the change made here: that is what the account wants now
+        nodeMetadata = old
+        app.monotonic += 15_000
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Old about", about(written(app)))
     }
 
     /** A legacy-only account changes its About in the app (the first posting row, written by this process). */

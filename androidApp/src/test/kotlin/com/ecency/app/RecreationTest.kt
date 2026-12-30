@@ -96,6 +96,39 @@ class RecreationTest {
         assertTrue("every model closed with the activity", model.watch {}.isClosed)
     }
 
+    /**
+     * A window built again on the way back starts under the lock: no frame of the last screen.
+     * Android builds it while the old one is still stopped, where [ActivityScenario.recreate] resumes the old one first.
+     */
+    @Test
+    fun aWindowBuiltAgainAfterTheTimeAwayStartsLocked() {
+        node.signIn()
+        com.ecency.core.secure.PinLock(com.ecency.core.secure.KeyVault(node.store), com.ecency.core.secure.PinLock.DEFAULT_ITERATIONS).setPin("1234")
+        var window = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+        waitFor("pinScreen")
+        "1234".forEach { compose.onNodeWithTag("pinKey$it").performClick() }
+        waitFor("open:alice/trending-one")
+
+        /** Whether the content is hidden when the new window's content is set. */
+        fun coveredAfter(millis: Long): Boolean {
+            val state = android.os.Bundle()
+            window.pause().stop().saveInstanceState(state)
+            node.now += millis
+            window.destroy()
+            window = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).create(state)
+            return EcencyGraph.current()!!.appLock.current.hidesContent
+        }
+        assertFalse("a short trip", coveredAfter(30_000))
+        window.start().postCreate(null).resume().visible()
+        waitFor("open:alice/trending-one")
+
+        assertTrue("a long one", coveredAfter(70_000))
+        window.start().postCreate(null).resume().visible()
+        waitFor("pinScreen")
+        assertFalse(exists("open:alice/trending-one"))
+        window.pause().stop().destroy()
+    }
+
     /** A microphone that records nothing. */
     private class Recorder : DictationRecorder {
         val events = mutableListOf<String>()

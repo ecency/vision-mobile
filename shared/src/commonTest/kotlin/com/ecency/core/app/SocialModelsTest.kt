@@ -50,7 +50,6 @@ class SocialModelsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(100, model.current.rows.size)
         assertFalse(model.current.endReached)
-        assertEquals(50, model.current.rows.first().reputation)
         model.loadMore()
         testScheduler.advanceUntilIdle()
         val rows = model.current.rows.map { it.name }
@@ -60,13 +59,16 @@ class SocialModelsTest {
         // search filters what is loaded, case-insensitively
         model.search("U14")
         assertEquals(listOf("u140", "u141", "u142", "u143", "u144", "u145", "u146", "u147", "u148", "u149"), model.current.visible.map { it.name })
+        model.search(" @u14 ")
+        assertEquals(10, model.current.visible.size)
         model.search("zzz")
         assertEquals("User is not found.", model.current.emptyText)
         model.close()
     }
 
+    /** The profiles are not asked for: a name without one has its row, and a node that has none to give fails no list. */
     @Test
-    fun followingUsesGetFollowingAndSkipsMissingProfiles() = runTest {
+    fun followingUsesGetFollowingAndKeepsEveryName() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
             if (req.method != "condenser_api.get_following") return@chain null
             FakeTransport.result(req, """[{"follower":"alice","following":"bob"},{"follower":"alice","following":"gone1"},{"follower":"alice","following":"carol"}]""")
@@ -75,32 +77,58 @@ class SocialModelsTest {
         assertEquals("Following", model.current.title)
         model.start()
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf("bob", "carol"), model.current.rows.map { it.name })
+        assertEquals(listOf("bob", "gone1", "carol"), model.current.rows.map { it.name })
+        assertTrue(app.transport.sent.none { it.method == "bridge.get_profiles" })
         assertTrue(model.current.endReached)
         model.close()
     }
 
-    /** Accounts without a profile have no row: a page of only those is followed by the next one at once. */
+    /** The followers of a node that names [page] from each start; [asked] is every start it was asked for. */
+    private fun TestScope.followers(asked: MutableList<String?>, page: (String?) -> List<String>) = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
+        if (req.method != "condenser_api.get_followers") return@chain null
+        val start = req.params.jsonArray[1].takeIf { it != JsonNull }?.jsonPrimitive?.content
+        asked += start
+        FakeTransport.result(req, page(start).joinToString(",", "[", "]") { """{"follower":"$it","following":"alice","what":["blog"]}""" })
+    })).env.followsModel("alice", following = false, count = 200)
+
+    /** A round with nobody new is the end of the list. */
     @Test
-    fun aPageOfFollowersWithoutAProfileIsReadPast() = runTest {
-        val pages = mapOf(null to names("u", 0, 100), "u099" to listOf("u099") + names("v", 0, 99), "v098" to listOf("v098", "zoe"))
-        val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
-            when {
-                req.method == "condenser_api.get_followers" -> {
-                    val start = req.params.jsonArray[1].takeIf { it != JsonNull }?.jsonPrimitive?.content
-                    FakeTransport.result(req, pages.getValue(start).joinToString(",", "[", "]") { """{"follower":"$it","following":"alice","what":["blog"]}""" })
-                }
-                req.method == "bridge.get_profiles" && "\"v000\"" in req.params.toString() -> FakeTransport.result(req, "[]")
-                else -> null
+    fun aNodeThatStartsOverEndsTheListOfFollowers() = runTest {
+        val same = mutableListOf<String?>()
+        val inTurn = mutableListOf<String?>()
+        val lists = listOf(
+            followers(same) { names("u", 0, 100) },
+            followers(inTurn) { if (it == "u099") names("v", 0, 100) else names("u", 0, 100) },
+        )
+        for (model in lists) {
+            model.start()
+            repeat(20) {
+                testScheduler.advanceUntilIdle()
+                model.loadMore()
             }
-        }))
-        val model = app.env.followsModel("alice", following = false, count = 200)
+            testScheduler.advanceUntilIdle()
+        }
+        assertEquals(listOf(100 to true, 200 to true), lists.map { it.current.rows.size to it.current.endReached })
+        assertTrue(same.size <= 3 && inTurn.size <= 10, "asked ${same.size} and ${inTurn.size} times")
+        lists.forEach { it.close() }
+    }
+
+    /** Rows dropped because the list has them already do not end it: the next page is read at once. */
+    @Test
+    fun aPageOfFollowersTheListHasIsReadPast() = runTest {
+        val model = followers(mutableListOf()) { start ->
+            when (start) {
+                null -> names("u", 0, 100)
+                "u099" -> listOf("u099") + names("u", 0, 99)
+                "u098" -> listOf("u098", "u099", "zoe")
+                else -> error("unexpected start $start")
+            }
+        }
         model.start()
         testScheduler.advanceUntilIdle()
-        assertEquals(100, model.current.rows.size)
         model.loadMore()
         testScheduler.advanceUntilIdle()
-        assertEquals("zoe", model.current.rows.last().name)
+        assertEquals(names("u", 0, 100) + "zoe", model.current.rows.map { it.name })
         assertTrue(model.current.endReached)
         model.close()
     }
@@ -740,6 +768,81 @@ class SocialModelsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(emptyList(), model.current.bookmarks.items)
         assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+        model.close()
+    }
+
+    /** The same for a favourite. */
+    @Test
+    fun aFavouriteThatIsGoneAlreadyIsRemoved() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            when {
+                r.url.contains("/private-api/favorites?format=wrapped") -> HttpResult(200, """[{"_id":"f1","account":"dave","timestamp":2}]""")
+                r.url.endsWith("/private-api/favorites-delete") -> HttpResult(404, "{}")
+                r.url.contains("?format=wrapped") -> HttpResult(200, "[]")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(1)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.removeFavorite(model.current.favorites.items.single())
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), model.current.favorites.items)
+        assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+        model.close()
+    }
+
+    /** The lists page by offset: a removed row moved the rest up, so the next page must not skip as many others. */
+    @Test
+    fun nothingIsMissingFurtherDownAfterRowsWereRemoved() = runTest {
+        val rows = BookmarksTab.entries.associateWith { (1..45).toMutableList() }
+        fun tab(url: String) = if ("/favorite-tags" in url) BookmarksTab.TAGS else if ("/favorites" in url) BookmarksTab.FAVORITES else BookmarksTab.BOOKMARKS
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            val list = rows.getValue(tab(r.url))
+            when {
+                "-delete" in r.url -> {
+                    val body = ProfileFixtures.body(r)
+                    val gone = listOf("id", "account", "tag").firstNotNullOf { body[it] }.jsonPrimitive.content.removePrefix("t").toInt()
+                    list -= gone
+                    HttpResult(200, "{}")
+                }
+                "format=wrapped" in r.url -> {
+                    val offset = r.url.substringAfter("offset=").substringBefore('&').toInt()
+                    val page = list.drop(offset).take(20).joinToString(",") { """{"_id":"$it","author":"a","permlink":"p$it","account":"$it","tag":"t$it","timestamp":${100 - it}}""" }
+                    HttpResult(200, """{"data":[$page],"pagination":{"total":${list.size},"limit":20,"offset":$offset,"has_next":${offset + 20 < list.size}}}""")
+                }
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        fun shown(tab: BookmarksTab) = when (tab) {
+            BookmarksTab.BOOKMARKS -> model.current.bookmarks.items.map { it.id.toInt() }
+            BookmarksTab.FAVORITES -> model.current.favorites.items.map { it.account.toInt() }
+            BookmarksTab.TAGS -> model.current.tags.items.map { it.tag.removePrefix("t").toInt() }
+        }
+        fun remove(tab: BookmarksTab, count: Int) = when (tab) {
+            BookmarksTab.BOOKMARKS -> model.current.bookmarks.items.take(count).forEach(model::removeBookmark)
+            BookmarksTab.FAVORITES -> model.current.favorites.items.take(count).forEach(model::removeFavorite)
+            BookmarksTab.TAGS -> model.current.tags.items.take(count).forEach(model::removeTag)
+        }
+        for (tab in BookmarksTab.entries) {
+            remove(tab, 2)
+            testScheduler.advanceUntilIdle()
+            model.loadMore(tab)
+            testScheduler.advanceUntilIdle()
+            assertEquals((3..40).toList(), shown(tab), "$tab")
+            // everything shown goes: what is behind comes by itself, never "nothing here"
+            remove(tab, 40)
+            testScheduler.advanceUntilIdle()
+            assertEquals((41..45).toList(), shown(tab), "$tab")
+            assertFalse(model.current.isEmpty(tab), "$tab")
+        }
         model.close()
     }
 

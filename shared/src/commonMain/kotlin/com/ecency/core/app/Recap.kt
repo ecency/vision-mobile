@@ -218,9 +218,10 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
                 is PaidOutcome.Pending -> setState { it.copy(running = false, unresolved = true, notice = PaidCopy.PENDING) }
                 PaidOutcome.Unknown -> setState { it.copy(running = false, unresolved = true, notice = if (f.stored) PaidCopy.UNKNOWN else PaidCopy.UNKNOWN + " " + PaidCopy.NOT_STORED) }
                 is PaidOutcome.Refused -> {
-                    val ended = PaidFlow.endsIntent(outcome)
+                    val ended = f.isOver(outcome)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
+                        PaidCalls.TOO_OLD -> PaidCopy.TOO_OLD
                         401, 403 -> PaidCopy.SIGN_IN_AGAIN
                         402 -> UiCopy.insufficientPoints(PaidCalls.format(outcome.required ?: 0.0), PaidCalls.format(outcome.available ?: 0.0))
                         422 -> UiCopy.ERROR_CONTENT_POLICY

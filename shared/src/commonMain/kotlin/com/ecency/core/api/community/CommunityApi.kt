@@ -118,13 +118,15 @@ class CommunityApi(private val client: HiveRpcClient) {
 
     /**
      * `condenser_api.lookup_accounts`: names from [prefix] on, in chain order (a neighbour comes back even for a
-     * name that does not exist). A prefix the chain cannot hold (over 16 bytes) answers nothing without a call.
+     * name that does not exist). [prefix] is what somebody typed: names are lowercase, without the `@` (SDK
+     * accountNamePrefix). One the chain cannot hold (over 16 bytes) answers nothing without a call.
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun lookupAccounts(prefix: String, limit: Int = 50): List<String> = guarded {
-        if (!isQueryableAccountName(prefix)) return@guarded emptyList()
+        val name = prefix.trim().removePrefix("@").lowercase()
+        if (!isQueryableAccountName(name)) return@guarded emptyList()
         // anything but a list of names is a broken answer, never "no such names" (a paid account's name check relies on it)
-        client.call("condenser_api.lookup_accounts", buildJsonArray { add(JsonPrimitive(prefix)); add(JsonPrimitive(limit)) }, validate = { r ->
+        client.call("condenser_api.lookup_accounts", buildJsonArray { add(JsonPrimitive(name)); add(JsonPrimitive(limit)) }, validate = { r ->
             r is kotlinx.serialization.json.JsonArray && r.all { (it as? JsonPrimitive)?.isString == true }
         })
             .arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.distinct()

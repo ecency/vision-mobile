@@ -847,7 +847,7 @@ struct PostedByRow: View {
 // MARK: Link sheet
 
 /// RN postInteractionHandler's OptionsModal for an external body link: Copy, Open in Explore (only once the dApp
-/// browser opens URLs, after its warning), Open in System browser, Cancel.
+/// browser opens URLs, after its warning), Open in System browser (Open for a mail or phone link), Cancel.
 struct LinkSheetHost: View {
     @EnvironmentObject private var app: AppContainer
     @State private var explore: (url: URL, screen: AppScreen)?
@@ -865,7 +865,11 @@ struct LinkSheetHost: View {
                 if let screen = LinkSheet.shared.exploreScreen(url: url.absoluteString) {
                     Button(LinkSheet.shared.OPEN_EXPLORE) { explore = (url, screen) }.accessibilityIdentifier("link-explore")
                 }
-                Button(LinkSheet.shared.OPEN_SYSTEM) { UIApplication.shared.open(url) }.accessibilityIdentifier("link-system")
+                Button(LinkSheet.shared.openSystem(url: url.absoluteString)) {
+                    // no mail app, a tablet without a phone (RN alert.something_wrong)
+                    UIApplication.shared.open(url) { [env = app.env] opened in if !opened { _ = env.ui.toast(text: UiCopy.shared.SOMETHING_WRONG) } }
+                }
+                .accessibilityIdentifier("link-system")
                 Button(LinkSheet.shared.CANCEL, role: .cancel) {}
             } message: { url in Text(LinkSheet.shared.display(url: url.absoluteString)) }
             .alert(LinkSheet.shared.EXPLORE_WARNING_TITLE, isPresented: Binding(get: { explore != nil }, set: { if !$0 { explore = nil } }), presenting: explore) { target in

@@ -26,6 +26,38 @@ final class BridgeReplier: NSObject, DappBrowserModelBridgeReply {
     }
 }
 
+/// A question a page asks with the browser's own box (JavaScript alert, confirm and prompt).
+struct PageQuestion: Identifiable {
+    enum Kind { case alert, confirm, prompt }
+
+    let id = UUID()
+    let tabId: Int32
+    let kind: Kind
+    /// Who asks, as WebKit reports it, never the page's words.
+    let site: String
+    let message: String
+    fileprivate let answer: PageAnswer
+}
+
+/// WebKit ends the app when a page's question is never answered, or answered twice: the first answer counts, and a
+/// question that goes without one (the browser was left) is answered as Cancel.
+private final class PageAnswer {
+    private var give: (@MainActor (String?) -> Void)?
+
+    init(_ give: @escaping @MainActor (String?) -> Void) { self.give = give }
+
+    @MainActor func callAsFunction(_ text: String?) {
+        let give = give
+        self.give = nil
+        give?(text)
+    }
+
+    deinit {
+        guard let give else { return }
+        DispatchQueue.main.async { give(nil) }
+    }
+}
+
 /// The browser's web views, one per tab, owned by the screen: they keep their pages while other tabs show.
 /// Explore has its own persistent website data store, apart from HiveSigner's pages (non-persistent) and the players.
 @MainActor
@@ -35,6 +67,21 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     private var loaded: [Int32: Int32] = [:]
     private var observers: [Int32: [NSKeyValueObservation]] = [:]
     private let handler = WeakMessageHandler()
+    /// The app is locked, or about to ask for a key itself: no question of a page then.
+    private let isBusy: @MainActor () -> Bool
+    /// The page's question on screen; the page stands still until it is answered.
+    @Published private(set) var question: PageQuestion?
+    /// The text field of a prompt.
+    @Published var typed = ""
+    /// The questions shown in a row, and when the last one was answered (system uptime).
+    private var inARow = 0
+    private var answeredAt = -TimeInterval.infinity
+    /// A page that asks again within [rowGap] of every answer would keep the browser's own buttons out of reach: after
+    /// this many it hears Cancel at once, until it was quiet for as long.
+    static let maxInARow = 5
+    static let rowGap: TimeInterval = 1
+    /// The most of a page's text a question shows.
+    static let maxMessage = 2_000
     /// Debug runs only (`-openScreen dapp`): the synthetic dApp loads in place of its URL.
     static var demo = false
 
@@ -42,8 +89,9 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     static let storeId = UUID(uuidString: "4E1C5B9A-2E7D-4C55-9A0B-7D6E3C1F8A42")!
     static var dataStore: WKWebsiteDataStore { WKWebsiteDataStore(forIdentifier: storeId) }
 
-    init(model: DappBrowserModel) {
+    init(model: DappBrowserModel, isBusy: @escaping @MainActor () -> Bool = { false }) {
         self.model = model
+        self.isBusy = isBusy
         super.init()
         handler.owner = self
     }
@@ -111,6 +159,7 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     private func destroy(_ id: Int32, _ view: WKWebView) {
+        if question?.tabId == id { answer(question, nil) }
         view.stopLoading()
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.navigationDelegate = nil
@@ -199,7 +248,61 @@ final class DappWebViews: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     /// The page's web process ended (a crash, or memory pressure): the tab shows the failed state; Retry loads it again.
     /// A request the page was waiting on goes unanswered.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let id = tabId(of: webView) { model.pageGone(tabId: id) }
+        guard let id = tabId(of: webView) else { return }
+        if question?.tabId == id { answer(question, nil) }
+        model.pageGone(tabId: id)
+    }
+
+    // MARK: a page's own questions (Android's WebView shows them by itself; without these methods WebKit answers Cancel)
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor () -> Void) {
+        ask(.alert, message, frame, webView) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (Bool) -> Void) {
+        ask(.confirm, message, frame, webView) { completionHandler($0 != nil) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (String?) -> Void) {
+        ask(.prompt, prompt, frame, webView, suggested: defaultText ?? "") { completionHandler($0) }
+    }
+
+    /// Shows the question of the page in view, one at a time. One that could not show (another tab's, or something else
+    /// that asks is open: the signing sheet, a link's question) hears Cancel at once, since a page stands still until its
+    /// answer comes.
+    private func ask(_ kind: PageQuestion.Kind, _ message: String, _ frame: WKFrameInfo, _ webView: WKWebView, suggested: String = "",
+                     answer: @escaping @MainActor (String?) -> Void) {
+        let answer = PageAnswer(answer)
+        let now = ProcessInfo.processInfo.systemUptime
+        if question == nil && now - answeredAt > Self.rowGap { inARow = 0 }
+        let state = model.current
+        guard question == nil, inARow < Self.maxInARow, let id = tabId(of: webView), id == state.activeTabId,
+              state.prompt == nil, state.link == nil, !state.working, !isBusy(), Self.isUncovered(webView) else {
+            if question == nil { answeredAt = now }
+            return answer(nil)
+        }
+        inARow += 1
+        typed = suggested
+        let host = frame.securityOrigin.host
+        question = PageQuestion(tabId: id, kind: kind, site: host.isEmpty ? state.displayUrl : host, message: String(message.prefix(Self.maxMessage)), answer: answer)
+    }
+
+    /// [text] nil is Cancel. Only the question on screen takes an answer.
+    func answer(_ asked: PageQuestion?, _ text: String?) {
+        guard let asked, question?.id == asked.id else { return }
+        question = nil
+        answeredAt = ProcessInfo.processInfo.systemUptime
+        asked.answer(text)
+    }
+
+    /// [view] is on screen and nothing is presented over it.
+    private static func isUncovered(_ view: UIView) -> Bool {
+        guard view.window != nil else { return false }
+        let screen = sequence(first: view as UIResponder, next: { $0.next }).first { $0 is UIViewController } as? UIViewController
+        return screen?.presentedViewController == nil
     }
 
     /// No camera or microphone for pages.
@@ -262,7 +365,7 @@ struct DappBrowserScreen: View {
     init(initialUrl: String?, env: AppEnvironment) {
         let model = env.dappBrowserModel(url: initialUrl)
         _observed = StateObject(wrappedValue: Observed(model, ownsModel: true))
-        _views = StateObject(wrappedValue: DappWebViews(model: model))
+        _views = StateObject(wrappedValue: DappWebViews(model: model, isBusy: { env.appLock.current.hidesContent || env.signing.current.prompt != nil }))
     }
 
     private var model: DappBrowserModel { observed.model as! DappBrowserModel }
@@ -298,6 +401,14 @@ struct DappBrowserScreen: View {
                 }
             }
             .frame(maxHeight: .infinity)
+            // the page's own question, under the name of its site; its buttons answer, so the binding has nothing to do
+            .alert(views.question?.site ?? "", isPresented: Binding(get: { views.question != nil }, set: { _ in }), presenting: views.question) { asked in
+                if asked.kind == .prompt { TextField("", text: $views.typed).accessibilityLabel(asked.message).accessibilityIdentifier("page-question-text") }
+                Button(UiCopy.shared.OK) { views.answer(asked, views.typed) }.accessibilityIdentifier("page-question-ok")
+                if asked.kind != .alert {
+                    Button(BrowserCopy.shared.CANCEL, role: .cancel) { views.answer(asked, nil) }.accessibilityIdentifier("page-question-cancel")
+                }
+            } message: { asked in Text(asked.message) }
             tabBar(state)
         }
         .background(theme.background)
@@ -306,13 +417,15 @@ struct DappBrowserScreen: View {
         .onChange(of: state.notice) { _, notice in
             if let notice { _ = app.env.ui.toast(text: notice); model.consumeNotice() }
         }
-        // a link of the app pressed without a tap the app saw; its buttons answer, so the binding has nothing to do
-        .alert(BrowserCopy.shared.OPEN_LINK, isPresented: Binding(get: { state.link != nil }, set: { _ in }), presenting: state.link) { link in
+        .onDisappear { views.answer(views.question, nil) }
+        // a link of the app pressed without a tap the app saw; its buttons answer, so the binding has nothing to do. It and
+        // the request below wait for the page's own question, which was there first
+        .alert(BrowserCopy.shared.OPEN_LINK, isPresented: Binding(get: { state.link != nil && views.question == nil }, set: { _ in }), presenting: state.link) { link in
             Button(BrowserCopy.shared.OPEN) { model.openLink(id: link.id) }.accessibilityIdentifier("open-link")
             Button(BrowserCopy.shared.CANCEL, role: .cancel) { model.closeLink(id: link.id) }.accessibilityIdentifier("open-link-cancel")
         } message: { link in Text(link.message) }
         // every answer names the request it was given to
-        .themedSheet(item: Binding(get: { state.prompt.map(PromptItem.init) }, set: { if $0 == nil, let asked = state.prompt { model.reject(id: asked.id) } })) { item in
+        .themedSheet(item: Binding(get: { views.question == nil ? state.prompt.map(PromptItem.init) : nil }, set: { if $0 == nil, let asked = state.prompt { model.reject(id: asked.id) } })) { item in
             BridgeConfirmSheet(prompt: item.prompt, questions: app.env.questions, onConfirm: { model.confirm(id: item.id) }, onReject: { model.reject(id: item.id) })
                 .id(item.id)
                 .fittedDetents()

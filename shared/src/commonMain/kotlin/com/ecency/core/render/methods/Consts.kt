@@ -23,6 +23,11 @@ internal object Consts {
         "settings", "engine", "permissions", "referrals", "payout", "activities", "spk", "trail", "insights", "notifications",
     )
 
+    /** The pages of a community, by the name before it in the path (`/trending/hive-125125`, 2.6.7). */
+    val COMMUNITY_SECTION_LIST = listOf(
+        "created", "trending", "hot", "payout", "promoted", "muted", "activities", "roles", "subscribers", "recap",
+    )
+
     private fun i(src: String) = JsRegex.compile(src, ignoreCase = true)
     private fun cs(src: String) = JsRegex.compile(src, ignoreCase = false)
 
@@ -36,9 +41,16 @@ internal object Consts {
     val INTERNAL_POST_REGEX by lazy { i("""^\/(@[\w.\d-]+)\/(.*)$""") }
     val CUSTOM_COMMUNITY_REGEX by lazy { i("""^https?:\/\/(.*)\/c\/(hive-\d+)(.*)""") }
     val YOUTUBE_EMBED_REGEX by lazy { i("""^(https?:)?\/\/(?:www\.|m\.)?youtube\.com\/(embed|shorts)\/.*""") }
+
+    /** The share address of a video that is not listed: its id, then the hash to play it with (2.6.7). */
+    val VIMEO_UNLISTED_REGEX by lazy { i("""^https?:\/\/(?:www\.)?vimeo\.com\/(\d+)\/([\da-f]{6,})\/?(?:[?#]|$)""") }
     val VIMEO_EMBED_REGEX by lazy { cs("""https:\/\/player\.vimeo\.com\/video\/([0-9]+)(?:$|[?#])""") }
     val BITCHUTE_REGEX by lazy { i("""^(?:https?:\/\/)?(?:www\.)?bitchute\.com\/(?:video|embed)\/([a-z0-9_-]+)""") }
-    val TWITCH_REGEX by lazy { i("""https?:\/\/(?:www\.)?twitch\.tv\/(?:(videos)\/)?([a-zA-Z0-9][\w]{3,24})""") }
+
+    /** A channel or a video. Not a clip of a channel, nor the directory, which are no players (2.6.7). */
+    val TWITCH_REGEX by lazy {
+        i("""https?:\/\/(?:www\.)?twitch\.tv\/(?!directory(?:[/?#]|$))(?:(videos)\/)?([a-zA-Z0-9][\w]{3,24})(?!\w|\/clip\/)""")
+    }
     val TRUVVL_REGEX by lazy { i("""^https?:\/\/embed\.truvvl\.com\/(@[\w.\d-]+)\/(.*)""") }
     val LBRY_REGEX by lazy { i("""^(https?:)?\/\/lbry\.tv\/\$\/embed\/[^?#]+(?:$|[?#])""") }
     val ODYSEE_REGEX by lazy { i("""^(https?:)?\/\/odysee\.com\/(?:\$|%24)\/embed\/[^?#]+(?:$|[?#])""") }
@@ -73,6 +85,15 @@ internal object Consts {
     val AUREAL_EMBED_REGEX by lazy { i("""^(https?:)?\/\/(www\.)?(?:aureal-embed)\.web\.app\/([0-9]+)(?:$|[?#])""") }
 
     // Inline patterns from the methods.
+    /**
+     * A page of an account or of one of its posts, by its path or its full address (2.6.7). Nothing a browser drops from an
+     * address may stand in it.
+     */
+    val OWN_PAGE_REGEX by lazy { i("""^(?:https:\/\/(?:www\.)?ecency\.com)?\/(?:[^/\\?#@\s]+\/)?@[^/\\?#\s]+\/[^/\\?#\s]""") }
+
+    /** The page a community's address names behind it. */
+    val COMMUNITY_SECTION by lazy { i("""^\/([a-z]+)(?=[/?#]|$)""") }
+    val VIMEO_HASH by lazy { i("""[?&]h=([\da-f]{6,})(?:[&#]|$)""") }
     val NORMALIZE_DISPLAY_HOST by lazy { i("""^https?:\/\/(www\.)?(ecency\.com|peakd\.com|hive\.blog|leofinance\.io|inleo\.io|snapie\.io|hivesuite\.app)""") }
     val PROPOSAL_IDS by lazy { cs("""proposal_ids=\[(\d+)]""") }
     val SHORTS_ID by lazy { i("""\/shorts\/([A-Za-z0-9_-]{11})\/?(?=[?#]|$)""") }

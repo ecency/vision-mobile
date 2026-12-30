@@ -907,16 +907,43 @@ class Wave3IntegrationTest {
         assertEquals(url, composer.current.imageUrl)
         assertEquals(url, reply.current.imageUrl)
 
-        // the reply's address is kept with its draft; an unsent wave is not on the device, so its photo still is
+        // the address is kept with the reply and with the wave: neither photo is needed any more
         val third = WaveWorld(this, first.storage)
         assertEquals(url, reply(third).current.imageUrl)
         assertFalse(reply(third).current.canRetryImage)
-        val unsent = wave(third)
-        assertTrue(unsent.current.canRetryImage)
-        unsent.clearError()
-        testScheduler.advanceUntilIdle()
-        assertFalse(wave(WaveWorld(this, first.storage)).current.canRetryImage)
+        assertEquals(url, wave(third).current.imageUrl)
+        assertFalse(wave(third).current.canRetryImage)
         assertTrue(first.storage.values.keys.none { "photo" in it }, first.storage.values.keys.toString())
+    }
+
+    /** The app ended behind the camera: the photo comes to a composer that opened no picker, and is in it all the same. */
+    @Test
+    fun aPhotoWhosePickerEndedWithTheAppIsAttached() = runTest {
+        val url = "https://images.example/DQm/photo.jpg"
+        val parent = com.ecency.core.api.model.Post("spike-author", "a-post")
+        val w = WaveWorld(this)
+        val offer = w.attacher.offerPicker {}
+        val wave = w.app.env.waves.composer()
+        val reply = ComposeReplyModel(w.app.env, parent.key, parent)
+        testScheduler.advanceUntilIdle()
+        assertFalse(offer.chosen { photo() }, "nobody waits for it")
+        wave.attachArrived(WaveImageSource.CAMERA) { photo() }
+        reply.attachArrived(WaveImageSource.CAMERA) { photo() }
+        testScheduler.advanceUntilIdle()
+        assertEquals(url, wave.current.imageUrl)
+        assertEquals(url, reply.current.imageUrl)
+        // it does not get through: kept, and offered again
+        w.host.answer = { HttpResult(503, "") }
+        wave.attachArrived(WaveImageSource.CAMERA) { photo() }
+        testScheduler.advanceUntilIdle()
+        assertTrue(wave.current.canRetryImage)
+        assertEquals(1, w.app.env.keptPhotos.of(alice, WaveComposeModel.PAID_SCOPE).size)
+        // it cannot be read: the wave stays as it is
+        wave.clearError()
+        wave.attachArrived(WaveImageSource.CAMERA) { null }
+        testScheduler.advanceUntilIdle()
+        assertEquals(url, wave.current.imageUrl)
+        assertFalse(wave.current.isAttaching)
     }
 
     /** Another photo is on its way, or tried again, while the reply is typed: its text is kept with the first one, and the new one stays. */

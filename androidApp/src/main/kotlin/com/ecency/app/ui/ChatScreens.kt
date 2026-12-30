@@ -643,7 +643,7 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
             PullToRefreshBox(isRefreshing = s.isRefreshing, onRefresh = { scope.launch { model.refreshAndWait() } }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize().testTag("messages"), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
                     if (mine) {
-                        items(s.items, key = { it.id }) { item ->
+                        items(s.items, key = { "m:${it.id}" }) { item ->
                             Column {
                                 if (item.id == s.unreadItemId) UnreadMarker()
                                 when (item) {

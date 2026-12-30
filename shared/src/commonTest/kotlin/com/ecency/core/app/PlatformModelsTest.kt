@@ -67,6 +67,7 @@ class PlatformModelsTest {
         val post = assertIs<QrOutcome.Open>(scan("https://ecency.com/hive-125125/@spike-bob/a-post"))
         assertEquals(AppScreen.Post("spike-bob", "a-post"), post.entry.screens.last())
         assertEquals(QrOutcome.Browser("https://example.com/page"), scan("https://example.com/page"))
+        for (scheme in listOf("https", "http")) assertIs<QrOutcome.Open>(scan("$scheme://ecency.com/waves/alice/wave-2026"), scheme)
         assertIs<QrOutcome.Unsupported>(scan("just some text"))
         assertIs<QrOutcome.Unsupported>(scan("javascript:alert(1)"))
         assertIs<QrOutcome.Unsupported>(scan("https://example.com/" + "a".repeat(QrScanModel.MAX_VALUE)))

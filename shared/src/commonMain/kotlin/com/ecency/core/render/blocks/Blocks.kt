@@ -20,23 +20,31 @@ sealed interface Block {
     /** Two or more consecutive images in a wave, laid out as half-width tiles. */
     data class ImageGrid(val images: List<Image>) : Block
 
-    data class Quote(val blocks: List<Block>, val cut: Cut) : Block {
-        constructor(blocks: List<Block>) : this(blocks, Cut.None)
+    /**
+     * [rtl], also of a list and a table: whether it reads right to left, set only where that differs from what is around it
+     * (an Arabic quote in an English post); its bar, markers or first column are on that side.
+     */
+    data class Quote(val blocks: List<Block>, val cut: Cut, val rtl: Boolean?) : Block {
+        constructor(blocks: List<Block>) : this(blocks, Cut.None, null)
     }
 
-    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<List<Block>>, val cut: Cut) : Block {
-        constructor(ordered: Boolean, start: Int, items: List<List<Block>>) : this(ordered, start, items, Cut.None)
+    data class ListBlock(val ordered: Boolean, val start: Int, val items: List<List<Block>>, val cut: Cut, val rtl: Boolean?) : Block {
+        constructor(ordered: Boolean, start: Int, items: List<List<Block>>) : this(ordered, start, items, Cut.None, null)
     }
 
     data class Code(val text: String) : Block
 
     data object Rule : Block
 
-    data class Table(val rows: List<Row>, val cut: Cut, val whole: Whole?) : Block {
-        constructor(rows: List<Row>) : this(rows, Cut.None, null)
+    data class Table(val rows: List<Row>, val cut: Cut, val whole: Whole?, val rtl: Boolean?) : Block {
+        constructor(rows: List<Row>) : this(rows, Cut.None, null, null)
 
         data class Row(val cells: List<Cell>)
-        data class Cell(val header: Boolean, val blocks: List<Block>)
+
+        /** [align] is the side its text is on, null for the app's own (the middle, as RN); [span] the columns it takes. */
+        data class Cell(val header: Boolean, val blocks: List<Block>, val align: BlockStyle.Align?, val span: Int) {
+            constructor(header: Boolean, blocks: List<Block>) : this(header, blocks, null, 1)
+        }
 
         /**
          * What the parts of one long table ([BlockParts]) have in common: its [columns], and in [kept] what the app keeps
@@ -146,6 +154,11 @@ sealed interface LinkTarget {
      * confirm before any signing operation.
      */
     data class AppUri(val uri: String) : LinkTarget
+
+    /**
+     * A `mailto:` or `tel:` link: the link sheet shows it whole, then the system opens it (RN Linking.openURL).
+     */
+    data class Contact(val uri: String) : LinkTarget
 
     /**
      * An in-post jump (#2403): `#id`, or a link to [post] with `#id` (a jump when [post] is the one being read, else

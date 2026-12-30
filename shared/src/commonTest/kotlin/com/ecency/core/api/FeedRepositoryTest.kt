@@ -6,6 +6,7 @@ import com.ecency.core.api.repository.FeedRepository
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.repository.PostRepository
 import com.ecency.core.api.rpc.HttpResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,6 +108,44 @@ class FeedRepositoryTest {
         assertEquals("zed/orig", posts[0].crossPostOriginal?.key.toString())
         assertNull(posts[1].crossPostOriginal)
         assertEquals(listOf("alice", "bob"), posts.map { it.author })
+    }
+
+    /** The author of a cross-post writes what it shares: a reply or another cross-post is no original, and its address may have spaces around it. */
+    @Test
+    fun aReplyOrAnotherCrossPostIsNoOriginal() = runTest {
+        fun shares(permlink: String) = """{"tags":["cross-post"],"original_author":" zed ","original_permlink":"$permlink\n"}"""
+        val transport = FakeTransport { req ->
+            val asked = req.params.toString()
+            FakeTransport.result(
+                req,
+                when {
+                    !req.method.startsWith("bridge.get_post") -> array(*listOf("orig", "reply", "shared").map { entry("alice", "of-$it", metadata = shares(it)) }.toTypedArray())
+                    "\"reply\"" in asked -> entry("zed", "reply", parent = "alice" to "root")
+                    "\"shared\"" in asked -> entry("zed", "shared", metadata = shares("orig"))
+                    "\"zed\"" in asked && "\"orig\"" in asked -> entry("zed", "orig")
+                    else -> "null"
+                },
+            )
+        }
+        val posts = FeedRepository(HiveApi(clientWith(transport))).page(FeedSource.Ranked(RankedSort.CREATED)).posts
+        assertEquals(listOf("zed/orig", null, null), posts.map { it.crossPostOriginal?.key?.toString() })
+    }
+
+    /** One original that takes long does not hold the whole page back. */
+    @Test
+    fun aPageDoesNotWaitLongForAnOriginal() = runTest {
+        val never = CompletableDeferred<HttpResult>()
+        fun shares(permlink: String) = """{"tags":["cross-post"],"original_author":"zed","original_permlink":"$permlink"}"""
+        val transport = FakeTransport { req ->
+            when {
+                !req.method.startsWith("bridge.get_post") -> FakeTransport.result(req, array(entry("alice", "slow", metadata = shares("slow")), entry("bob", "fast", metadata = shares("fast"))))
+                "\"slow\"" in req.params.toString() -> never.await()
+                else -> FakeTransport.result(req, entry("zed", "fast"))
+            }
+        }
+        val posts = FeedRepository(HiveApi(clientWith(transport))).page(FeedSource.Ranked(RankedSort.CREATED)).posts
+        assertEquals(3_000, testScheduler.currentTime)
+        assertEquals(listOf(null, "zed/fast"), posts.map { it.crossPostOriginal?.key?.toString() })
     }
 
     /** Anyone can write any original into a post: one that names itself is a post of its own, with nothing quoted. */

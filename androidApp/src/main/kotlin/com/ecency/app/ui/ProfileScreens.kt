@@ -835,7 +835,7 @@ fun FollowsScreen(env: AppEnvironment, model: FollowsModel, listState: LazyListS
                     else EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, text)
                 }
             }
-            itemsIndexed(state.visible, key = { _, r -> r.name }) { i, row -> UserListItem(env, i, row.name, onClick = { onUser(row.name) }) }
+            itemsIndexed(state.visible, key = { _, r -> "user:${r.name}" }) { i, row -> UserListItem(env, i, row.name, onClick = { onUser(row.name) }) }
             if (state.rows.isNotEmpty()) item(key = "footer") {
                 when {
                     state.isLoadingMore -> LoadingBlock()
@@ -961,7 +961,7 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
                             Text(ProfileUiCopy.COVER_HINT, fontSize = 12.sp, color = colors.darkGray, modifier = Modifier.padding(top = 6.dp).testTag("coverHint"))
                         }
                     }
-                    items(ProfileField.form, key = { it.name }) { field ->
+                    items(ProfileField.form, key = { "field:${it.name}" }) { field ->
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(field.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.darkGray)
                             OutlinedTextField(

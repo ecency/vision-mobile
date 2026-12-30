@@ -146,6 +146,34 @@ class AppLockModelTest {
         assertTrue(lock.current.isLocked)
     }
 
+    /** A window built again asks before its first frame; that is not the return yet, so the time away goes on. */
+    @Test
+    fun aWindowBuiltWhileAwayLocksInTimeAndDoesNotStopTheClock() = runTest {
+        val app = app()
+        val lock = started(app)
+        type(lock, "1234")
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked, "never away")
+        lock.onBackground()
+        app.monotonic += 30_000
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked, "a short trip")
+        app.monotonic += 30_000
+        lock.onForeground()
+        assertTrue(lock.current.isLocked, "a minute in all")
+        type(lock, "1234")
+        lock.onBackground()
+        app.monotonic += 60_000
+        lock.lockIfAwayTooLong()
+        assertTrue(lock.current.hidesContent, "at once")
+        // the return that follows asks no second time
+        lock.onForeground()
+        testScheduler.advanceUntilIdle()
+        type(lock, "1234")
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked)
+    }
+
     @Test
     fun relockReplacesAnOpenSettingsFlow() = runTest {
         val app = app()
@@ -648,6 +676,27 @@ class AppLockModelTest {
         assertTrue(third.env.session.current.isLoggedIn)
         assertTrue("spike-posting" in KeyVault(third.store).usernames())
         assertTrue(KeyVault(third.store).legacyImported())
+    }
+
+    /** The third wrong PIN: nothing of the old app says whose phone it was. */
+    @Test
+    fun theWipeTakesTheOldAppsNamesAndTextsToo() = runTest {
+        val rn = MapLegacyStorage(
+            mapOf(
+                "persist:root" to LegacyFixtures.PERSIST_ROOT, "user" to LegacyFixtures.USERS,
+                "draft" to """[{"username":"spike-master","body":"an old text"}]""", "REACT_QUERY_OFFLINE_CACHE" to """{"clientState":{"queries":[]}}""",
+            ),
+        )
+        val app = legacyApp(storage = rn)
+        app.env.session.start()
+        val lock = started(app)
+        assertTrue(lock.current.isLocked)
+        repeat(PinLock.MAX_ATTEMPTS) { type(lock, "0000") }
+        assertTrue(KeyVault(app.store).accounts().isEmpty())
+        assertEquals(setOf("persist:root"), rn.values.keys)
+        assertFalse("spike-" in rn.values.getValue("persist:root"))
+        // the phone's own settings are no one's
+        assertTrue("en-US" in rn.values.getValue("persist:root"))
     }
 
     @Test

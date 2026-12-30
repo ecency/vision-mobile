@@ -468,6 +468,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        intent?.dropUnreadableExtras()
         // the launch screen (README "Launch screen"): the logo on the page colour until the first frame, then a fade
         // like RN's bootsplash. Installed on every create (it swaps in the app theme). Animated out on a fresh start,
         // and on Android 12+ always (the system shows its splash on a restore after process death too); not on API
@@ -678,7 +679,8 @@ class MainActivity : FragmentActivity() {
                 prefs.getString("themeMode", null)?.also { prefs.edit().remove("themeMode").apply() }
 
             override fun openMail(url: String): Boolean = runCatching {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse(url)))
+                val action = if (url.startsWith("tel:")) android.content.Intent.ACTION_DIAL else android.content.Intent.ACTION_SENDTO
+                startActivity(android.content.Intent(action, android.net.Uri.parse(url)))
             }.isSuccess
 
             override fun openStoreListing() {
@@ -846,6 +848,8 @@ class MainActivity : FragmentActivity() {
         if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("video")?.let { navigator.sheets.video = com.ecency.core.app.Route.VideoPlayer(com.ecency.core.app.VideoBox.url(it)) }
         // a recording belongs to the account that made it: with any account change an untaken one is deleted
         lifecycleScope.launch { env.events.collect { if (it is com.ecency.core.app.AppEvent.SessionChanged || it is com.ecency.core.app.AppEvent.DataWiped) videoCaptures.discard() } }
+        // built again after the time away: the first frame is the lock already
+        env.appLock.lockIfAwayTooLong()
         setContent { EcencyApp(env, host, navigator) }
         // a link that launched the app; a recreation (rotation) must not handle it twice
         if (savedInstanceState == null) {
@@ -856,6 +860,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
+        intent.dropUnreadableExtras()
         super.onNewIntent(intent)
         handleLink(intent)
         handlePush(intent)

@@ -196,7 +196,7 @@ private fun NotificationList(
     val items = if (mine) state.shown else emptyList()
 
     // near the end means one of the last rows is on screen: an empty view's placeholder and footer never ask for more
-    val tail by androidx.compose.runtime.rememberUpdatedState(items.takeLast(4).map { it.id }.toSet())
+    val tail by androidx.compose.runtime.rememberUpdatedState(items.takeLast(4).map { "n:${it.id}" }.toSet())
     val nearEnd by remember(listState) {
         derivedStateOf { tail.isNotEmpty() && listState.layoutInfo.visibleItemsInfo.any { it.key in tail } }
     }
@@ -235,7 +235,7 @@ private fun NotificationList(
                     state.hasFailed -> item(key = "error") { LoadFailed(model::retry) }
                     state.isEmpty -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, state.emptyText, Modifier.padding(top = 48.dp)) }
                 }
-                items(items, key = { it.id }) { row ->
+                items(items, key = { "n:${it.id}" }) { row ->
                     SwipeToRead(row, onRead = { model.markRead(row.id) }) {
                         NotificationLine(env, row, now, state.showImages, onTap = { model.open(row.id)?.let(onOpen) }, onAvatar = { onProfile(row.source) }, onRead = { model.markRead(row.id) })
                     }
@@ -396,7 +396,7 @@ private fun Leaderboard(model: LeaderboardModel, env: AppEnvironment, onProfile:
                     state.users.isEmpty() && (state.isLoading || !state.loaded) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 48.dp)) }
                     state.isEmpty -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 48.dp)) }
                 }
-                itemsIndexed(state.users, key = { _, user -> user.username }) { index, user ->
+                itemsIndexed(state.users, key = { _, user -> "user:${user.username}" }) { index, user ->
                     LeaderboardRow(env, user, index, state.showsQuestCheck, onProfile, model::showEarnHint)
                 }
                 item(key = "bottom") { Spacer(Modifier.height(60.dp)) }

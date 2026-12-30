@@ -482,6 +482,24 @@ entities.forEach((e, i) => domInputs.push([`entity_${i}`, `<p>${e}</p>`]))
 const rnd = prng(SEED)
 for (let i = 0; i < RANDOM_COUNT; i++) domInputs.push([`random_${i}`, randomCase(rnd)])
 for (let i = 0; i < SOUP_COUNT; i++) domInputs.push([`soup_${i}`, randomSoup(rnd)])
+// 2.6.7: what lists and tables keep of their attributes, and the sources of a player, which only the pass before the
+// transforms keeps
+const cells = (...attributes) => `<table><tbody><tr>${attributes.map((a, i) => (i % 2 ? `<td ${a}>x</td>` : `<th ${a}>x</th>`)).join('')}</tr></tbody></table>`
+const rules267 = {
+  list_attributes: '<ol start="3" dir="RTL" id="a" class="b"><li id="c" start="4" dir="auto">x</li></ol><ul start="3" dir="center"><li>y</li></ul><ol start=" 3"></ol><ol start="&#51;"></ol><ol start="1234567890"></ol>',
+  cell_align: cells('align="right"', 'align="CENTER"', 'align="justify"', 'align=" left"', 'align="&#108;eft"', 'align'),
+  cell_style: cells('style="text-align:right"', 'style="color: red; TEXT-ALIGN : center ; top: 0"', 'style="x-text-align: right"', 'style="text-align: right url(x)"', 'style="text-align:left;text-align:right"', 'style'),
+  cell_both: cells('align="left" style="text-align:right"', 'style="text-align:right" align="left"', 'align="justify" style="text-align:right"', 'style="top:0" align="left"', 'align="left" onclick="x" style="text-align:right"'),
+  cell_spans: cells('colspan="2" rowspan="100"', 'colspan="1" rowspan="1"', 'colspan="0"', 'colspan="101"', 'colspan="2e1"', 'colspan="+2"', 'colspan="02"', 'colspan="&#50;"', 'colspan=2 rowspan=99', 'colspan'),
+  cell_attributes_elsewhere: '<table align="right" style="text-align:right" colspan="2" dir="rtl"><tr align="right" rowspan="2" dir="rtl"><td>x</td></tr></table><p align="right" style="text-align:right">y</p>',
+  directions: '<p dir="center">a</p><h2 dir="x">b</h2><blockquote dir="x">c</blockquote><blockquote dir="rtl" class="d">d</blockquote><pre dir="ltr">e</pre><pre dir="">f</pre><div dir="rtl">g</div>',
+  sources: '<video controls><source src="https://example.com/a.mp4?b=1&amp;c=2" type="video/mp4"><source src="https://example.com/a.ogg"><source type="video/webm"><source></video>',
+  sources_with_quotes: '<audio><source src=\'https://example.com/"a"&lt;b&gt;.mp3\' type=\'a"b\'><SOURCE SRC="HTTPS://EXAMPLE.COM/A.MP3"/></audio>',
+  sources_of_scripts: '<video><source src="javascript:x"><source src="data:video/mp4;base64,AAAA" onerror="x"><source src=" /a.mp4 "></video>',
+  sources_of_pictures: '<picture><source srcset="https://images.ecency.com/p/a 1x" type="image/webp" src="https://example.com/a.png"><source srcset="https://example.com/a.png" type="image/webp"></picture>',
+  source_title: '<source title=" src=" data-src="a"><source alt=\' src="https://example.com/a.mp4"\'>',
+}
+for (const [name, html] of Object.entries(rules267)) domInputs.push([`rules267_${name}`, html], [`rules267_${name}_repaired`, `${html}<div><b></div>`])
 
 const pathCount = { xmldom: 0, repaired: 0, sanitized: 0 }
 // Every fifth case runs with preserveImageDimensions (render-helper's only sanitizer option).

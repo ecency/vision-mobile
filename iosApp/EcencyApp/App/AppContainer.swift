@@ -1249,7 +1249,8 @@ final class AppContainer: ObservableObject {
     /// An external link in a post body (RN postInteractionHandler): the link sheet asks first.
     @Published var linkSheet: URL?
 
-    /// Links tapped in post, comment and wave bodies: an external page opens the link sheet, the rest as `handle`.
+    /// Links tapped in post, comment and wave bodies: an external page opens the link sheet, the rest as `handle` (a mail
+    /// or phone link opens that sheet wherever it is tapped).
     func handleBodyLink(_ target: LinkTarget) {
         let decision = NavDecision.from(target)
         if case let .browser(url) = decision { linkSheet = url } else { apply(decision) }
@@ -1264,6 +1265,7 @@ final class AppContainer: ObservableObject {
         // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)
         case let .appLink(uri):
             if !env.authLinks.handleFromContent(url: uri) { alert = AppAlert(title: LinkCopy.shared.CANNOT_OPEN, message: LinkCopy.shared.UNSUPPORTED_VERSION) }
+        case let .contact(url): linkSheet = url
         case let .unsupported(message): alert = AppAlert(title: LinkCopy.shared.CANNOT_OPEN, message: message)
         case .nothing: break
         }

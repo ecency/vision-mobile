@@ -295,6 +295,9 @@ class AppEnvironment(
     /** Reblogs, and a moderator's mutes and pins, made and undone here that a node may not show yet. */
     internal val recentPostChanges = RecentPostChanges { security.monotonicMillis() }
 
+    /** Follows and mutes, for every button that makes one. */
+    internal val relations = Relations(api.hive) { security.monotonicMillis() }
+
     /** Non-secret preferences (feed tabs, content filters). Each platform sets its own store at start. */
     var prefs: Prefs = InMemoryPrefs()
 
@@ -364,8 +367,8 @@ class AppEnvironment(
         // a session renewal in flight is voided before the wipe too (RN bumps before and after a removal)
         PinLock(vault.vault, security.pinIterations).also { lock ->
             lock.beforeWipe = { accounts.accountsWiped() }
-            // the RN copies of the keys, tokens and PINs go with the wipe, not only at the next start's migration
-            lock.afterWipe = { legacy?.storage?.let { com.ecency.core.legacy.LegacyCleanup.scrub(it) } }
+            // the RN copies of the keys, tokens and PINs go with the wipe, and its names and texts, not only at the next start's migration
+            lock.afterWipe = { legacy?.storage?.let { com.ecency.core.legacy.LegacyCleanup.wipe(it) } }
         }
     }
 
@@ -525,6 +528,7 @@ class AppEnvironment(
 
     init {
         api.hive.takedowns = takedowns
+        api.accounts.monotonicMillis = security.monotonicMillis
         // handled and quiet failures (ErrorReports) go to this environment's reporter, read when each one is sent
         ErrorReports.install({ crashReporter }, nowMillis)
         api.client.parseOn = dispatchers.render

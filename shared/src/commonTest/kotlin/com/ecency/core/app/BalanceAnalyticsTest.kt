@@ -16,6 +16,9 @@ class BalanceAnalyticsTest {
     private inner class World(val scope: TestScope) {
         val gets = mutableListOf<String>()
         var historyDown = false
+
+        /** When set, a history of so many full pages. */
+        var pages = 0
         var yearlyGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         val app = TestApp(scope) { s ->
             if (s.method == "condenser_api.get_dynamic_global_properties") {
@@ -30,6 +33,7 @@ class BalanceAnalyticsTest {
                     gets += r.url
                     when {
                         "balance-history" in r.url && historyDown -> HttpResult(503, "")
+                        "balance-history" in r.url && pages > 0 -> HttpResult(200, fullPage(r.url.substringAfter("&page=", "$pages").toInt()))
                         "balance-history" in r.url && "page=1" in r.url -> HttpResult(200, page(listOf(1000 to "2025-02-18T10:00:00")))
                         "balance-history" in r.url -> HttpResult(
                             200,
@@ -49,6 +53,10 @@ class BalanceAnalyticsTest {
 
         private fun page(rows: List<Pair<Int, String>>) =
             """{"total_pages":2,"operations_result":[${rows.joinToString(",") { """{"balance":"${it.first}","timestamp":"${it.second}"}""" }}]}"""
+
+        private fun fullPage(page: Int) = """{"total_pages":$pages,"operations_result":[${
+            (0 until BalanceAnalyticsModel.PAGE_SIZE).joinToString(",") { """{"balance":"${page * 1000}","timestamp":"2026-10-21T06:38:09"}""" }
+        }]}"""
 
         fun idle() = scope.testScheduler.advanceUntilIdle()
 
@@ -73,6 +81,20 @@ class BalanceAnalyticsTest {
         m.loadOlder()
         w.idle()
         assertEquals(2, w.gets.count { "balance-history" in it })
+    }
+
+    /** The chart is drawn whole, and a phone has a widest drawing: a very long history ends before it. */
+    @Test
+    fun aVeryLongHistoryStopsAtWhatAPhoneCanDraw() = runTest {
+        val w = World(this)
+        w.pages = 60
+        val m = w.model()
+        repeat(60) { m.loadOlder(); w.idle() }
+        assertEquals(4000, m.current.points.size)
+        assertFalse(m.current.hasOlder)
+        assertEquals(20, w.gets.count { "balance-history" in it })
+        assertEquals(41.0, m.current.points.first().value, "the newest entries are the ones kept")
+        assertEquals(60.0, m.current.points.last().value)
     }
 
     @Test

@@ -35,9 +35,9 @@ class TakedownsTest {
         """{"author":"$author","permlink":"$permlink","category":"art","title":"Title of $permlink","body":"Text of $permlink","depth":0,"children":0,
         "created":"2026-10-01T00:00:00","updated":"2026-10-02T00:00:00","json_metadata":{"tags":["art"],"image":["https://img.example/$permlink.png"],"description":"About $permlink"}$more}"""
 
-    private fun crossPost(of: String) =
+    private fun crossPost(of: String, author: String = "writer") =
         """{"author":"curator","permlink":"shared","title":"Shared","body":"A link","depth":0,"created":"2026-10-01T00:00:00","updated":"2026-10-02T00:00:00",
-        "json_metadata":{"tags":["cross-post"],"original_author":"writer","original_permlink":"$of"}}"""
+        "json_metadata":{"tags":["cross-post"],"original_author":"$author","original_permlink":"$of"}}"""
 
     /** A phone that knows [lists] (read at the start), over a chain with a feed of three posts. */
     private suspend fun TestScope.app(read: Boolean = true, feed: String = listOf(entry("writer", "listed"), entry("writer", "other"), entry("gone-writer", "a-post")).joinToString(",", "[", "]")): TestApp {
@@ -97,6 +97,21 @@ class TakedownsTest {
         app.env.takedowns.check()
         val shown = app.env.takedowns.shown(kept)
         assertEquals(listOf("Shared", notice), listOf(shown.title, shown.crossPostOriginal?.body))
+    }
+
+    /** The address of a listed account's post shows a notice, so a card that shares it is the sharer's own. */
+    @Test
+    fun aPostOfAListedAccountIsNotQuoted() = runTest {
+        val app = app(read = false, feed = "[${crossPost("a-post", author = "gone-writer")}]")
+        suspend fun row() = app.env.api.feeds.page(FeedSource.Ranked(RankedSort.CREATED, "art")).posts.single()
+        val kept = row()
+        assertEquals("Text of a-post", kept.crossPostOriginal?.body)
+        app.env.takedowns.check()
+        val asked = app.asked("bridge.get_post")
+        assertNull(row().crossPostOriginal)
+        assertEquals(asked, app.asked("bridge.get_post"))
+        assertNull(app.env.takedowns.shown(kept).crossPostOriginal, "one read before")
+        assertEquals("Shared", app.env.takedowns.shown(kept).subject.title)
     }
 
     /** The body of a post read before it was listed is kept rendered: the notice shows over it. */

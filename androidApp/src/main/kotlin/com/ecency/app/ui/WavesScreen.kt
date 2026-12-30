@@ -65,10 +65,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -93,6 +96,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -172,7 +177,10 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     val user by rememberUpdatedState(username)
     val feedx = LocalFeedx.current
 
-    fun listState(key: String) = entry.get("waves:list:$key") { LazyListState() }
+    // one key for the list and for the tap on its open tab
+    fun listState() = entry.get("waves:list:${tabs.feedKey}:${tabs.activeTag.orEmpty()}") { LazyListState() }
+    // counts the taps on the Shorts tab while it is open
+    var shortsTop by remember { mutableIntStateOf(0) }
     fun compose(text: String?) = ui.requireLogin {
         composer = env.waves.composer().also { c ->
             text?.takeIf { it.isNotEmpty() }?.let(c::prefill)
@@ -191,7 +199,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     }
 
     // RN: ecency.com/waves?text=... opens the composer with the text, once. Signed out, the text waits through the
-    // login this sends the reader to; a draft already in the composer is kept (the prefill is ignored).
+    // login this sends the reader to; it goes after a draft that is there.
     fun openShared() {
         if (env.waves.pendingComposeText == null) return
         if (user == null) ui.login() else env.waves.takeComposeText()?.let { compose(it) }
@@ -201,6 +209,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
         if (composer?.owner != username) composer = null
         if (username != null) openShared()
     }
+    ReopenWaveComposer(env, openComposer, username)
     LaunchedEffect(env) {
         openShared()
         env.events.collect { if (it is AppEvent.WaveComposeRequested) openShared() }
@@ -243,7 +252,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
             onTab = { key ->
                 when (model.select(key)) {
                     WavesTabTap.NEEDS_LOGIN -> ui.login()
-                    WavesTabTap.SCROLL_TO_TOP -> scope.launch { listState(tabs.feedKey).scrollToItem(0) }
+                    WavesTabTap.SCROLL_TO_TOP -> if (tabs.showsShorts) shortsTop++ else scope.launch { listState().scrollToItem(0) }
                     WavesTabTap.SELECTED -> Unit
                 }
             },
@@ -254,7 +263,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tabs.showsShorts) {
-                ShortsReels(env, model.shorts(), actions, onReply = { post -> ui.requireLogin { feedx?.handle(PostMenuEffect.Reply(post), post.key) } })
+                ShortsReels(env, model.shorts(), actions, onReply = { post -> ui.requireLogin { feedx?.handle(PostMenuEffect.Reply(post), post.key) } }, top = shortsTop)
             } else {
                 Column(Modifier.fillMaxSize()) {
                     tabs.activeTag?.takeIf { tabs.selected == WavesTab.FOR_YOU }?.let { tag ->
@@ -274,7 +283,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
                     val feed = remember(key, tabs.activeTag, username) { model.feed(key) }
                     if (feed != null) {
                         androidx.compose.runtime.key(key, tabs.activeTag) {
-                            WavesList(env, feed, listState("$key:${tabs.activeTag.orEmpty()}"), env.votes.state, now, actions, body, ui, onLogin = ui.login, speakPlayers = entry.get("speakPlayers") { SpeakPlayers() })
+                            WavesList(env, feed, listState(), env.votes.state, now, actions, body, ui, onLogin = ui.login, speakPlayers = entry.get("speakPlayers") { SpeakPlayers() })
                         }
                     }
                 }
@@ -613,34 +622,59 @@ private fun PickerChip(label: String, active: Boolean, tag: String, onClick: () 
 }
 
 /**
+ * The composer that was open opens again after Android ended the app behind it (most of all behind the camera, whose
+ * photo then comes to it: [WaveImagePickers]). What was being written is on the device ([WaveComposeModel]); only whose
+ * composer it was is saved here, and it opens for that account alone.
+ */
+@Composable
+internal fun ReopenWaveComposer(env: AppEnvironment, open: OpenComposer<WaveComposeModel>, username: String?) {
+    var composer by open
+    val owner = rememberSaveable(saver = Saver<Array<String?>, String>(save = { composer?.owner ?: it[0] }, restore = { arrayOf(it) })) { arrayOf(null) }
+    LaunchedEffect(username) {
+        // the account is read a moment after the start
+        if (username == null) return@LaunchedEffect
+        if (owner[0] == username && composer == null) composer = env.waves.composer()
+        owner[0] = null
+    }
+}
+
+/**
  * The composer's image pickers (the shared media picker: library or files, and the camera through the FileProvider),
  * one image a wave as RN. The picked file is prepared like an editor upload (decoded subsampled and written again
  * without its metadata, off the main thread) and handed to the shared attacher, which uploads it for the
- * composer's owner. A cancelled picker, an unreadable file or leaving the sheet all end the attach.
+ * composer's owner. A cancelled picker, an unreadable file or leaving the sheet all end the attach. [onArrived] takes a
+ * picture nobody waits for any more: the composer that opened the picker ended with its screen or its app.
  */
 @Composable
-internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app.WaveUploadAttacher) {
+internal fun WaveImagePickers(
+    env: AppEnvironment,
+    attacher: com.ecency.core.app.WaveUploadAttacher,
+    onArrived: (WaveImageSource, suspend () -> com.ecency.core.app.PickedImage?) -> Unit,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     // this composer's own offer: a result that lands after it left reaches no other composer's pick
     val offer = remember { arrayOfNulls<com.ecency.core.app.WavePickerOffer>(1) }
     fun picked(image: com.ecency.core.app.PickedImage?) { offer[0]?.picked(image) }
-    fun done(uri: android.net.Uri?) {
+    fun done(uri: android.net.Uri?, source: WaveImageSource) {
         if (uri == null) {
             picked(null)
             return
         }
         val appContext = context.applicationContext
-        offer[0]?.chosen { com.ecency.app.EditorImages.prepare(appContext, uri, 0).also { if (it == null) env.ui.toast(UiCopy.INVALID_IMAGE) } }
+        val prepare: suspend () -> com.ecency.core.app.PickedImage? = {
+            com.ecency.app.EditorImages.prepare(appContext, uri, 0).also { if (it == null) env.ui.toast(UiCopy.INVALID_IMAGE) }
+        }
+        if (offer[0]?.chosen(prepare) != true) onArrived(source, prepare)
     }
     // the one media picking layer (MediaPicker.kt): an unsupported file ends the attach with its message
-    val gallery = com.ecency.app.rememberMediaPicker(com.ecency.core.app.MediaSurface.WAVE, onRejected = { env.ui.toast(it) }) { done(it.firstOrNull()) }
+    val gallery = com.ecency.app.rememberMediaPicker(com.ecency.core.app.MediaSurface.WAVE, onRejected = { env.ui.toast(it) }) { done(it.firstOrNull(), WaveImageSource.GALLERY) }
     // saved: the camera app often pushes this process out of memory
     var cameraUri by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val camera = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri
         cameraUri = null
         if (ok && uri != null) {
-            done(uri)
+            done(uri, WaveImageSource.CAMERA)
         } else {
             uri?.let { com.ecency.app.EditorImages.deleteIfCapture(context, it) } // cancelled: no temp file stays behind
             picked(null)
@@ -666,7 +700,7 @@ internal fun WaveImagePickers(env: AppEnvironment, attacher: com.ecency.core.app
                     WaveImageSource.CLIPBOARD -> {
                         val uri = com.ecency.app.EditorImages.clipboardImage(context)
                         if (uri == null) env.ui.toast(com.ecency.core.app.WaveComposeCopy.CLIPBOARD_EMPTY)
-                        done(uri)
+                        done(uri, WaveImageSource.CLIPBOARD)
                     }
                 }
             }
@@ -726,7 +760,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(focus) { runCatching { focus.requestFocus() } }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !busy })
-    (env.waves.attacher as? com.ecency.core.app.WaveUploadAttacher)?.let { WaveImagePickers(env, it) }
+    (env.waves.attacher as? com.ecency.core.app.WaveUploadAttacher)?.let { WaveImagePickers(env, it, model::attachArrived) }
     // RN SpeakUploaderModal isShort: the editor's upload sheet over the composer's own upload model
     var showVideo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -858,7 +892,14 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, onReply: (Post) -> Unit) {
+fun ShortsReels(
+    env: AppEnvironment,
+    model: ShortsModel,
+    actions: FeedActions,
+    onReply: (Post) -> Unit,
+    /** Counts the taps on the Shorts tab while it is open: each goes to the first reel, at once as in RN. */
+    top: Int = 0,
+) {
     val state by model.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
@@ -869,7 +910,10 @@ fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, o
         onDispose { model.setFocused(false) }
     }
     // a page after the last reel while the next ones load, or to ask for them again
-    val pager = rememberPagerState { state.items.size + if (state.hasMorePage) 1 else 0 }
+    // back on this tab the reel that was in view is again
+    val pager = rememberPagerState(initialPage = state.items.indexOfFirst { it.key == state.activeKey }.coerceAtLeast(0)) { state.items.size + if (state.hasMorePage) 1 else 0 }
+    val shownAt = remember { top }
+    LaunchedEffect(top) { if (top != shownAt) pager.scrollToPage(0) }
     LaunchedEffect(pager.settledPage, state.items) { model.setActive(state.items.getOrNull(pager.settledPage)?.key) }
     // hasMorePage: after an error a refresh may be over before it was ever drawn, and nothing else has changed then
     LaunchedEffect(pager.settledPage, state.pages, state.items.size, state.isRefreshing, state.hasMorePage) {
@@ -919,6 +963,11 @@ private fun ReelView(env: AppEnvironment, item: ShortItem, state: ShortsState, m
                 ) { Text(if (state.muted) ReadingUiCopy.UNMUTE else ReadingUiCopy.MUTE, color = Color.White, fontSize = 10.sp) }
             }
             playing && playback is ShortPlayback.Web -> PlayerWebView(playback.url, Modifier.fillMaxSize().testTag("reel:web"))
+            // as in the lists ("Always warn"): neither its picture nor its video until the reader wants it
+            state.isCovered(item) -> Box(
+                Modifier.fillMaxSize().clickable(role = Role.Button) { model.reveal(item.key) }.padding(24.dp).testTag("reel:nsfw"),
+                contentAlignment = Alignment.Center,
+            ) { Text(UiCopy.NSFW_TAP_TO_REVEAL, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center) }
             else -> {
                 item.thumbnailUrl?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
                 if (!playing) Glyph(AppIcon.PLAY, Color.White, 56.dp, Modifier.align(Alignment.Center), description = ReadingUiCopy.PAUSED, filled = true)
@@ -960,6 +1009,10 @@ private fun ReelView(env: AppEnvironment, item: ShortItem, state: ShortsState, m
 /**
  * The app's reel player: Media3 ExoPlayer over HLS, looping, filling the frame for portrait clips and fitting
  * landscape ones (RN resizeMode cover / contain). It exists only while composed and is released on dispose.
+ *
+ * With its sound on it follows the rules of the app's other players ([com.ecency.app.render.ExoSpeakEngine]): another
+ * app's sound pauses it, and so do headphones that are pulled out; a reel has no controls, so a play sign goes on. A
+ * silent one leaves the sound of others alone. The screen stays on while a reel plays.
  */
 private object ExoReelPlayer : ReelPlayer {
     // the PlayerView resize modes are Media3 "unstable" API (stable in behaviour, not yet frozen in name)
@@ -969,6 +1022,7 @@ private object ExoReelPlayer : ReelPlayer {
     val context = LocalContext.current
     val failed by rememberUpdatedState(onError)
     var portrait by remember(url) { mutableStateOf(false) }
+    var paused by remember(url) { mutableStateOf(false) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
@@ -977,12 +1031,19 @@ private object ExoReelPlayer : ReelPlayer {
             prepare()
         }
     }
-    LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
+    LaunchedEffect(player, muted) {
+        player.volume = if (muted) 0f else 1f
+        player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), /* handleAudioFocus = */ !muted)
+        player.setHandleAudioBecomingNoisy(!muted)
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) = failed()
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 portrait = videoSize.height > videoSize.width
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                paused = !playWhenReady
             }
         }
         player.addListener(listener)
@@ -991,11 +1052,21 @@ private object ExoReelPlayer : ReelPlayer {
             player.release()
         }
     }
-    AndroidView(
-        factory = { PlayerView(it).apply { useController = false; this.player = player } },
-        update = { it.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT },
-        modifier = modifier.testTag("reel:player"),
-    )
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { PlayerView(it).apply { useController = false; this.player = player } },
+            update = {
+                it.resizeMode = if (portrait) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                it.keepScreenOn = !paused
+            },
+            modifier = Modifier.fillMaxSize().testTag("reel:player"),
+        )
+        if (paused) {
+            Box(Modifier.clip(CircleShape).clickable(role = Role.Button) { player.play() }.padding(16.dp).testTag("reel:resume")) {
+                Glyph(AppIcon.PLAY, Color.White, 56.dp, description = ReadingUiCopy.PLAY, filled = true)
+            }
+        }
+    }
     }
 }
 

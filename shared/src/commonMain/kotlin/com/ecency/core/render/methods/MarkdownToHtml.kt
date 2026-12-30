@@ -58,6 +58,7 @@ internal object MarkdownToHtml {
             val doc = XmlDomParser.parseFromString(RenderBodyParser.wrap(output))
             RenderBoundary.stripAuthorMarkers(doc)
             Traverse.traverse(doc, ctx, ImageState())
+            TextDirection.directText(doc)
             output = XmlSerializer.serializeToString(doc, RenderBoundary.nodeFilter(nonce))
         } catch (e: Throwable) {
             // not reported: untrusted post markup the parser rejects; repaired below
@@ -68,6 +69,7 @@ internal object MarkdownToHtml {
                 val doc = XmlDomParser.parseFromString(RenderBodyParser.wrap(repaired))
                 RenderBoundary.stripAuthorMarkers(doc)
                 Traverse.traverse(doc, ctx, ImageState())
+                TextDirection.directText(doc)
                 output = XmlSerializer.serializeToString(doc, RenderBoundary.nodeFilter(nonce))
             } catch (e2: Throwable) {
                 if (isFatal(e2)) throw e2

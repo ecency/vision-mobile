@@ -1,6 +1,5 @@
 package com.ecency.core.api
 
-import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
@@ -28,13 +27,6 @@ suspend fun HiveApi.rebloggedBy(author: String, permlink: String): List<String> 
             add(JsonPrimitive(permlink))
         },
     ).arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull ?: it.obj()?.str("account") }.distinct()
-}
-
-/** The account's raw posting_json_metadata (fresh, never cached): the base for profile updates. */
-@Throws(EcencyException::class, CancellationException::class)
-suspend fun HiveApi.postingJsonMetadata(account: String): String? = guarded {
-    client.call("condenser_api.get_accounts", buildJsonArray { add(buildJsonArray { add(JsonPrimitive(account)) }) }, validate = HiveRpcClient.IS_ARRAY)
-        .arr().orEmpty().firstOrNull { it.obj()?.str("name") == account }?.obj()?.str("posting_json_metadata")
 }
 
 /** One vote on a post (a voters list row). [time] is chain UTC "YYYY-MM-DDTHH:MM:SS". */

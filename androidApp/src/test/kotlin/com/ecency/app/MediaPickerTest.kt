@@ -105,8 +105,7 @@ class MediaPickerTest {
 
     @Test
     fun aPickedVideoIsCopiedIntoTheAppsOwnCache() = kotlinx.coroutines.runBlocking {
-        // FileProvider keeps its roots per authority for the process: another test's sandbox directory may be cached
-        runCatching { androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.let { (it.get(null) as MutableMap<*, *>).clear() } }
+        clearFileProviderRoots()
         val source = java.io.File(context.cacheDir, "source.mp4").apply { writeBytes(ByteArray(300_000) { (it % 251).toByte() }) }
         val copy = MediaPickers.copyVideoToCache(context, Uri.fromFile(source))!!
         assertEquals("${context.packageName}.editorfiles", copy.authority)

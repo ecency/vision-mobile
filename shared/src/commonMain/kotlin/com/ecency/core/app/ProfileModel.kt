@@ -370,7 +370,7 @@ class ProfileModel internal constructor(
                     val profile = async { quiet { env.api.accounts.getProfile(username, refresh = refresh) } }
                     val rcAccount = async { quiet { env.api.hive.rcAccount(username) } }
                     val counts = async { quiet { env.api.hive.followCount(username) } }
-                    val relation = async { if (observer != null && !own) quiet { env.api.hive.relationship(observer, username) } else null }
+                    val relation = async { if (observer != null && !own) quiet { env.relations.now(observer, username) } else null }
                     val favorite = async { if (observer != null && !own) quiet { env.accountApi.isFavorite(observer, username) } else null }
                     val pro = async { quiet { env.proMembers.isPro(username) || username.lowercase() in env.accountApi.proMembers() } }
                     Loaded(profile.await(), rcAccount.await(), counts.await(), relation.await(), favorite.await(), pro.await())
@@ -452,23 +452,16 @@ class ProfileModel internal constructor(
     fun toggleFollow() {
         val s = current
         if (!canAct(s)) return
-        val follow = !s.isFollowing
-        act(if (follow) "blog" else null, if (follow) L.alert.successFollow else L.alert.successUnfollow) { st ->
-            // following replaces an ignore on chain (one "what" per pair)
-            st.copy(isFollowing = follow, isMuted = if (follow) false else st.isMuted)
-        }
+        if (s.isFollowing) act(RelationChange.UNFOLLOW, L.alert.successUnfollow) else act(RelationChange.FOLLOW, L.alert.successFollow)
     }
 
     /** Mute (ignore), or unmute (RN _handleMuteUnmuteUser). */
     fun toggleMute() {
         val s = current
         if (!canAct(s)) return
-        val mute = !s.isMuted
         // RN unmutes with the unfollow operation and its "Unfollow success!" toast, and keeps showing the
         // muted view until a reload; here the state and the toast say what happened
-        act(if (mute) "ignore" else null, if (mute) L.alert.successMute else L.alert.successUnmute) { st ->
-            st.copy(isMuted = mute, isFollowing = false)
-        }
+        if (s.isMuted) act(RelationChange.UNMUTE, L.alert.successUnmute) else act(RelationChange.MUTE, L.alert.successMute)
     }
 
     /** Add to or remove from favourites (Ecency API). */
@@ -517,7 +510,7 @@ class ProfileModel internal constructor(
             if (env.session.current.username == user) env.ui.toast(L.report.added)
             // RN auto-mutes the reported account
             if (current.isMuted) setState { it.copy(busy = false) }
-            else perform(user, "ignore", L.alert.successMute) { st -> st.copy(isMuted = true, isFollowing = false) }
+            else perform(user, RelationChange.MUTE, L.alert.successMute)
         }
     }
 
@@ -526,8 +519,9 @@ class ProfileModel internal constructor(
     private fun canAct(s: ProfileState): Boolean =
         s.showsActions && !s.busy && env.session.current.username != null && actionJob?.isActive != true
 
-    /** SDK buildFollowOp / buildUnfollowOp / buildIgnoreOp: what = [what] or nothing. */
-    private fun followOp(follower: String, what: String?): JsonArray {
+    /** SDK buildFollowOp / buildUnfollowOp / buildIgnoreOp: `what` is the whole state, empty for none. */
+    private fun followOp(follower: String, relation: Relationship): JsonArray {
+        val what = if (relation.follows) "blog" else if (relation.ignores) "ignore" else null
         val payload = JsValue.Arr(
             listOf(
                 JsValue.Str("follow"),
@@ -544,20 +538,25 @@ class ProfileModel internal constructor(
         return JsonArray(listOf(OperationJson.encode(op)))
     }
 
-    private fun act(what: String?, success: String, update: (ProfileState) -> ProfileState) {
+    private fun act(change: RelationChange, success: String) {
         val user = env.session.current.username ?: return
         setState { it.copy(busy = true) }
-        actionJob = finish(env) { perform(user, what, success, update) }
+        actionJob = finish(env) { perform(user, change, success) }
     }
 
-    /** Signs and broadcasts [what] as [user], who asked for it, then applies [update] (busy is cleared either way). */
-    private suspend fun perform(user: String, what: String?, success: String, update: (ProfileState) -> ProfileState) {
+    /** Signs and broadcasts [change] as [user], who asked for it, then shows what it left (busy is cleared either way). */
+    private suspend fun perform(user: String, change: RelationChange, success: String) {
         try {
-            env.signing.broadcast(user, followOp(user, what), KeyRole.POSTING)
+            val relation = env.relations.inTurn(user, username) {
+                env.relations.after(change, user, username).also {
+                    env.signing.broadcast(user, followOp(user, it), KeyRole.POSTING)
+                    env.relations.changed(user, username, it)
+                }
+            }
             // the account changed while signing: this result belongs to the previous one (no state, no toast)
             if (env.session.current.username != user) return setState { it.copy(busy = false) }
             relationChanges++
-            setState { update(it).copy(busy = false) }
+            setState { it.copy(busy = false, isFollowing = relation.follows, isMuted = relation.ignores) }
             // the app-wide ignore list follows every mute, unmute and follow made here (RN currentAccount.mutes)
             env.setAuthorMuted(username, current.isMuted)
             env.ui.toast(success)

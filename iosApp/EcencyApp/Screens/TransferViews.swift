@@ -782,6 +782,7 @@ struct TipSheet: View {
                     WalletField(label: tc.AMOUNT, text: binding(model.current.amount) { model.setAmount(text: $0) }, number: true, disabled: s.busy, id: "tip-amount")
                 }
                 if s.user == nil { Text(tc.LOGIN_REQUIRED).foregroundStyle(theme.dangerText) }
+                if s.overBalance { Text(tc.INSUFFICIENT).foregroundStyle(theme.dangerText).accessibilityIdentifier("tip-over-balance") }
                 SendPhaseView(phase: s.phase, sheet: true) { dismiss() }
                 if !s.busy { Button(tc.SEND) { model.send() }.frame(maxWidth: .infinity).disabled(!s.sendEnabled).accessibilityIdentifier("tip-send") }
             }

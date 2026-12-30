@@ -282,6 +282,60 @@ class DictationModelTest {
         assertEquals(listOf("start", "stop"), w.recorder.events, "nothing was recorded again")
     }
 
+    /** The clip may be paid for: a refusal of the second request drops neither it nor its key, and never says "not charged". */
+    @Test
+    fun aClipThatMayHaveBeenChargedOutlivesARefusalOfItsSecondRequest() = runTest {
+        val w = World(this)
+        val m = w.sheet(w.editor())
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        for (status in listOf(400, 402, 413, 429)) {
+            w.answers += { HttpResult(status, "<html>") }
+            m.main()
+            w.idle()
+            assertEquals(1, w.recorder.files.size, "$status")
+            assertEquals(DictationState.Retry.CHECK, m.current.retry, "$status")
+            assertNotNull(m.current.alert)
+            m.clearAlert()
+        }
+        m.main()
+        w.idle()
+        assertEquals(setOf("key-1-abcdef"), w.uploads.map { w.field(it, "idempotency_key") }.toSet())
+        assertEquals(1, m.current.segments)
+        assertTrue(w.recorder.files.isEmpty())
+    }
+
+    /** Its text can no longer be fetched: the recording stays, and goes out again only as the new request the button says. */
+    @Test
+    fun aClipWhoseTextCanNoLongerBeFetchedStaysForAnotherTry() = runTest {
+        val w = World(this)
+        val m = waiting(w)
+        w.app.now += PaidIntent.MAX_AGE_MILLIS + 1
+        w.app.monotonic += PaidIntent.MAX_AGE_MILLIS + 1
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size, "nothing was sent")
+        // now, and when the sheet is opened again: what it says of points is true
+        val again = w.sheet(w.editor())
+        for (sheet in listOf(m, again)) {
+            assertEquals(PaidCopy.TOO_OLD, sheet.current.alert)
+            assertNull(sheet.current.alertTitle)
+            assertNull(sheet.current.notice)
+            assertEquals(DictationState.Retry.CONFIRM, sheet.current.retry)
+            assertTrue(sheet.current.mainLabel.startsWith("Transcribe ("), sheet.current.mainLabel)
+            assertEquals(PaidCopy.GIVE_UP_CONFIRM, sheet.current.giveUpConfirm)
+        }
+        assertEquals(1, w.recorder.files.size)
+        again.clearAlert()
+        again.main()
+        w.idle()
+        assertEquals(2, w.uploads.map { w.field(it, "idempotency_key") }.toSet().size)
+        assertEquals(1, again.current.segments)
+    }
+
     /** A clip whose paid request has no answer: the stored request and the file both wait. */
     private fun waiting(w: World): DictationModel {
         val m = w.sheet(w.editor())

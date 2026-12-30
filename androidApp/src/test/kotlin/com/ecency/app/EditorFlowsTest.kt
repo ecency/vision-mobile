@@ -281,21 +281,15 @@ class EditorFlowsTest {
     private val host = object : AppHost {
         override val videoCaptures: com.ecency.app.VideoCaptures get() = captures
         override fun openExternal(url: String) {}
+        override fun openMail(url: String): Boolean = mails.add(url)
         override fun toast(text: String) {}
         override fun copy(text: String) {}
     }
+    private val mails: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
 
-    /**
-     * FileProvider remembers its folders per authority for the life of the JVM, while Robolectric gives every
-     * test a new data folder: without this the second test's capture uri would point into the first test's.
-     */
     @Before
-    fun forgetFileProviderRoots() {
-        val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null)
-        @Suppress("UNCHECKED_CAST")
-        synchronized(cache as Any) { (cache as MutableMap<String, Any>).clear() }
-    }
+    fun forgetFileProviderRoots() = clearFileProviderRoots()
 
     @Before
     fun setUp() {
@@ -1584,6 +1578,44 @@ class EditorFlowsTest {
         waitFor("linkSheet")
     }
 
+    /** A label may say anything: the sheet shows the whole address before the mail app opens. */
+    @Test
+    fun aMailLinkShowsItsAddressAndOpensTheMailApp() {
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("editorBody").performTextInput("[Write to us](mailto:bob@example.com?subject=Hi)")
+        compose.onNodeWithTag("previewToggle").performClick()
+        waitFor("editorPreview")
+        waitUntil { model().current.preview != null }
+        compose.onNodeWithText("Write to us", substring = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(12f, centerY)) }
+        waitFor("linkSheet")
+        compose.onNodeWithText("mailto:bob@example.com?subject=Hi").assertExists()
+        compose.onNodeWithTag("linkExplore").assertDoesNotExist()
+        compose.onNodeWithTag("linkSystem").performClick()
+        waitUntil { mails.isNotEmpty() }
+        assertEquals(listOf("mailto:bob@example.com?subject=Hi"), mails.toList())
+    }
+
+    /** The sheet shows the address to its end, however long it is. */
+    @Test
+    fun aLongMailLinkIsShownToItsEnd() {
+        launchSignedIn()
+        openEditor()
+        val address = "mailto:bob@example.com?subject=${"Hello+".repeat(60)}&cc=carol@example.com"
+        compose.onNodeWithTag("editorBody").performTextInput("[Write to us]($address)")
+        compose.onNodeWithTag("previewToggle").performClick()
+        waitFor("editorPreview")
+        waitUntil { model().current.preview != null }
+        compose.onNodeWithText("Write to us", substring = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(12f, centerY)) }
+        waitFor("linkSheet")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(address).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals("no line is left out", Int.MAX_VALUE, layouts.single().layoutInput.maxLines)
+        compose.onNodeWithTag("linkSystem").performScrollTo().performClick()
+        waitUntil { mails.isNotEmpty() }
+        assertEquals(listOf(address), mails.toList())
+    }
+
     /** An author sees all of a long post, drawn as it is scrolled. */
     @Test
     fun aLongPostIsPreviewedToItsEnd() {
@@ -1615,6 +1647,47 @@ class EditorFlowsTest {
         compose.onNodeWithTag("openCamera", useUnmergedTree = true).assertExists()
         tap("galleryImage:https://images.example/one.jpg")
         assertTrue(model().current.body.contains("![](https://images.example/one.jpg)"))
+    }
+
+    @Test
+    fun aSnippetThatIsNotSavedStaysInItsWindow() {
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("toolSnippets").performClick()
+        waitFor("snippet:Footer")
+        tap("snippetAdd")
+        compose.onNodeWithTag("snippetTitle").performTextInput("Greeting")
+        compose.onNodeWithTag("snippetBody").performTextInput("Hello from here")
+        apiDown = true
+        tap("snippetSave")
+        waitUntil { api.any { it.first == "fragments-add" } }
+        settle()
+        assertTrue("the text is still there", exists("snippetBody", "Hello from here"))
+        apiDown = false
+        tap("snippetSave")
+        waitUntil { !exists("snippetBody") }
+        assertEquals(2, api.count { it.first == "fragments-add" && "Hello from here" in it.second })
+    }
+
+    /** RN uploadsGalleryContent: "Delete" asks before it takes the marked images off the uploads. */
+    @Test
+    fun uploadedImagesAreDeletedOnlyAfterTheQuestion() {
+        fun deletes() = api.count { it.first == "images-delete" }
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("toolImage").performClick()
+        val image = "galleryImage:https://images.example/one.jpg"
+        waitFor(image)
+        fun mark() = compose.onNodeWithTag(image, useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
+        mark()
+        tap("deleteImages")
+        assertEquals("nothing goes before the answer", 0, deletes())
+        tap("deleteImagesCancel")
+        assertFalse("Cancel ends the selection", exists("deleteImages"))
+        mark()
+        tap("deleteImages")
+        tap("deleteImagesConfirm")
+        waitUntil { deletes() == 1 }
     }
 
     /** Only an account that has none reads "No Snippets Found" or "Nothing here": a list that did not load says so, with Retry. */

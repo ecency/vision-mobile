@@ -674,6 +674,7 @@ object TipCopy {
     val EXISTING: String get() = L.tipping.existingTips
     val NO_TIPS: String get() = L.tipping.noTips
     val LOGIN_REQUIRED: String get() = L.native.tip.loginRequired
+    val INSUFFICIENT: String get() = L.tipping.insufficientBalance
 
     fun supportAuthor(author: String) = L.tipping.sendTipTo(author = author)
 
@@ -711,6 +712,13 @@ data class TipState(
             return !d.isZero && decimals <= selected.precision
         }
 
+    /** More than the account holds; an unknown balance (not read yet, or not readable) refuses nothing. */
+    val overBalance: Boolean
+        get() {
+            val held = Dec.of(selected.balance) ?: return false
+            return (Dec.of(amount) ?: return false) > held
+        }
+
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
 
     /** The sheet may go ([maySheetClose]). */
@@ -719,7 +727,7 @@ data class TipState(
     /** An amount or a tip under way: a link or a notification that opens leaves the sheet where it is. */
     val unsent: Boolean get() = amount.isNotEmpty() || !closable
 
-    val sendEnabled: Boolean get() = user != null && amountValid && !busy && actionId == null
+    val sendEnabled: Boolean get() = user != null && amountValid && !overBalance && !busy && actionId == null
 }
 
 /**
@@ -752,8 +760,13 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
             if (user == null) return@launch
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
             fun bal(sym: String) = all.firstOrNull { it.symbol == sym && !it.unread }?.let { Amounts.fixed(Num.fixed(it.liquid ?: it.balance, 3), 3) }.orEmpty()
-            val engine = all.filter { it.layer == AssetLayer.ENGINE && it.balance > 0 }.sortedBy { it.symbol }
-                .map { TipCurrency(it.symbol, it.precision.takeIf { p -> p in 0..8 } ?: 8, Amounts.tokenQuantity(it.balance.toString(), it.precision), true) }
+            // a token's `balance` counts the staked part too, which cannot be sent
+            val engine = all.filter { it.layer == AssetLayer.ENGINE }.map { it to (it.liquid ?: it.balance) }.filter { (_, free) -> free > 0 }.sortedBy { (it, _) -> it.symbol }
+                .map { (it, free) ->
+                    val precision = it.precision.takeIf { p -> p in 0..8 } ?: 8
+                    // fixed first: a Double prints a small or a large number with an exponent, which is no amount
+                    TipCurrency(it.symbol, precision, Amounts.tokenQuantity(Num.fixed(free, precision), precision), true)
+                }
             setState { s ->
                 s.copy(currencies = listOf(TipCurrency("HIVE", 3, bal("HIVE"), false), TipCurrency("HBD", 3, bal("HBD"), false), TipCurrency("POINTS", 3, bal("POINTS"), false)) + engine)
             }
@@ -791,6 +804,8 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
     fun confirm() {
         val s = current
         if (!s.confirming) return
+        // the balance may have been read while the question was open: the sheet below says why nothing is sent
+        if (s.overBalance) return dismissConfirm()
         val user = s.user ?: return
         val c = s.selected
         val memo = TipCopy.memo(s.author, s.permlink)

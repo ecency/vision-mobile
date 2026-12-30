@@ -23,6 +23,19 @@ final class NavigationDecisionTests: XCTestCase {
                        .browser(URL(string: "https://peakd.com/@alice/recap/2026")!))
     }
 
+    func testAWavesAddressInABodyOpensTheWave() {
+        XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://ecency.com/waves/alice/wave-2026")),
+                       .push(.post(author: "alice", permlink: "wave-2026")))
+    }
+
+    /// Never the in-app browser, which takes web pages only.
+    func testAMailOrPhoneLinkGoesToTheSystem() {
+        XCTAssertEqual(NavDecision.from(LinkTargetContact(uri: "mailto:bob@example.com?subject=Hi")),
+                       .contact(URL(string: "mailto:bob@example.com?subject=Hi")!))
+        XCTAssertEqual(NavDecision.from(LinkTargetContact(uri: "tel:+1234567")), .contact(URL(string: "tel:+1234567")!))
+        guard case .unsupported = NavDecision.from(LinkTargetContact(uri: "javascript:alert(1)")) else { return XCTFail("only mail and phone") }
+    }
+
     func testAnInPostJumpPushesNothingAndAnotherPostsFragmentOpensThatPost() {
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "deutsch", post: nil)), .nothing)
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "sec", post: LinkTargetPost(author: "bob", permlink: "other"))),
@@ -40,7 +53,7 @@ final class NavigationDecisionTests: XCTestCase {
         XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://example.com/a?b=1")),
                        .browser(URL(string: "https://example.com/a?b=1")!))
         XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "http://example.com")), .browser(URL(string: "http://example.com")!))
-        for bad in ["javascript:alert(1)", "data:text/html,hi", "//example.com", "file:///etc/passwd", "ftp://example.com"] {
+        for bad in ["javascript:alert(1)", "data:text/html,hi", "//example.com", "file:///etc/passwd", "ftp://example.com", "https://example.com\\x"] {
             guard case .unsupported = NavDecision.from(LinkTargetExternal(url: bad)) else {
                 return XCTFail("\(bad) must not open")
             }

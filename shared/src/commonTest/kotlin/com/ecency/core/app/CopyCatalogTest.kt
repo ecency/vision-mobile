@@ -67,6 +67,7 @@ class CopyCatalogTest {
         "PaidCopy.RESTORED" to { PaidCopy.RESTORED },
         "PaidCopy.GIVE_UP_CONFIRM" to { PaidCopy.GIVE_UP_CONFIRM },
         "PaidCopy.NOT_STORED" to { PaidCopy.NOT_STORED },
+        "PaidCopy.TOO_OLD" to { PaidCopy.TOO_OLD },
         "PaidCopy.SIGN_IN_AGAIN" to { PaidCopy.SIGN_IN_AGAIN },
         "PaidCopy.otherAccount" to { PaidCopy.otherAccount("7") },
         "PaidCopy.insufficient" to { PaidCopy.insufficient("7", "7") },

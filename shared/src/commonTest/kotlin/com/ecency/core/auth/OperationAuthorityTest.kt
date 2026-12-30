@@ -1,6 +1,7 @@
 package com.ecency.core.auth
 
 import com.ecency.core.hive.KeyRole
+import com.ecency.core.hive.PlatformGoldenVectors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
@@ -34,9 +35,19 @@ class OperationAuthorityTest {
         assertEquals(KeyRole.ACTIVE, OperationAuthority.of(op("""["account_update",{"account":"alice","json_metadata":""}]""")))
         assertEquals(KeyRole.OWNER, OperationAuthority.of(op("""["change_recovery_account",{}]""")))
         assertEquals(KeyRole.ACTIVE, OperationAuthority.of(op("""["create_proposal",{}]""")))
-        assertEquals(KeyRole.POSTING, OperationAuthority.of(op("""["some_future_op",{}]""")))
+        assertEquals(KeyRole.ACTIVE, OperationAuthority.of(op("""["some_future_op",{}]""")))
         assertEquals(KeyRole.POSTING, OperationAuthority.of(op("""["custom_json",{"required_auths":[],"required_posting_auths":["a"]}]""")))
         assertEquals(KeyRole.ACTIVE, OperationAuthority.of(op("""["custom_json",{"required_auths":["a"],"required_posting_auths":[]}]""")))
+    }
+
+    /** The key the SDK picks for every operation of the chain, and for one it does not know. */
+    @Test
+    fun theSameKeyAsTheSdk() {
+        for ((op, level) in PlatformGoldenVectors.authorities) {
+            // stricter here: never signed (OperationAuthority.of)
+            val expected = if ("request_account_recovery" in op) KeyRole.OWNER else KeyRole.valueOf(level.uppercase())
+            assertEquals(expected, OperationAuthority.of(op(op)), op)
+        }
     }
 
     @Test

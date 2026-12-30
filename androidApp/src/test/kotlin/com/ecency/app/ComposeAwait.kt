@@ -1,6 +1,7 @@
 package com.ecency.app
 
 import android.os.Looper
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,7 +21,8 @@ import org.robolectric.Shadows.shadowOf
  * loaded machine has taken longer than 10 s); and between frames it only sleeps, so a continuation that a
  * background thread posted to the main looper waits for whatever happens to idle the looper next.
  *
- * Here every round runs the main looper's due messages, then checks, then moves the frame clock (unless the test
+ * Here every round runs the main looper's due messages and passes changed values on (Compose's own job for that ends with
+ * the looper's messages, which Robolectric drops between tests), then checks, then moves the frame clock (unless the test
  * drives the clock by hand). It returns as soon as the condition holds. [FAILURE_BOUND_MILLIS] is not a time
  * a passing test ever waits for: it only ends a test whose condition never comes true, and says what was missing.
  * A smaller [boundMillis] is only for an optional wait wrapped in runCatching ("if it shows at all").
@@ -29,6 +31,7 @@ fun ComposeTestRule.await(what: String, boundMillis: Long = FAILURE_BOUND_MILLIS
     val giveUpAt = System.nanoTime() + boundMillis * 1_000_000
     while (true) {
         shadowOf(Looper.getMainLooper()).idle()
+        Snapshot.sendApplyNotifications()
         if (condition()) return
         if (System.nanoTime() > giveUpAt) throw AssertionError("never happened: $what")
         if (mainClock.autoAdvance) mainClock.advanceTimeByFrame()

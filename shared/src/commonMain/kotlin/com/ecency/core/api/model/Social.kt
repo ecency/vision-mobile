@@ -27,8 +27,8 @@ data class Relationship(
 /** `condenser_api.get_follow_count`. */
 data class FollowCount(val followers: Int, val following: Int)
 
-/** One row of a followers or following list (SDK getFriendsInfiniteQueryOptions: name, reputation, last active). */
-data class FriendRow(val name: String, val reputation: Int = 25, val active: String = "")
+/** One row of a followers or following list. */
+data class FriendRow(val name: String)
 
 /** `rc_api.find_rc_accounts`: the resource credit manabar. */
 /**

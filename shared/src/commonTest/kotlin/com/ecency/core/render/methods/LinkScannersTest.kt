@@ -154,13 +154,19 @@ class LinkScannersTest {
         }
     }
 
-    /** `.replace(/#@.*$/i, "")`: the comment part of a shown address goes, unless a further line follows it. */
+    /** A post address can carry a comment behind `#` (2.6.7): the link and its text make a card when both name the same one. */
     @Test
-    fun aCommentPartOnTheLastLineOfALinkTextIsLeftOut() {
-        fun inline(text: String) = "data-is-inline=\"true\"" in helper.renderPostBody("<a href=\"https://peakd.com/x/@alice/my-post\">$text</a>", true)
-        assertTrue(inline("@alice/my-post#@bob/re-1"))
-        assertFalse(inline("@alice/my-post#@bob/re-1\nmore"))
-        assertFalse(inline("@alice/my-post\n#@bob/re-1"))
+    fun aLinkMakesACardWhenItsTextNamesTheSamePostOrComment() {
+        val post = "https://peakd.com/x/@alice/my-post"
+        val comment = "$post#@bob/re-1"
+        fun inline(href: String, text: String) = "data-is-inline=\"true\"" in helper.renderPostBody("<a href=\"$href\">$text</a>", true)
+        // expected values are render-helper 2.6.7's
+        assertTrue(inline(post, "@alice/my-post"))
+        assertFalse(inline(post, "@alice/my-post#@bob/re-1"))
+        assertFalse(inline(comment, "@alice/my-post"))
+        assertFalse(inline(comment, post))
+        for (text in listOf(comment, "@alice/my-post#@bob/re-1", "@bob/re-1", "@alice/my-post\n#@bob/re-1")) assertTrue(inline(comment, text), text)
+        assertFalse(inline(comment, "@alice/my-post#@bob/re-1\nmore"))
     }
 
     /**
@@ -180,7 +186,7 @@ class LinkScannersTest {
         // the render's linkify reads the same tokens: the image ends there, the rest is text (render-helper 2.5.52)
         assertTrue(helper.renderPostBody("see https://example.com/a.jpg?x=1&GT;caption", forApp = false).endsWith("</picture>&gt;caption</p>"))
         assertTrue(helper.renderPostBody("see https://example.com/a.jpg?x=1&Lt;b more", forApp = false).endsWith("</picture>\u226ab more</p>"))
-        // a literal "&GT;" in an HTML text node reaches the token scan as written
-        assertTrue(helper.renderPostBody("<p>https://example.com/a.jpg?x=1&amp;GT;caption</p>", forApp = false).endsWith("</picture>&gt;caption</span></p>"))
+        // a literal "&GT;" in an HTML text node is the author's own characters, so it is part of the address (2.6.7)
+        assertTrue(helper.renderPostBody("<p>https://example.com/a.jpg?x=1&amp;GT;caption</p>", forApp = false).endsWith("</picture></span></p>"))
     }
 }

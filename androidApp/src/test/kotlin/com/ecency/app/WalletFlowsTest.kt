@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -706,6 +707,32 @@ class WalletFlowsTest {
         compose.onNodeWithTag("tipAmount").performTextInput("1")
         compose.onNodeWithTag("tipSend").performScrollTo().assertIsDisplayed().performClick()
         until { exists("tipConfirm") }
+    }
+
+    /** The longest history the chart is given fits into one canvas on the densest phones. */
+    @Test
+    fun theLongestBalanceHistoryFitsTheChart() {
+        val points = List(com.ecency.core.app.BalanceAnalyticsModel.MAX_POINTS) { com.ecency.core.app.ChartPoint(it.toDouble(), "") }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(4.5f)) {
+                com.ecency.app.ui.BalanceChart(points, onNearStart = {})
+            }
+        }
+        compose.onNodeWithTag("balanceChart").assertIsDisplayed()
+    }
+
+    /** More than the account holds: the sheet says so, and Send does nothing. */
+    @Test
+    fun aTipAboveTheBalanceSaysWhyItDoesNotSend() {
+        launch(Navigator(NavState().push(AppScreen.Post("alice", "trending-one"))))
+        until { exists("tip") }
+        compose.onAllNodes(hasTestTag("tip"), useUnmergedTree = true).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("tipSheet") }
+        compose.onNodeWithTag("tipAmount").performTextInput("1")
+        assertFalse(exists("tipOverBalance"))
+        compose.onNodeWithTag("tipAmount").performTextReplacement("100000000")
+        until { exists("tipOverBalance") }
+        compose.onNodeWithTag("tipSend").assertIsNotEnabled()
     }
 
     @Test

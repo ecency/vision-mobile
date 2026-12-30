@@ -75,6 +75,34 @@ class RowKeysTest {
     }
 
     @Test
+    fun aRequestOrAnUndelegationThatComesTwiceIsShownOnce() = runTest {
+        fun order(id: Int, base: String) = """{"id":$id,"created":"2026-10-06T00:00:00","expiration":"2026-10-07T00:00:00","seller":"spike-voter","orderid":$id,"for_sale":1000,"sell_price":{"base":"$base HIVE","quote":"0.250 HBD"}}"""
+        fun undelegation(id: String, amount: Long) = """{$id"delegator":"spike-voter","vesting_shares":{"amount":"$amount","precision":6,"nai":"@@000000037"},"expiration":"2026-10-09T00:00:00"}"""
+        val w = WalletWorld(this)
+        listOf("get_account_history", "get_collateralized_conversion_requests", "find_recurrent_transfers", "get_vesting_delegations").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        w.rpc["condenser_api.get_savings_withdraw_from"] = { rows(*Array(2) { """{"id":1,"from":"spike-voter","to":"spike-voter","memo":"","request_id":7,"amount":"1.000 HIVE","complete":"2026-10-08T00:00:00"}""" }) }
+        w.rpc["condenser_api.get_conversion_requests"] = { rows(*Array(2) { """{"id":2,"owner":"spike-voter","requestid":7,"amount":"2.000 HIVE","conversion_date":"2026-10-08T00:00:00"}""" }) }
+        w.rpc["condenser_api.get_open_orders"] = { rows(order(3, "1.000"), order(4, "2.000"), order(3, "1.000")) }
+        w.rpc["database_api.find_vesting_delegation_expirations"] = {
+            // two without a number are two, however alike they look
+            """{"delegations":${rows(undelegation("\"id\":9,", 10_000_000_000), undelegation("\"id\":9,", 10_000_000_000), undelegation("", 20_000_000_000), undelegation("", 20_000_000_000))}}"""
+        }
+        w.env.wallet.start()
+        val details = w.env.assetDetailsModel("HIVE")
+        details.start()
+        val delegations = w.env.delegationsModel(w.user, DetailsSheet.OUTGOING_DELEGATIONS)
+        delegations.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(
+            listOf("open_order 1.000 HIVE", "open_order 2.000 HIVE", "withdraw_savings 1.000 HIVE", "convert_request 2.000 HIVE"),
+            details.current.pending.map { "${it.textKey} ${it.value}" },
+        )
+        assertEquals(listOf("5.000 HP", "10.000 HP", "10.000 HP"), delegations.current.rows.map { it.hp })
+        assertEquals(3, delegations.current.rows.map { it.account }.toSet().size)
+        listOf(details, delegations).forEach { it.close() }
+    }
+
+    @Test
     fun aPageThatRepeatsRowsAddsOnlyTheNewOnes() = runTest {
         fun names(from: Int, count: Int) = (from until from + count).map { "n${1000 + it}" }
         // the first page has a row twice, and the second starts with rows of the first

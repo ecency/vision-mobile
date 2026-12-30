@@ -71,7 +71,7 @@ object BlockParts {
 
     /** [block] in parts of about [room]; one that has no place to cut it at stays whole. */
     private fun parts(block: Block, room: Int): List<Block> = when (block) {
-        is Block.Quote -> pieces(block.blocks, room).let { all -> all.mapIndexed { i, blocks -> Block.Quote(blocks, edges(i, all)) } }
+        is Block.Quote -> pieces(block.blocks, room).let { all -> all.mapIndexed { i, blocks -> Block.Quote(blocks, edges(i, all), block.rtl) } }
         is Block.Container -> pieces(block.blocks, room).map { block.copy(blocks = it) }
         is Block.ListBlock -> list(block, room)
         is Block.Table -> table(block, room)
@@ -90,7 +90,7 @@ object BlockParts {
         return all.mapIndexed { i, part ->
             Block.ListBlock(
                 block.ordered, block.start + part.first().at, part.map { it.blocks },
-                edges(i, all).copy(itemTop = part.first().rest, itemBottom = part.last().goesOn),
+                edges(i, all).copy(itemTop = part.first().rest, itemBottom = part.last().goesOn), block.rtl,
             )
         }
     }
@@ -99,7 +99,7 @@ object BlockParts {
         val all = runs(block.rows.flatMap(::rows), room, ::weight)
         if (all.size == 1) return listOf(block)
         val whole = Block.Table.Whole(TableLayout.columns(block))
-        return all.mapIndexed { i, rows -> Block.Table(rows, edges(i, all), whole) }
+        return all.mapIndexed { i, rows -> Block.Table(rows, edges(i, all), whole, block.rtl) }
     }
 
     /** [row], or when it holds more than [MAX_ROW] the rows its cells go on in. */

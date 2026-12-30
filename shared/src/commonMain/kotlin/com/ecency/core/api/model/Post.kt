@@ -83,7 +83,8 @@ data class Post(
     val authorPayoutValue: String = "0.000 HBD",
     val curatorPayoutValue: String = "0.000 HBD",
     val maxAcceptedPayout: String = "1000000.000 HBD",
-    val percentHbd: Int = 0,
+    /** The share of the author's payout in HBD, of 10000 (half of it): 0 is a 100% Power Up post. Not said: the chain's default. */
+    val percentHbd: Int = 10_000,
     val promoted: String = "0.000 HBD",
     val isPaidout: Boolean = false,
     val payoutAt: String = "",
@@ -214,7 +215,7 @@ data class Post(
                 authorPayoutValue = authorPayout,
                 curatorPayoutValue = curatorPayout,
                 maxAcceptedPayout = assetString(o["max_accepted_payout"]) ?: "1000000.000 HBD",
-                percentHbd = o.int("percent_hbd") ?: 0,
+                percentHbd = o.int("percent_hbd") ?: 10_000,
                 promoted = assetString(o["promoted"]) ?: "0.000 HBD",
                 isPaidout = o.bool("is_paidout") ?: false,
                 payoutAt = o.string("payout_at"),

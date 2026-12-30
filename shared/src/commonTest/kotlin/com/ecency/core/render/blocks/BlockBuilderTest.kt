@@ -29,7 +29,9 @@ class BlockBuilderTest {
     @Test
     fun everyInputKeepsItsWords() {
         assertEquals(BlockInputs.html.keys, BlockInputs.words.keys)
-        val failures = BlockInputs.html.mapNotNull { (name, html) ->
+        // the address of a file is the text of the link the app makes of it
+        val files = setOf("video_tag", "media_source")
+        val failures = BlockInputs.html.filterKeys { it !in files }.mapNotNull { (name, html) ->
             TextFidelity.wordDiff(BlockInputs.words.getValue(name), BlockBuilder.build(html))?.let { "$name: $it" }
         }
         assertEquals(emptyList(), failures)
@@ -183,7 +185,7 @@ class BlockBuilderTest {
     fun youtubeLinksAndVideos() {
         val thumb = "https://images.ecency.com/p/S5Eokt4BcQdk7EHeT1aYjzebg2hC7hkthT45eGLbn31bJ5Q9ftb8TvgB67rg3Yh1juwgS7G?format=match&mode=fit"
         assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 0)), build("youtube"))
-        assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 42)), build("youtube_start"))
+        assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&start=42", thumb, "dQw4w9WgXcQ", 42)), build("youtube_start"))
         assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 0)), build("youtube_short"))
         assertEquals(
             // render-helper 2.5.44 (#2090): t=1m30s is 90 seconds (it was parseInt: 1)
@@ -193,8 +195,6 @@ class BlockBuilderTest {
         assertEquals(listOf(Block.Video("https://play.3speak.tv/watch?v=spike-user/abcdefgh&mode=iframe", null)), build("threespeak"))
         assertEquals(listOf(Block.Video("https://player.vimeo.com/video/123456789", null)), build("vimeo"))
         assertEquals(listOf(Block.Video("https://player.vimeo.com/video/123456789", null)), build("iframe"))
-        // Not an allowlisted player: dropped, as the RN app does not render <video>.
-        assertEquals(emptyList(), build("video_tag"))
         assertEquals(
             listOf(Block.Video("https://www.youtube.com/embed/abcdefghijk", null, "abcdefghijk")),
             BlockBuilder.build("<iframe src=\"https://www.youtube.com/embed/abcdefghijk\"></iframe>"),
@@ -205,10 +205,42 @@ class BlockBuilderTest {
         )
     }
 
-    /** Web's render holds a media file of the author's host until play; the apps have no player for one, so neither the file nor its poster is ever asked for. */
+    /**
+     * The apps have no player for a video or audio file of the author's host: its text, or its address where it has none, is
+     * a link to it. Neither the file nor its poster is asked for before a tap.
+     */
     @Test
-    fun aMediaFileOnTheAuthorsHostLeavesOnlyItsText() {
-        assertEquals(listOf(p(t("a film")), p(t("a song"))), build("media_files"))
+    fun aMediaFileOnTheAuthorsHostIsALinkToIt() {
+        fun link(url: String, text: String = url) = p(Inline.Link(LinkTarget.External(url), listOf(t(text))))
+        val film = "https://example.com/v.mp4"
+        val song = "https://example.com/a.mp3"
+        assertEquals(listOf(link(film)), build("video_tag"))
+        assertEquals(listOf(link(film), link(song)), build("media_source"))
+        assertEquals(listOf(link(film, "a film"), link(song, "a song")), build("media_files"))
+        assertEquals(listOf(p(t("Hear")), link(song), p(t("again"))), BlockBuilder.build("<p>Hear <audio src=\"$song\"></audio> again</p>"))
+        assertEquals(emptyList(), BlockBuilder.build("<video src=\"javascript:x\"></video><audio></audio>"))
+        // a line break or a picture names no file
+        assertEquals(listOf(link(film)), BlockBuilder.build("<video src=\"$film\"><br></video>"))
+        val poster = BlockBuilder.build("<video src=\"$film\"><img src=\"https://images.ecency.com/p/abc\"></video>")
+        assertEquals(link(film), poster.first())
+        assertEquals(2, poster.size)
+        // deep markup keeps the link too
+        val deep = "<div>".repeat(BlockBuilder.MAX_DEPTH + 5)
+        assertEquals(listOf(link(film), link(song, "a song")), BlockBuilder.build("$deep<video src=\"$film\"></video><audio src=\"$song\">a song</audio>"))
+    }
+
+    /** What a pasted player's address says of the part to play, the playlist or the hash reaches the player. */
+    @Test
+    fun aPlayerKeepsWhatItsAddressAsksFor() {
+        val own = "https://www.youtube.com/embed/dQw4w9WgXcQ"
+        assertEquals(listOf(Block.Video("$own?start=90", null, "dQw4w9WgXcQ", 90)), BlockBuilder.build("<iframe src=\"$own?start=90\"></iframe>"))
+        // an end and a playlist are in the address only, so that is what plays
+        assertEquals(listOf(Block.Video("$own?start=90&end=120", null)), build("player_from"))
+        assertEquals(
+            listOf(Block.Video("https://www.youtube.com/embed/videoseries?list=PLabc_-123", null), Block.Video("$own?list=PLabc_-123", null)),
+            build("player_list"),
+        )
+        assertEquals(listOf(Block.Video("https://player.vimeo.com/video/123456789?h=0a1b2c3d4e", null)), build("vimeo_unlisted"))
     }
 
     @Test
@@ -263,13 +295,15 @@ class BlockBuilderTest {
     @Test
     fun tables() {
         fun cell(h: Boolean, vararg inl: Inline) = Block.Table.Cell(h, listOf(p(*inl)))
+        fun left(h: Boolean, vararg inl: Inline) = cell(h, *inl).copy(align = BlockStyle.Align.Left)
+        fun right(h: Boolean, vararg inl: Inline) = cell(h, *inl).copy(align = BlockStyle.Align.End)
         assertEquals(
             listOf(
                 Block.Table(
                     listOf(
-                        Block.Table.Row(listOf(cell(true, t("Coin")), cell(true, t("Price")))),
-                        Block.Table.Row(listOf(cell(false, t("HIVE")), cell(false, t("0.30")))),
-                        Block.Table.Row(listOf(cell(false, t("HBD")), cell(false, t("1.00", Mark.Bold)))),
+                        Block.Table.Row(listOf(left(true, t("Coin")), right(true, t("Price")))),
+                        Block.Table.Row(listOf(left(false, t("HIVE")), right(false, t("0.30")))),
+                        Block.Table.Row(listOf(left(false, t("HBD")), right(false, t("1.00", Mark.Bold)))),
                     ),
                 ),
             ),
@@ -277,6 +311,73 @@ class BlockBuilderTest {
         )
         assertEquals(listOf(Block.Table(listOf(Block.Table.Row(listOf(cell(true, t("h")), cell(false, t("d"))))))), build("table_no_head"))
         assertEquals(5, (build("table_wide").single() as Block.Table).maxHeaderColumns)
+    }
+
+    /** A markdown table's `|:--|:-:|--:|`, or a cell's `align`; a column without one stays in the middle (RN). */
+    @Test
+    fun aTableCellKeepsTheSideOfItsColumn() {
+        val sides = listOf(BlockStyle.Align.Left, BlockStyle.Align.Center, BlockStyle.Align.End, null)
+        assertEquals(listOf(sides, sides), (build("table_aligned").single() as Block.Table).rows.map { r -> r.cells.map { it.align } })
+    }
+
+    private fun Block.shape() = (this as Block.Table).rows.map { r -> r.cells.map { BlockText.of(it.blocks).trim() + if (it.span > 1) "*${it.span}" else "" } }
+
+    @Test
+    fun aCellOverSeveralColumnsOrRowsLeavesTheOthersInTheirColumns() {
+        assertEquals(listOf(listOf("a*2", "b"), listOf("c", "d", "e"), listOf("", "f", "g")), build("table_spans").single().shape())
+        assertEquals(BlockStyle.Align.End, (build("table_spans").single() as Block.Table).rows[2].cells[2].align)
+        fun shape(rows: String) = BlockBuilder.build("<table>$rows</table>").map { it.shape() }
+        // the last cell of a row does not take the place below a cell of the row before
+        assertEquals(listOf(listOf(listOf("a", "b"), listOf("c", ""))), shape("<tr><td>a</td><td rowspan=\"2\">b</td></tr><tr><td>c</td></tr>"))
+        // a title over more columns than there are makes none
+        assertEquals(listOf(listOf(listOf("title*2"), listOf("a", "b"))), shape("<tr><th colspan=\"100\">title</th></tr><tr><td>a</td><td>b</td></tr>"))
+        // a row with nothing of its own is no row, but the one below still ends the cell over both
+        assertEquals(listOf(listOf(listOf("a", "b"), listOf("c", "d"))), shape("<tr><td rowspan=\"2\">a</td><td>b</td></tr><tr></tr><tr><td>c</td><td>d</td></tr>"))
+        // and none goes on past the head, the body or the foot it is in
+        assertEquals(
+            listOf(listOf(listOf("name", "points"), listOf("a", "1"), listOf("", "2"), listOf("sum", "3"))),
+            shape(
+                "<thead><tr><th rowspan=\"2\">name</th><th>points</th></tr></thead>" +
+                    "<tbody><tr><td rowspan=\"9\">a</td><td>1</td></tr><tr><td>2</td></tr></tbody><tfoot><tr><td>sum</td><td>3</td></tr></tfoot>",
+            ),
+        )
+        // a cell ends where one from above stands
+        assertEquals(
+            listOf(listOf(listOf("a", "b", "c"), listOf("d", "", "e"))),
+            shape("<tr><td>a</td><td rowspan=\"2\">b</td><td>c</td></tr><tr><td colspan=\"3\">d</td><td>e</td></tr>"),
+        )
+    }
+
+    @Test
+    fun aCellOverTheLastColumnOfATableGoesOnInTheNext() {
+        val most = BlockBuilder.MAX_COLUMNS
+        fun cells(from: Int, to: Int) = (from..to).joinToString("") { "<td>c$it</td>" }
+        val tables = BlockBuilder.build("<table><tr>${cells(1, most + 2)}</tr><tr>${cells(1, most - 1)}<td colspan=\"2\">wide</td><td>last</td></tr></table>").map { it.shape() }
+        assertEquals(List(most - 1) { "c${it + 1}" } + "wide", tables[0][1])
+        assertEquals(listOf(listOf("c${most + 1}", "c${most + 2}"), listOf("", "last")), tables[1])
+    }
+
+    /** What is below cells over many rows is empty cells, and each of them is drawn. */
+    @Test
+    fun cellsOverManyRowsAddALimitedNumberOfEmptyOnes() {
+        val rows = "<tr>${"<td rowspan=\"100\">a</td>".repeat(49)}<td>b</td></tr>" + "<tr><td>c</td></tr>".repeat(99)
+        val table = BlockBuilder.build("<table>$rows</table>").single() as Block.Table
+        assertEquals(100, table.rows.size)
+        assertTrue(table.rows[1].cells.size == 50, "the row below keeps its column")
+        assertTrue(table.rows.sumOf { it.cells.size } < 50 + 99 + TableGrid.MAX_EMPTY + 50)
+    }
+
+    /** A footnote's number jumps to its note, the item of a list. */
+    @Test
+    fun aListItemWithAnIdIsAPlaceToJumpTo() {
+        val blocks = build("footnote")
+        val number = blocks.filterIsInstance<Block.Paragraph>().first().inlines.filterIsInstance<Inline.Link>().single()
+        assertEquals(LinkTarget.Anchor("fn1"), number.target)
+        val note = blocks.indexOfFirst { it is Block.ListBlock }
+        assertEquals(note, BlockAnchors.resolve(blocks, "fn1"))
+        val item = (blocks[note] as Block.ListBlock).items.single()
+        assertEquals(Block.Anchor(listOf("fn1")), item.first())
+        assertEquals(2, item.size)
     }
 
     @Test
@@ -345,8 +446,7 @@ class BlockBuilderTest {
             build("lists"),
         )
         assertEquals(listOf(Block.ListBlock(false, 1, listOf(listOf(p(t("one"))), listOf(p(t("two")), p(t("second para")))))), build("loose_list"))
-        // The sanitizer drops `start`; hand-written lists keep it.
-        assertEquals(1, (build("ordered_start").single() as Block.ListBlock).start)
+        assertEquals(3, (build("ordered_start").single() as Block.ListBlock).start)
         assertEquals(5, (BlockBuilder.build("<ol start=\"5\"><li>five</li></ol>").single() as Block.ListBlock).start)
         // A nested list written without its li joins the item above.
         assertEquals(

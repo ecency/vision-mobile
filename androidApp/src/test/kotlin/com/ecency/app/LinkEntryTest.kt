@@ -142,6 +142,38 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** Links and shares with a value only the app that sent them can unpack: what can be read still counts, the rest is as if it were not there. */
+    private fun opensWithAValueOfTheirOwn() {
+        val packed = { url: String -> link(url).putExtra("their.own", TheirOwn()).fromAnotherApp() }
+        var scenario: ActivityScenario<MainActivity>? = null
+        assertEquals("the link opens", null, runCatching { scenario = ActivityScenario.launch(packed("https://ecency.com/@alice/trending-one")) }.exceptionOrNull())
+        compose.await("exists(\"postTitle\")") { idle(); exists("postTitle") }
+        val again = runCatching {
+            scenario!!.onActivity { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, packed("https://ecency.com/@alice")) }
+        }
+        assertEquals("the next link opens", null, again.exceptionOrNull())
+        compose.await("exists(\"profile\")") { idle(); exists("profile") }
+        assertEquals(listOf(post, AppScreen.Profile("alice")), navigator(scenario!!).screens)
+        scenario!!.close()
+    }
+
+    @Test
+    fun aLinkWithAnAppsOwnValueOpens() = opensWithAValueOfTheirOwn()
+
+    @Test
+    @Config(sdk = [30])
+    fun aLinkWithAnAppsOwnValueOpensBeforeAndroid13() = opensWithAValueOfTheirOwn()
+
+    /** The word that marks a tapped notification, as such a value: no notification. */
+    @Test
+    fun aNotificationsMarkThatCannotBeReadIsNone() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") }
+        val tap = Intent(Intent.ACTION_MAIN).putExtra("message_id", TheirOwn()).putExtra("type", "follow").fromAnotherApp()
+        scenario.onActivity { activity -> assertEquals(null, runCatching { activity.handlePush(tap) }.exceptionOrNull()) }
+        scenario.close()
+    }
+
     @Test
     fun anUnclaimedEcencyPageOpensInTheBrowserNotNothing() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)

@@ -4,7 +4,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -75,6 +78,9 @@ class WavesFlowsTest {
     /** The answer for the page after the reels' first one; null: there is none. */
     @Volatile private var nextReels: HttpResult? = null
 
+    /** What the waves API says of the first reel besides its row. */
+    @Volatile private var firstReel = ""
+
     /** A full page has 20 rows; those without a video are no reels. */
     private fun noReels(ids: IntRange) = ids.map { row("frank", "n$it") }
 
@@ -94,7 +100,7 @@ class WavesFlowsTest {
             "/waves/shorts" in url && "cursor=" in url -> nextReels ?: HttpResult(200, "[]")
             "/waves/shorts" in url -> {
                 val rest = if (nextReels == null) emptyList() else noReels(3..20)
-                HttpResult(200, (listOf(row("carol", "s1", video = true), row("dave", "s2", video = true)) + rest).joinToString(",", "[", "]"))
+                HttpResult(200, (listOf(row("carol", "s1", video = true).dropLast(1) + "$firstReel}", row("dave", "s2", video = true)) + rest).joinToString(",", "[", "]"))
             }
             "api/embed" in url -> HttpResult(200, """{"videoUrl":"https://play.3speak.tv/hls?u=${url.substringAfterLast('/')}"}""")
             "trending/tags" in url -> HttpResult(200, """[{"tag":"art","posts":3}]""")
@@ -122,6 +128,7 @@ class WavesFlowsTest {
 
     @Before
     fun setUp() {
+        clearFileProviderRoots()
         SingletonImageLoader.setUnsafe { ctx ->
             ImageLoader.Builder(ctx).components {
                 add(object : Interceptor {
@@ -517,7 +524,7 @@ class WavesFlowsTest {
     }
 
     @Test
-    fun aShareLinkOpensTheComposerAfterLoginAndNeverOverwritesADraft() {
+    fun aShareLinkOpensTheComposerAfterLoginAndNeverReplacesADraft() {
         launch()
         openWaves()
         // signed out: the reader is sent to log in, the text waits
@@ -532,10 +539,10 @@ class WavesFlowsTest {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         pump { exists("waveComposer") }
         assertEquals("Shared from a link", env.waves.composer().current.text)
-        // another link while that draft is there: the draft stays
+        // another link while that draft is there: its text goes after it
         compose.runOnUiThread { env.waves.openLink("https://ecency.com/waves?text=Second") }
         pump { env.waves.pendingComposeText == null }
-        assertEquals("Shared from a link", env.waves.composer().current.text)
+        assertEquals("Shared from a link\n\nSecond", env.waves.composer().current.text)
     }
 
     @Test
@@ -699,6 +706,171 @@ class WavesFlowsTest {
         click("retry")
         compose.await("the last reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
         assertFalse(exists("retry"))
+    }
+
+    /** RN: a tap on the tab that is open goes to its newest wave. */
+    @Test
+    fun aSecondTapOnAWavesTabGoesToItsTop() {
+        feedOverride = (listOf(row("alice", "w1")) + (2..18).map { row("bob", "w$it") }).joinToString(",", "[", "]")
+        launch()
+        openWaves()
+        compose.onNodeWithTag("wavesList").performTouchInput { repeat(3) { swipeUp() } }
+        compose.await("the first wave is out of view") { !exists("wave:alice/w1") }
+        click("waves:tab:for-you")
+        compose.await("the first wave is in view again", boundMillis = 15_000) { exists("wave:alice/w1") }
+    }
+
+    /** The reels stay where they were while another screen shows; a tap on their open tab goes to the first one. */
+    @Test
+    fun theReelsKeepTheirPlaceUntilTheirTabIsTappedAgain() {
+        openReels()
+        nextReel()
+        compose.await("the second reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        click("waves:tab:for-you")
+        waitFor("wave:alice/w1")
+        click("waves:tab:container:shorts")
+        waitFor("shorts")
+        compose.await("the second reel plays again", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        click("waves:tab:container:shorts")
+        compose.await("the first reel plays", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s1") }
+        // that tap was for then: leaving and coming back keeps the place as before
+        nextReel()
+        compose.await("the second reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        compose.onNodeWithTag("bottomTab:FEED").performClick()
+        compose.await("nothing plays") { playing.isEmpty() }
+        compose.onNodeWithTag("bottomTab:WAVES").performClick()
+        compose.await("the second reel plays again", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+    }
+
+    /** "Always warn", the default: a reel its author marked as explicit shows neither picture nor video until it is tapped. */
+    @Test
+    fun anExplicitReelIsCoveredUntilItIsTapped() {
+        firstReel = ""","nsfw":true"""
+        openReels()
+        waitFor("reel:nsfw")
+        compose.waitForIdle()
+        assertTrue(playing.isEmpty())
+        assertEquals("no stream is asked for", 0, wavesRequests.count { "api/embed" in it })
+        assertTrue("who it is from shows", exists("reel:author"))
+        compose.onNodeWithTag("reel:nsfw").assert(hasText(com.ecency.core.app.UiCopy.NSFW_TAP_TO_REVEAL)).performClick()
+        compose.await("the reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s1") }
+        assertFalse(exists("reel:nsfw"))
+    }
+
+    private fun views(root: android.view.View): Sequence<android.view.View> = sequence {
+        yield(root)
+        if (root is android.view.ViewGroup) for (i in 0 until root.childCount) yieldAll(views(root.getChildAt(i)))
+    }
+
+    /** As the app's other players: the sound of others gives way, unless the reel is silent, and pulled out headphones pause it. */
+    @Test
+    fun aReelMindsTheSoundOfOthersAndKeepsTheScreenOnWhileItPlays() {
+        var muted by androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent { EcencyTheme(dark = false) { LocalReelPlayer.current.Play("https://reels.example/one.m3u8", muted, {}, Modifier) } }
+        val audio = org.robolectric.Shadows.shadowOf(compose.activity.getSystemService(android.media.AudioManager::class.java))
+        fun view() = views(compose.activity.window.decorView).filterIsInstance<androidx.media3.ui.PlayerView>().single()
+        compose.await("the player is there") { views(compose.activity.window.decorView).any { it is androidx.media3.ui.PlayerView } }
+        val player = view().player!!
+        assertEquals(androidx.media3.common.C.USAGE_MEDIA, player.audioAttributes.usage)
+        assertEquals(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE, player.audioAttributes.contentType)
+        assertTrue("the screen stays on", view().keepScreenOn)
+        compose.waitForIdle()
+        assertEquals("a silent reel leaves the sound of others alone", null, audio.lastAudioFocusRequest)
+        compose.runOnUiThread { muted = false }
+        compose.await("it asks for the sound", boundMillis = 15_000) { audio.lastAudioFocusRequest != null }
+        // the headphones are pulled out
+        compose.activity.sendBroadcast(android.content.Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        compose.await("it pauses", boundMillis = 15_000) { !player.playWhenReady }
+        waitFor("reel:resume")
+        assertFalse("and the screen may go off", view().keepScreenOn)
+        click("reel:resume")
+        compose.await("it goes on") { player.playWhenReady && view().keepScreenOn }
+        assertFalse(exists("reel:resume"))
+    }
+
+    // ---- the system ends the app while a wave is being written ----
+
+    private var reader = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    /** Its stack entry and account are remembered, not saved: a new process starts without them. */
+    @Composable
+    private fun WavesTab() = EcencyTheme(dark = false) {
+        val entry = androidx.compose.runtime.remember { com.ecency.app.ui.StackEntry(0, null) }
+        reader = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }
+        com.ecency.app.ui.WavesTabScreen(
+            env, entry, reader.value, 0, FeedActions({}, {}, {}, {}),
+            com.ecency.app.ui.WavesUi(com.ecency.app.render.PostActions(), login = {}, requireLogin = { it() }, push = {}),
+        )
+    }
+
+    /** The screen in a new process: only what was saved with the activity is left, and the account is read a moment later. */
+    private fun androidx.compose.ui.test.junit4.StateRestorationTester.inANewProcess() {
+        val account = reader.value
+        emulateSavedInstanceStateRestore()
+        waitFor("wavesScreen")
+        compose.waitForIdle()
+        assertFalse("nobody is signed in yet", exists("waveComposer"))
+        reader.value = account
+    }
+
+    @Test
+    fun aWaveComposerThatWasOpenOpensAgainAfterTheSystemEndedTheApp() {
+        node.signIn()
+        env.session.start()
+        compose.await("signed in") { env.session.current.username == "tester" }
+        val app = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        app.setContent { WavesTab() }
+        waitFor("createFab")
+        reader.value = "tester"
+        compose.waitForIdle()
+        click("createFab")
+        waitFor("waveComposer")
+        app.inANewProcess()
+        compose.await("the composer is open again", boundMillis = 15_000) { exists("waveComposer") }
+        // closed by its writer: it stays closed
+        click("waveClose")
+        waitGone("waveComposer")
+        app.inANewProcess()
+        waitFor("createFab")
+        compose.waitForIdle()
+        assertFalse(exists("waveComposer"))
+        // open while another account comes back: not theirs
+        click("createFab")
+        waitFor("waveComposer")
+        reader.value = "someone"
+        waitGone("waveComposer")
+    }
+
+    /** The camera app often pushes this one out of memory: the photo it took is in the wave all the same. */
+    @Test
+    fun aPhotoTakenForAWaveArrivesInANewProcess() {
+        node.signIn()
+        env.imageHost = "https://images.example"
+        env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, _, _ -> HttpResult(200, """{"url":"https://images.example/DQm/photo.jpg"}""") }
+        com.ecency.core.app.WaveUploadAttacher.install(env)
+        env.session.start()
+        compose.await("signed in") { env.session.current.username == "tester" }
+        val context = compose.activity.applicationContext as android.app.Application
+        org.robolectric.Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.CAMERA)
+        val app = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        app.setContent { WavesTab() }
+        waitFor("createFab")
+        reader.value = "tester"
+        compose.waitForIdle()
+        click("createFab")
+        waitFor("waveComposer")
+        compose.runOnUiThread { env.waves.composer().attach(com.ecency.core.app.WaveImageSource.CAMERA) }
+        val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+        var camera: android.content.Intent? = null
+        compose.await("the camera opens") { camera = camera ?: activity.nextStartedActivityForResult?.intent; camera != null }
+        val photo = EditorImages.captureFile(context, androidx.core.content.IntentCompat.getParcelableExtra(camera!!, android.provider.MediaStore.EXTRA_OUTPUT, android.net.Uri::class.java)!!)!!
+        photo.parentFile!!.mkdirs()
+        photo.outputStream().use { android.graphics.Bitmap.createBitmap(160, 120, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        app.inANewProcess()
+        waitFor("waveComposer")
+        compose.runOnUiThread { activity.receiveResult(camera, android.app.Activity.RESULT_OK, null) }
+        compose.await("the photo is in the wave", boundMillis = 15_000) { env.waves.composer().current.imageUrl == "https://images.example/DQm/photo.jpg" }
+        assertFalse("no copy stays in the camera's folder", photo.exists())
     }
 
     @Test

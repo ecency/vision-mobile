@@ -124,7 +124,7 @@ fun WalletTab(env: AppEnvironment, host: AppHost, username: String, list: LazyLi
                 }
             }
             if (state.showSkeleton) item(key = "skeleton") { RowsSkeleton(5, avatar = false, tag = "skeleton:wallet") }
-            items(rows, key = { it.symbol }) { row ->
+            items(rows, key = { "asset:${it.symbol}" }) { row ->
                 AssetCard(row, onOpen = { push(AppScreen.AssetDetails(row.symbol)) }, onClaim = {
                     if (row.pendingText == null && row.symbol == "POINTS") push(AppScreen.of(com.ecency.core.app.RouteName.BOOST, username)) else model.claim(row.symbol)
                 }, onRetry = model::refresh)

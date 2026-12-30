@@ -41,7 +41,10 @@ object SafeTarget {
 
     fun youtubeId(id: String?): String? = id?.takeIf { it.length == 11 && it.all { c -> c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-' } }
 
-    /** http(s) with a host: [LinkTarget.External]; `hive://` and `ecency://`: [LinkTarget.AppUri]; anything else: null. */
+    /**
+     * http(s) with a host: [LinkTarget.External]; `hive://` and `ecency://`: [LinkTarget.AppUri]; a mail address or a phone
+     * number: [LinkTarget.Contact]; anything else: null.
+     */
     fun external(url: String?): LinkTarget? {
         val u = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (u.any { it.code < 0x20 || it == '\u007F' }) return null
@@ -49,7 +52,23 @@ object SafeTarget {
         if (lower.startsWith("hive://") || lower.startsWith("ecency://")) {
             return if (u.length > lower.indexOf("://") + 3 && u.none { it.isWhitespace() }) LinkTarget.AppUri(u) else null
         }
-        return httpUrl(u)?.let { LinkTarget.External(it) }
+        return contact(u) ?: httpUrl(u)?.let { LinkTarget.External(it) }
+    }
+
+    /**
+     * `mailto:` with an address (ASCII, so no look-alike letters), `tel:` with digits and separators (never `*` or `#`:
+     * a dialer can take those as commands), all of it short enough to be read in the link sheet. The scheme in lower
+     * case, as the system matches it.
+     */
+    private fun contact(u: String): LinkTarget.Contact? {
+        val rest = u.substringAfter(':', "")
+        val scheme = u.substringBefore(':').lowercase()
+        val fits = when (scheme) {
+            "mailto" -> rest.length <= MAX_MAIL && rest.substringBefore('?').let { to -> to.length <= MAX_CONTACT && to.indexOf('@') in 1 until to.lastIndex && to.all { it in '!'..'~' && it != '\\' } }
+            "tel" -> rest.length <= MAX_CONTACT && rest.any { it in '0'..'9' } && rest.all { it in '0'..'9' || it in "+-.()" }
+            else -> false
+        }
+        return if (fits) LinkTarget.Contact("$scheme:$rest") else null
     }
 
     /**
@@ -70,6 +89,8 @@ object SafeTarget {
         var host = u.substring(start, end)
         // userinfo ("ecency.com@evil.example") reads like one site and opens another: never a tap target
         if ('@' in host) return null
+        // nor does a host end at a backslash
+        if (end < u.length && u[end] == '\\') return null
         if (host.startsWith("[")) {
             val close = host.indexOf(']')
             return u.takeIf { close > 1 && host.substring(1, close).all { it.isLetterOrDigit() || it == ':' || it == '.' } }
@@ -194,5 +215,8 @@ object SafeTarget {
         return ImageProxy(proxyBase).proxify(u, width, height).takeIf { it.startsWith("$proxyBase/") }
     }
 
+    private const val MAX_CONTACT = 100
+    /** A mail link with its subject, text and further receivers. */
+    private const val MAX_MAIL = 500
     private val PROXY_HOSTS = listOf("https://images.ecency.com/", "https://i.ecency.com/")
 }

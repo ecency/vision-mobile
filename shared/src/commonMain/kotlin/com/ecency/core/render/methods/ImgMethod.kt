@@ -189,8 +189,27 @@ internal object ImgMethod {
         return BodySources(proxified, ctx.proxy.srcSet(if (proxified.startsWith("$base/p/")) proxified else decoded), false)
     }
 
-    /** 2.5.45: a `"` in a value (a configured proxy base) is written as `&quot;`. */
-    private fun quoteAttr(v: String): String = v.replace("\"", "&quot;")
+    /**
+     * 2.5.45: a `"` in a value (a configured proxy base) is written as `&quot;`; 2.6.7: `/&(?=#?\w+;)/g` as `&amp;`, so a
+     * reference that is a part of the address is not read as a character.
+     */
+    private fun quoteAttr(v: String): String {
+        var amp = v.indexOf('&')
+        if (amp < 0) return v.replace("\"", "&quot;")
+        val out = StringBuilder(v.length + 16)
+        var last = 0
+        while (amp >= 0) {
+            val name = if (amp + 1 < v.length && v[amp + 1] == '#') amp + 2 else amp + 1
+            var end = name
+            while (end < v.length && (Js.isAsciiAlpha(v[end]) || Js.isDigit(v[end]) || v[end] == '_')) end++
+            if (end > name && end < v.length && v[end] == ';') {
+                out.append(v, last, amp).append("&amp;")
+                last = amp + 1
+            }
+            amp = v.indexOf('&', amp + 1)
+        }
+        return out.append(v, last, v.length).toString().replace("\"", "&quot;")
+    }
 
     fun createImageHTML(src: String, isLCP: Boolean, ctx: RenderContext): String {
         val decoded = Helper.decodeDomImageSrc(src)

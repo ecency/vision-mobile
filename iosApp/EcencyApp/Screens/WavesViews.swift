@@ -89,7 +89,7 @@ struct WavesTabView: View {
                         })
             ZStack(alignment: .bottomTrailing) {
                 if state.showsShorts {
-                    ShortsReelsView(shorts: store.shorts())
+                    ShortsReelsView(shorts: store.shorts(), scrollTop: scrollTop)
                 } else {
                     VStack(spacing: 0) {
                         if let tag = state.activeTag, state.selected == WavesTab.companion.FOR_YOU {
@@ -159,7 +159,7 @@ struct WavesTabView: View {
     }
 
     /// RN: ecency.com/waves?text=... opens the composer with the text, once. Signed out, the text waits through the
-    /// login this sends the reader to; a draft already in the composer is kept (the prefill is ignored).
+    /// login this sends the reader to; it goes after a draft that is there.
     private func openShared() {
         guard app.env.waves.pendingComposeText != nil else { return }
         if !session.state.isLoggedIn {
@@ -835,6 +835,8 @@ struct WaveComposerSheet: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { checkClipboard() } }
         .modifier(ImageAttachPickers(attacher: attacher, ui: ui))
         .onAppear {
+            // the kept draft may have been read since this sheet was made
+            if text.isEmpty { text = composer.state.text }
             focused = true
             checkClipboard()
         }
@@ -848,7 +850,7 @@ struct WaveComposerSheet: View {
         }
         .onChange(of: pollSheet) { _, shown in if !shown { model.pollClosed() } }
         .onChange(of: state.sent) { _, sent in if sent != nil { onClose() } }
-        // a share link while the sheet is open: the model took the text, the editor follows
+        // the kept draft was read, or a share came while the sheet is open: the model has the text, the editor follows
         .onChange(of: state.prefillSeq) { _, _ in text = composer.state.text }
         // RN: a publish HiveSigner refused for the missing ecency.app authority offers the grant; closing it is a skip
         .postingAuthorityPrompt(isPresented: state.authorityPrompt, onAnswer: { model.answerAuthorityPrompt(grant: $0) }, onDismiss: { model.answerAuthorityPrompt(grant: false) })
@@ -890,6 +892,8 @@ enum ReelPlayers {
 /// lock take the view (or the focus) away, which tears the player down.
 struct ShortsReelsView: View {
     @ObservedObject var shorts: Observed<ShortsState>
+    /// Counts the taps on the Shorts tab while it is open: each goes to the first reel, at once as in RN.
+    var scrollTop = 0
     @EnvironmentObject private var app: AppContainer
     @Environment(\.scenePhase) private var scenePhase
     @State private var position: PostKey?
@@ -945,6 +949,7 @@ struct ShortsReelsView: View {
         }
         .onChange(of: scenePhase) { _, _ in focus() }
         .onChange(of: position) { _, _ in settle(shorts.state) }
+        .onChange(of: scrollTop) { _, _ in position = shorts.state.items.first?.key }
         .onChange(of: [state.items.count, state.hasMorePage ? 1 : 0, state.isRefreshing ? 1 : 0]) { old, new in
             // the page after the last reel is gone: the next reels took its place, or the last one is in view again
             if position == Self.more, new[1] == 0 { position = state.items.prefix(old[0] + 1).last?.key }
@@ -1005,6 +1010,14 @@ struct ReelView: View {
                 }
             } else if playing, let web = playback as? ShortPlaybackWeb, let url = URL(string: web.url) {
                 EmbedWebView(url: url).accessibilityIdentifier("reel-web")
+            } else if state.isCovered(item: item) {
+                // as in the lists ("Always warn"): neither its picture nor its video until the reader wants it
+                Button { model.reveal(key: item.key) } label: {
+                    Text(UiCopy.shared.NSFW_TAP_TO_REVEAL).scaledFont(16, relativeTo: .callout).foregroundStyle(.white).multilineTextAlignment(.center)
+                        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reel-nsfw")
             } else {
                 if let thumb = item.thumbnailUrl, let url = URL(string: thumb) {
                     // through the app's image loader (the proxy's Accept header, README "Image formats")

@@ -1,7 +1,7 @@
 # Upstream issues found while porting @ecency/render-helper
 
 Found during the native port (oracle: `@ecency/render-helper` 2.5.41). Each item says what the
-native port does instead, so the deviation is deliberate and tested. Status as of 2.6.6 under each.
+native port does instead, so the deviation is deliberate and tested. Status as of 2.6.7 under each.
 
 ## Iframe allow list is skipped by the sanitize-only fallback
 
@@ -236,3 +236,21 @@ gone. Goldens: the 19 bodies of upstream's `card-image-2195.spec.ts` and two of 
 `TransformGoldenTest`). The `undecided` defer is kept for parity although `unreadBefore` already defers on any candidate after
 such an `<img` (dropping `undecided` from the `dashSrc` check alone changes no golden; dropping the guard in
 `matchHtmlImage` fails 85).
+
+## Topic links with more behind the topic
+
+**Where.** `a()` (`methods/a.method.ts`), the `TOPIC_REGEX` and `INTERNAL_TOPIC_REGEX` branches.
+
+**What happens.** Everything after the filter is taken as the tag: a referral (`/created/hive-125125?referral=x`), a
+fragment, a final slash, a page below the community (`/subscribers`), and nothing at all for `/trending/`. The web page
+puts it back into an address that works. With `forApp` the address is dropped and only `data-tag` is left, which is then
+no tag: the app has nothing to open.
+
+**Suggested upstream fix.** With `forApp`, cut the tag at `?`, `#` and the final slash, and when what is left is no tag,
+render the link as an external one with its `data-href`.
+
+**Native port.** `AMethod.topicLink` does that for `forApp` renders (`LinkRouterTest.aTopicLinkWithMoreBehindItStillOpens`).
+The web output is as upstream's. The golden cases of a `/created/` link that differ for it are listed in
+`TransformDeviations`.
+
+**Status.** Open upstream (the port of 2.6.7 has it as described).

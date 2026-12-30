@@ -134,7 +134,7 @@ interface AppHost {
     /** The device locale, for the language setting's default (RN autoLocale). */
     fun deviceLocale(): String = java.util.Locale.getDefault().toLanguageTag()
 
-    /** RN sendEmail: opens a `mailto:` link in the mail app; false when no app takes it. */
+    /** RN sendEmail: opens a `mailto:` link in the mail app, a `tel:` link on the dial pad; false when no app takes it. */
     fun openMail(url: String): Boolean = false
 
     /** RN openStoreListing ("Rate Ecency"). */
@@ -383,6 +383,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             fun open(route: Route) {
                 when (route) {
                     is Route.ExternalBrowser -> host.openExternal(route.url)
+                    is Route.Contact -> linkSheet = route.uri
                     is Route.VideoPlayer -> video = route
                     // RN postInteractionHandler: hive:// and ecency:// go to the link processor (a sign link asks first)
                     is Route.AppLink -> if (!env.authLinks.handleFromContent(route.uri)) env.ui.toast(LinkCopy.UNSUPPORTED)
@@ -911,7 +912,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                 url,
                 onCopy = { host.copy(url); haptics(com.ecency.core.app.HapticEvent.SUCCESS); env.ui.toast(com.ecency.core.app.LinkSheet.COPIED) },
                 onExplore = { screen -> navigator.pushGated(screen, loggedIn) },
-                onSystem = { host.openExternal(url) },
+                onSystem = {
+                    if (com.ecency.core.render.blocks.SafeTarget.httpUrl(url) != null) host.openExternal(url)
+                    else if (!host.openMail(url)) env.ui.toast(UiCopy.SOMETHING_WRONG)
+                },
                 onDismiss = { linkSheet = null },
             )
         }

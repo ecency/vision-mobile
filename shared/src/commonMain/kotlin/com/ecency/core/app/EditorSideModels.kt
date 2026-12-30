@@ -411,6 +411,9 @@ object UploadsCopy {
 
     /** RN uploadsGalleryContent's empty list. */
     val NO_IMAGES: String get() = L.uploadsModal.labelNoImages
+
+    /** RN uploadsGalleryContent's question before the marked images leave the uploads. */
+    val DELETE_CONFIRM: String get() = L.uploadsModal.confirmDelete
 }
 
 /** An image the platform picked and prepared (HEIC converted, resized to 1920 px, off the main thread). */
@@ -431,6 +434,8 @@ data class UploadsState(
     val progress: Float? = null,
     /** Gallery rows picked for delete (RN's delete mode). */
     val selected: Set<String> = emptySet(),
+    /** The picked rows are being deleted ([UploadsModel.deleteSelected]): no second delete until it ended. */
+    val deleting: Boolean = false,
     /** RN's "Fail!" alert body after uploads failed; the UI shows it once and calls [UploadsModel.clearAlert]. */
     val alert: String? = null,
     /** Pictures of [alert] wait for "Try again" ([UploadsModel.retry]). */
@@ -728,11 +733,12 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
     fun clearSelection() = setState { it.copy(selected = emptySet()) }
 
-    /** RN useMediaDeleteMutation: the selected gallery images, one request each. */
+    /** RN useMediaDeleteMutation: the selected gallery images, one request each, after the UI's [UploadsCopy.DELETE_CONFIRM]. */
     fun deleteSelected() {
         val user = owner() ?: return
         val ids = current.selected.toList()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || current.deleting) return
+        setState { it.copy(deleting = true) }
         scope.launch {
             try {
                 for (id in ids) {
@@ -742,12 +748,14 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
                         setState { it.copy(images = it.images.filter { img -> img.id != id }, selected = it.selected - id) }
                     }
                 }
+                setState { it.copy(deleting = false) }
                 if (current.images.isEmpty() && !current.endReached) loadMore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "uploads.delete")
                 env.ui.toast(L.native.editorSide.failedToDelete)
+                setState { it.copy(deleting = false) }
                 refresh()
             }
         }
@@ -767,6 +775,8 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
 data class SnippetsState(
     val snippets: List<Snippet> = emptyList(),
+    /** A snippet is on its way to the server: its window stays, with the text ([SnippetsModel.save]). */
+    val saving: Boolean = false,
     val loading: Boolean = false,
     val loaded: Boolean = false,
     val endReached: Boolean = false,
@@ -776,14 +786,14 @@ data class SnippetsState(
     val showsError: Boolean get() = loaded && error != null
 
     /** The account has no snippets. */
-    val showsEmpty: Boolean get() = loaded && error == null && snippets.isEmpty()
+    val showsEmpty: Boolean get() = loaded && error == null && snippets.isEmpty() && endReached
 
     /** More pages to load; not while an error shows (its retry starts over). */
     val showsLoadMore: Boolean get() = loaded && !endReached && !showsError
 }
 
 class SnippetsModel internal constructor(private val env: AppEnvironment) : StateModel<SnippetsState>(SnippetsState(), env.dispatchers) {
-    private var next: Int? = 0
+    private val pages = PageCursor()
     private var job: Job? = null
 
     fun start() {
@@ -792,7 +802,7 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
 
     fun refresh() {
         job?.cancel()
-        next = 0
+        pages.reset()
         load(reset = true)
     }
 
@@ -801,13 +811,15 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
     private fun load(reset: Boolean) {
         val user = env.session.current.username ?: return
         if (job?.isActive == true) return
-        val offset = next ?: return
+        if (pages.next == null) return
         setState { it.copy(loading = true) }
         job = scope.launch {
             try {
-                val page = env.editorApi.snippets(user, offset)
-                next = page.nextOffset
-                setState { s -> s.copy(snippets = ((if (reset) emptyList() else s.snippets) + page.items).distinctBy { it.id }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null) }
+                pages.turn.withLock {
+                    val page = env.editorApi.snippets(user, pages.next ?: 0)
+                    pages.next = page.nextOffset
+                    setState { s -> s.copy(snippets = ((if (reset) emptyList() else s.snippets) + page.items).distinctBy { it.id }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -816,24 +828,33 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
         }
     }
 
-    /** Add ([id] null) or edit. False when the title or body is empty ("Please add title and body for snippet"). */
-    fun save(id: String?, title: String, body: String): Boolean {
+    /**
+     * Add ([id] null) or edit. False when the title or body is empty ("Please add title and body for snippet"). The
+     * window closes with [onSaved], once the server took the text: after a save that failed it is only there (RN closed
+     * the window with the tap, and the text was gone).
+     */
+    fun save(id: String?, title: String, body: String, onSaved: () -> Unit): Boolean {
         val user = env.session.current.username ?: return false
         if (title.isEmpty() || body.isEmpty()) return false
-        // shown at once, as RN's optimistic update
-        setState { s ->
-            val item = Snippet(id ?: "", title, body)
-            s.copy(snippets = if (id != null) s.snippets.map { if (it.id == id) item else it } else listOf(item) + s.snippets)
-        }
+        if (current.saving) return true
+        setState { it.copy(saving = true) }
         scope.launch {
-            try {
+            val saved = try {
                 if (id != null) env.editorApi.updateSnippet(user, id, title, body) else env.editorApi.addSnippet(user, title, body)
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "snippets.save")
                 env.ui.toast(L.snippets.messageFailed)
+                false
             }
+            setState { s ->
+                val item = Snippet(id ?: "", title, body)
+                val list = if (!saved) s.snippets else if (id != null) s.snippets.map { if (it.id == id) item else it } else listOf(item) + s.snippets
+                s.copy(snippets = list, saving = false)
+            }
+            if (saved) onSaved()
             refresh()
         }
         return true
@@ -844,8 +865,12 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
         val user = env.session.current.username ?: return
         scope.launch {
             try {
-                env.editorApi.deleteSnippet(user, id)
-                setState { it.copy(snippets = it.snippets.filter { s -> s.id != id }) }
+                pages.turn.withLock {
+                    env.editorApi.deleteSnippet(user, id)
+                    pages.deleted()
+                    setState { it.copy(snippets = it.snippets.filter { s -> s.id != id }) }
+                }
+                if (current.snippets.isEmpty() && !current.endReached) loadMore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

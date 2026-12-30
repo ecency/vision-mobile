@@ -239,18 +239,7 @@ class HiveApi(val client: HiveRpcClient) {
         return result.arr().orEmpty().mapNotNull(Account::fromJson)
     }
 
-    /** `bridge.get_profiles`: profile headers for several accounts (no observer, as the SDK's friends list). */
-    @Throws(EcencyException::class, CancellationException::class)
-    suspend fun profiles(names: List<String>): List<Profile> {
-        if (names.isEmpty()) return emptyList()
-        val result = client.call(
-            "bridge.get_profiles",
-            buildJsonObject { put("accounts", buildJsonArray { names.forEach { add(JsonPrimitive(it)) } }) },
-        )
-        return result.arr().orEmpty().mapNotNull(Profile::fromJson)
-    }
-
-    /** `bridge.get_relationship_between_accounts` [observer, target]; all false when the node answers null. */
+    /** `bridge.get_relationship_between_accounts` [observer, target]. An answer that is no object says nothing: it is none. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun relationship(observer: String, target: String): Relationship = Relationship.fromJson(
         client.call(
@@ -259,6 +248,7 @@ class HiveApi(val client: HiveRpcClient) {
                 add(JsonPrimitive(observer))
                 add(JsonPrimitive(target))
             },
+            validate = { it is JsonObject },
         ),
     )
 
@@ -376,7 +366,7 @@ class HiveApi(val client: HiveRpcClient) {
         // json_metadata arrives as text from find_comments (as an object from some nodes)
         val meta = result["json_metadata"].let { m -> (m as? JsonPrimitive)?.takeIf { it.isString }?.let { com.ecency.core.api.json.SafeJson.parseOrNull(it.content) } ?: m }.obj()
         val tags = (meta?.get("tags") as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-        return ChainContent(author, permlink, result.str("title").orEmpty(), result.str("body").orEmpty(), result.str("parent_author").orEmpty(), result.str("parent_permlink").orEmpty(), tags, meta)
+        return ChainContent(author, permlink, result.str("title").orEmpty(), result.str("body").orEmpty(), result.str("parent_author").orEmpty(), result.str("parent_permlink").orEmpty(), tags, meta, result.str("last_update").orEmpty())
     }
 
     /**
@@ -497,6 +487,8 @@ data class ChainContent(
     val tags: List<String> = emptyList(),
     /** The whole `json_metadata` object, null when it cannot be read. */
     val metadata: kotlinx.serialization.json.JsonObject? = null,
+    /** When it was last edited (chain time), empty when the answer does not say. */
+    val updated: String = "",
 ) {
     /** The chain shows exactly what [op] sets: its place, title, text and json_metadata. */
     internal fun isAsSetBy(op: com.ecency.core.hive.Comment): Boolean =

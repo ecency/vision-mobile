@@ -15,7 +15,7 @@ import kotlin.io.encoding.Base64
 
 /**
  * Photos taken with the app's camera that are not in their text yet. Such a photo is in no library: it stays on the
- * device until its address is in the text and the text is kept (a wave: until it is out), or until its writer gave it
+ * device until its address is in the text and the text is kept (or out), or until its writer gave it
  * up, and whatever opens that text next offers it again; one left out of a post that went out waits for the next new
  * post. Kept as prepared for the upload, beside the drafts and under
  * their rules ([LocalDrafts]): private, per account, gone with its sign-out, in no backup. Main thread only.

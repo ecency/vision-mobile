@@ -123,7 +123,7 @@ final class WavesTests: XCTestCase {
     func testReelCaptionAndPlaybackBridge() {
         XCTAssertEqual(ShortCaption.shared.of(title: "", body: "Clip ▶️ https://play.3speak.tv/embed?v=a/b"), "Clip")
         let state = ShortsState(items: [], isLoading: false, isRefreshing: false, isLoadingMore: false, endReached: false, error: nil, loaded: true, pages: 1,
-                                activeKey: PostKey(author: "a", permlink: "b"), focused: false, playback: [:], muted: false)
+                                activeKey: PostKey(author: "a", permlink: "b"), focused: false, playback: [:], muted: false, revealed: [])
         XCTAssertNil(state.playingKey, "nothing plays while the tab is not focused")
         XCTAssertTrue(state.playbackOf(key: PostKey(author: "a", permlink: "b")) is ShortPlaybackLoading)
     }

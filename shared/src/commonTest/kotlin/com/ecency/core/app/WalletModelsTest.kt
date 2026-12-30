@@ -190,6 +190,28 @@ class WalletModelsTest {
         assertNull(w.env.wallet.current.rows.first { it.symbol == "HP" }.pendingText)
     }
 
+    /** Points claimed in another app meanwhile: nothing was claimed here, so nothing says so, and the wallet is read again. */
+    @Test
+    fun pointsClaimedElsewhereAreNotCalledClaimed() = runTest {
+        val w = world(this)
+        w.http["/private-api/points-claim"] = { HttpResult(406, """{"message":"No points to claim"}""") }
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        val reads = { w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } }
+        val before = reads()
+        w.http["/wallet-api/portfolio-v2"] = {
+            HttpResult(200, WalletWorld.PORTFOLIO.replaceFirst("\"pendingRewards\":0.75", "\"pendingRewards\":0").replaceFirst("\"balance\":1500.5", "\"balance\":1501.25"))
+        }
+        w.env.wallet.claim("POINTS")
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.ui.current.toast)
+        assertTrue(reads() > before, "the wallet is read again")
+        val points = w.env.wallet.current.rows.first { it.symbol == "POINTS" }
+        assertEquals("1,501.250", points.balanceText)
+        assertNull(points.pendingText)
+        assertFalse(points.claiming)
+    }
+
     /**
      * Sentry ECENCY-MOBILE-3V2, 3VH, 3VD, 3V3, 3VP: the account read still showed the reward (a node behind the chain,
      * or a claim on the web between the read and the send), and the chain refused the claim with "Cannot claim that
@@ -1065,6 +1087,85 @@ class WalletModelsTest {
         assertIs<SendPhase.Done>(m.current.phase)
         assertTrue(m.current.closed)
         assertEquals(WalletCopy.SUCCESSFUL, w.env.ui.current.toast?.text)
+    }
+
+    /** RN assetCard: a side chain token shows the digits it has (up to 8), every coin three. */
+    @Test
+    fun aSmallTokenBalanceShowsAllItsDigits() = runTest {
+        val names = listOf("SWAP.BTC", "LEO", "WHOLE", "LONG")
+        val w = world(this, names.joinToString(",", "[", "]") { """{"symbol":"$it","type":"ENGINE","meta":{"show":true}}""" })
+        fun token(symbol: String, precision: Int, figures: String) =
+            """{"name":"$symbol","symbol":"$symbol","layer":"engine","fiatRate":0.1,"currency":"USD","precision":$precision,"actions":[{"id":"transfer"}],$figures},"""
+        val leo = """{"name":"Leo","symbol":"LEO","""
+        w.http["/wallet-api/portfolio-v2"] = {
+            HttpResult(
+                200,
+                WalletWorld.PORTFOLIO.replace(
+                    leo,
+                    token("SWAP.BTC", 8, """"balance":0.00022345,"liquid":0.00012345,"staked":0.0001,"pendingRewards":0.00000005""") +
+                        token("WHOLE", 0, """"balance":12,"liquid":12""") + token("LONG", 18, """"balance":1234.5,"liquid":1234.5""") + leo,
+                ),
+            )
+        }
+        w.env.wallet.start()
+        val details = w.env.assetDetailsModel("SWAP.BTC")
+        details.start()
+        testScheduler.advanceUntilIdle()
+        val rows = w.env.wallet.current.rows.associateBy { it.symbol }
+        assertEquals("0.00022345", rows.getValue("SWAP.BTC").balanceText)
+        assertEquals("0.00000005 SWAP.BTC", rows.getValue("SWAP.BTC").pendingText)
+        assertEquals("1,234.50000000", rows.getValue("LONG").balanceText)
+        assertEquals("3.500", rows.getValue("LEO").balanceText)
+        assertEquals("12.000", rows.getValue("WHOLE").balanceText)
+        assertEquals("12.345", rows.getValue("HIVE").balanceText)
+        assertEquals("950.000", rows.getValue("HP").balanceText)
+        assertEquals(
+            listOf(SummaryRow(WalletCopy.BALANCE, "0.00012345"), SummaryRow(WalletCopy.STAKED, "0.00010000")),
+            details.current.summary.filter { it.label == WalletCopy.BALANCE || it.label == WalletCopy.STAKED },
+        )
+    }
+
+    /** A name copied from a post or a chat comes with its @. */
+    @Test
+    fun namesWithAnAtSignAreTheSameNamesInEveryTransfer() = runTest {
+        suspend fun ops(screen: AppScreen.Transfer, names: String): List<String> {
+            val w = world(this)
+            w.http["/private-api/points"] = { HttpResult(200, """{"points":"50.000","unclaimed_points":"0"}""") }
+            w.http["/private-api/engine-api"] = { req ->
+                if (req.body!!.contains("\"balances\"")) HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"LEO","balance":"3.500","stake":"0"}]}""")
+                else HttpResult(200, """{"result":[{"symbol":"LEO","name":"Leo","precision":3}]}""")
+            }
+            val m = transfer(w, screen)
+            m.setRecipient(names)
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.recipientValid, "$names ${screen.fund}")
+            m.setAmount("1")
+            assertTrue(m.current.nextEnabled, "$names ${screen.fund}")
+            m.next()
+            assertIs<TransferPrompt.Confirm>(m.current.prompt)
+            m.confirm()
+            testScheduler.advanceUntilIdle()
+            return w.broadcastOpsJson()
+        }
+        fun hive(to: String) = """["transfer",{"from":"spike-voter","to":"$to","amount":"1.000 HIVE","memo":""}]"""
+        assertEquals(listOf(hive("spike-bob")), ops(AppScreen.Transfer("transfer", "HIVE", "hive"), "@spike-bob"))
+        assertEquals(listOf(hive("spike-bob"), hive("spike-carol")), ops(AppScreen.Transfer("transfer", "HIVE", "hive"), "@Spike-bob, @ @spike-carol"))
+        assertTrue("\\\"to\\\":\\\"spike-bob\\\"" in ops(AppScreen.Transfer("transfer", "LEO", "engine"), "@spike-bob").single())
+        assertTrue("\\\"receiver\\\":\\\"spike-bob\\\"" in ops(AppScreen.Transfer("ecency_point_transfer", "POINT", "points"), "@spike-bob").single())
+    }
+
+    /** The list of known scam accounts and the suggestions read the name without its @ too. */
+    @Test
+    fun aNameWithAnAtSignIsLookedUpAsTheNameItIs() = runTest {
+        val w = world(this)
+        val m = transfer(w, AppScreen.Transfer("transfer", "HIVE", "hive"))
+        m.setRecipient("@spike-scam")
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.badActor)
+        m.setRecipient("@spike-bo")
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.recipientValid)
+        assertEquals(listOf("spike-bob", "spike-bobby"), m.current.suggestions)
     }
 
     @Test

@@ -2,10 +2,14 @@ package com.ecency.core.app
 
 import com.ecency.core.api.broadcast.ChainRefusal
 import com.ecency.core.api.broadcast.PostActionOps
+import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
-import com.ecency.core.api.postingJsonMetadata
+import com.ecency.core.api.model.PostMetadata
+import com.ecency.core.api.model.Relationship
+import com.ecency.core.api.model.obj
 import com.ecency.core.api.rebloggedBy
+import com.ecency.core.hive.ChainTime
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.L10n
 import com.ecency.core.render.RenderHelper
@@ -255,9 +259,9 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
     /** The footer icons of a reply or wave for the signed-in account ([PostFooter]); [votes] is the card's count. */
     fun footer(shown: Post, votes: Int): List<PostMenuItem> = PostFooter.actions(shown, votes, me)
 
-    /** The profile's pinned permlink, read fresh from posting_json_metadata. */
+    /** The profile's pinned permlink, read fresh from posting_json_metadata (a pin made here a moment ago counts). */
     private suspend fun pinnedOf(account: String): String? {
-        val raw = env.api.hive.postingJsonMetadata(account) ?: return null
+        val raw = env.api.accounts.getAccount(account, refresh = true)?.postingJsonMetadata ?: return null
         val profile = PostActionOps.parseObject(raw)["profile"] as? kotlinx.serialization.json.JsonObject ?: return null
         return (profile["pinned"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }
@@ -349,11 +353,35 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                     ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.postActions.parentPostNotFound, false))
                 // the pin writes the parent again: the notice that stands for its text would be saved over it
                 if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.reading.postTakenDown, false))
-                broadcast(user, PostActionOps.pinReply(parent, if (item == PostMenuItem.PIN_REPLY) post else null))
+                broadcast(user, PostActionOps.pinReply(newest(parent), if (item == PostMenuItem.PIN_REPLY) post else null))
                 env.ui.toast(SUCCESSFUL)
                 changed(parent.key)
             }
         }
+    }
+
+    /**
+     * [shown] as the chain has it now: a pin writes the whole post again, and hivemind can be behind an edit (RN writes
+     * hivemind's text, so a pin right after an edit took the edit back). Refused while it is open which text is the
+     * newest: the node asked is behind the edit [shown] has, or answers without the text.
+     */
+    private suspend fun newest(shown: Post): Post {
+        val chain = env.api.hive.content(shown.author, shown.permlink)
+            ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.postActions.parentPostNotFound, false))
+        val metadata = chain.metadata?.let(PostMetadata::parse) ?: shown.metadata
+        fun text(title: String, body: String, meta: PostMetadata) = listOf(title, body.trim(), SafeJson.parseOrNull(meta.rawJson).obj().orEmpty() - "pinned_reply")
+        if (text(chain.title, chain.body, metadata) != text(shown.title, shown.body, shown.metadata)) {
+            fun seconds(time: String) = runCatching { ChainTime.toEpochSeconds(time) }.getOrDefault(0)
+            // a block's edit can carry the time of the block before it
+            val behind = env.api.posts.isEditedCopy(shown) || seconds(shown.updated) - seconds(chain.updated) > BLOCK_SECONDS
+            if (behind || chain.body.isBlank() || (chain.title.isBlank() && shown.title.isNotBlank())) {
+                throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.postActions.postChangedLately, true))
+            }
+        }
+        return shown.copy(
+            title = chain.title, body = chain.body, metadata = metadata, parentAuthor = chain.parentAuthor,
+            parentPermlink = chain.parentPermlink.ifEmpty { shown.parentPermlink },
+        )
     }
 
     /**
@@ -421,8 +449,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
 
     private suspend fun reblog(user: String, post: Post, undo: Boolean) {
         try {
-            // SDK useReblog reports 130 for an undo too (RN parity; the server decides what earns)
-            broadcast(user, PostActionOps.reblog(user, post.author, post.permlink, undo), PointActivity.REBLOG)
+            // SDK useReblog: an undo is no activity
+            broadcast(user, PostActionOps.reblog(user, post.author, post.permlink, undo), PointActivity.REBLOG.takeIf { !undo })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -443,7 +471,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
 
     private suspend fun ignore(user: String, author: String) {
         try {
-            broadcast(user, PostActionOps.ignore(user, author))
+            env.relations.inTurn(user, author) {
+                broadcast(user, PostActionOps.ignore(user, author))
+                env.relations.changed(user, author, Relationship(ignores = true))
+            }
             // the account changed while signing: this result belongs to the previous one (no list, no toast)
             if (me != user) return
             env.setAuthorMuted(author, true)
@@ -512,6 +543,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         val ALREADY_BOOKMARKED: String get() = L.native.postActions.alreadyBookmarked
         val SUCCESSFUL: String get() = L.alert.successful
         val FAIL: String get() = L.alert.fail
+        private const val BLOCK_SECONDS = 3
         val REMOVE_ALERT: String get() = L.alert.removeAlert
 
         /** RN getPostUrl(stripCategoryFromPostPath(url)): `https://ecency.com/@author/permlink`. */

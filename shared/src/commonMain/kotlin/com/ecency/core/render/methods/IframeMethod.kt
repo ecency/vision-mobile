@@ -3,6 +3,7 @@ package com.ecency.core.render.methods
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.dom.Element
 import com.ecency.core.render.sanitize.EmbedSrc
+import com.ecency.core.render.url.FormUrlEncoded
 
 /** render-helper `methods/iframe.method.ts`: normalizes known embeds, replaces the rest. */
 internal object IframeMethod {
@@ -108,20 +109,62 @@ internal object IframeMethod {
         replaceUnsupported(el, src)
     }
 
+    /**
+     * `youtubePlayerQuery` (2.6.7): what a pasted YouTube player keeps of its query, the part of the video to play and the
+     * playlist, each only in the form YouTube writes it.
+     */
+    private fun youtubePlayerQuery(src: String): String {
+        val from = src.indexOf('?')
+        if (from < 0) return ""
+        val params = FormUrlEncoded.parse(src.substring(from + 1).substringBefore('#'))
+        fun value(name: String) = params.firstOrNull { it.first == name }?.second.orEmpty()
+        fun seconds(name: String) = value(name).takeIf { v -> v.length in 1..7 && v.all { Js.isDigit(it) } }
+        val list = value("list").takeIf { v -> v.length in 1..64 && v.all { Js.isAsciiAlpha(it) || Js.isDigit(it) || it == '_' || it == '-' } }
+        val kept = listOf("list" to list, "start" to seconds("start"), "end" to seconds("end")).filter { it.second != null }
+        return if (kept.isEmpty()) "" else kept.joinToString("&", prefix = "?") { (name, v) -> "$name=$v" }
+    }
+
+    /** `/^parent(?:=|$)/i` */
+    private fun isParent(param: String) = Js.startsWithCi(param, "parent") && (param.length == 6 || param[6] == '=')
+
+    /**
+     * 2.6.7: `parent` names the site the player is on, and it plays nowhere else, so ours takes the place of the author's,
+     * which names the site the code was copied for.
+     */
+    private fun twitchPlayer(src: String, parentDomain: String): String {
+        val address = src.substringBefore('#').split('?')
+        val params = ArrayList<String>()
+        var named = false
+        for (param in address.getOrElse(1) { "" }.split('&')) {
+            if (param.isEmpty() || (named && isParent(param))) continue
+            if (isParent(param)) {
+                named = true
+                params += "parent=$parentDomain"
+            } else {
+                params += param
+            }
+        }
+        if (!named) params += "parent=$parentDomain"
+        if (params.none { it.startsWith("autoplay=") }) params += "autoplay=false"
+        return address[0] + params.joinToString("&", prefix = "?")
+    }
+
     /** Normalises a known provider's iframe in place. False when no provider matched. */
     private fun applyProvider(el: Element, src: String, ctx: RenderContext): Boolean {
         val parent = el.parentNode ?: return false
         val ytMatch = Consts.YOUTUBE_EMBED_REGEX.find(src)
         if (ytMatch != null) {
+            // the query (autoplay, controls, ...) is dropped, but for youtubePlayerQuery's
+            val query = youtubePlayerQuery(src)
             var stripped = Helper.stripQueryString(src)
             if (!startsWithWww(stripped)) stripped = pinYoutubeHost(stripped)
             // the player and the allow list only know the lower case /embed/
             stripped = lowerEmbedRoute(stripped)
-            el.setAttribute("src", stripped)
+            el.setAttribute("src", stripped + query)
             if (Js.toLowerCase(ytMatch.g(2)!!) == "shorts") {
                 // not a video id, and the /shorts/ page itself cannot be framed
                 val shortId = Consts.SHORTS_ID.find(stripped) ?: return false
-                el.setAttribute("src", "https://www.youtube.com/embed/${shortId.g(1)}")
+                el.setAttribute("src", "https://www.youtube.com/embed/${shortId.g(1)}$query")
                 el.setAttribute("class", "portrait-embed")
             }
             return true
@@ -135,15 +178,12 @@ internal object IframeMethod {
 
         val vm = Consts.VIMEO_EMBED_REGEX.find(src)
         if (vm != null) {
-            el.setAttribute("src", "https://player.vimeo.com/video/${vm.g(1)}")
+            el.setAttribute("src", Helper.vimeoEmbedSrc(vm.g(1)!!, src))
             return true
         }
 
         if (Consts.TWITCH_EMBED_REGEX.containsMatchIn(src)) {
-            var s = src
-            if (!s.contains("parent=")) s = s + (if (s.contains('?')) "&" else "?") + "parent=" + ctx.parentDomain
-            if (!s.contains("autoplay=")) s = s + (if (s.contains('?')) "&" else "?") + "autoplay=false"
-            el.setAttribute("src", s)
+            el.setAttribute("src", twitchPlayer(src, ctx.parentDomain))
             return true
         }
 

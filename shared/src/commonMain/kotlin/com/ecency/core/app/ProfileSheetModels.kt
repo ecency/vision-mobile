@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.api.SimilarEntry
 import com.ecency.core.api.model.Mana
 import com.ecency.core.api.model.Post
+import com.ecency.core.api.model.Relationship
 import com.ecency.core.hive.CustomJson
 import com.ecency.core.api.broadcast.OperationJson
 import com.ecency.core.l10n.L
@@ -75,7 +76,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
             // shown as they come: the buttons do not wait for the slowest read
             if (me != null && me != user) {
                 launch {
-                    val relation = quiet { env.api.hive.relationship(me, user) }
+                    val relation = quiet { env.relations.now(me, user) }
                     setState { it.copy(relationRead = true, isFollowing = relation?.follows ?: false, isMuted = relation?.ignores ?: (user in env.mutedAuthors)) }
                 }
                 launch {
@@ -132,7 +133,10 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
                         },
                     ),
                 ).toString()
-                env.signing.broadcast(me, JsonArray(listOf(OperationJson.encode(CustomJson(emptyList(), listOf(me), "follow", json)))))
+                env.relations.inTurn(me, s.username) {
+                    env.signing.broadcast(me, JsonArray(listOf(OperationJson.encode(CustomJson(emptyList(), listOf(me), "follow", json)))))
+                    env.relations.changed(me, s.username, Relationship(follows = true))
+                }
                 // the account changed while signing: this result belongs to the previous one (no state, no list, no toast)
                 if (env.session.current.username != me) {
                     setState { it.copy(actionRunning = false) }

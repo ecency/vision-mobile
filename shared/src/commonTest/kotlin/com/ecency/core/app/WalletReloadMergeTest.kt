@@ -119,6 +119,9 @@ class WalletReloadMergeTest {
     private val withoutLeo = """[{"symbol":"LEO","type":"ENGINE","meta":{"show":false}},{"symbol":"BNB","type":"CHAIN","meta":{"show":true,"address":"0xabc"}}]"""
     private val portfolioWithoutLeo = WalletWorld.PORTFOLIO.replace(""""symbol":"LEO","layer":"engine"""", """"symbol":"LEO","layer":"nope"""")
 
+    /** The side chain's own answer for an account without tokens: without it a token is unread, not gone. */
+    private val noTokens = """{"jsonrpc":"2.0","id":1,"result":[]}"""
+
     /** The total a first load shows for the account with LEO turned off. */
     private suspend fun TestScope.totalWithoutLeo(): String {
         val w = WalletWorld(this, tokensJson = withoutLeo)
@@ -148,6 +151,7 @@ class WalletReloadMergeTest {
     fun aWholeReloadWithoutASymbolDropsIt() = runTest {
         val w = loaded()
         w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, portfolioWithoutLeo) }
+        w.http["/private-api/engine-api"] = { HttpResult(200, noTokens) }
         w.env.wallet.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("POINTS", "HP", "HIVE", "HBD", "BNB"), w.env.wallet.current.rows.map { it.symbol })
@@ -170,6 +174,7 @@ class WalletReloadMergeTest {
     fun aFullLoadReplacesThePortfolio() = runTest {
         val w = loaded()
         w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, WalletWorld.PORTFOLIO.replace(""""symbol":"LEO","layer":"engine"""", """"symbol":"LEO","layer":"nope"""")) }
+        w.http["/private-api/engine-api"] = { HttpResult(200, noTokens) }
         w.env.wallet.retry()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("POINTS", "HP", "HIVE", "HBD", "BNB"), w.env.wallet.current.rows.map { it.symbol })

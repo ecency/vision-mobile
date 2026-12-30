@@ -293,7 +293,7 @@ class ChatFlowsTest {
         val quoted = node.chat.idOf("ch-ecency", com.ecency.core.app.DemoChat.LONG_MESSAGE)!!
         val reply = node.chat.idOf("ch-ecency", com.ecency.core.app.DemoChat.LONG_REPLY)!!
         // the list is there before its rows: scroll once the key is in it
-        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey(reply) }.isSuccess }
+        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey("m:$reply") }.isSuccess }
         idleMain()
         compose.waitForIdle()
         // the reply up near the top: the quoted message above it starts off screen
@@ -448,7 +448,7 @@ class ChatFlowsTest {
         waitFor("messages")
         // the thread opens at the newest message; the oldest rows (the join notices, the unread marker) are above
         // the list is there before its rows: scroll once the key is in it
-        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey("group_p2") }.isSuccess }
+        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey("m:group_p2") }.isSuccess }
         waitFor("joins:group_p2")
         assertTrue(hasTextNode("2 people joined"))
         assertTrue(exists("unreadMarker"))
@@ -462,7 +462,7 @@ class ChatFlowsTest {
         assertEquals("hello 😄", node.body(sent)["message"]!!.jsonPrimitive.content)
         // react from the options sheet
         val question = node.chat.sent.size
-        compose.onNodeWithTag("messages").performScrollToKey("p4")
+        compose.onNodeWithTag("messages").performScrollToKey("m:p4")
         waitFor("message:p4")
         compose.onNodeWithTag("bubble:p4").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
         waitFor("quick:+1")
@@ -903,7 +903,7 @@ class ChatFlowsTest {
         node.signIn()
         launch(fontScale = 1.3f, state = NavState(tab = AppTab.CHATS).push(AppScreen.ChatThread("ch-ecency", "O")))
         waitFor("messages")
-        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey("p4") }.isSuccess }
+        waitUntil { runCatching { compose.onNodeWithTag("messages").performScrollToKey("m:p4") }.isSuccess }
         waitFor("message:p4")
         compose.onNodeWithTag("bubble:p4").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
         waitFor("option:COPY")

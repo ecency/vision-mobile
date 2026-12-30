@@ -299,7 +299,7 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
         is Block.Image -> ImageView(block, maxWidth, actions, images)
         is Block.ImageGrid -> ImageGridView(block, maxWidth, actions, images)
         // RN: 5 margin, 5 border in $darkIconColor, 5 padding; the user agent adds 1em top and bottom and 30 on the right.
-        is Block.Quote -> if (fits(QUOTE, room)) Column(
+        is Block.Quote -> if (fits(QUOTE, room)) Directed(block.rtl) { Column(
             Modifier
                 .padding(start = 5.dp, end = 30.dp)
                 .edges(block.cut, 16.dp)
@@ -313,7 +313,7 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
                 .testTag("quote"),
         ) {
             block.blocks.forEach { BlockView(it, maxWidth - QUOTE, actions, images, room - QUOTE) }
-        } else {
+        } } else {
             block.blocks.forEach { BlockView(it, maxWidth, actions, images, room) }
         }
         is Block.ListBlock -> ListView(block, maxWidth, actions, images, room, depth = 0, trimTop = false, trimBottom = false)
@@ -349,6 +349,15 @@ internal fun BlockView(block: Block, maxWidth: Dp, actions: PostActions, images:
         is Block.SpeakAudio -> SpeakAudioPlayer(block, maxWidth)
         // a jump target (#2403): nothing to draw
         is Block.Anchor -> Unit
+    }
+}
+
+/** [content] in the direction of a quote, list or table that has one of its own ([Block.Quote.rtl]). */
+@Composable
+private fun Directed(rtl: Boolean?, content: @Composable () -> Unit) {
+    if (rtl == null) return content()
+    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        Column(Modifier.fillMaxWidth()) { content() }
     }
 }
 
@@ -606,7 +615,7 @@ private fun ListView(
     fun box(number: String) = boxes.getOrPut(number.length) {
         maxOf(MARKER_BOX, with(density) { measurer.measure(number, markerStyle).size.width.toDp() } + 6.dp)
     }
-    Column(Modifier.padding(top = if (trimTop || cut.top) 0.dp else margin, bottom = if (trimBottom || cut.bottom) 0.dp else margin).testTag("list")) {
+    Directed(block.rtl) { Column(Modifier.padding(top = if (trimTop || cut.top) 0.dp else margin, bottom = if (trimBottom || cut.bottom) 0.dp else margin).testTag("list")) {
         block.items.forEachIndexed { i, item ->
             // an item in two parts of the list reads as one: a single marker, no room between its parts
             val rest = i == 0 && cut.itemTop
@@ -636,7 +645,7 @@ private fun ListView(
                 }
             }
         }
-    }
+    } }
 }
 
 private val MARKER_BOX = BodyRoom.LIST.dp
@@ -674,13 +683,15 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
         parts != null -> Modifier.horizontalScroll(parts.scroll, overscrollEffect = null).testTag("table-scroll")
         else -> Modifier.horizontalScroll(rememberScrollState()).testTag("table-scroll")
     }
-    Box(Modifier.edges(block.cut, 6.dp).then(sideways)) {
+    Directed(block.rtl) { Box(Modifier.edges(block.cut, 6.dp).then(sideways)) {
         Column(Modifier.width(tableWidth)) {
             block.rows.forEach { row ->
-                val widths = row.cells.indices.map { layout.cellWidth(it, row.cells.size).dp }
-                TableRow(widths, fills = row.cells.map { if (it.header) theme.muted else theme.tableRow }, line = theme.tableBorder) {
+                val widths = layout.cellWidths(row)
+                TableRow(widths.map { it.dp }, fills = row.cells.map { if (it.header) theme.muted else theme.tableRow }, line = theme.tableBorder) {
                     row.cells.forEachIndexed { c, cell ->
-                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        // a cell with no side of its own is centred, header or not, as in the RN app
+                        val style = BlockStyle(align = cell.align ?: BlockStyle.Align.Center)
+                        Column(Modifier.padding(10.dp), horizontalAlignment = style.horizontal()) {
                             // RN th: bold 14 on $darkIconColor.
                             val provided = if (cell.header) {
                                 theme.copy(bodySize = 14.sp, bodyWeight = FontWeight.Bold, paragraphSpacing = 0.dp)
@@ -688,15 +699,15 @@ private fun TableView(block: Block.Table, maxWidth: Dp, actions: PostActions, im
                                 theme.copy(paragraphSpacing = 0.dp)
                             }
                             CompositionLocalProvider(LocalPostTheme provides provided) {
-                                val inside = layout.contentWidth(c, row.cells.size).dp
-                                cell.blocks.forEach { BlockView(it.centered(), inside, actions, images, layout.room.dp) }
+                                val inside = layout.contentWidth(widths[c]).dp
+                                cell.blocks.forEach { BlockView(it.withStyle(style), inside, actions, images, layout.room.dp) }
                             }
                         }
                     }
                 }
             }
         }
-    }
+    } }
 }
 
 /** What the parts of a long table have in common ([Block.Table.Whole]): how far it is scrolled, and its columns, measured once. */
@@ -940,6 +951,3 @@ private fun Block.withStyle(style: BlockStyle): Block = when (this) {
     is Block.Heading -> if (this.style == BlockStyle.Default) copy(style = style) else this
     else -> this
 }
-
-/** Table cells center their content, header or not, as in the RN app. */
-private fun Block.centered(): Block = withStyle(BlockStyle(align = BlockStyle.Align.Center))

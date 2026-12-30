@@ -371,6 +371,9 @@ class TransferModel internal constructor(
     private var lookup: Job? = null
     private var schedules: List<RecurrentSchedule>? = null
 
+    /** Of the token, all that is lent out ([TransferKind.ENGINE_UNDELEGATE]); null until read. */
+    private var lentOut: String? = null
+
     /** What the recipient's existing schedule wrote into the form, null while nothing of one is in it ([leaveSchedule]). */
     private var filled: Filled? = null
 
@@ -458,6 +461,8 @@ class TransferModel internal constructor(
     private fun changeRecipient(text: String, immediate: Boolean) {
         val former = current.recipients.singleOrNull()
         setState { it.copy(recipient = text, recipientValid = false, suggestions = emptyList()) }
+        // until the new account is known, all that is lent out
+        if (kind == TransferKind.ENGINE_UNDELEGATE) setState { it.copy(balance = lentOut, balanceFailed = it.balanceFailed && lentOut == null) }
         if (current.recipients.singleOrNull() != former) leaveSchedule()
         checkRecipient(immediate)
     }
@@ -777,11 +782,18 @@ class TransferModel internal constructor(
     /** RN `new Date().getTime() >>> 0`. */
     private fun requestId(): Long = env.nowMillis() and 0xFFFFFFFFL
 
+    /** Whose loan is taken back, once the name typed is known to be an account. */
+    private fun borrower(): String? =
+        current.recipients.singleOrNull()?.takeIf { kind == TransferKind.ENGINE_UNDELEGATE && current.recipientValid }
+
     private suspend fun loadBalance() {
         val user = current.from ?: return
-        setState { it.copy(balanceFailed = false) }
+        // no more can be taken back than this account has of it: never the sum of all loans in its place
+        val borrower = borrower()
+        setState { it.copy(balanceFailed = false, balance = if (borrower != null) null else it.balance) }
         val text = try {
             when {
+                borrower != null -> Amounts.tokenQuantity(env.walletApi.engineDelegation(user, borrower, current.fund))
                 kind == TransferKind.POINTS -> Amounts.fixed(env.walletApi.points(user).first.replace(",", ""), 3)
                 kind.isEngine -> {
                     val held = env.walletApi.engineBalances(user)[current.fund]
@@ -806,10 +818,12 @@ class TransferModel internal constructor(
             throw e
         } catch (e: Exception) {
             ErrorReports.quiet(e, "transfer.balance")
-            setState { it.copy(balanceFailed = true) }
+            if (borrower() == borrower) setState { it.copy(balanceFailed = true) }
             return
         }
-        setState { s -> s.copy(balance = text) }
+        if (kind == TransferKind.ENGINE_UNDELEGATE && borrower == null) lentOut = text
+        // read for a recipient that changed meanwhile
+        if (borrower() == borrower) setState { s -> s.copy(balance = text) }
     }
 
     private suspend fun loadPrecision() {
@@ -847,6 +861,7 @@ class TransferModel internal constructor(
             if (current.recipient != text) return@launch
             setState { it.copy(recipientValid = valid, suggestions = suggestions.filter { s -> s != names[0] }.take(5)).withWarnings() }
             if (valid && current.isRecurrent) hydrateSchedule()
+            if (borrower() != null) loadBalance()
         }
     }
 

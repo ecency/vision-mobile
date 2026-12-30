@@ -514,7 +514,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     private fun showPending() = setState {
         val rows = open.values.flatten().filterNot { r -> r.cancelable && r.trxIndex in cancelled }
-        it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
+        // each request is one row
+        it.copy(pending = rows.distinctBy { r -> r.key to r.textKey }.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
     }
 
     private fun sortTime(t: String): Long = runCatching { ChainTime.toEpochSeconds(t.take(19)) }.getOrDefault(Long.MAX_VALUE)
@@ -537,9 +538,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         val currency = env.wallet.current.currency
         // none of an unread balance's figures says anything
         val summary = if (item.unread) emptyList() else buildList {
-            if (item.symbol != "HP") add(SummaryRow(WalletCopy.BALANCE, WalletFormat.amount(item.liquid ?: item.balance)))
-            item.staked?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.STAKED, WalletFormat.amount(it))) }
-            item.savings?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.SAVINGS, WalletFormat.amount(it))) }
+            if (item.symbol != "HP") add(SummaryRow(WalletCopy.BALANCE, WalletFormat.amount(item.liquid ?: item.balance, item)))
+            item.staked?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.STAKED, WalletFormat.amount(it, item))) }
+            item.savings?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.SAVINGS, WalletFormat.amount(it, item))) }
             item.fiatRate?.let { add(SummaryRow(WalletCopy.ESTIMATED_VALUE, "~" + WalletFormat.fiat(item.balance * it, currency))) }
             item.extraData.forEach { e ->
                 val opens = when (e.dataKey) {

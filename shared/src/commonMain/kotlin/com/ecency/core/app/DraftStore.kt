@@ -7,6 +7,7 @@ import com.ecency.core.api.model.long
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.editor.BeneficiaryRoute
+import com.ecency.core.editor.EditorMeta
 import com.ecency.core.editor.PollDraft
 import com.ecency.core.editor.RewardType
 import kotlinx.coroutines.CoroutineScope
@@ -110,7 +111,10 @@ data class LocalDraft(
     val poll: PollDraft? = null,
     val scheduledFor: String? = null,
     val reblog: Boolean = false,
-    /** The server draft this became after a save (new post slot only). */
+    /**
+     * The server draft this became after a save, or the one it is the copy of. Null in a [LocalDrafts.draft] slot: a copy
+     * of the RN app that was brought over without its shares and poll ([EditorModel] asks the server's draft for them).
+     */
     val draftId: String? = null,
     /** A publish that was already sent from this slot. */
     val pending: PendingPublish? = null,
@@ -203,6 +207,13 @@ data class LocalDraft(
             val b = e.obj() ?: return@mapNotNull null
             BeneficiaryRoute(b.str("account") ?: return@mapNotNull null, b.int("weight") ?: return@mapNotNull null)
         }
+
+        /**
+         * The shares a draft of [owner] keeps in its [meta]: RN drops the author from the stored list; an empty list is the
+         * saved default, not a choice.
+         */
+        fun routesOf(meta: JsonObject?, owner: String): List<BeneficiaryRoute> =
+            meta?.get("beneficiaries").arr()?.let(::routes).orEmpty().filter { it.account != owner && it.weight in 1..EditorMeta.MAX_TOTAL_WEIGHT }.distinctBy { it.account }
 
         /** A poll draft in RN's shape (`meta.poll` of a saved draft). */
         fun pollJson(p: PollDraft): JsonObject = buildJsonObject {
@@ -501,6 +512,9 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         fun reply(parentAuthor: String, parentPermlink: String) = "reply:$parentAuthor/$parentPermlink"
 
         fun edit(author: String, permlink: String) = "edit:$author/$permlink"
+
+        /** The wave being written ([WaveComposeModel]): one an account. */
+        const val WAVE = "wave"
 
         fun key(account: String, slot: String) = "draft/$account/$slot"
     }

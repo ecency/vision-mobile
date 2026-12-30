@@ -137,6 +137,7 @@ class EditorModelTest {
         /** While true the lists answer 20 rows from the offset asked for, as the server pages them. */
         var paged = false
         val images = mutableListOf<JsonObject>()
+        val snippets = mutableListOf<JsonObject>()
 
         /** While set, the read of a post (`bridge.get_post`) waits for it. */
         var postGate: CompletableDeferred<Unit>? = null
@@ -207,12 +208,13 @@ class EditorModelTest {
             fun row(rows: MutableList<JsonObject>) = rows.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
             return when {
                 paged && "offset=" in path -> {
-                    val rows = if (path.startsWith("drafts?")) drafts else if (path.startsWith("schedules?")) schedules else images
+                    val rows = if (path.startsWith("drafts?")) drafts else if (path.startsWith("schedules?")) schedules else if (path.startsWith("fragments?")) snippets else images
                     val offset = path.substringAfter("offset=").substringBefore("&").toInt()
                     val page = rows.drop(offset).take(20)
                     HttpResult(200, """{"data":${JsonArray(page)},"pagination":{"total":${rows.size},"limit":20,"offset":$offset,"has_next":${offset + 20 < rows.size}}}""")
                 }
                 paged && path == "images-delete" -> HttpResult(200, "{}").also { row(images) }
+                paged && path == "fragments-delete" -> HttpResult(200, "{}").also { row(snippets) }
                 path.startsWith("drafts?") && repeatingPages ->
                     HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
                 path.startsWith("schedules?") && repeatingPages ->
@@ -4126,6 +4128,70 @@ class EditorModelTest {
         assertEquals(TextSelection(5), m.current.selection, "the caret is restored")
     }
 
+    private val sharedPoll = PollDraft(title = "Tea?", choices = listOf("Yes", "No"), endTime = "2026-10-20T10:00:00.000Z")
+
+    /** The server's draft "d1" with a share of bob's, a poll and an AI disclosure, and a newer copy of it on the device. */
+    private fun kotlinx.coroutines.test.TestScope.draftWithShares(copyOf: String?): World = World(this).also { w ->
+        val meta = """{"beneficiaries":[{"account":"$user","weight":9000},{"account":"bob","weight":1000}],"poll":${LocalDraft.pollJson(sharedPoll)},"ai_tools":{"writing_edit":true}}"""
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Server","body":"server body","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":$meta}""").jsonObject
+        w.storage.write(user, LocalDrafts.draft("d1"), LocalDraft(title = "Mine", body = "my newer words", updated = TestApp.NOW, draftId = copyOf).encode())
+    }
+
+    /**
+     * A copy the update brought from the RN app without the draft's shares and poll ([LocalDraft.draftId] is null): both
+     * come from the server's draft with the newer text.
+     */
+    @Test
+    fun aCopyOfTheRnAppKeepsTheServerDraftsSharesAndPoll() = runTest {
+        val ways = mapOf<String, (World) -> EditorModel>(
+            "opened" to { w -> w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1")) },
+            "offered" to { w -> w.newPost(this).also { it.loadRecentDraft() } },
+        )
+        for ((way, how) in ways) {
+            val w = draftWithShares(copyOf = null)
+            val m = how(w)
+            testScheduler.advanceUntilIdle()
+            assertEquals("my newer words", m.current.body, way)
+            assertEquals(listOf(BeneficiaryRoute("bob", 1000)), m.current.beneficiaries, way)
+            assertEquals(sharedPoll, m.current.poll, way)
+            m.setTitle("Mine too")
+            m.saveLocal()
+            val kept = w.app.env.localDrafts.load(user, LocalDrafts.draft("d1"))!!
+            assertEquals(listOf<Any?>(listOf(BeneficiaryRoute("bob", 1000)), sharedPoll, listOf("writing_edit"), "d1"), listOf(kept.beneficiaries, kept.poll, kept.aiTools, kept.draftId), way)
+            m.close()
+            // this app's own copy says what its author chose, also when that is nothing
+            val own = how(draftWithShares(copyOf = "d1"))
+            testScheduler.advanceUntilIdle()
+            assertEquals("my newer words", own.current.body, way)
+            assertEquals(emptyList(), own.current.beneficiaries, way)
+            assertNull(own.current.poll, way)
+            own.close()
+        }
+    }
+
+    /** The server cannot be asked: the load error with Retry, never the text without its shares, which would pay its author alone. */
+    @Test
+    fun aCopyOfTheRnAppWaitsForTheServerDraftsShares() = runTest {
+        val w = draftWithShares(copyOf = null)
+        w.apiDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.draftLoadFailed)
+        w.apiDown = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my newer words", m.current.body)
+        assertEquals(listOf(BeneficiaryRoute("bob", 1000)), m.current.beneficiaries)
+        m.close()
+        // the draft is gone from the server: the copy is all there is
+        val gone = draftWithShares(copyOf = null).also { it.drafts.clear() }
+        val alone = gone.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        testScheduler.advanceUntilIdle()
+        assertEquals("my newer words", alone.current.body)
+        assertEquals("d1", alone.current.draftId)
+        alone.close()
+    }
+
     @Test
     fun anEmptyEditorOffersTheMostRecentDraftButNeverATemplate() = runTest {
         val w = World(this)
@@ -4292,6 +4358,75 @@ class EditorModelTest {
         }
         assertEquals((1..45).map { "r$it" } - "r1" - "r5", gallery.current.images.map { it.id })
         m.close()
+    }
+
+    @Test
+    fun noSnippetIsMissingFurtherDownAfterSomeWereDeleted() = runTest {
+        val w = World(this)
+        w.paged = true
+        w.snippets += rows(45)
+        val m = w.app.env.snippetsModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        listOf("r1", "r2").forEach(m::delete)
+        testScheduler.advanceUntilIdle()
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals((3..42).map { "r$it" }, m.current.snippets.map { it.id })
+        // everything shown goes: what is behind comes by itself, never "no snippets"
+        m.current.snippets.forEach { m.delete(it.id) }
+        testScheduler.advanceUntilIdle()
+        assertEquals((43..45).map { "r$it" }, m.current.snippets.map { it.id })
+        assertFalse(m.current.showsEmpty)
+        m.close()
+    }
+
+    /** A snippet's window closes with the server's yes: until then, and after a save that failed, its text is only there. */
+    @Test
+    fun aSnippetIsSavedOnlyOnceTheServerTookIt() = runTest {
+        val w = World(this)
+        val snippets = w.app.env.snippetsModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        val answer = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if ("fragments-add" in r.url) answer.await() }
+        var saved = 0
+        assertTrue(snippets.save(null, "Footer", "Thanks") { saved++ })
+        testScheduler.runCurrent()
+        assertEquals(0, saved, "not before the answer")
+        assertTrue(snippets.current.saving)
+        assertTrue(snippets.save(null, "Footer", "Thanks") { saved++ })
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, saved)
+        assertEquals(1, w.api.count { it.first == "fragments-add" }, "a second tap sends nothing")
+        assertFalse(snippets.current.saving)
+        w.apiDown = true
+        assertTrue(snippets.save("f1", "Footer", "Thanks a lot") { saved++ })
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, saved, "refused: the window stays with the text")
+        assertEquals("Failed to save snippet", w.toasts().single())
+        assertFalse(snippets.current.saving)
+        assertFalse(snippets.save(null, "", "Thanks") { saved++ }, "a title is missing")
+        snippets.close()
+    }
+
+    @Test
+    fun aSecondTapDeletesNoUploadTwice() = runTest {
+        val w = World(this)
+        w.paged = true
+        w.images += rows(3)
+        val gallery = w.app.env.uploadsModel(null).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        listOf("r1", "r2").forEach(gallery::toggleSelected)
+        repeat(2) { gallery.deleteSelected() }
+        testScheduler.runCurrent()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("r1", "r2"), w.api.filter { it.first == "images-delete" }.map { it.second["id"]!!.jsonPrimitive.content })
+        assertEquals(listOf("r3"), gallery.current.images.map { it.id })
+        gallery.toggleSelected("r3")
+        gallery.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), gallery.current.images, "the next delete runs")
+        gallery.close()
     }
 
     /**

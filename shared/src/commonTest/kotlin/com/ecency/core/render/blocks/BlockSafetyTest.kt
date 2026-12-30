@@ -46,9 +46,30 @@ class BlockSafetyTest {
         assertEquals(LinkTarget.AppUri("hive://sign/op/x"), SafeTarget.external("hive://sign/op/x"))
         assertEquals(LinkTarget.AppUri("ecency://transfer?to=x"), SafeTarget.external("ecency://transfer?to=x"))
         for (bad in listOf(
-            "web+evil:x", "//evil.com/x", "#top", "/relative", "javascript:alert(1)", "data:text/html,x", "mailto:a@b.c",
-            "tel:+123", "file:///etc/passwd", "intent://x", "https://", "hive://", "hive://a b", "https://a\u0000b.com",
+            "web+evil:x", "//evil.com/x", "#top", "/relative", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "intent://x", "https://", "hive://", "hive://a b", "https://a\u0000b.com",
         )) assertNull(SafeTarget.external(bad), bad)
+    }
+
+    /** RN hands both to the system. What is no address, or a number no one can read, stays text. */
+    @Test
+    fun mailAndPhoneLinksKeepTheirAddress() {
+        for (good in listOf("mailto:a@b.c", "mailto:a@b.c?subject=Hello%20there&body=x", "tel:+1-234.567(8)")) assertEquals(LinkTarget.Contact(good), SafeTarget.external(good))
+        assertEquals(LinkTarget.Contact("mailto:A@b.c"), SafeTarget.external(" MailTo:A@b.c "), "the system matches the scheme in lower case")
+        for (bad in listOf(
+            "mailto:", "mailto:?subject=x", "mailto:a", "mailto:@b.c", "mailto:a@", "mailto:a b@c.d", "mailto:a@\u0430pple.com", "mailto:a\\@b.c", "mailto:a@b.c\nBcc: d@e.f",
+            "tel:", "tel:+", "tel:*21*123#", "tel:%2A21", "tel:12;x=1", "tel:call", "mailto:help@example.com,${"a".repeat(90)}@b.c", "mailto:a@b.c?subject=${"a".repeat(500)}", "tel:${"1".repeat(101)}",
+        )) assertNull(SafeTarget.external(bad), bad)
+        assertEquals(listOf(p(Inline.Link(LinkTarget.Contact("mailto:a@b.c"), listOf(t("Write to us"))))), a("markdown-external-link", "data-href=\"mailto:a@b.c\"", "Write to us"))
+        assertEquals(listOf(p(t("Call"))), a("markdown-external-link", "data-href=\"tel:*21*123#\"", "Call"))
+    }
+
+    @Test
+    fun aBackslashEndsNoHost() {
+        for (bad in listOf("https://example.com\\x", "https://example.com\\", "http://example.com:443\\x")) {
+            assertNull(SafeTarget.httpUrl(bad), bad)
+            assertNull(SafeTarget.external(bad), bad)
+        }
+        assertEquals("https://example.com/a\\b.png", SafeTarget.httpUrl("https://example.com/a\\b.png"), "one in the path is left alone")
     }
 
     @Test
@@ -141,8 +162,9 @@ class BlockSafetyTest {
         val evil = Block.Paragraph(listOf(Inline.Link(LinkTarget.External("https://evil.example/embed"), listOf(Inline.Text("https://evil.example/embed")))))
         assertEquals(listOf(evil), BlockBuilder.build("<iframe src=\"https://evil.example/embed\"></iframe>"))
         assertEquals(emptyList(), BlockBuilder.build("<iframe src=\"javascript:alert(1)\"></iframe>"))
-        // <video>: dropped unless the player URL is allowlisted; fallback text shows either way; poster never unproxied.
-        assertEquals(listOf(p(t("fallback"))), BlockBuilder.build("<video src=\"https://evil.example/x.mp4\" poster=\"http://track.example/p.png\">fallback</video>"))
+        // <video>: a link unless the player URL is allowlisted; its poster is never asked for unproxied
+        val file = Block.Paragraph(listOf(Inline.Link(LinkTarget.External("https://evil.example/x.mp4"), listOf(t("fallback")))))
+        assertEquals(listOf(file), BlockBuilder.build("<video src=\"https://evil.example/x.mp4\" poster=\"http://track.example/p.png\">fallback</video>"))
         assertEquals(
             listOf(Block.Video("https://player.vimeo.com/video/1", null)),
             BlockBuilder.build("<video src=\"https://player.vimeo.com/video/1\" poster=\"http://track.example/p.png\"></video>"),

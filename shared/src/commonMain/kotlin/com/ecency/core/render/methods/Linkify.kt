@@ -249,9 +249,10 @@ internal object Linkify {
             val authorEnd = c2.indexOf('/', tagEnd + 2)
             val author = c2.substring(tagEnd + 2, authorEnd)
             val p3 = c2.substring(authorEnd + 1, end)
-            val authorLower = Js.toLowerCase(author)
+            val post = Helper.addressedPost(Js.toLowerCase(author), p3)
+            val authorLower = post.author
+            val permlink = post.permlink
             if (!Helper.isValidUsername(authorLower)) return@replaceAll match
-            val permlink = Helper.sanitizePermlink(p3)
             if (!Helper.isValidPermlink(permlink)) return@replaceAll match
             if (permlink in Consts.SECTION_LIST) {
                 val external = opts.externalProfileBase
@@ -279,8 +280,9 @@ internal object Linkify {
             val nameEnd = c3.indexOf('/', q + 2)
             val u = c3.substring(start, nameEnd)
             val p3 = c3.substring(nameEnd + 1, end)
-            val uu = Js.replaceFirst(Js.replaceFirst(Js.toLowerCase(Js.trim(u)), "/@", ""), "@", "")
-            val permlink = Helper.sanitizePermlink(p3)
+            val post = Helper.addressedPost(Js.replaceFirst(Js.replaceFirst(Js.toLowerCase(Js.trim(u)), "/@", ""), "@", ""), p3)
+            val uu = post.author
+            val permlink = post.permlink
             if (!Helper.isValidPermlink(permlink)) return@replaceAll match
             if (permlink in Consts.SECTION_LIST) {
                 val external = opts.externalProfileBase
@@ -297,11 +299,12 @@ internal object Linkify {
         }
 
         // 2.5.46 (#2094): each URL token whose path ends in an image extension is an image, and what follows it
-        // stays text.
+        // stays text. 2.6.7: the address is read, and hashed by the proxy, as the author wrote it (`&`, not `&amp;`).
         var firstImageUsed = false
-        content = urlTokens(content) { token ->
+        content = urlTokens(content) { escaped ->
+            val token = Helper.unescapeAmp(escaped)
             val end = Helper.imageUrlEnd(token)
-            if (end == -1) return@urlTokens token
+            if (end == -1) return@urlTokens escaped
             val isLCP = !firstImageUsed
             firstImageUsed = true
             ImgMethod.createImageHTML(token.substring(0, end), isLCP, ctx) + token.substring(end)

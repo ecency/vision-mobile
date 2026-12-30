@@ -23,6 +23,8 @@ enum NavDecision: Equatable {
     case video(URL, String?)
     /// A hive:// or ecency:// link for the auth link model, which asks before it signs or shares anything.
     case appLink(String)
+    /// A mailto: or tel: link: the link sheet shows it, then the system opens it.
+    case contact(URL)
     /// An alert with this message.
     case unsupported(String)
     /// Nothing to open (an in-page jump outside the post screen).
@@ -49,6 +51,9 @@ enum NavDecision: Equatable {
             return .video(url, r.thumbnail)
         case let r as RouteAppLink:
             return .appLink(r.uri)
+        case let r as RouteContact:
+            guard let url = URL(string: r.uri) else { return .unsupported(L.Native.Ios.Navigation.linkCannotOpen) }
+            return .contact(url)
         case is RouteUnsupported:
             return .unsupported(LinkCopy.shared.UNSUPPORTED_VERSION)
         case is RouteInPage:

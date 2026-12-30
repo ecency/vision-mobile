@@ -1418,6 +1418,168 @@ class LegacyMigrationTest {
         assertNull(vault.account("spike-master"), "a signed-out account came back once the list read again")
     }
 
+    /** What the RN app keeps beside the keys: settings of the phone, and names, texts and answers of [who]. */
+    private fun rnWithTexts(vararg who: String): MapLegacyStorage {
+        fun obj(e: Map<String, JsonElement>) = JsonObject(e)
+        fun text(s: String) = JsonPrimitive(s)
+        fun each(entry: (String) -> Pair<String, JsonElement>) = obj(who.associate(entry))
+        val root = Json.parseToJsonElement(LegacyFixtures.PERSIST_ROOT).jsonObject
+        val account = Json.parseToJsonElement(root.getValue("account").jsonPrimitive.content).jsonObject
+        val cache = obj(
+            mapOf(
+                "draftsCollection" to obj(who.flatMap { n -> listOf("DEFAULT_USER_DRAFT_ID_$n" to n, "server-draft-of-$n-1" to n) }.associate { (id, n) -> id to obj(mapOf("author" to text(n), "body" to text("a text"))) }),
+                "replyCache" to each { "someone/post-$it" to obj(mapOf("author" to text(it), "body" to text("a reply"))) },
+                "pollVotesCollection" to each { "someone/poll-$it" to obj(mapOf("username" to text(it))) },
+                "proposalsVoteMeta" to each { "342_$it" to obj(mapOf("processed" to JsonPrimitive(true))) },
+                "pointActivities" to JsonArray(who.map { JsonArray(listOf(text("act-of-$it"), obj(mapOf("username" to text(it))))) }),
+                "lastUpdate" to obj(mapOf("postPath" to text("DEFAULT_USER_DRAFT_ID_${who.last()}"), "type" to text("draft"))),
+            ),
+        )
+        val editor = obj(
+            mapOf(
+                "beneficiariesMap" to obj(who.flatMap { listOf("DEFAULT_USER_DRAFT_ID_$it", "server-draft-of-$it-1") }.associateWith { JsonArray(emptyList()) }),
+                "caretMap" to each { "DEFAULT_USER_DRAFT_ID_$it" to JsonPrimitive(3) },
+                "defaultRewardType" to text("sp"),
+            ),
+        )
+        val listed = JsonObject(account + ("prevLoggedInUsers" to JsonArray(who.map { obj(mapOf("username" to text(it), "isLoggedOut" to JsonPrimitive(false))) })))
+        val more = mapOf(
+            "account" to listed, "cache" to cache, "editor" to editor, "wallet" to obj(mapOf("username" to text(who.last()))),
+            "walkthrough" to obj(mapOf("walkthroughMap" to JsonArray(listOf(JsonArray(listOf(JsonPrimitive(2), obj(mapOf("isShown" to JsonPrimitive(true))))))))),
+        )
+        val queries = who.map { obj(mapOf("queryKey" to JsonArray(listOf(text("accounts"), text("full"), text(it))), "state" to text("cached"))) }
+        val marks = who.flatMap { listOf("waves_onboarding_$it" to "{}", "first_publish_digest_$it" to "{}") }
+        return MapLegacyStorage(
+            rnData + marks + mapOf(
+                "persist:root" to JsonObject(root + more.mapValues { text(it.value.toString()) }).toString(),
+                "settings" to """{"server":"https://rpc.mine.example"}""", "locale_auto_detected" to "1",
+                "draft" to JsonArray(who.map { obj(mapOf("username" to text(it), "body" to text("an old text"))) }).toString(),
+                "pendingAccountPurchaseMeta" to """{"username":"${who.last()}","email":"mail@author.example","referral":""}""",
+                "REACT_QUERY_OFFLINE_CACHE" to obj(mapOf("clientState" to obj(mapOf("queries" to JsonArray(queries), "mutations" to JsonArray(emptyList()))))).toString(),
+            ),
+        )
+    }
+
+    /** Everything stored that names [who], by its key. */
+    private fun MapLegacyStorage.naming(who: String) = values.filterValues { who in it }.keys + values.keys.filter { who in it }
+
+    @Test
+    fun aWipeLeavesNoNameAndNoTextOfTheOldApp() {
+        val rn = rnWithTexts("spike-posting", "spike-master")
+        run(storage = rn)
+        val settings = LegacySettingsReader.read(rn)
+        assertEquals("sp", settings?.defaultReward)
+        assertEquals(setOf(2), settings?.walkthroughShown)
+        // the start after the wipe cleans what the wipe could not
+        rn.unreadable = true
+        PinLock(vault, PIN_ITERATIONS).apply { afterWipe = { LegacyCleanup.wipe(rn) } }.wipeAll()
+        run(storage = rn, target = KeyVault(store))
+        rn.unreadable = false
+        assertEquals(emptyList(), KeyVault(store).usernames(), "the wipe went ahead")
+        assertTrue(KeyVault(store).cleaningDue())
+        run(storage = rn, target = KeyVault(store))
+        assertFalse(KeyVault(store).cleaningDue())
+        assertEquals(setOf("persist:root", "settings", "locale_auto_detected"), rn.values.keys, "what the old app's storage still has")
+        assertEquals(emptySet(), rn.naming("spike-") + rn.naming("someone") + rn.naming("a text"))
+        // the settings of the phone may still have to come over
+        assertEquals(settings, LegacySettingsReader.read(rn))
+    }
+
+    @Test
+    fun aSignOutTakesTheAccountsOwnTextsAndNothingOfAnother() {
+        val rn = rnWithTexts("spike-posting", "spike-master")
+        run(storage = rn)
+        val alone = rnWithTexts("spike-posting").also { run(storage = it, target = KeyVault(InMemorySecureStore())) }
+        LegacyMigration.forget(vault, rn, listOf("spike-master"))
+        vault.remove("spike-master")
+        assertEquals(emptySet(), rn.naming("spike-master"), "the account is still named")
+        fun part(storage: MapLegacyStorage, name: String) =
+            Json.parseToJsonElement(storage.values.getValue("persist:root")).jsonObject.getValue(name).jsonPrimitive.content.let(Json::parseToJsonElement)
+        // the other account has all it had, and so has the phone
+        val cache = JsonObject(part(rn, "cache").jsonObject - "lastUpdate")
+        assertEquals(JsonObject(part(alone, "cache").jsonObject - "lastUpdate"), cache)
+        listOf("editor", "walkthrough", "application").forEach { assertEquals(part(alone, it), part(rn, it), it) }
+        assertEquals("spike-posting", part(rn, "account").jsonObject.getValue("currentAccount").jsonObject.getValue("name").jsonPrimitive.content)
+        listOf("draft", "settings", "locale_auto_detected", "waves_onboarding_spike-posting").forEach { assertEquals(alone.values[it], rn.values[it], it) }
+        // the answers the old app had cached are nobody's text, and it asks for them again
+        assertFalse("REACT_QUERY_OFFLINE_CACHE" in rn.values)
+        // the one RN had open: the next one of its list takes the place, as at a sign-out there
+        LegacyMigration.forget(vault, rn, listOf("spike-posting"))
+        assertEquals(emptySet(), rn.naming("spike-posting"))
+        assertEquals(JsonObject(emptyMap()), part(rn, "account").jsonObject.getValue("currentAccount"))
+    }
+
+    @Test
+    fun aSignOutLeavesTheListReadableForAnAccountThatStillWaits() {
+        // its posting key does not open, so its copy in the list is the only one; RN's list knows the one before it by its username alone
+        val root = rootListing(listed("spike-posting"), listed("spike-signer", field = "username", local = false), listed("spike-legacy"))
+        val rn = MapLegacyStorage(rnData + ("user" to "[]") + ("persist:root" to root))
+        assertEquals(listOf("spike-legacy"), run(storage = rn).skipped)
+        LegacyMigration.forget(vault, rn, listOf("spike-posting"))
+        vault.remove("spike-posting")
+        fun account() = Json.parseToJsonElement(Json.parseToJsonElement(rn.read("persist:root")!!).jsonObject["account"]!!.jsonPrimitive.content).jsonObject
+        repeat(2) {
+            run(storage = rn)
+            assertEquals(originalUser("spike-legacy"), account()["otherAccounts"]!!.jsonArray.last().jsonObject["local"], "the last copy was deleted")
+            assertTrue("spike-legacy" in keptList().orEmpty())
+        }
+        assertEquals("spike-signer", account()["currentAccount"]!!.jsonObject["name"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun cachedAnswersThatCannotBeReadGoAtASignOut() {
+        val rn = rnWithTexts("spike-posting", "spike-master")
+        run(storage = rn)
+        var writes = 0
+        val large = object : LegacyStorage by rn {
+            override fun read(key: String) = if (key == "REACT_QUERY_OFFLINE_CACHE" && key in rn.values) throw LegacyImportError.StorageUnreadable() else rn.read(key)
+            override fun write(key: String, value: String) = rn.write(key, value).also { writes++ }
+        }
+        LegacyMigration.forget(vault, large, listOf("spike-master"))
+        vault.remove("spike-master")
+        assertFalse("REACT_QUERY_OFFLINE_CACHE" in rn.values)
+        writes = 0
+        run(storage = large)
+        assertEquals(0, writes, "it is done")
+        assertEquals(emptySet(), rn.naming("spike-master"))
+    }
+
+    @Test
+    fun theOldAppsTextsOfAnAccountStayUntilTheImportIsDone() {
+        val rn = rnWithTexts("spike-posting", "spike-master")
+        // signed in by hand while the import does not work, then signed out
+        assertFailsWith<LegacyImportError> { run(storage = rn, pinKey = "not-the-pin-key") }
+        // its keys go at once, as ever
+        val before = rn.naming("spike-master") - "user"
+        LegacyMigration.forget(vault, rn, listOf("spike-master"))
+        assertEquals(before, rn.naming("spike-master"))
+        assertTrue("a text" in rn.values.getValue("persist:root"))
+        run(storage = rn)
+        assertEquals(listOf("spike-posting"), vault.usernames().filter { it in listOf("spike-posting", "spike-master") })
+        assertEquals(emptySet(), rn.naming("spike-master"))
+        assertTrue(rn.naming("spike-posting").containsAll(listOf("persist:root", "draft")))
+    }
+
+    @Test
+    fun aSignOutGoesOnWhenTheOldAppsTextsCannotBeDeleted() {
+        val rn = rnWithTexts("spike-posting", "spike-master")
+        run(storage = rn)
+        val stuck = object : LegacyStorage by rn {
+            override fun write(key: String, value: String) = throw LegacyImportError.StorageUnreadable()
+            override fun remove(key: String) = throw LegacyImportError.StorageUnreadable()
+        }
+        LegacyMigration.forget(vault, stuck, listOf("spike-master"))
+        vault.remove("spike-master")
+        run(storage = stuck)
+        assertTrue(rn.naming("spike-master").isNotEmpty())
+        // the first start that can do it makes up for it, once
+        run(storage = rn)
+        assertEquals(emptySet(), rn.naming("spike-master"))
+        val left = rn.values.toMap()
+        run(storage = rn)
+        assertEquals(left, rn.values.toMap())
+    }
+
     @Test
     fun anAccountSignedOutBeforeTheImportIsNotImported() {
         // signed in natively while the RN data could not be opened yet, then signed out

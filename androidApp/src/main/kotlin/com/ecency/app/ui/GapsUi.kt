@@ -252,6 +252,7 @@ fun androidx.compose.foundation.layout.BoxScope.ScrollTopFab(visible: Boolean, d
 fun FeedWavesCard(env: com.ecency.core.app.AppEnvironment, entry: StackEntry, username: String, onCheckIn: () -> Unit) {
     val openComposer = remember(entry) { entry.get("feed:composer") { OpenComposer<com.ecency.core.app.WaveComposeModel>() } }
     var composer by openComposer
+    ReopenWaveComposer(env, openComposer, username)
     val lock by env.appLock.state.collectAsState()
     androidx.compose.runtime.LaunchedEffect(username, lock.hidesContent) {
         if (!lock.hidesContent) {
@@ -483,7 +484,7 @@ fun PostedByRow(post: com.ecency.core.api.model.Post, nowMillis: Long) {
 
 /**
  * RN postInteractionHandler's OptionsModal for an external link: "Link", then Copy, Open in Explore (only when the
- * dApp browser can open a URL, after its warning), Open in System browser, Cancel.
+ * dApp browser can open a URL, after its warning), Open in System browser (Open for a mail or phone link), Cancel.
  */
 @Composable
 fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core.app.AppScreen) -> Unit, onSystem: () -> Unit, onDismiss: () -> Unit) {
@@ -504,13 +505,14 @@ fun LinkActionSheet(url: String, onCopy: () -> Unit, onExplore: (com.ecency.core
         onDismissRequest = onDismiss,
         title = { Text(com.ecency.core.app.LinkSheet.TITLE) },
         text = {
-            Column(Modifier.testTag("linkSheet")) {
-                Text(com.ecency.core.app.LinkSheet.display(url), color = colors.darkGray, fontSize = 12.sp, maxLines = 3, modifier = Modifier.padding(bottom = 8.dp))
+            Column(Modifier.testTag("linkSheet").verticalScroll(rememberScrollState())) {
+                // a web address says its site at once; who gets a mail can stand at its end
+                Text(com.ecency.core.app.LinkSheet.display(url), color = colors.darkGray, fontSize = 12.sp, maxLines = if (com.ecency.core.app.LinkSheet.isWeb(url)) 3 else Int.MAX_VALUE, modifier = Modifier.padding(bottom = 8.dp))
                 // the dialog's choices are pills, its cancel the secondary action (#3778)
                 DialogChoices {
                     LinkOption(com.ecency.core.app.LinkSheet.COPY, "linkCopy") { onDismiss(); onCopy() }
                     if (explore != null) LinkOption(com.ecency.core.app.LinkSheet.OPEN_EXPLORE, "linkExplore") { warn = true }
-                    LinkOption(com.ecency.core.app.LinkSheet.OPEN_SYSTEM, "linkSystem") { onDismiss(); onSystem() }
+                    LinkOption(com.ecency.core.app.LinkSheet.openSystem(url), "linkSystem") { onDismiss(); onSystem() }
                 }
             }
         },

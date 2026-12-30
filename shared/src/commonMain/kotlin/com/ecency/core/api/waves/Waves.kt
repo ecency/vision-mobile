@@ -272,19 +272,13 @@ class WavesApi(
         return withContext(parseOn) { answer.rowsOrThrow { WaveEntry.fromJson(it, observer) } }
     }
 
-    /** SDK getWavesTrendingTagsQueryOptions; like the SDK, any failure is an empty list. */
-    @Throws(CancellationException::class)
-    suspend fun trendingTags(container: String? = null, hours: Int = 24): List<WaveTrendingTag> = try {
-        get(trendingTagsUrl(host, container, hours), "Failed to fetch waves trending tags").arr().orEmpty().mapNotNull {
-            val o = it.obj() ?: return@mapNotNull null
-            WaveTrendingTag(o.str("tag") ?: return@mapNotNull null, (o["posts"] as? JsonPrimitive)?.intOrNull ?: 0)
+    /** SDK getWavesTrendingTagsQueryOptions. */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun trendingTags(container: String? = null, hours: Int = 24): List<WaveTrendingTag> =
+        get(trendingTagsUrl(host, container, hours), "Failed to fetch waves trending tags").rowsOrThrow {
+            val o = it.obj() ?: return@rowsOrThrow null
+            WaveTrendingTag(o.str("tag") ?: return@rowsOrThrow null, (o["posts"] as? JsonPrimitive)?.intOrNull ?: 0)
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        com.ecency.core.app.ErrorReports.quiet(e, "waves.trendingTags")
-        emptyList()
-    }
 
     /**
      * RN resolveThreeSpeakHls: the HLS stream of a 3Speak video from its embed API (`videoUrl`, then the first
