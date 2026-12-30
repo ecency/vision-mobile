@@ -147,6 +147,41 @@ final class LoginTests: XCTestCase {
         }
     }
 
+    /// The app's one sheet at the root, and one that a screen in it opened.
+    private struct RootHost: View {
+        @ObservedObject var root: Form
+        @ObservedObject var form: Form
+        let shown: () -> Void
+        var body: some View {
+            NavigationStack { Color.clear.themedSheet(isPresented: $form.open) { SwiftUI.Text("a form") } }
+                .themedSheet(isPresented: $root.open) { SwiftUI.Text("sign in").onAppear(perform: shown) }
+        }
+    }
+
+    /// A sign-in that a link asks for opens in the same turn as a screen's sheet gives way: it is seen, and stays.
+    func testASignInALinkAsksForShowsAfterAScreensSheetGaveWay() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let form = Form(), root = Form()
+        root.open = false
+        let giveWay = PassthroughSubject<Bool, Never>()
+        var shown = false
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: RootHost(root: root, form: form) { shown = true }.environment(\.sheetsGiveWay, giveWay))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+        try await Task.sleep(for: .seconds(1))
+        giveWay.send(false)
+        root.open = true
+        XCTAssertFalse(form.open)
+        await waitUntil { shown }
+        XCTAssertTrue(shown)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(root.open)
+        XCTAssertNotNil(host.presentedViewController?.viewIfLoaded?.window)
+    }
+
     private struct VideoHost: View {
         @ObservedObject var form: Form
         let video: Observed<VideoUploadState>
