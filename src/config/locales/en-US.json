@@ -3409,7 +3409,7 @@
     },
     "wallet_sends": {
       "journal_full": "Too many earlier sends are still being checked with the network. Please wait until they are confirmed before sending more.",
-      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app checks again at its next start.",
+      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app goes on checking.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
