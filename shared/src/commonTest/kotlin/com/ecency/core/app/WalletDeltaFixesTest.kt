@@ -611,6 +611,43 @@ class WalletDeltaFixesTest {
         }
     }
 
+    /** The clock can be put right, or wrong, while the form is open; a node that does not answer changes nothing. */
+    @Test
+    fun aSwapsOrderFollowsAClockChangedWhileItsFormIsOpen() = runTest {
+        for ((before, after) in listOf(40 to 0, -40 to 0, 0 to 40, 40 to 40)) {
+            val w = WalletWorld(this)
+            val start = testScheduler.currentTime
+            var daysAhead = before
+            w.app.clock = { TestApp.NOW + daysAhead * 86_400_000L + testScheduler.currentTime - start }
+            w.env.api.broadcaster.nowMillis = { w.app.clock() }
+            w.rpc["condenser_api.get_order_book"] = { """{"bids":[{"hbd":2500,"hive":10000,"real_price":"0.25"}],"asks":[{"hbd":2600,"hive":10000,"real_price":"0.26"}]}""" }
+            w.rpc["condenser_api.get_ticker"] = { """{"lowest_ask":"0.26"}""" }
+            w.rpc["condenser_api.get_open_orders"] = { "[]" }
+            // answered, or its failures leave one healthy node, and one alone cannot say that a phone is fast
+            w.rpc["condenser_api.get_following"] = { "[]" }
+            w.env.wallet.start()
+            val m = w.env.tradeModel("HIVE")
+            // closed whatever happens: the order book's timer never ends by itself
+            try {
+                m.start()
+                testScheduler.advanceTimeBy(1_000)
+                daysAhead = after
+                if (before == after) w.dgpJson = "{}"
+                testScheduler.advanceTimeBy(TradeModel.BOOK_REFRESH_MILLIS + 5_000)
+                w.dgpJson = null
+                m.setAmount("4")
+                m.next(); m.confirm()
+                testScheduler.advanceTimeBy(3_000)
+                testScheduler.runCurrent()
+                val end = ChainTime.toEpochSeconds(w.broadcastOps().single()[1].jsonObject["expiration"]!!.jsonPrimitive.content)
+                val days = (end - ChainTime.toEpochSeconds(w.chainTime)) / 86_400.0
+                assertTrue(days in 26.9..27.1, "$days days, a phone $before, then $after days ahead")
+            } finally {
+                m.close()
+            }
+        }
+    }
+
     @Test
     fun theJournalBacksOffItsLookupsAndSkipsTheHeadForUnknown() = runTest {
         val w = WalletWorld(this)

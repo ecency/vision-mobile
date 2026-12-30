@@ -174,7 +174,7 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
 
-    /** By how much the chain's clock is ahead of the phone's when that one is wrong; null until a node told. */
+    /** By how much the chain's clock is ahead of the phone's when that one is wrong, as a node last told; null until one did. */
     private var clockOffset: Long? = null
 
     /** The order id of the last swap sent. */
@@ -192,7 +192,8 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             user = env.session.current.username
             balance()
             while (isActive) {
-                if (clockOffset == null) launch { clockOffset = env.api.broadcaster.chainClock() }
+                // each time: the phone's clock may be set while the form is open
+                launch { env.api.broadcaster.chainClock()?.let { clockOffset = it } }
                 loadBook()
                 delay(BOOK_REFRESH_MILLIS)
             }
