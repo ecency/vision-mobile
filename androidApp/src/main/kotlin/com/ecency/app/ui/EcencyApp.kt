@@ -933,11 +933,12 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             onCreateAccount = { accounts = false; navigator.push(AppScreen.Register()) },
         )
         AuthOverlays(
-            env, host, onOpenLogin = { navigator.push(AppScreen.Login) }, onOpenSignup = { navigator.push(AppScreen.Register(it)) }, onOpenScreen = { routes.push(it) },
+            env, host, onOpenLogin = { sheets.giveWay(); navigator.push(AppScreen.Login) },
+            onOpenSignup = { sheets.giveWay(); navigator.push(AppScreen.Register(it)) }, onOpenScreen = { sheets.giveWay(); routes.push(it) },
             onSignedIn = { while (navigator.state.top.let { it == AppScreen.Login || it is AppScreen.Register }) navigator.pop() },
         )
         // ---- accounts and shell gaps: delete confirmation, update prompt, announcement (ShellPrompts.kt) ----
-        ShellPrompts(env, host, onEntry = { navigator.open(it, loggedIn) })
+        ShellPrompts(env, host, onEntry = { navigator.openArrived(it, loggedIn, chosen = true) })
 
         // settings flows (enable, change, disable, biometric) cover the app like the RN PIN screen
         // in a window of its own, so the pad (PIN confirmation for a link, settings) is above any open sheet

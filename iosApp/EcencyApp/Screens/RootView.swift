@@ -113,10 +113,11 @@ struct RootView: View {
             app.authOverlay.attach()
             app.toastOverlay.attach()
             app.applyThemeToLockWindow()
-            // RN's RC offer opens its screen under whatever sheet was up: close the sheet first
+            // RN's RC offer opens its screen under whatever sheet was up: the sheet goes first, also a refused reply's
+            // (its text is kept), but not a tip with something in it
             let app = self.app
             app.authOverlay.onOpenScreen = { [weak app] screen in
-                app?.sheet = nil
+                app?.giveWay(chosen: true)
                 app?.push(screen)
             }
         }

@@ -51,6 +51,9 @@ data class ReplyState(
     /** As [TipState.unsent]. */
     val unsent: Boolean get() = text.isNotBlank() || imageUrl != null || isAttaching || isSending || unsentImage != null
 
+    /** All of it is there again the next time this reply is opened: a screen the user chose at a question of the app may close the composer. */
+    val isKept: Boolean get() = !notKept && !isAttaching && !isSending && unsentImage == null
+
     /** RN: an image alone is a reply too (its body is the image line). */
     val canSend: Boolean get() = (text.isNotBlank() || imageUrl != null) && !isSending && !isAttaching
 }

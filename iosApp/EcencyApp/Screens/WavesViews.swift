@@ -813,7 +813,8 @@ struct WaveComposerSheet: View {
         .presentationDetents([.large])
         .interactiveDismissDisabled(state.isSending)
         .holdsSheet(!text.isEmpty || state.imageUrl != nil || state.isAttaching || state.canRetryImage || state.poll != nil
-            || state.videoEmbedUrl != nil || state.isVideoUploading || state.isSending || pendingSource != nil)
+            || state.videoEmbedUrl != nil || state.isVideoUploading || state.isSending || pendingSource != nil,
+            kept: state.isKept && pendingSource == nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("wave-composer")
         .themedSheet(item: $aiSheet, onDismiss: {

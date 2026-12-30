@@ -403,6 +403,46 @@ final class ShellTests: XCTestCase {
         XCTAssertFalse(app.sheetHolds.held, "it belonged to the sheet before")
     }
 
+    /// Also a link that leads to a form or the sign-up; what is held keeps its place, and the sign-up comes after it.
+    func testALinkToATransferOrTheSignUpTakesThePlaceOfAnOpenSheet() throws {
+        try storeAccounts(["spike-shell"])
+        app = AppContainer(env: env, options: LaunchOptions())
+        app.termsAccepted = true
+        waitUntil { app.session.state.isLoggedIn }
+        app.sheet = .customiseFilters
+        app.handle(url: URL(string: "ecency://transfer?to=bob")!)
+        waitUntil { app.nav.top is AppScreenTransfer }
+        XCTAssertTrue(app.nav.top is AppScreenTransfer)
+        XCTAssertNil(app.sheet)
+
+        let signUp = URL(string: "https://ecency.com/signup?referral=bob")!
+        let register = AppSheet.register("bob").id
+        app.sheet = .gallery(["https://images.example/one.jpg"], 0)
+        app.handle(url: signUp)
+        waitUntil { app.sheet?.id == register }
+        XCTAssertEqual(app.sheet?.id, register)
+
+        let tip = AppSheet.tip(PostKey(author: "alice", permlink: "a-post"))
+        app.sheet = tip
+        app.sheetHolds.hold(true, by: ObjectIdentifier(self))
+        app.handle(url: signUp)
+        waitUntil { app.nextSheet != nil }
+        XCTAssertEqual(app.sheet?.id, tip.id)
+        XCTAssertEqual(app.nextSheet?.id, register)
+    }
+
+    /// The screen shows in front of a refused reply, whose text is kept, but a tip with something in it stays.
+    func testAScreenChosenAtAQuestionTakesThePlaceOfAKeptText() {
+        for kept in [false, true] {
+            app.sheet = .tip(PostKey(author: "alice", permlink: "a-post"))
+            app.sheetHolds.hold(true, kept: kept, by: ObjectIdentifier(self))
+            app.giveWay()
+            XCTAssertNotNil(app.sheet)
+            app.giveWay(chosen: true)
+            XCTAssertEqual(app.sheet == nil, kept)
+        }
+    }
+
     func testSwitchingAccountsDropsScreensOfThePreviousOne() throws {
         try storeAccounts(["spike-shell", "spike-other"])
         app = AppContainer(env: env, options: LaunchOptions())

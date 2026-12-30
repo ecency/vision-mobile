@@ -91,9 +91,10 @@ final class LoginTests: XCTestCase {
         @ObservedObject var form: Form
         @ObservedObject var tool: Form
         let words: Bool
+        var kept = false
         var body: some View {
             Color.clear.themedSheet(isPresented: $form.open) {
-                SwiftUI.Text("a form").themedSheet(isPresented: $tool.open) { SwiftUI.Text("a tool over it").holdsSheet(words) }
+                SwiftUI.Text("a form").themedSheet(isPresented: $tool.open) { SwiftUI.Text("a tool over it").holdsSheet(words, kept: kept) }
             }
         }
     }
@@ -105,7 +106,7 @@ final class LoginTests: XCTestCase {
         for words in [false, true] {
             let form = Form(), tool = Form()
             tool.open = false
-            let giveWay = PassthroughSubject<Void, Never>()
+            let giveWay = PassthroughSubject<Bool, Never>()
             let window = UIWindow(windowScene: scene)
             let host = UIHostingController(rootView: WordsHost(form: form, tool: tool, words: words).environment(\.sheetsGiveWay, giveWay))
             window.rootViewController = host
@@ -115,10 +116,34 @@ final class LoginTests: XCTestCase {
             tool.open = true
             await waitUntil { host.presentedViewController?.presentedViewController?.viewIfLoaded?.window != nil }
             XCTAssertNotNil(host.presentedViewController?.presentedViewController)
-            giveWay.send()
+            giveWay.send(false)
             XCTAssertEqual(form.open, words)
             if !words { await waitUntil { host.presentedViewController == nil } }
             XCTAssertEqual(host.presentedViewController != nil, words)
+        }
+    }
+
+    /// A text that is there again the next time stays in front of a link, but not of a screen the user chose at a
+    /// question of the app: they would not see it open.
+    func testAKeptTextGivesWayOnlyToAScreenTheUserChose() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for kept in [false, true] {
+            let form = Form(), tool = Form()
+            tool.open = false
+            let giveWay = PassthroughSubject<Bool, Never>()
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: WordsHost(form: form, tool: tool, words: true, kept: kept).environment(\.sheetsGiveWay, giveWay))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+            tool.open = true
+            await waitUntil { host.presentedViewController?.presentedViewController?.viewIfLoaded?.window != nil }
+            XCTAssertNotNil(host.presentedViewController?.presentedViewController)
+            giveWay.send(false)
+            XCTAssertTrue(form.open)
+            giveWay.send(true)
+            XCTAssertEqual(form.open, !kept)
         }
     }
 

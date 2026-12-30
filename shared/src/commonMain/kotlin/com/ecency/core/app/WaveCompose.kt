@@ -459,6 +459,9 @@ data class WaveComposeState(
     constructor(text: String, imageUrl: String?, isAttaching: Boolean, isSending: Boolean, error: AppError?, errorTitle: String, sent: PostKey?, username: String?) :
         this(text, imageUrl, isAttaching, isSending, error, errorTitle, sent, username, 0)
 
+    /** As [ReplyState.isKept]: the composer is one for the app and keeps what is in it. */
+    val isKept: Boolean get() = !isAttaching && !isVideoUploading && !isSending && unsentImage == null
+
     /** RN: the video button is off while a video is attached or on its way. */
     val canAddVideo: Boolean get() = videoEmbedUrl == null && !isVideoUploading && !isSending
 

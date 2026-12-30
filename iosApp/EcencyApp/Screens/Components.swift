@@ -415,7 +415,7 @@ private struct SaysItIsOpen: ViewModifier {
     func body(content: Content) -> some View {
         content.environment(\.sheetHolds, outerHolds ?? rootHolds ?? ownHolds)
             .onAppear { open.appears(owner) }.onDisappear { open.goes() }
-            .onReceive(giveWay) { if outerHolds == nil, rootHolds == nil, !ownHolds.held { close() } }
+            .onReceive(giveWay) { chosen in if outerHolds == nil, rootHolds == nil, !ownHolds.stays(chosen: chosen) { close() } }
     }
 }
 
@@ -441,13 +441,15 @@ final class OpenSheet: ObservableObject {
 /// What in a sheet, or in one over it, must not go with it: words nobody sent, a picture, a payment, a question that
 /// waits for its answer (`holdsSheet`).
 final class SheetHolds: ObservableObject {
-    private var holders = Set<ObjectIdentifier>()
+    /// Each with whether the sheet has it again when it is opened another time.
+    private var holders = [ObjectIdentifier: Bool]()
 
     var held: Bool { !holders.isEmpty }
 
-    func hold(_ held: Bool, by holder: ObjectIdentifier) {
-        if held { holders.insert(holder) } else { holders.remove(holder) }
-    }
+    /// [chosen]: for a screen the user chose at a question of the app, before which a kept text goes too.
+    func stays(chosen: Bool) -> Bool { chosen ? holders.values.contains(false) : held }
+
+    func hold(_ held: Bool, kept: Bool = false, by holder: ObjectIdentifier) { holders[holder] = held ? kept : nil }
 
     func clear() { holders.removeAll() }
 }
@@ -457,7 +459,7 @@ private struct SheetHoldsKey: EnvironmentKey {
 }
 
 private struct SheetsGiveWayKey: EnvironmentKey {
-    static let defaultValue = PassthroughSubject<Void, Never>()
+    static let defaultValue = PassthroughSubject<Bool, Never>()
 }
 
 extension EnvironmentValues {
@@ -468,7 +470,7 @@ extension EnvironmentValues {
     }
 
     /// `AppContainer.sheetsGiveWay`.
-    var sheetsGiveWay: PassthroughSubject<Void, Never> {
+    var sheetsGiveWay: PassthroughSubject<Bool, Never> {
         get { self[SheetsGiveWayKey.self] }
         set { self[SheetsGiveWayKey.self] = newValue }
     }
@@ -478,9 +480,9 @@ extension EnvironmentValues {
 private final class SheetHolder: ObservableObject {
     private weak var sheet: SheetHolds?
 
-    func hold(_ held: Bool, _ sheet: SheetHolds?) {
+    func hold(_ held: Bool, kept: Bool, _ sheet: SheetHolds?) {
         self.sheet = sheet
-        sheet?.hold(held, by: ObjectIdentifier(self))
+        sheet?.hold(held, kept: kept, by: ObjectIdentifier(self))
     }
 
     deinit { sheet?.hold(false, by: ObjectIdentifier(self)) }
@@ -488,17 +490,19 @@ private final class SheetHolder: ObservableObject {
 
 private struct HoldsSheet: ViewModifier {
     let held: Bool
+    let kept: Bool
     @StateObject private var holder = SheetHolder()
     @Environment(\.sheetHolds) private var sheet
 
     func body(content: Content) -> some View {
-        content.onChange(of: held, initial: true) { _, held in holder.hold(held, sheet) }
+        content.onChange(of: [held, kept], initial: true) { holder.hold(held, kept: kept, sheet) }
     }
 }
 
 extension View {
-    /// While [held], the sheet this view is in stays in front of what someone opens from outside the app.
-    func holdsSheet(_ held: Bool = true) -> some View { modifier(HoldsSheet(held: held)) }
+    /// While [held], the sheet this view is in stays in front of what someone opens from outside the app. [kept]: all of
+    /// it is there again the next time, so it goes before a screen the user chose at a question of the app.
+    func holdsSheet(_ held: Bool = true, kept: Bool = false) -> some View { modifier(HoldsSheet(held: held, kept: kept)) }
 }
 
 /// `isPresented` presentations carry no item.

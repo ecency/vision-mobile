@@ -353,6 +353,7 @@ class QuickReplyToolsTest {
         reply.expand { args = it }
         testScheduler.advanceUntilIdle()
         assertNull(args, "the editor does not open while the image is uploading")
+        assertFalse(reply.current.isKept)
         assertEquals("half a thought", reply.current.text)
         upload.complete(url)
         testScheduler.advanceUntilIdle()
@@ -376,10 +377,12 @@ class QuickReplyToolsTest {
         reply.setText("kept")
         testScheduler.advanceUntilIdle()
         assertFalse(reply.current.notKept)
+        assertTrue(reply.current.isKept)
         full = true
         reply.setText("kept, and more")
         testScheduler.advanceUntilIdle()
         assertTrue(reply.current.notKept)
+        assertFalse(reply.current.isKept, "a screen chosen elsewhere leaves it in front")
         var args: EditorArgs? = null
         reply.expand { args = it }
         testScheduler.advanceUntilIdle()

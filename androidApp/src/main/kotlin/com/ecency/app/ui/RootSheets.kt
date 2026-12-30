@@ -37,12 +37,13 @@ class RootSheets : AutoCloseable {
 
     /**
      * Something from outside (a notification, a link, a widget, a share) opens a screen: what would hide it closes, but
-     * not a text nobody sent, nor a payment.
+     * not a text nobody sent, nor a payment. [chosen]: the user chose the screen at a question
+     * of the app, so a reply whose text is kept goes too.
      */
-    fun giveWay() {
+    fun giveWay(chosen: Boolean = false) {
         vote.close()
         if (tip.peekModel<TipModel>()?.current?.unsent != true) tip.close()
-        if (replying?.current?.unsent != true && !toolHolds) reply.close()
+        if (!toolHolds && replying?.current?.let { !it.unsent || (chosen && it.isKept) } != false) reply.close()
         reading.giveWay()
         video = null
         gallery = null

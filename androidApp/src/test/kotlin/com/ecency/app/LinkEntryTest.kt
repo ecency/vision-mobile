@@ -440,6 +440,37 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** Also a link that leads to a form, a shop or the sign-up; a tip with something in it keeps its place. */
+    @Test
+    fun aLinkToATransferAShopOrTheSignUpTakesThePlaceOfAnOpenSheet() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        val links = listOf(
+            "ecency://transfer?to=bob" to AppScreen.Transfer("transfer", "HIVE", "hive", "bob"),
+            "https://ecency.com/purchase?type=boost&username=bob" to AppScreen.AccountBoost("bob"),
+            "https://ecency.com/signup?referral=bob" to AppScreen.Register("bob"),
+        )
+        for ((url, screen) in links) {
+            scenario.onActivity { nav.sheets.gallery = listOf("https://images.example/one.jpg") to 0; it.handleLink(link(url)) }
+            compose.await("$screen") { idle(); nav.screens.lastOrNull() == screen }
+            assertEquals("$screen shows in front", null, nav.sheets.gallery)
+        }
+
+        var tip by nav.sheets.tip
+        val key = com.ecency.core.api.model.PostKey("alice", "trending-one")
+        scenario.onActivity { nav.reset(); tip = key }
+        compose.await("the tip's account") { idle(); nav.sheets.tip.peekModel<com.ecency.core.app.TipModel>()?.current?.user == "tester" }
+        for ((url, screen) in links) {
+            scenario.onActivity { nav.sheets.tip.peekModel<com.ecency.core.app.TipModel>()!!.setAmount("1"); it.handleLink(link(url)) }
+            compose.await("$screen") { idle(); nav.screens.lastOrNull() == screen }
+            assertEquals(key, tip)
+        }
+        scenario.close()
+    }
+
     /** A reply without a word is no text nobody sent, whatever is open over it; what is typed or waits in the tool is. */
     @Test
     fun aLinkTakesThePlaceOfAnEmptyReplyAndTheToolOverIt() {
