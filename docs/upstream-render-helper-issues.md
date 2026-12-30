@@ -1,7 +1,7 @@
 # Upstream issues found while porting @ecency/render-helper
 
 Found during the native port (oracle: `@ecency/render-helper` 2.5.41). Each item says what the
-native port does instead, so the deviation is deliberate and tested. Status as of 2.6.6 under each.
+native port does instead, so the deviation is deliberate and tested. Status as of 2.6.7 under each.
 
 ## Iframe allow list is skipped by the sanitize-only fallback
 
@@ -253,4 +253,4 @@ render the link as an external one with its `data-href`.
 The web output is as upstream's. The golden cases of a `/created/` link that differ for it are listed in
 `TransformDeviations`.
 
-**Status.** Open upstream (the port of 2.6.6 has it as described).
+**Status.** Open upstream (the port of 2.6.7 has it as described).

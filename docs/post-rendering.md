@@ -20,7 +20,7 @@ mismatches only.
 
 WebView is used only for third-party video players after the user taps a thumbnail.
 
-## Custom rules in the 2.6.6 port
+## Custom rules in the 2.6.7 port
 
 Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port has it
 (`render/methods` unless noted). Goldens: `TransformGoldenTest`; real content: the corpus run.
@@ -61,12 +61,23 @@ Every Ecency-specific rule of `@ecency/render-helper` and where the Kotlin port 
 | (2.5.59, #2195) An `<img` inside another tag's attribute is text the card leaves to the render; the render tier reads the rendered src once (no second entity decode) | `CatchPostImage.markInsideTags`, `matchHtmlImage`, `fromRender` |
 | (2.6.0, vision-web#2232) A 3Speak video's thumbnail when the body has none: its `<author>/<permlink>` from the player address, the `json_metadata.image` choice (permlink match, then a 3Speak CDN image, then the first), the watch API address in its info form and the https thumbnail of its answer | `render/ThreeSpeakThumbnail` (`ThreeSpeakThumbnailTest`, fixtures from `generate-three-speak-fixtures.mjs`) |
 | (2.6.1, vision-web#2291) A `<picture>`'s AVIF source asks the proxy with `format=match`, which may answer a size's first view in WebP; the WebP source stays pinned | `ImageProxy.pictureSources`, `bodyVariant` |
-| (2.6.2) A `<video>` or `<audio>` file on the author's host asks nothing of it before play (`preload="none"`, with controls). The apps have no player for such a file: only its fallback text shows (`BlockBuilderTest.aMediaFileOnTheAuthorsHostLeavesOnlyItsText`) | `sanitize/SanitizeHtml.holdThirdPartyMedia` |
+| (2.6.2) A `<video>` or `<audio>` file on the author's host asks nothing of it before play (`preload="none"`, with controls). The apps have no player for such a file: its text, or its address where it has none, is a link to it (`BlockBuilderTest.aMediaFileOnTheAuthorsHostIsALinkToIt`) | `sanitize/SanitizeHtml.holdThirdPartyMedia` |
 | (2.6.3) One render has a budget for marks and inline notes; the lines of a long paragraph are replaced in place | `markdown/InlineRules.bounded`, `dom/Dom.kt` `replaceChild` |
 | (2.6.4, vision-web#2317) A definition stands in the block of its term. A line without `>` goes on with the quote's paragraph and starts nothing, wherever it stands in the text. The quotes of one render share a budget (`BlockRules.MAX_LINES_AHEAD`) | `markdown/BlockRules.deflist`, `BlockRules.blockquote` |
 | (2.6.5, vision-web#2324) Frames of the players `GONE_PLAYER_REGEX` names are links to the address their author wrote (`https:` before one that starts with `//`), read as every other link; a link to a DTube video stays a link with the text or picture it has. Links to Hive posts on `dapplr.in` open the post as before | `Scanners.isGonePlayer`, `IframeMethod`, `AMethod`, `sanitize/EmbedSrc` |
 | (2.6.6, vision-web#2327) In the text of an HTML block a video's address ends where the address ends: words written directly against it stay, and each of several videos has its player, the pictures of the further ones loaded late. A tag keeps the first 100 attributes, and the sanitizer reads its first 200 words | `Traverse.kt` `TextMethod`, `ImgMethod`, `HtmlStringFixes.MAX_ATTRIBUTES`, `sanitize/SanitizeHtml.shortenedTag` |
 | (2.6.6) The budget of one render counts links, uses of notes, code and tags too, and what a definition adds to the page; 2,000 uses of notes; no mark deeper than 20 links and notes. A document has a limit for tags without an end | `markdown/InlineRules.bounded`, `markdown/Token.kt` `Env.waste`, `dom/XmlDomParser` |
+| (2.6.7, vision-web#2331) Links: a final slash is no part of the post, account or section an address names. An address with a comment behind `#` (`/@author/post#@reader/comment`) opens that comment, and is a card only when its text names it too. An address on a Hive site that names no post or account keeps its address as an outside link. A community link names one of the pages every community has, else its posts | `AMethod`, `Helper.addressedPost`, `Linkify`, `Consts.COMMUNITY_SECTION_LIST` |
+| (2.6.7) Players: the start time of a YouTube link is in the player's address; a pasted YouTube player keeps its start, end and playlist; a Vimeo video that is not listed keeps the hash it needs; a Twitch player gets our site as its `parent`, and a clip or the directory is a link | `Helper.youtubeEmbedSrc`, `Helper.vimeoEmbedSrc`, `IframeMethod`, `Consts.TWITCH_REGEX` |
+| (2.6.7) The text of an HTML block is shown as written (`&lt;b&gt;` stays that text), and the address of a picture in it is read with its `&` | `Traverse.kt` `TextMethod`, `Linkify`, `ImgMethod` |
+| (2.6.7) The file of a `<video>` or `<audio>` can be in a `<source>`: the first one every browser plays, else the first | `VideoMethod.mediaSource`, `sanitize/SanitizeHtml` |
+| (2.6.7) Kept from lists and tables: the first number (`start`), `colspan` and `rowspan` from 2 to 100, the side of a cell (`align`, also a markdown column's `:--:`), the `id` of an item, which a footnote's number jumps to | `sanitize/SanitizeHtml` |
+| (2.6.7) `dir` on a heading, list, table, quote or code that reads the other way than what is around it. The blocks take their direction from their own text by the same rule, which leaves mentions out | `TextDirection`, `List<Block>.directed` (`BlockDirectionTest`) |
+| (2.6.7) A cover in the metadata that is no address of a picture does not hide the picture of the body, in the card and in the picture loaded ahead of it | `CatchPostImage.metaCover`, `usableMetaUrl` |
+
+Not ported from 2.6.7: `idScope`, which tells the ids of several texts on one web page apart. In the apps each text is its
+own list of blocks, and an `#id` link jumps within it (`BlockAnchors`). An account's other pages on ecency.com (a recap)
+open in place on the web only; for the apps upstream gives an outside link too.
 
 RN app rules outside render-helper (`src/components/postHtmlRenderer`): `<center>` to `text-center`
 and span flattening are in `BlockBuilder`; the waves image grid is `BuildOptions.waves`; the waves
@@ -147,6 +158,9 @@ Images
 
 Tables
 - Header cells bold 14pt on `$darkIconColor`, body cells on `$tableTrColor` with 0.5 `$tableBorderColor` borders, padding 10, centered.
+- Beyond RN, as the web: a cell with a side of its own (`align`, a markdown column's `:--` or `--:`) has its text there. A
+  cell over several columns (`colspan`) takes them. Below a cell over several rows (`rowspan`) stand empty cells, so what
+  follows stays in its column (`TableGrid`, `MAX_EMPTY` of them in one table); neither app draws one cell over two rows.
 - More than 3 header columns: horizontal scroll, each column at least content width / 3 - 12.
 - A row is as tall as its tallest cell is drawn, whatever that height is, and a small picture keeps it low (Android
   `TableRow` measures each cell once and draws the boxes over the row; iOS `Grid`).
@@ -169,7 +183,7 @@ Tables
 - Shared `TableLayout.layout` picks the widths from the words each platform measures as drawn (header 14 bold, headings
   at their size, a word partly in code with each part in its font, `@user` / `#tag` as their pill): every distinct word
   of a column up to 40 and the 16 longest of each style beyond (`candidates`), plus 2 so pixel rounding never leaves a
-  word 1 px short; iOS keeps the result per table (one for all parts of a long one). Tests: shared `TableLayoutTest`, Android
+  word 1 px short; iOS keeps the result per table (one for all parts of a long one). Tests: shared `TableLayoutTest`, `TableGridTest`, Android
   `PostBodyTest.aTableColumnIsAtLeastAsWideAsItsLongestWord`, iOS
   `RendererDemoUITests.testAWideTableShowsItsRowsWholeAndFitsItsLongestWord` (which also checks the sideways table
   is as tall as its rows: iOS clipped the header and last rows when a cell wrapped).
@@ -270,8 +284,8 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
   `href` kept only when http(s).
 - Embeds (iframes, video links, `<video>`): the player URL must pass render-helper's
   `EmbedSrc.isAllowedEmbedSrc`. A video link with neither an allowed player nor a valid YouTube id
-  shows its label text only. `<video>` with a non-allowlisted source is dropped as in the RN app
-  (its fallback text shows).
+  shows its label text only. An iframe, `<video>` or `<audio>` of another host is a link to it (RN dropped them), and
+  nothing is asked of that host before a tap.
 - Images: `http`/`https` only. Thumbnails and posters must already be served by the image proxy
   (`images.ecency.com`, `i.ecency.com` or `proxyBase`); others are dropped for the metadata
   fallback, so the reader's device never fetches an author-chosen tracking URL. The address the apps
@@ -296,8 +310,8 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
 | any other `a` with `data-href`/`href` (e.g. `markdown-profile-link`) | `Link` | `External(href)` or `AppUri` |
 | `a` without a (valid) target | its text | |
 | `a.markdown-video-link` (also `-youtube`, `-speak`, `-vimeo`) | block: `Video(embedUrl, thumbnail, youtubeId, startSeconds)`, then any label text; embed = `data-embed-src`, else `data-video-href`, else inner iframe/first child `src` | `Youtube` or `Video` |
-| `iframe` | `Video(src, metadata thumbnail, youtube id from /embed/)` | `Youtube` or `Video` |
-| `video` (`src` or `source`) | `Video` only for an allowlisted player; fallback text shown | `Video` |
+| `iframe` | `Video(src, metadata thumbnail, youtube id from /embed/, start)`; one with a playlist or an end plays by its address; another host a `Link` | `Youtube` or `Video` |
+| `video`, `audio` (`src` or `source`) | `Video` only for an allowlisted player, with its fallback text; else that text, or the address, as a `Link` | `Video` or `External` |
 | `img` | `Image(src, alt)` (an empty alt, which reaches the builder as a bare `alt` or as `alt="alt"`, is none); `link =` the anchor's target only when the image is the anchor's single child (else the gallery, as RN) | link, else gallery |
 | `center`, `div.text-center` | `Container(align Center)` | |
 | `div.text-right` | `Container(align End)` (the RN app ignores it) | |
@@ -305,9 +319,9 @@ invalid value never drops text: the anchor's text stays, without a link (a chip 
 | `div.phishy` | `Container(phishy)` (red text) | |
 | `data-align` left/center/right on `p`, `h*`, `div` | style on the text blocks; a `Container` when the element holds images or embeds | |
 | `div.pull-left`, `div.pull-right`, plain `div` | transparent (not honoured, as in the RN app) | |
-| `blockquote` | `Quote` | |
-| `ul` / `ol` (`start`), `li` | `ListBlock(ordered, start, items)`; content between items joins the item above; a lone `li` is a one-item list | |
-| `table`, `thead`/`tbody`/`tfoot`, `tr`, `th`/`td` | `Table(rows)`, `Cell(header = th)`, one more for each `MAX_COLUMNS` columns; stray content in a row becomes a cell; outside rows it ends the table and later rows start a new one (document order kept) | |
+| `blockquote` | `Quote`; `rtl` where it reads the other way than what is around it, also of a list and a table | |
+| `ul` / `ol` (`start`), `li` | `ListBlock(ordered, start, items)`; an item's `id` is an `Anchor` in it; content between items joins the item above; a lone `li` is a one-item list | |
+| `table`, `thead`/`tbody`/`tfoot`, `tr`, `th`/`td` | `Table(rows)`, `Cell(header = th, align, span)`, one more for each `MAX_COLUMNS` columns; stray content in a row becomes a cell; outside rows it ends the table and later rows start a new one (document order kept) | |
 | `details` / `summary` | `Details(summary, blocks)` (summary only as first child; render-helper's sanitizer strips both today) | |
 | `pre` | `Code(textContent)` | |
 | `hr` | `Rule` | |
@@ -324,7 +338,7 @@ Not done here: the waves trailing-video extraction (not needed, video links are 
 without any author (RN would draw a card that does nothing on tap).
 
 `Blocks.kt` additions: `LinkTarget.AppUri(uri)`. No other fields: render-helper's sanitizer strips
-image sizes, `start`, `colspan` and task-list markup.
+image sizes and task-list markup.
 
 ### Tests
 
@@ -378,7 +392,7 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 | Waves image grid | Done | Done | Switched on for wave bodies in #3787 (it had been ported but never used), drawn as a carousel; hidden mode: one placeholder for the set. |
 | Speak audio player | Done | Done | See "Speak voice posts". The renderer demo ends with a sample player (no stream). |
 | Comment mode (narrower width, paragraph tap toggles menu, low-rated reveal) | Not started | Not started | |
-| RTL paragraphs right aligned | Gap | Gap | Arabic sample renders left aligned on both. |
+| Right to left: the body, and a quote, list or table in it, in the direction of its own text | Done | Done | README "Localization", RTL. Android `RtlLayoutTest`, iOS `RtlLayoutTests`. |
 | Links and chips reachable by screen readers | Done | Done | Android: each LinkAnnotation and chip is its own clickable semantics node. iOS: one text per paragraph plus a VoiceOver custom action per link and chip. |
 | System text size | Done | Done | Android: sp text, chips grow with the label. iOS: Dynamic Type through UIFontMetrics, chips grow, caches keyed by size category. |
 | Chip long-press | Done | Done | Copies the paragraph (does not navigate). |
@@ -387,4 +401,4 @@ named where they exist (`PostBodyTest`, `PostRenderTests`, `RendererDemoUITests`
 
 Preview app switches: Android `adb shell am start -n app.esteem.mobile.android/com.ecency.app.MainActivity --ez showImages false`;
 iOS `xcrun simctl launch <udid> app.esteem.mobile.ios -showImages NO` (and `-skipBlocks N` to start lower in the sample).
-Extra sample blocks for these checks live in `RendererSamples.extras` (GIF, five-column table, justified text, chips, spoiler).
+Extra sample blocks for these checks live in `RendererSamples.extras` (GIF, five-column table, justified text, chips, spoiler, a table with sides and spans, an Arabic quote and list).
