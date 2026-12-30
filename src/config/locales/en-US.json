@@ -2874,6 +2874,7 @@
       "an_earlier_attempt_was": "An earlier attempt was published after this one. Check which version you want to keep.",
       "could_not_check_your": "Could not check your account's posting authority. Check your connection and try again.",
       "this_post_was_changed": "This post was changed elsewhere since you opened it. Copy your text, go back and open it again to edit the latest version.",
+      "could_not_check_whether": "Could not check whether your last update went through, so nothing was sent: try again in a moment.",
       "link_text_placeholder": "Text here"
     },
     "app_error": {

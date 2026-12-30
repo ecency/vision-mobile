@@ -349,7 +349,7 @@ class WalletSends internal constructor(private val env: AppEnvironment) : StateM
      * request, so it stays undecided too, except "Cannot claim that much" (Sentry ECENCY-MOBILE-3VP): whichever
      * transaction claimed it, the reward is gone, and the claim ends as claimed elsewhere.
      */
-    private fun mayHaveReachedSigner(e: Exception): Boolean =
+    internal fun mayHaveReachedSigner(e: Exception): Boolean =
         e !is AuthException.NotSignedIn && e !is AuthException.MissingKey && e !is BroadcastException.InvalidOperation &&
             e !is com.ecency.core.api.InvalidInputException && !(e is AuthException.HiveAuth && (e.signIn || e.reason in DEFINITE_HIVEAUTH)) &&
             !nothingToClaim(e)

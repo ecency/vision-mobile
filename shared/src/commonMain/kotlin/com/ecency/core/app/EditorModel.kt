@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.ChainContent
 import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.broadcast.BroadcastException
 import com.ecency.core.api.broadcast.Comments
@@ -13,6 +14,7 @@ import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.model.str
 import com.ecency.core.api.model.stringList
+import com.ecency.core.auth.AuthException
 import com.ecency.core.editor.BeneficiaryRoute
 import com.ecency.core.editor.BodyMerge
 import com.ecency.core.editor.EditorFormats
@@ -2131,13 +2133,62 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
     }
 
     /**
-     * The edits that went out from here without an answer, as whole texts: the chain may hold any of them or the text
-     * before. A patch is made for one text and garbles another, so the next edit goes whole.
+     * An edit that went out from here without an answer: what its author [wrote], the [edit] that makes, and the [body]
+     * sent for it (a patch or the whole text). [resumes]: signed here, so the same operations again are the same transaction.
      */
-    private val unanswered = mutableListOf<Comment>()
+    private class UnansweredEdit(val wrote: List<Any?>, val edit: Comment, val body: String, val resumes: Boolean)
+
+    /**
+     * The chain may hold any of these or the text before. A patch is made for one text and garbles another, so another
+     * edit goes whole, and only over one of these texts.
+     */
+    private val unanswered = mutableListOf<UnansweredEdit>()
 
     private suspend fun submitEdit(owner: String, s: EditorState): EditorDone {
         val p = post ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
+        val wrote = listOf(s.title, s.body, s.tags, s.thumbUrl, s.videoThumbUrls, aiTools)
+        // nothing changed since: the edit is what was sent, to the letter (the title of a post it links to may be readable only now)
+        val again = unanswered.lastOrNull()?.takeIf { it.wrote == wrote }
+        val edit = again?.edit ?: editOf(owner, p, s)
+        // the text as the chain keeps it: the next edit's patch starts from it
+        var text = if (unanswered.isEmpty()) {
+            // the patch is made against the version loaded here: if the post changed on chain since, it would revert that,
+            // unless it changed into this very edit (sent before by an editor that is gone): nothing is left to send
+            if (changedSinceOpened(owner, p)) env.api.hive.content(owner, p.permlink)?.takeIf { it.holds(edit) }?.body ?: throw changedElsewhere() else null
+        } else {
+            alreadyIn(owner, p, edit)
+        }
+        if (text == null) {
+            val sent = when {
+                // the same transaction; one signed elsewhere would be another, and its patch applied twice
+                again?.resumes == true -> again.body
+                unanswered.isEmpty() -> EditorMeta.editBody(p.body, s.body)
+                else -> s.body
+            }
+            try {
+                broadcast(owner, EditorMeta.editOperations(owner, p.permlink, edit.parentAuthor, edit.parentPermlink, edit.title, sent, edit.jsonMetadata))
+            } catch (e: Exception) {
+                if (mayBeOut(e)) {
+                    again?.let { unanswered -= it }
+                    unanswered += UnansweredEdit(wrote, edit, sent, resumes = (e as? BroadcastException.Network)?.pending != null)
+                }
+                throw e
+            }
+            text = if (sent == s.body) s.body else Js.trim(s.body)
+        }
+        unanswered.clear()
+        val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
+        val edited = p.copy(title = edit.title, body = text, metadata = PostMetadata.parse(Json.parseToJsonElement(edit.jsonMetadata)), updated = now)
+        // hivemind has the edit a moment later: until then its own screen, the thread and the next editor show it all the
+        // same, and so does a post still shown from its local copy (hivemind has not listed it yet)
+        env.api.posts.edited(edited, was = p)
+        if (s.kind != EditorKind.EDIT_REPLY) env.api.posts.updateLocalPost(edited)
+        env.emit(AppEvent.PostChanged(p.key))
+        return EditorDone.Edited(p.key)
+    }
+
+    /** The edit of [p] the editor holds, with its whole text. */
+    private suspend fun editOf(owner: String, p: Post, s: EditorState): Comment {
         val old = JsValue.parse(p.metadata.rawJson) as? JsValue.Obj
         val meta = EditorMeta.extractMetadata(
             s.body, s.thumbUrl, videoThumbUrls = s.videoThumbUrls, fetchRatios = true,
@@ -2147,42 +2198,58 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         aiToolsValue(old?.get("ai_tools"))?.let { meta["ai_tools"] = it }
         val json = EditorMeta.makeJsonMetadataForUpdate(old?.let { EditorMeta.withoutRemovedImages(it, p.body, s.body) }, meta, s.tags) ?: EditorMeta.makeJsonMetadata(meta, s.tags)
         val title = if (s.kind == EditorKind.EDIT_REPLY) "" else s.title
-        val parentPermlink = p.parentPermlink.orEmpty().ifEmpty { p.category }
-        val jsonText = EditorMeta.stringify(json)
-        val edit = Comment(p.parentAuthor.orEmpty(), parentPermlink, owner, p.permlink, title, s.body, jsonText)
-        // the text as the chain keeps it: the next edit's patch starts from it
-        var text: String? = null
-        // the patch is made against the version loaded here: if the post changed on chain since, it would revert that,
-        // unless it changed into what an earlier send from here made of it, whose answer was lost
-        if (changedSinceOpened(owner, p)) {
-            val chain = env.api.hive.content(owner, p.permlink)
-            // a patch leads to the trimmed text
-            fun holds(sent: Comment) = chain != null && (chain.isAsSetBy(sent) || chain.isAsSetBy(sent.copy(body = Js.trim(sent.body))))
-            // this very edit: nothing is left to send
-            if (holds(edit)) text = chain?.body
-            else if (unanswered.none(::holds)) throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
-        }
-        if (text == null) {
-            val sent = if (unanswered.isEmpty()) EditorMeta.editBody(p.body, s.body) else s.body
-            try {
-                broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, sent, jsonText))
-            } catch (e: Exception) {
-                // what a node refused is not on chain
-                if (e !is BroadcastException || e is BroadcastException.Network || e is BroadcastException.Unconfirmed) unanswered += edit
-                throw e
-            }
-            text = if (sent == s.body) s.body else Js.trim(s.body)
-        }
-        unanswered.clear()
-        val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
-        val edited = p.copy(title = title, body = text, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now)
-        // hivemind has the edit a moment later: until then its own screen, the thread and the next editor show it all the
-        // same, and so does a post still shown from its local copy (hivemind has not listed it yet)
-        env.api.posts.edited(edited, was = p)
-        if (s.kind != EditorKind.EDIT_REPLY) env.api.posts.updateLocalPost(edited)
-        env.emit(AppEvent.PostChanged(p.key))
-        return EditorDone.Edited(p.key)
+        return Comment(p.parentAuthor.orEmpty(), p.parentPermlink.orEmpty().ifEmpty { p.category }, owner, p.permlink, title, s.body, EditorMeta.stringify(json))
     }
+
+    /**
+     * After a lost answer, before [edit] goes: its text on chain when it is in already, null when it may go. The chain itself
+     * is asked, since hivemind is behind it: the edit replaces only the text this editor opened or one it sent itself. A
+     * text from elsewhere is never replaced, and nothing goes while nobody can say what is there.
+     */
+    private suspend fun alreadyIn(owner: String, p: Post, edit: Comment): String? {
+        fun unknown() = AppException(AppError(ErrorKind.NETWORK, L.native.editor.couldNotCheckWhether, true, undecided = true))
+        val chain: ChainContent
+        // hivemind may know of a change that the server asked for the chain has not seen yet
+        val listed: Post?
+        try {
+            chain = env.api.hive.content(owner, p.permlink) ?: throw unknown()
+            listed = if (openedFromLocal) null else env.api.posts.getPost(owner, p.permlink, owner, refresh = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "editor.lastUpdate")
+            throw unknown()
+        }
+        val sent = unanswered.map { it.edit }
+        fun Post.reads(title: String, body: String) = (depth > 0 || this.title == title) && Js.trim(this.body) == Js.trim(body)
+        return when {
+            chain.holds(edit) -> chain.body
+            !chain.isAsOpened(p) && sent.none { chain.holds(it) } -> throw changedElsewhere()
+            listed != null && !listed.reads(p.title, p.body) && sent.none { listed.reads(it.title, it.body) } -> throw unknown()
+            else -> null
+        }
+    }
+
+    private fun changedElsewhere() = AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
+
+    /** Whether an edit that failed with [e] may be on chain all the same: not what a node refused or never got, nor one whose signing its author closed. */
+    private fun mayBeOut(e: Exception): Boolean = when (e) {
+        is BroadcastException.Network -> e.undecided || e.pending?.mayHaveLanded != false
+        is BroadcastException.Unconfirmed -> true
+        is BroadcastException -> false
+        is AuthException.Cancelled -> e.mayHaveSigned
+        else -> env.walletSends.mayHaveReachedSigner(e)
+    }
+
+    /** The chain shows what [edit] makes of the post; a patch leads to the trimmed text. */
+    private fun ChainContent.holds(edit: Comment): Boolean = isAsSetBy(edit) || isAsSetBy(edit.copy(body = Js.trim(edit.body)))
+
+    /**
+     * The chain shows [p] as this editor opened it: the whole json_metadata, tags included, as the chain keeps it (the parsed
+     * tags drop repeats). A reply has no title of its own; hivemind may name it after its post.
+     */
+    private fun ChainContent.isAsOpened(p: Post): Boolean =
+        (p.depth > 0 || title == p.title) && body == p.body && (metadata == null || metadata == com.ecency.core.api.json.SafeJson.parseOrNull(p.metadata.rawJson))
 
     /** [p] is not what the chain holds any more: it was edited after this editor opened it. */
     private suspend fun changedSinceOpened(owner: String, p: Post): Boolean {
@@ -2190,9 +2257,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         // opened from this device's copy of a just-published post: hivemind's copy (when it arrives) carries the
         // block's time, never this device's, so the chain itself says whether the text or metadata changed elsewhere
         val chain = env.api.hive.content(owner, p.permlink) ?: return false
-        // the whole json_metadata, tags included, as the chain keeps it (the parsed tags drop repeats)
-        val opened = com.ecency.core.api.json.SafeJson.parseOrNull(p.metadata.rawJson)
-        return chain.title != p.title || chain.body != p.body || (chain.metadata != null && chain.metadata != opened)
+        return !chain.isAsOpened(p)
     }
 
     private suspend fun submitReply(owner: String, s: EditorState): EditorDone {

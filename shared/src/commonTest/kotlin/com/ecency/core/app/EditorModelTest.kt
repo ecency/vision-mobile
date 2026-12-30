@@ -295,6 +295,8 @@ class EditorModelTest {
             .replace("\"json_metadata\":{\"tags\":[\"ecency\",\"old\"],\"app\":\"peakd/1\",\"format\":\"markdown\"}", "\"json_metadata\":${Json.encodeToString(change(sent).toString())}")
     }
 
+    private val longText = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
+
     private fun opNames(ops: JsonArray) = ops.map { it.jsonArray[0].jsonPrimitive.content }
 
     private fun field(ops: JsonArray, index: Int, name: String) = ops[index].jsonArray[1].jsonObject[name]!!.jsonPrimitive.content
@@ -2034,6 +2036,124 @@ class EditorModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(corrected, field(w.ops().last(), 0, "body"), "went in: $wentIn")
             assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done, "went in: $wentIn")
+        }
+    }
+
+    private val sentense = "One more sentense. https://ecency.com/@alice/theirs"
+
+    /** An edit of a long post, with [sentense] at its end, whose update got no answer. */
+    private fun TestScope.triedEdit(w: World): EditorModel {
+        w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+        m.setBody("$longText $sentense", TextSelection(0))
+        w.broadcastAnswer = { throw IllegalStateException("connection reset by peer") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done)
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        w.app.env.ui.clear()
+        return m
+    }
+
+    /** The same edit again is the same transaction, though the title of a post it links to can only be read now: the chain takes it once. */
+    @Test
+    fun anEditSentAgainAfterALostAnswerIsTheSameTransaction() = runTest {
+        val w = World(this)
+        val m = triedEdit(w)
+        val first = w.app.broadcasts().last().params
+        assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+        w.posts["alice/theirs"] = entry("alice", "theirs", "Theirs", "body")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(first, w.app.broadcasts().last().params)
+        assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done)
+    }
+
+    /** The post service is behind and shows the text from before: what another device wrote meanwhile stays. */
+    @Test
+    fun anEditIsNotSentOverATextWrittenElsewhereAfterItsAnswerWasLost() = runTest {
+        for (corrected in listOf(false, true)) {
+            val w = World(this)
+            val m = triedEdit(w)
+            val sent = w.app.broadcasts().size
+            w.contentAnswer = { TestApp.comments(it, entry(user, "my-first-post", "My first post", "$longText Written elsewhere.")) }
+            if (corrected) m.setBody("$longText One more sentence.", TextSelection(0))
+            val text = m.current.body
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, w.app.broadcasts().size, "corrected: $corrected")
+            assertTrue(w.toasts().single().contains("changed elsewhere"))
+            assertNull(m.current.done)
+            assertEquals(text, m.current.body)
+        }
+    }
+
+    @Test
+    fun anEditWaitsWhileNobodyCanSayWhatBecameOfTheOneBefore() = runTest {
+        val changed = entry(user, "my-first-post", "My first post", "$longText Written elsewhere.").replace("\"updated\":\"2026-10-01T00:00:00\"", "\"updated\":\"2026-10-09T00:00:00\"")
+        val unsure = listOf<(World) -> Unit>(
+            { w -> w.contentAnswer = { HttpResult(503, "") } },
+            { w -> w.readsDown = true },
+            // the post service knows of a change that the server asked for the text has not seen yet
+            { w -> w.contentAnswer = { TestApp.comments(it, entry(user, "my-first-post", "My first post", longText)) }; w.posts["$user/my-first-post"] = changed },
+            // the same after the lost edit went in
+            { w ->
+                val op = w.ops().last()[0].jsonArray[1].jsonObject
+                val mine = JsonObject(op + ("body" to kotlinx.serialization.json.JsonPrimitive("$longText $sentense"))).toString()
+                w.contentAnswer = { TestApp.comments(it, mine) }
+                w.posts["$user/my-first-post"] = changed
+            },
+        )
+        for ((i, way) in unsure.withIndex()) {
+            val w = World(this)
+            val m = triedEdit(w)
+            val sent = w.app.broadcasts().size
+            way(w)
+            m.setBody("$longText One more sentence.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, w.app.broadcasts().size, "case $i")
+            assertEquals(listOf(L.native.editor.couldNotCheckWhether), w.toasts(), "case $i")
+            assertNull(m.current.done, "case $i")
+            assertEquals("$longText One more sentence.", m.current.body)
+            // everything answers again
+            w.contentAnswer = null
+            w.readsDown = false
+            w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals("$longText One more sentence.", field(w.ops().last(), 0, "body"), "case $i")
+            assertNotNull(m.current.done, "case $i")
+        }
+    }
+
+    /** A signing window its writer closed sent nothing; only HiveSigner's own page may have sent the edit before it was closed. */
+    @Test
+    fun anEditAfterAClosedSigningWindowIsAPatchUnlessItMayHaveGoneOut() = runTest {
+        for (page in listOf(false, true)) for (corrected in listOf(false, true)) {
+            val w = World(this)
+            w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+            // no token to post with
+            w.app.authBackend.refuse = true
+            val vault = KeyVault(w.app.store)
+            vault.save(if (page) VaultAccount(user, AuthType.HIVE_SIGNER) else VaultAccount(user, AuthType.ACTIVE_KEY, activeKey = GoldenVectors.WIF))
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+            m.setBody("$longText One more sentense.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            val case = "page: $page, corrected: $corrected"
+            assertEquals(page, w.app.env.signing.current.prompt is SigningPrompt.HiveSignerHot, case)
+            assertNotNull(w.app.env.signing.current.prompt, case)
+            w.app.env.signing.cancel()
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.done, case)
+            assertFalse(m.current.isSending, case)
+            vault.save(VaultAccount(user, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$user"))
+            if (corrected) m.setBody("$longText One more sentence.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(!page, field(w.ops().last(), 0, "body").startsWith("@@ -"), case)
+            assertNotNull(m.current.done, case)
         }
     }
 
