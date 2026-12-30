@@ -2724,7 +2724,8 @@
       "decrypt_memo_failed": "This memo cannot be read with the keys on this device.",
       "replaces": "Replaces: {amount}, {schedule}",
       "schedules_unread": "Your scheduled transfers could not be read: a new one replaces any you already have to the same person.",
-      "scam_list_unread": "The list of known scam accounts could not be checked."
+      "scam_list_unread": "The list of known scam accounts could not be checked.",
+      "recipient_unread": "The recipient could not be checked."
     },
     "dapps": {
       "signing_info": "Ecency acts as your Hive signing extension. When a dApp asks you to log in with a browser extension like Keychain, Keeper, or Peak Vault, select that option. Ecency will handle the signing securely.",

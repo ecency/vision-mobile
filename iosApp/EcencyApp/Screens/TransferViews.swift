@@ -192,6 +192,7 @@ struct TransferFormView: View {
                 ForEach(s.suggestions, id: \.self) { (n: String) in Button("@\(n)") { model.pickSuggestion(name: n) }.accessibilityIdentifier("suggestion-\(n)") }
             }
             if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true).accessibilityIdentifier("bad-actor") }
+            if s.recipientFailed { ReadFailedRow(text: tcopy.RECIPIENT_UNREAD, id: "recipient-unread") { model.retryRecipient() } }
             if s.scamUnchecked { ReadFailedRow(text: tcopy.SCAM_LIST_UNREAD, id: "scam-list-unread") { model.retryScamList() } }
             if s.tooManyRecipients { Text(tcopy.ONE_RECIPIENT).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.ONE_RECIPIENT, debounce: true).accessibilityIdentifier("one-recipient") }
             if !s.tokenChoices.isEmpty {
@@ -335,6 +336,7 @@ struct DelegateFormView: View {
                 WalletField(label: tcopy.TO_PLACEHOLDER, text: binding(model.current.recipient) { model.setRecipient(text: $0) }, disabled: s.busy, id: "delegate-to")
                 ForEach(s.suggestions, id: \.self) { n in Button("@\(n)") { model.pickSuggestion(name: n) } }
                 if s.badActor { Text(tcopy.BAD_ACTOR).font(.footnote).foregroundStyle(theme.dangerText).announces(tcopy.BAD_ACTOR, debounce: true) }
+                if s.recipientFailed { ReadFailedRow(text: tcopy.RECIPIENT_UNREAD, id: "recipient-unread") { model.retryRecipient() } }
                 if s.scamUnchecked { ReadFailedRow(text: tcopy.SCAM_LIST_UNREAD, id: "scam-list-unread") { model.retryScamList() } }
                 if let error = s.loadError { ReadFailedRow(text: error.text, id: "delegate-failed") { model.retry() } }
                 if let hp = s.existingHp { Text("\(scopy.ALREADY_DELEGATED)\(bidiValue("@" + s.recipient))  \(bidiValue("\(hp) HP"))").font(.footnote).foregroundStyle(theme.secondary).accessibilityIdentifier("already-delegated") }

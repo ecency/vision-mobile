@@ -136,6 +136,8 @@ data class DelegateState(
     val from: String? = null,
     val recipient: String = "",
     val recipientValid: Boolean = false,
+    /** Whether [recipient] exists could not be asked: [recipientValid] says nothing then ([DelegateModel.retryRecipient]). */
+    val recipientFailed: Boolean = false,
     val suggestions: List<String> = emptyList(),
     val hp: String = "",
     val availableVests: Double? = null,
@@ -336,6 +338,8 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
 
     fun retryScamList() = scope.launch { readScamAccounts() }
 
+    fun retryRecipient() = check(immediate = true)
+
     fun setRecipient(text: String) {
         if (current.busy) return
         changeRecipient(text.trim().lowercase().removePrefix("@"), immediate = false)
@@ -451,11 +455,19 @@ class DelegateModel internal constructor(private val env: AppEnvironment, referr
         lookup?.cancel()
         val name = current.recipient
         // every check reads the recipient's delegation again: review waits for this one's answer, not an earlier one's
-        setState { it.copy(badActor = env.scamAccounts.flags(listOf(name)), existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false) }
+        setState { it.copy(recipientFailed = false, badActor = env.scamAccounts.flags(listOf(name)), existingVests = 0.0, existingHp = null, existingKnown = false, existingRead = false) }
         if (name.isEmpty()) return
         lookup = scope.launch {
             if (!immediate) delay(TransferModel.LOOKUP_DEBOUNCE_MILLIS)
-            val found = runCatching { env.communityApi.lookupAccounts(name, 20) }.getOrDefault(emptyList())
+            val found = try {
+                env.communityApi.lookupAccounts(name, 20)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "delegate.recipient")
+                if (current.recipient == name) setState { it.copy(recipientValid = false, recipientFailed = true, suggestions = emptyList()) }
+                return@launch
+            }
             if (current.recipient != name) return@launch
             val valid = name in found
             setState { it.copy(recipientValid = valid, suggestions = if (valid) emptyList() else found.take(5)) }

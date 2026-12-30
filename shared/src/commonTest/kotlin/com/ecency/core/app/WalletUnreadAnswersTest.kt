@@ -366,6 +366,53 @@ class WalletUnreadAnswersTest {
         }
     }
 
+    // ---- the recipient ----
+
+    /** No answer about a name is not "no such account": the form says so, and Retry asks again without a change to the name. */
+    @Test
+    fun aRecipientThatCouldNotBeCheckedIsSaidWithRetry() = runTest {
+        val lookup = "condenser_api.lookup_accounts"
+        val w = WalletWorld(this)
+        w.rpc["condenser_api.get_vesting_delegations"] = { "[]" }
+        w.rpc["condenser_api.get_chain_properties"] = { """{"account_creation_fee":"3.000 HIVE"}""" }
+        val answer = w.rpc.getValue(lookup)
+        w.rpc[lookup] = { "{}" }
+        val m = transfer(w)
+        assertTrue(m.current.recipientFailed)
+        assertFalse(m.current.nextEnabled)
+        m.retryRecipient()
+        assertFalse(m.current.recipientFailed, "not while it is asked")
+        settle()
+        assertTrue(m.current.recipientFailed)
+        val d = w.env.delegateModel("spike-bob")
+        d.start()
+        settle()
+        d.setHp("10")
+        assertTrue(d.current.recipientFailed)
+        assertFalse(d.current.reviewEnabled)
+        w.rpc[lookup] = answer
+        m.retryRecipient()
+        d.retryRecipient()
+        settle()
+        assertFalse(m.current.recipientFailed)
+        assertTrue(m.current.nextEnabled)
+        assertFalse(d.current.recipientFailed)
+        assertTrue(d.current.reviewEnabled)
+        // a name nobody has is no failed read, and the next name begins anew
+        w.rpc[lookup] = { "{}" }
+        m.setRecipient("spike-carol")
+        d.setRecipient("spike-carol")
+        settle()
+        assertTrue(m.current.recipientFailed && d.current.recipientFailed)
+        w.rpc[lookup] = answer
+        m.setRecipient("spike-nobody")
+        d.setRecipient("spike-nobody")
+        assertFalse(m.current.recipientFailed || d.current.recipientFailed)
+        settle()
+        assertFalse(m.current.recipientFailed || d.current.recipientFailed)
+        assertFalse(m.current.recipientValid || d.current.recipientValid)
+    }
+
     // ---- known scam accounts ----
 
     private val scamList = "raw.githubusercontent.com"

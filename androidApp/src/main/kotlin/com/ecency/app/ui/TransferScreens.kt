@@ -220,6 +220,7 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
                 Suggestions(s.suggestions, model::pickSuggestion)
             }
             if (s.badActor) Warning(TransferCopy.BAD_ACTOR, "badActor")
+            if (s.recipientFailed) ReadFailedRow(TransferCopy.RECIPIENT_UNREAD, "recipientUnread") { model.retryRecipient() }
             if (s.scamUnchecked) ReadFailedRow(TransferCopy.SCAM_LIST_UNREAD, "scamListUnread") { model.retryScamList() }
             if (s.tooManyRecipients) Warning(TransferCopy.ONE_RECIPIENT, "oneRecipient")
             if (s.tokenChoices.isNotEmpty()) {
@@ -363,6 +364,7 @@ fun DelegateForm(model: DelegateModel, onBack: () -> Unit) {
             Field(TransferCopy.TO, s.recipient, model::setRecipient, "delegateTo", enabled = !s.busy, placeholder = TransferCopy.TO_PLACEHOLDER, ltr = true)
             Suggestions(s.suggestions, model::pickSuggestion)
             if (s.badActor) Warning(TransferCopy.BAD_ACTOR, "badActor")
+            if (s.recipientFailed) ReadFailedRow(TransferCopy.RECIPIENT_UNREAD, "recipientUnread") { model.retryRecipient() }
             if (s.scamUnchecked) ReadFailedRow(TransferCopy.SCAM_LIST_UNREAD, "scamListUnread") { model.retryScamList() }
             s.loadError?.let { ReadFailedRow(it.text, "delegateFailed") { model.retry() } }
             s.existingHp?.let { Text(StakeCopy.alreadyDelegatedTo(s.recipient, it), color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.testTag("alreadyDelegated")) }

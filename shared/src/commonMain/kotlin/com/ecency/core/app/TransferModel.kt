@@ -172,6 +172,7 @@ object TransferCopy {
 
     val SCHEDULES_UNREAD: String get() = L.native.transfer.schedulesUnread
     val SCAM_LIST_UNREAD: String get() = L.native.transfer.scamListUnread
+    val RECIPIENT_UNREAD: String get() = L.native.transfer.recipientUnread
 
     fun customSchedule(hours: Int) = L.transfer.customSchedule(hours = hours.toString())
 
@@ -206,6 +207,8 @@ data class TransferState(
     val recipientLocked: Boolean = false,
     /** Every name of [recipient] exists on chain (looked up after a 300 ms pause). */
     val recipientValid: Boolean = false,
+    /** Whether [recipient] exists could not be asked: [recipientValid] says nothing then ([TransferModel.retryRecipient]). */
+    val recipientFailed: Boolean = false,
     val suggestions: List<String> = emptyList(),
     val amount: String = "",
     /** Exact text, null while loading. */
@@ -537,6 +540,8 @@ class TransferModel internal constructor(
 
     fun retryScamList() = scope.launch { readScamAccounts() }
 
+    fun retryRecipient() = checkRecipient(immediate = true)
+
     // ---- send ----
 
     /** RN _onNextPress: exchange memo, low liquidity, then the confirmation. */
@@ -824,7 +829,7 @@ class TransferModel internal constructor(
         lookup?.cancel()
         val text = current.recipient
         val names = WalletOps.recipients(text)
-        setState { it.withWarnings() }
+        setState { it.copy(recipientFailed = false).withWarnings() }
         if (names.isEmpty()) return
         lookup = scope.launch {
             if (!immediate) delay(LOOKUP_DEBOUNCE_MILLIS)
@@ -834,7 +839,8 @@ class TransferModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "transfer.recipient")
-                false
+                if (current.recipient == text) setState { it.copy(recipientValid = false, recipientFailed = true, suggestions = emptyList()) }
+                return@launch
             }
             val suggestions = if (names.size == 1 && !valid) runCatching { env.communityApi.lookupAccounts(names[0], 20) }.getOrDefault(emptyList()) else emptyList()
             // RN: an answer for a recipient that changed meanwhile is ignored

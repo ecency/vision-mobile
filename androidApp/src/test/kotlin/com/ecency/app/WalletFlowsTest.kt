@@ -1000,7 +1000,7 @@ class WalletFlowsTest {
     fun whatAFormCouldNotReadIsSaidWithRetry() {
         val answers = mutableMapOf<String, String>()
         node.extra.let { base ->
-            node.extra = { m, r -> if (m == "condenser_api.get_withdraw_routes" || m == "condenser_api.find_recurrent_transfers") answers[m] else base?.invoke(m, r) }
+            node.extra = { m, r -> if (m == "condenser_api.get_withdraw_routes" || m == "condenser_api.find_recurrent_transfers") answers[m] else answers[m] ?: base?.invoke(m, r) }
         }
         val rest = node.auth.rest
         var scams = 500
@@ -1012,8 +1012,16 @@ class WalletFlowsTest {
         compose.onNodeWithTag("routesUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         until { exists("route:spike-bob") }
         assertFalse(exists("routesUnread"))
+        answers["condenser_api.lookup_accounts"] = "{}"
+        compose.runOnUiThread { navigator.push(AppScreen.Transfer("delegate_vesting_shares", "HP", "hive", "spike-bob")) }
+        until { exists("recipientUnread") }
+        compose.runOnUiThread { navigator.pop() }
+        until { !exists("recipientUnread") }
         compose.runOnUiThread { navigator.push(AppScreen.Transfer("transfer", "HIVE", "hive", "spike-bob")) }
-        until { exists("scamListUnread") }
+        until { exists("scamListUnread") && exists("recipientUnread") }
+        answers.remove("condenser_api.lookup_accounts")
+        compose.onNodeWithTag("recipientUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { !exists("recipientUnread") }
         scams = 200
         compose.onNodeWithTag("scamListUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         until { !exists("scamListUnread") }
