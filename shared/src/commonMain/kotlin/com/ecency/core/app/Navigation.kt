@@ -535,7 +535,7 @@ data class NavEntry(val tab: AppTab?, val screens: List<AppScreen>) {
             is Route.Profile -> screen(AppScreen.Profile(route.author))
             is Route.Feed -> screen(feedScreen(route.source, route.title))
             is Route.Screen -> screen(route.screen)
-            is Route.ExternalBrowser, is Route.VideoPlayer, is Route.AppLink, is Route.Unsupported, is Route.InPage -> null
+            is Route.ExternalBrowser, is Route.VideoPlayer, is Route.AppLink, is Route.Contact, is Route.Unsupported, is Route.InPage -> null
         }
     }
 }

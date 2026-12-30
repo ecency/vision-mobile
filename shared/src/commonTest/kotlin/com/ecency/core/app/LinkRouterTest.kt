@@ -76,6 +76,19 @@ class LinkRouterTest {
     }
 
     @Test
+    fun aMailOrPhoneLinkGoesToTheSystem() {
+        assertEquals<List<Route>>(listOf(Route.Contact("mailto:bob@example.com?subject=Hi"), Route.Contact("tel:+1234567")), targets("[mail](mailto:bob@example.com?subject=Hi) or [call](tel:+1234567)").map(LinkRouter::route))
+        assertIs<Route.Unsupported>(LinkRouter.route(LinkTarget.Contact("https://example.com")))
+        assertIs<Route.Unsupported>(LinkRouter.route(LinkTarget.External("mailto:bob@example.com")))
+        assertNull(NavEntry.from(Route.Contact("tel:+1234567")), "never a screen")
+        // the sheet offers no browser for it, and shows all of it
+        assertEquals("mailto:bob@example.com?subject=Hi", LinkSheet.display("mailto:bob@example.com?subject=Hi"))
+        assertNull(LinkSheet.exploreScreen("mailto:bob@example.com"))
+        assertEquals("Open", LinkSheet.openSystem("tel:+1234567"))
+        assertEquals(LinkSheet.OPEN_SYSTEM, LinkSheet.openSystem("https://example.com"))
+    }
+
+    @Test
     fun maliciousTargetsAreUnsupported() {
         val bad = listOf(
             LinkTarget.External("javascript:alert(1)"),

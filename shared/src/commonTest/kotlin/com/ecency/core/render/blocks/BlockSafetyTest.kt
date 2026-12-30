@@ -46,9 +46,21 @@ class BlockSafetyTest {
         assertEquals(LinkTarget.AppUri("hive://sign/op/x"), SafeTarget.external("hive://sign/op/x"))
         assertEquals(LinkTarget.AppUri("ecency://transfer?to=x"), SafeTarget.external("ecency://transfer?to=x"))
         for (bad in listOf(
-            "web+evil:x", "//evil.com/x", "#top", "/relative", "javascript:alert(1)", "data:text/html,x", "mailto:a@b.c",
-            "tel:+123", "file:///etc/passwd", "intent://x", "https://", "hive://", "hive://a b", "https://a\u0000b.com",
+            "web+evil:x", "//evil.com/x", "#top", "/relative", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "intent://x", "https://", "hive://", "hive://a b", "https://a\u0000b.com",
         )) assertNull(SafeTarget.external(bad), bad)
+    }
+
+    /** RN hands both to the system. What is no address, or a number no one can read, stays text. */
+    @Test
+    fun mailAndPhoneLinksKeepTheirAddress() {
+        for (good in listOf("mailto:a@b.c", "mailto:a@b.c?subject=Hello%20there&body=x", "tel:+1-234.567(8)")) assertEquals(LinkTarget.Contact(good), SafeTarget.external(good))
+        assertEquals(LinkTarget.Contact("mailto:A@b.c"), SafeTarget.external(" MailTo:A@b.c "), "the system matches the scheme in lower case")
+        for (bad in listOf(
+            "mailto:", "mailto:?subject=x", "mailto:a", "mailto:@b.c", "mailto:a@", "mailto:a b@c.d", "mailto:a@\u0430pple.com", "mailto:a\\@b.c", "mailto:a@b.c\nBcc: d@e.f",
+            "tel:", "tel:+", "tel:*21*123#", "tel:%2A21", "tel:12;x=1", "tel:call", "mailto:help@example.com,${"a".repeat(90)}@b.c", "mailto:a@b.c?subject=${"a".repeat(500)}", "tel:${"1".repeat(101)}",
+        )) assertNull(SafeTarget.external(bad), bad)
+        assertEquals(listOf(p(Inline.Link(LinkTarget.Contact("mailto:a@b.c"), listOf(t("Write to us"))))), a("markdown-external-link", "data-href=\"mailto:a@b.c\"", "Write to us"))
+        assertEquals(listOf(p(t("Call"))), a("markdown-external-link", "data-href=\"tel:*21*123#\"", "Call"))
     }
 
     @Test

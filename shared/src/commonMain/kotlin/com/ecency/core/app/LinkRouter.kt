@@ -45,6 +45,9 @@ sealed interface Route {
      */
     data class AppLink(val uri: String) : Route
 
+    /** A mail or phone link ([LinkTarget.Contact]): the link sheet, then the system's mail or phone app. */
+    data class Contact(val uri: String) : Route
+
     /**
      * An `#id` jump within the page being read (#2403): the post screen scrolls ([com.ecency.core.render.blocks.BlockAnchors])
      * before it routes anything; anywhere else nothing happens. Never a new screen.
@@ -77,6 +80,7 @@ object LinkRouter {
             ?.let { Route.VideoPlayer(VideoBox.url(it), target.thumbnail) } ?: unsafe("video")
         is LinkTarget.External -> external(target.url)
         is LinkTarget.AppUri -> appLink(target.uri)
+        is LinkTarget.Contact -> (SafeTarget.external(target.uri) as? LinkTarget.Contact)?.let { Route.Contact(it.uri) } ?: unsafe("contact")
         // a link to another post with a fragment opens that post (at its top)
         is LinkTarget.Anchor -> target.post?.let { route(it) } ?: Route.InPage(target.id)
     }

@@ -148,6 +148,11 @@ sealed interface LinkTarget {
     data class AppUri(val uri: String) : LinkTarget
 
     /**
+     * A `mailto:` or `tel:` link: the link sheet shows it whole, then the system opens it (RN Linking.openURL).
+     */
+    data class Contact(val uri: String) : LinkTarget
+
+    /**
      * An in-post jump (#2403): `#id`, or a link to [post] with `#id` (a jump when [post] is the one being read, else
      * that post opens). The fragment as written, percent-decoded; resolved by [BlockAnchors.resolve]. Never a
      * new screen for the same post.

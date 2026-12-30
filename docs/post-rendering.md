@@ -132,7 +132,7 @@ Links (tap targets)
 - `markdown-author-link`: inline chip with avatar and `@name`. Post: quick profile sheet. Comment: profile screen.
 - `markdown-tag-link` and `markdown-community-link`: `#tag` chip. Community goes to the community screen, other tags to tag results (`data-filter`).
 - `markdown-post-link`: post screen. With `data-is-inline="true"` it is a preview card instead.
-- `markdown-external-link`: link sheet (copy, in-app browser after warning, open externally). `hive://` and `ecency://` go to the link processor. Waves URLs open the post screen.
+- `markdown-external-link`: link sheet (copy, in-app browser after warning, open externally). `hive://` and `ecency://` go to the link processor. `mailto:` and `tel:` show the same sheet, then the mail or phone app opens. Waves URLs open the post screen.
 - `markdown-video-link` and YouTube links: video thumbnail (`img.video-thumbnail`, else first metadata image), 16:9, play button. 3Speak uses 4:3 contain and `layout=mobile`.
 - YouTube in posts plays inline; elsewhere it opens the player sheet.
 
@@ -257,8 +257,9 @@ lines).
 
 render-helper keeps authored `data-*` attributes, so every target is validated in one place. An
 invalid value never drops text: the anchor's text stays, without a link (a chip becomes text).
-- External: `http`/`https` with a host only. `hive://` and `ecency://` become `LinkTarget.AppUri`
-  (new): the app's link processor handles them and must confirm any signing operation.
+- External: `http`/`https` with a host only, never one with a user name or a backslash behind the host. `hive://` and
+  `ecency://` become `LinkTarget.AppUri` (new): the app's link processor handles them and must confirm any signing
+  operation. `mailto:` with an ASCII address (100 characters at most, 500 with its subject and the rest) and `tel:` with digits and separators become `LinkTarget.Contact`.
   `javascript:`, `data:`, `web+...:`, `//host`, `#frag`, relative paths: no target.
 - Author: Hive account rules (3 to 16 chars, dot segments of 3+ that start with a letter, end
   alphanumeric, `[a-z0-9-]`, no `--`). Tag: lower-cased `[a-z0-9-]{1,40}` (render-helper links

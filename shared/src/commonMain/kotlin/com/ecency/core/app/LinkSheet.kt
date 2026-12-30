@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.l10n.L
+import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.url.WebUrl
 
 /**
@@ -28,6 +29,12 @@ object LinkSheet {
         val host = WebUrl.parse(url)?.hostname?.takeIf { it.isNotEmpty() } ?: return url
         return "$url\n$host"
     }
+
+    /** The choice that hands [url] to the system: no browser takes a mail or phone link (RN calls it one all the same). */
+    fun openSystem(url: String): String = if (isWeb(url)) OPEN_SYSTEM else L.native.settings.open
+
+    /** A web page's address, not a mail or phone link. */
+    fun isWeb(url: String): Boolean = SafeTarget.httpUrl(url) != null
 
     /** post.link_explore_warning_desc, then a blank line and the raw URL (RN's dash written as a full stop). */
     fun exploreWarning(url: String) =

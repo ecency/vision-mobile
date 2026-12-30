@@ -281,9 +281,11 @@ class EditorFlowsTest {
     private val host = object : AppHost {
         override val videoCaptures: com.ecency.app.VideoCaptures get() = captures
         override fun openExternal(url: String) {}
+        override fun openMail(url: String): Boolean = mails.add(url)
         override fun toast(text: String) {}
         override fun copy(text: String) {}
     }
+    private val mails: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
 
     /**
@@ -1582,6 +1584,44 @@ class EditorFlowsTest {
         compose.onNodeWithText("Example page", substring = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(12f, centerY)) }
         // an external link asks what to do, as in a post
         waitFor("linkSheet")
+    }
+
+    /** A label may say anything: the sheet shows the whole address before the mail app opens. */
+    @Test
+    fun aMailLinkShowsItsAddressAndOpensTheMailApp() {
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("editorBody").performTextInput("[Write to us](mailto:bob@example.com?subject=Hi)")
+        compose.onNodeWithTag("previewToggle").performClick()
+        waitFor("editorPreview")
+        waitUntil { model().current.preview != null }
+        compose.onNodeWithText("Write to us", substring = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(12f, centerY)) }
+        waitFor("linkSheet")
+        compose.onNodeWithText("mailto:bob@example.com?subject=Hi").assertExists()
+        compose.onNodeWithTag("linkExplore").assertDoesNotExist()
+        compose.onNodeWithTag("linkSystem").performClick()
+        waitUntil { mails.isNotEmpty() }
+        assertEquals(listOf("mailto:bob@example.com?subject=Hi"), mails.toList())
+    }
+
+    /** The sheet shows the address to its end, however long it is. */
+    @Test
+    fun aLongMailLinkIsShownToItsEnd() {
+        launchSignedIn()
+        openEditor()
+        val address = "mailto:bob@example.com?subject=${"Hello+".repeat(60)}&cc=carol@example.com"
+        compose.onNodeWithTag("editorBody").performTextInput("[Write to us]($address)")
+        compose.onNodeWithTag("previewToggle").performClick()
+        waitFor("editorPreview")
+        waitUntil { model().current.preview != null }
+        compose.onNodeWithText("Write to us", substring = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(12f, centerY)) }
+        waitFor("linkSheet")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(address).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals("no line is left out", Int.MAX_VALUE, layouts.single().layoutInput.maxLines)
+        compose.onNodeWithTag("linkSystem").performScrollTo().performClick()
+        waitUntil { mails.isNotEmpty() }
+        assertEquals(listOf(address), mails.toList())
     }
 
     /** An author sees all of a long post, drawn as it is scrolled. */

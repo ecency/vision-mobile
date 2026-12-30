@@ -678,7 +678,8 @@ class MainActivity : FragmentActivity() {
                 prefs.getString("themeMode", null)?.also { prefs.edit().remove("themeMode").apply() }
 
             override fun openMail(url: String): Boolean = runCatching {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse(url)))
+                val action = if (url.startsWith("tel:")) android.content.Intent.ACTION_DIAL else android.content.Intent.ACTION_SENDTO
+                startActivity(android.content.Intent(action, android.net.Uri.parse(url)))
             }.isSuccess
 
             override fun openStoreListing() {
