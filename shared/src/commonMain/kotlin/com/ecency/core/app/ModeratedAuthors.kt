@@ -18,8 +18,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * Read again once [STALE_MILLIS] old, on the monotonic clock. A list that fails (the RPC client has already tried the
  * other nodes) or answers something that is not a list leaves the other in force, and that list's names of its last
- * answer stay: an outage is not a delisting. When both fail the last names stay and a thread opened [RETRY_MILLIS] later asks
- * again (web asks on the next thread; every thread would then wait for the failing nodes again). The read runs in
+ * answer stay: an outage is not a delisting. When both fail, or one that never answered has no names to stay, a thread
+ * opened [RETRY_MILLIS] later asks again (web asks on the next thread; every thread would then wait for the failing nodes
+ * again). The read runs in
  * [scope], shared by every thread asking meanwhile: a thread that stops waiting or closes does not stop it. Main thread.
  */
 class ModeratedAuthors internal constructor(
@@ -56,7 +57,7 @@ class ModeratedAuthors internal constructor(
         LISTS.zip(results).forEach { (list, names) -> if (names != null) perList[list] = names.toSet() }
         val fresh = perList.values.flatten().toSet()
         last = fresh
-        dueAt = monotonicMillis() + STALE_MILLIS
+        dueAt = monotonicMillis() + if (perList.size < LISTS.size) RETRY_MILLIS else STALE_MILLIS
         return fresh
     }
 
@@ -73,7 +74,7 @@ class ModeratedAuthors internal constructor(
         /** The lists change a few times a day; an account taken off a list shows normally again after this (web). */
         const val STALE_MILLIS = 10 * 60 * 1000L
 
-        /** After both lists failed: read again on a thread opened this much later, not on every one. */
+        /** After both lists failed, or one that never answered yet: read again on a thread opened this much later, not on every one. */
         const val RETRY_MILLIS = 60 * 1000L
 
         private val LISTS = listOf("ecency" to "muted", "hiveio" to "blacklisted")
