@@ -257,6 +257,113 @@ final class DappBrowserTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.scroller(in: $0) }.first
     }
 
+    /// Runs [script] in the page after this call returned: the page stands still while a question of it is open.
+    private func later(_ web: WKWebView, _ script: String) async throws {
+        _ = try await web.evaluateJavaScript("window.heard = 'nothing'; setTimeout(function () { \(script) }, 0); 1")
+    }
+
+    /// What the page wrote down once its script went on.
+    private func heard(_ web: WKWebView) async throws -> String? {
+        for _ in 0..<100 {
+            let word = try await web.evaluateJavaScript("String(window.heard)") as? String
+            if word != "nothing" { return word }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return nil
+    }
+
+    /// JavaScript alert and confirm: the page hears what the user answered.
+    func testAPageHearsTheAnswerToItsQuestion() async throws {
+        let web = await show()
+        try await later(web, "alert('Saved'); window.heard = 'closed'")
+        await waitUntil { self.views.question != nil }
+        var asked = try XCTUnwrap(views.question)
+        XCTAssertEqual(asked.kind, .alert)
+        XCTAssertEqual(asked.site, "dapp.example", "the site is named by WebKit, not by the page")
+        XCTAssertEqual(asked.message, "Saved")
+        views.answer(asked, "")
+        XCTAssertNil(views.question)
+        var word = try await heard(web)
+        XCTAssertEqual(word, "closed")
+
+        for (answer, expected) in [("" as String?, "true"), (nil, "false")] {
+            try await later(web, "window.heard = confirm('Delete it?')")
+            await waitUntil { self.views.question != nil }
+            asked = try XCTUnwrap(views.question)
+            XCTAssertEqual(asked.kind, .confirm)
+            views.answer(asked, answer)
+            views.answer(asked, "a second answer is none")
+            word = try await heard(web)
+            XCTAssertEqual(word, expected)
+        }
+    }
+
+    /// JavaScript prompt.
+    func testAPageHearsTheTextItAskedFor() async throws {
+        let web = await show()
+        for (answer, expected) in [("my list" as String?, "my list"), (nil, "null")] {
+            try await later(web, "window.heard = prompt('Name?', 'list 1')")
+            await waitUntil { self.views.question != nil }
+            let asked = try XCTUnwrap(views.question)
+            XCTAssertEqual(asked.kind, .prompt)
+            XCTAssertEqual(views.typed, "list 1")
+            views.answer(asked, answer)
+            let word = try await heard(web)
+            XCTAssertEqual(word, expected)
+        }
+    }
+
+    /// A page that asks in a loop does not keep the browser's own buttons out of reach.
+    func testAPageThatAsksWithoutEndIsAnsweredForTheUser() async throws {
+        let web = await show()
+        try await later(web, "var n = 0; while (confirm('Again?')) { n += 1 }; window.heard = n")
+        for _ in 0..<DappWebViews.maxInARow {
+            await waitUntil { self.views.question != nil }
+            views.answer(try XCTUnwrap(views.question), "")
+        }
+        let count = try await heard(web)
+        XCTAssertEqual(count, "\(DappWebViews.maxInARow)")
+        XCTAssertNil(views.question)
+        // quiet for a moment, it may ask again
+        try await Task.sleep(nanoseconds: UInt64((DappWebViews.rowGap + 0.5) * 1_000_000_000))
+        try await later(web, "alert('Saved')")
+        await waitUntil { self.views.question != nil }
+        XCTAssertNotNil(views.question)
+    }
+
+    /// The request to sign keeps the screen: a page cannot ask over it.
+    func testAPageCannotAskOverTheRequestToSign() async throws {
+        _ = try await env.session.loginWithKey(username: "spike-alice", secret: FakeHiveTransport.password)
+        let web = await show()
+        await waitUntil { self.model.current.prompt != nil }
+        XCTAssertNotNil(model.current.prompt, "the demo page asks for a vote")
+        try await later(web, "window.heard = confirm('Press Confirm')")
+        let word = try await heard(web)
+        XCTAssertEqual(word, "false")
+        XCTAssertNil(views.question)
+    }
+
+    /// WebKit ends the app when a question is never answered: closing the page answers it.
+    func testClosingThePageAnswersItsQuestion() async throws {
+        let web = await show()
+        try await later(web, "confirm('Stay?')")
+        await waitUntil { self.views.question != nil }
+        XCTAssertNotNil(views.question)
+        XCTAssertTrue(model.home())
+        views.retain(Set(model.current.tabs.map { $0.id }))
+        XCTAssertNil(views.question)
+    }
+
+    func testAnAppThatIsLockedShowsNoQuestionOfAPage() async throws {
+        views.closeAll()
+        views = DappWebViews(model: model, isBusy: { true })
+        let web = await show()
+        try await later(web, "window.heard = confirm('Delete it?')")
+        let word = try await heard(web)
+        XCTAssertEqual(word, "false")
+        XCTAssertNil(views.question)
+    }
+
     func testHomeClosesThePageAndTheNextPickLoads() async {
         let web = await show()
         let left = model.current.activeTabId
