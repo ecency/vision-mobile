@@ -182,7 +182,7 @@ class ProPurchases internal constructor(private val env: AppEnvironment) : State
 
     /**
      * Asks for [user]'s own membership after each of [waits], until it shows or its purchase was seen or forgotten; about an
-     * extension until its end date moved, also when the buyer closed the welcome. One older than [KEPT_MILLIS] ends with
+     * extension until the paid year shows ([yearShows]), also when the buyer closed the welcome. One older than [KEPT_MILLIS] ends with
      * the first answer, whatever it says; the phone's clock alone ends nothing.
      */
     private fun look(user: String, waits: List<Long>) {
@@ -191,7 +191,7 @@ class ProPurchases internal constructor(private val env: AppEnvironment) : State
         looking[user] = scope.launch {
             for (wait in waits) {
                 delay(wait)
-                val shows = env.proMembers.isPro(user) && (extended == null || moved(user, extended.endedBefore))
+                val shows = env.proMembers.isPro(user) && (extended == null || yearShows(user, extended))
                 if (paid(user) == null && (extended == null || shows)) break
                 if (!shows && !asked(user)) continue
                 paid(user)?.let { if (abs(env.nowMillis() - it.atMillis) >= KEPT_MILLIS) clear(user) }
@@ -199,7 +199,14 @@ class ProPurchases internal constructor(private val env: AppEnvironment) : State
         }
     }
 
-    private fun moved(user: String, before: Long?): Boolean = before != null && env.proMembers.endsAt(user).let { it != null && it != before }
+    /**
+     * The end date has the year of [extension] in it: it moved or, when nobody could say the one before, it lies a year after
+     * the payment. An earlier one cannot have it.
+     */
+    private fun yearShows(user: String, extension: ProPurchase): Boolean {
+        val ends = env.proMembers.endsAt(user) ?: return false
+        return if (extension.endedBefore != null) ends != extension.endedBefore else ends - extension.atMillis >= YEAR_MILLIS
+    }
 
     private fun paid(user: String): ProPurchase? = of(user)?.takeIf { it.progress == ProProgress.DELIVERED }
 
@@ -226,6 +233,9 @@ class ProPurchases internal constructor(private val env: AppEnvironment) : State
 
         /** How long a payment without a membership counts as activating: by then the order did not go through, and Pro is offered again. */
         const val KEPT_MILLIS = 24L * 60 * 60 * 1000
+
+        /** The year an extension adds, less a day: the phone's clock tells when it was paid. */
+        private const val YEAR_MILLIS = 364L * 24 * 60 * 60 * 1000
     }
 }
 
@@ -323,13 +333,16 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
         }
     }
 
-    /** The sheet's retry: whatever did not answer is asked again. */
+    /**
+     * The sheet's retry, and each of its openings: whatever did not answer is asked again, the account's own status also when
+     * the public list names it (only the status has the end date). What is known stays on screen meanwhile.
+     */
     fun reload() {
         if (current.price == null) loadPrice()
-        if (current.memberKnown || membershipJob?.isActive == true) return
+        if (current.account?.let(env.proMembers::hasOwnStatus) != false || membershipJob?.isActive == true) return
         env.proMembers.ensureLoaded()
         membershipReadFor = null
-        setState { it.copy(memberFailed = false) }
+        if (!current.memberKnown) setState { it.copy(memberFailed = false) }
         readMembership()
     }
 

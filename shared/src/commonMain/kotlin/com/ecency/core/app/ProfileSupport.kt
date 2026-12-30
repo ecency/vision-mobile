@@ -72,7 +72,10 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
      * Whether it is known if [username] is a member: from the account's own status, or because the list names it. That the
      * list lacks it counts only when its own status could not be read ([ownFailed]): the list may be an old copy.
      */
-    internal fun isMemberKnown(username: String, ownFailed: Boolean): Boolean = username.lowercase() in ends.value || isPro(username) || ownFailed && loaded
+    internal fun isMemberKnown(username: String, ownFailed: Boolean): Boolean = hasOwnStatus(username) || isPro(username) || ownFailed && loaded
+
+    /** Whether [username]'s own status answered. */
+    internal fun hasOwnStatus(username: String): Boolean = username.lowercase() in ends.value
 
     /** When [username]'s membership ends, by its own status. */
     internal fun endsAt(username: String): Long? = ends.value[username.lowercase()]
