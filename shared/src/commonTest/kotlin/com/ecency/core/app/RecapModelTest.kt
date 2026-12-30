@@ -271,6 +271,26 @@ class RecapModelTest {
     }
 
     @Test
+    fun aRunThatMayHaveBeenChargedOutlivesARefusalOfItsSecondRequest() = runTest {
+        val w = World(this)
+        w.answer = { throw IllegalStateException("connection lost") }
+        val m = w.recap()
+        m.summarize()
+        w.idle()
+        w.answer = { HttpResult(429, """{"error":"rate_limited"}""") }
+        m.summarize()
+        w.idle()
+        assertEquals(UiCopy.ERROR_RATE_LIMIT, m.current.alert)
+        assertTrue(m.current.unresolved)
+        assertEquals(PaidCopy.CHECK_AGAIN, m.current.label)
+        w.answer = null
+        m.summarize()
+        w.idle()
+        assertEquals(setOf("key-1-abcdef"), w.paid.map { it["idempotency_key"]!!.jsonPrimitive.content }.toSet())
+        assertEquals("A short summary.", m.current.summary)
+    }
+
+    @Test
     fun theUnansweredRunIsRestoredWhenThePostIsOpenedAgain() = runTest {
         val w = World(this)
         w.answer = { throw IllegalStateException("connection lost") }

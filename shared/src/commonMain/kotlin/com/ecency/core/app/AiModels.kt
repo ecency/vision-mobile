@@ -58,9 +58,21 @@ internal class PaidFlow<T>(
     var stored: Boolean = true
         private set
 
+    /**
+     * A request for this intent may have been taken: it got no answer or "in progress", or it went out in an earlier run
+     * of the app. A refusal of a later one (too many requests, too few points, a page of the edge) says nothing about
+     * that one, so it does not end the intent: the next run would have a new key and could be charged once more.
+     */
+    var mayBeCharged: Boolean = false
+        private set
+
     /** The unfinished intent from an earlier run of the app, if any. */
     suspend fun restore(): PaidIntent? {
-        if (intent == null) intent = env.paidIntents.load(owner, kind, scope())
+        if (intent == null) {
+            val earlier = env.paidIntents.load(owner, kind, scope())
+            intent = earlier
+            mayBeCharged = earlier != null && earlier.held == null
+        }
         intent?.takeIf { it.answer != null && answer() == null }?.let { unreadable ->
             // what was kept cannot be used any more (the image is not on this image host): asked for again while that is free
             val again = unreadable.copy(answer = null)
@@ -91,10 +103,18 @@ internal class PaidFlow<T>(
         val current = intent?.let { if (it.held == null) it else asked(it) } ?: env.paidIntents.begin(owner, kind, scope(), payload()).let { (created, ok) ->
             stored = ok
             intent = created
+            mayBeCharged = false
             created
         }
         answer()?.let { return PaidOutcome.Delivered(it) }
-        val outcome = runner.ask(current, onPending)
+        var taken = mayBeCharged
+        // also when nobody waits for the answer any more
+        mayBeCharged = true
+        val outcome = runner.ask(current) {
+            taken = true
+            onPending()
+        }
+        mayBeCharged = taken || outcome !is PaidOutcome.Refused
         if (keepsAnswer && outcome is PaidOutcome.Delivered) {
             // the payer may be away by now (another account): theirs all the same when they are back
             val answered = current.copy(answer = outcome.json)
@@ -104,7 +124,7 @@ internal class PaidFlow<T>(
         }
         // A result that came back after the payer switched away is not settled: the intent stays stored, so the
         // payer finds "Check again" on return and fetches the same answer with the same key.
-        if (ends(outcome) && !(outcome is PaidOutcome.Delivered && !ownerSignedIn())) settle()
+        if (ends(outcome) && !(outcome is PaidOutcome.Delivered && !ownerSignedIn()) && !(taken && isAboutThisRequestOnly(outcome))) settle()
         return outcome
     }
 
@@ -112,6 +132,7 @@ internal class PaidFlow<T>(
     private suspend fun asked(waiting: PaidIntent): PaidIntent {
         val now = waiting.copy(held = null, createdMillis = env.nowMillis())
         intent = now
+        mayBeCharged = false
         stored = env.paidIntents.save(now, scope())
         return now
     }
@@ -119,7 +140,11 @@ internal class PaidFlow<T>(
     /** A new intent that waits unsent, for [reason], until [ask] sends it ([PaidIntent.held]). */
     fun hold(payload: JsonObject, reason: String) {
         intent = env.paidIntents.hold(owner, kind, scope(), payload, reason)
+        mayBeCharged = false
     }
+
+    /** [refusal], the answer of [ask], ended the run: the next one is new. Else its result can still be asked for. */
+    fun isOver(refusal: PaidOutcome.Refused): Boolean = intent == null && refusal.status != PaidCalls.ACCOUNT_CHANGED
 
     /** The account that pays for this intent is the one signed in now. */
     fun ownerSignedIn(): Boolean = env.session.current.username == owner
@@ -142,6 +167,10 @@ internal class PaidFlow<T>(
             is PaidOutcome.Refused -> outcome.status != 401 && outcome.status != 403 && outcome.status != PaidCalls.ACCOUNT_CHANGED
             is PaidOutcome.Pending, PaidOutcome.Unknown -> false
         }
+
+        /** A refusal at the door (4xx), whatever became of an earlier request. 422 (content policy) and the 500s the server names speak about the run itself. */
+        private fun isAboutThisRequestOnly(outcome: PaidOutcome<*>): Boolean =
+            outcome is PaidOutcome.Refused && outcome.status in 400..499 && outcome.status != 422
     }
 }
 
@@ -495,7 +524,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
                 is PaidOutcome.Pending -> setState { it.copy(running = false, unresolved = true, notice = PaidCopy.PENDING) }
                 PaidOutcome.Unknown -> setState { it.copy(running = false, unresolved = true, notice = if (f.stored) PaidCopy.UNKNOWN else PaidCopy.UNKNOWN + " " + PaidCopy.NOT_STORED) }
                 is PaidOutcome.Refused -> {
-                    val ended = PaidFlow.endsIntent(outcome)
+                    val ended = f.isOver(outcome)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
                         401, 403 -> PaidCopy.SIGN_IN_AGAIN
@@ -835,7 +864,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
                 is PaidOutcome.Pending -> setState { it.copy(running = false, unresolved = true, notice = PaidCopy.PENDING) }
                 PaidOutcome.Unknown -> setState { it.copy(running = false, unresolved = true, notice = if (f.stored) PaidCopy.UNKNOWN else PaidCopy.UNKNOWN + " " + PaidCopy.NOT_STORED) }
                 is PaidOutcome.Refused -> {
-                    val ended = PaidFlow.endsIntent(outcome)
+                    val ended = f.isOver(outcome)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
                         401, 403 -> PaidCopy.SIGN_IN_AGAIN

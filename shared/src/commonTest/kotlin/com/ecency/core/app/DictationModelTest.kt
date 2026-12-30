@@ -282,6 +282,32 @@ class DictationModelTest {
         assertEquals(listOf("start", "stop"), w.recorder.events, "nothing was recorded again")
     }
 
+    /** The clip may be paid for: a refusal of the second request drops neither it nor its key, and never says "not charged". */
+    @Test
+    fun aClipThatMayHaveBeenChargedOutlivesARefusalOfItsSecondRequest() = runTest {
+        val w = World(this)
+        val m = w.sheet(w.editor())
+        w.answers += ::down
+        m.main()
+        w.pass(2_000)
+        m.main()
+        w.idle()
+        for (status in listOf(400, 402, 413, 429)) {
+            w.answers += { HttpResult(status, "<html>") }
+            m.main()
+            w.idle()
+            assertEquals(1, w.recorder.files.size, "$status")
+            assertEquals(DictationState.Retry.CHECK, m.current.retry, "$status")
+            assertNotNull(m.current.alert)
+            m.clearAlert()
+        }
+        m.main()
+        w.idle()
+        assertEquals(setOf("key-1-abcdef"), w.uploads.map { w.field(it, "idempotency_key") }.toSet())
+        assertEquals(1, m.current.segments)
+        assertTrue(w.recorder.files.isEmpty())
+    }
+
     /** A clip whose paid request has no answer: the stored request and the file both wait. */
     private fun waiting(w: World): DictationModel {
         val m = w.sheet(w.editor())

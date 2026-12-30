@@ -574,6 +574,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     }
                     val retry = when {
                         !kept -> null
+                        // the clip may be paid for: only asked about, never "Try again"
+                        f.mayBeCharged -> DictationState.Retry.CHECK
                         outcome.status == 402 || outcome.status == 429 || outcome.status >= 500 -> DictationState.Retry.TRY
                         else -> DictationState.Retry.CHECK
                     }

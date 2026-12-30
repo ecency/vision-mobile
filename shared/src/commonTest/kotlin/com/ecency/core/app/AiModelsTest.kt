@@ -892,6 +892,101 @@ class AiModelsTest {
         assertEquals(cases.size, w.keysSent().toSet().size, "a new run after a refusal has a new key")
     }
 
+    /** A refusal of "Check again" says nothing about the request before it: only a word about that one ends the run. */
+    @Test
+    fun aRunThatMayHaveBeenChargedOutlivesARefusalOfItsSecondRequest() = runTest {
+        val refusals = listOf(
+            HttpResult(402, """{"error":"insufficient_points","required":5,"available":1.5}"""), HttpResult(429, """{"error":"rate_limited"}"""),
+            HttpResult(429, "<html>"), HttpResult(400, "bad request"), HttpResult(404, ""), HttpResult(413, "<html>"),
+        )
+        // what came before: no answer, "in progress" until the app stopped asking, or an earlier run of the app
+        for (before in listOf("lost", "pending", "restored")) {
+            val storage = InMemoryDraftStorage()
+            var w = World(this, storage)
+            var m = w.assist(w.editor())
+            if (before == "pending") repeat(PaidCalls.MAX_POLLS + 1) { w.answers += { HttpResult(409, """{"error":"in_progress"}""") } } else w.answers += ::down
+            m.submit()
+            w.idle()
+            assertTrue(m.current.unresolved, before)
+            if (before == "restored") {
+                w = World(this, storage)
+                m = w.assist(w.editor(), action = null)
+            }
+            for (answer in refusals) {
+                w.answers += { answer }
+                m.submit()
+                w.idle()
+                assertTrue(m.current.unresolved, "$before, then ${answer.status}")
+                assertEquals(PaidCopy.CHECK_AGAIN, m.current.submitLabel)
+                assertNotNull(m.current.alert, "the reason is said")
+                assertNotNull(m.current.notice, "and what still waits")
+                assertNotNull(w.app.env.paidIntents.load(user, AiAssistModel.KIND, "new"), "$before, then ${answer.status}")
+                m.clearAlert()
+            }
+            m.submit()
+            w.idle()
+            assertEquals(setOf("key-1-abcdef"), w.keysSent().toSet(), "$before: never a second charge")
+            assertEquals("Improved text", m.current.result?.output)
+        }
+    }
+
+    @Test
+    fun aRefusalWhileARunIsBeingAskedForKeepsItToo() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        w.answers += { HttpResult(409, """{"error":"in_progress","retry_after":5}""") }
+        w.answers += { HttpResult(429, "") }
+        m.submit()
+        w.idle()
+        assertEquals(2, w.paid.size)
+        assertTrue(m.current.unresolved, "it was taken: its result is still to be fetched")
+        val image = w.image(w.editor())
+        w.answers += { HttpResult(202, """{"error":"delivery_pending","retry_after":5}""") }
+        w.answers += { HttpResult(429, "") }
+        image.generate()
+        w.idle()
+        assertTrue(image.current.unresolved)
+        val key = w.keysSent().last()
+        image.generate()
+        w.idle()
+        assertEquals(key, w.keysSent().last())
+        assertEquals("https://images.example/ai/one.png", image.current.resultUrl)
+    }
+
+    /** What the server says about the request itself still ends it, and nobody is held to a key: giving up is always there. */
+    @Test
+    fun aCheckedRunEndsWhenTheServerSettlesItOrTheUserGivesUp() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        for (settled in listOf(HttpResult(500, """{"error":"generation_failed"}"""), HttpResult(503, """{"error":"ai_unavailable"}"""), HttpResult(422, """{"error":"content_policy"}"""))) {
+            w.answers += ::down
+            m.submit()
+            w.idle()
+            w.answers += { settled }
+            m.submit()
+            w.idle()
+            assertFalse(m.current.unresolved, "${settled.status}")
+            assertNull(m.current.notice)
+            assertNull(w.app.env.paidIntents.load(user, AiAssistModel.KIND, "new"))
+        }
+        assertEquals(3, w.keysSent().toSet().size)
+        w.answers += ::down
+        m.submit()
+        w.idle()
+        w.answers += { HttpResult(402, "") }
+        m.submit()
+        w.idle()
+        m.giveUp()
+        w.idle()
+        assertFalse(m.current.unresolved)
+        // the next run is a new request, and its own refusal ends it as before
+        w.answers += { HttpResult(429, "") }
+        m.submit()
+        w.idle()
+        assertFalse(m.current.unresolved)
+        assertEquals(5, w.keysSent().toSet().size)
+    }
+
     @Test
     fun aBareServerErrorOrAnUnreadableAnswerIsUnknownNotAFailure() = runTest {
         val w = World(this)
