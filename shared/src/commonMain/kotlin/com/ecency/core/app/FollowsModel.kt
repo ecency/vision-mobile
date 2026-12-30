@@ -29,7 +29,7 @@ data class FollowsState(
 
     /** RN filters the loaded rows by name (case-insensitive substring). */
     val visible: List<FriendRow>
-        get() = if (query.isEmpty()) rows else query.uppercase().let { q -> rows.filter { it.name.uppercase().contains(q) } }
+        get() = if (query.isEmpty()) rows else query.removePrefix("@").uppercase().let { q -> rows.filter { it.name.uppercase().contains(q) } }
 
     /** RN list empty states: "User is not found." or "Fail!: <message>". */
     val emptyText: String?
@@ -43,10 +43,9 @@ data class FollowsState(
 
 /**
  * Followers or following of an account (RN followsContainer over the SDK's getFriendsInfiniteQueryOptions):
- * pages of 100 names from `condenser_api.get_followers` / `get_following`, then their profiles from
- * `bridge.get_profiles` for reputation. Differences from RN: the next page starts from the last NAME of the
- * follow list (the SDK used the last profile, so a missing profile ended or shifted paging), and the node's
- * inclusive start row is not shown twice.
+ * pages of 100 names from `condenser_api.get_followers` / `get_following`. Every name has its row, as in the SDK, also
+ * one without a profile. Differences: the profiles are not read, since a row shows the name and the picture alone, and
+ * the node's inclusive start row is not shown twice.
  */
 class FollowsModel internal constructor(
     private val env: AppEnvironment,
@@ -56,9 +55,6 @@ class FollowsModel internal constructor(
 ) : StateModel<FollowsState>(FollowsState(username, following, count), env.dispatchers) {
     private var job: Job? = null
     private var cursor: String? = null
-
-    /** Every name the pages had since the last reload, those without a profile included. */
-    private val seen = mutableSetOf<String>()
 
     fun start() {
         if (current.loaded || job?.isActive == true) return
@@ -82,40 +78,31 @@ class FollowsModel internal constructor(
 
     private fun load(reset: Boolean) {
         job?.cancel()
-        if (reset) {
-            cursor = null
-            seen.clear()
-        }
+        if (reset) cursor = null
         setState { it.copy(isLoading = reset, isLoadingMore = !reset, error = null, rows = if (reset) emptyList() else it.rows) }
         job = scope.launch {
             try {
                 val s = current
+                val had = s.rows.mapTo(mutableSetOf()) { it.name }
                 var names = emptyList<String>()
-                var rows = emptyList<FriendRow>()
-                // a round with nobody new is the end of the list
-                var news = false
+                var fresh = emptyList<String>()
                 for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
                     val start = cursor
                     names = env.api.hive.follows(s.username, s.following, start, PAGE_SIZE)
                     // without the start row, which the node repeats
-                    val fresh = names.distinct().filter { it !in seen }
-                    val profiles = env.api.hive.profiles(fresh).associateBy { it.name }
-                    // the node's order; accounts without a profile (deleted or not yet indexed) are left out, as the SDK
-                    rows = fresh.mapNotNull { n -> profiles[n]?.let { FriendRow(it.name, it.reputation, it.active) } }
-                    // only now: a page whose profiles did not load is read again
-                    seen += fresh
-                    news = news || fresh.isNotEmpty()
+                    fresh = names.distinct().filter { it !in had }
                     cursor = names.lastOrNull() ?: start
-                    // past a page of only those, or of only names the list has
-                    if (rows.isNotEmpty() || names.size < PAGE_SIZE || cursor == start) break
+                    // past a page of only names the list has
+                    if (fresh.isNotEmpty() || names.size < PAGE_SIZE || cursor == start) break
                 }
                 setState {
                     it.copy(
-                        rows = (if (reset) emptyList() else it.rows) + rows,
+                        rows = (if (reset) emptyList() else it.rows) + fresh.map(::FriendRow),
                         isLoading = false,
                         isLoadingMore = false,
                         loaded = true,
-                        endReached = names.size < PAGE_SIZE || !news,
+                        // nobody new is the end of the list
+                        endReached = names.size < PAGE_SIZE || fresh.isEmpty(),
                         pages = if (reset) 1 else it.pages + 1,
                     )
                 }

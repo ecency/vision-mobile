@@ -50,7 +50,6 @@ class SocialModelsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(100, model.current.rows.size)
         assertFalse(model.current.endReached)
-        assertEquals(50, model.current.rows.first().reputation)
         model.loadMore()
         testScheduler.advanceUntilIdle()
         val rows = model.current.rows.map { it.name }
@@ -60,13 +59,16 @@ class SocialModelsTest {
         // search filters what is loaded, case-insensitively
         model.search("U14")
         assertEquals(listOf("u140", "u141", "u142", "u143", "u144", "u145", "u146", "u147", "u148", "u149"), model.current.visible.map { it.name })
+        model.search(" @u14 ")
+        assertEquals(10, model.current.visible.size)
         model.search("zzz")
         assertEquals("User is not found.", model.current.emptyText)
         model.close()
     }
 
+    /** The profiles are not asked for: a name without one has its row, and a node that has none to give fails no list. */
     @Test
-    fun followingUsesGetFollowingAndSkipsMissingProfiles() = runTest {
+    fun followingUsesGetFollowingAndKeepsEveryName() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
             if (req.method != "condenser_api.get_following") return@chain null
             FakeTransport.result(req, """[{"follower":"alice","following":"bob"},{"follower":"alice","following":"gone1"},{"follower":"alice","following":"carol"}]""")
@@ -75,32 +77,8 @@ class SocialModelsTest {
         assertEquals("Following", model.current.title)
         model.start()
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf("bob", "carol"), model.current.rows.map { it.name })
-        assertTrue(model.current.endReached)
-        model.close()
-    }
-
-    /** Accounts without a profile have no row: a page of only those is followed by the next one at once. */
-    @Test
-    fun aPageOfFollowersWithoutAProfileIsReadPast() = runTest {
-        val pages = mapOf(null to names("u", 0, 100), "u099" to listOf("u099") + names("v", 0, 99), "v098" to listOf("v098", "zoe"))
-        val app = TestApp(this, handler = ProfileFixtures.chain(rpc = { req ->
-            when {
-                req.method == "condenser_api.get_followers" -> {
-                    val start = req.params.jsonArray[1].takeIf { it != JsonNull }?.jsonPrimitive?.content
-                    FakeTransport.result(req, pages.getValue(start).joinToString(",", "[", "]") { """{"follower":"$it","following":"alice","what":["blog"]}""" })
-                }
-                req.method == "bridge.get_profiles" && "\"v000\"" in req.params.toString() -> FakeTransport.result(req, "[]")
-                else -> null
-            }
-        }))
-        val model = app.env.followsModel("alice", following = false, count = 200)
-        model.start()
-        testScheduler.advanceUntilIdle()
-        assertEquals(100, model.current.rows.size)
-        model.loadMore()
-        testScheduler.advanceUntilIdle()
-        assertEquals("zoe", model.current.rows.last().name)
+        assertEquals(listOf("bob", "gone1", "carol"), model.current.rows.map { it.name })
+        assertTrue(app.transport.sent.none { it.method == "bridge.get_profiles" })
         assertTrue(model.current.endReached)
         model.close()
     }

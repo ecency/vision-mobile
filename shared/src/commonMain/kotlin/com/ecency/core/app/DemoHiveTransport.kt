@@ -83,7 +83,6 @@ class DemoHiveTransport(private val nowSeconds: () -> Long = { 0L }) : RpcTransp
                 (listed?.firstOrNull() as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.filter { it in AUTHORS }.map(::account),
             )
             "bridge.get_profile" -> text("account")?.takeIf { it in AUTHORS }?.let(::profile) ?: JsonNull
-            "bridge.get_profiles" -> JsonArray((named?.get("accounts") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.filter { it in AUTHORS }.map(::profile))
             "condenser_api.get_follow_count" -> buildJsonObject { put("account", AUTHORS[0]); put("follower_count", 1234); put("following_count", 56) }
             "bridge.get_relationship_between_accounts" -> buildJsonObject {
                 listOf("follows", "ignores", "blacklists", "follows_muted", "follows_blacklists").forEach { put(it, false) }

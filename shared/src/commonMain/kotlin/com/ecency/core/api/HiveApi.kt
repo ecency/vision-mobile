@@ -239,17 +239,6 @@ class HiveApi(val client: HiveRpcClient) {
         return result.arr().orEmpty().mapNotNull(Account::fromJson)
     }
 
-    /** `bridge.get_profiles`: profile headers for several accounts (no observer, as the SDK's friends list). */
-    @Throws(EcencyException::class, CancellationException::class)
-    suspend fun profiles(names: List<String>): List<Profile> {
-        if (names.isEmpty()) return emptyList()
-        val result = client.call(
-            "bridge.get_profiles",
-            buildJsonObject { put("accounts", buildJsonArray { names.forEach { add(JsonPrimitive(it)) } }) },
-        )
-        return result.arr().orEmpty().mapNotNull(Profile::fromJson)
-    }
-
     /** `bridge.get_relationship_between_accounts` [observer, target]. An answer that is no object says nothing: it is none. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun relationship(observer: String, target: String): Relationship = Relationship.fromJson(
