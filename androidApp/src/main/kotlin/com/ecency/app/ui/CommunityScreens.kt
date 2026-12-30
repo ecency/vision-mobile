@@ -202,22 +202,25 @@ fun EqualOrScrollingTabs(count: Int, selected: Int, modifier: Modifier = Modifie
 /**
  * Keeps the [selected] tab of a row that scrolls by [scroll] whole in view; each tab draws with the modifier this gives
  * for its index. Only the row scrolls (bringIntoView would also scroll the lists around it: a community's pinned tabs
- * pulled its feed back to the details card). [tabs]: which tabs the row has; [side]: the room inside the row beside them.
+ * pulled its feed back to the details card). [tabs]: which tabs the row has; [side]: the room inside the row beside them;
+ * [fade]: how far the row fades out where it scrolls on ([horizontalEdgeFade]), which the tab stays clear of.
  */
 @Composable
-fun rememberTabInView(scroll: androidx.compose.foundation.ScrollState, tabs: Any, selected: Int, side: androidx.compose.ui.unit.Dp = 0.dp): (Int) -> Modifier {
+fun rememberTabInView(scroll: androidx.compose.foundation.ScrollState, tabs: Any, selected: Int, side: androidx.compose.ui.unit.Dp = 0.dp, fade: androidx.compose.ui.unit.Dp = 0.dp): (Int) -> Modifier {
     // where each tab sits in the row
     val spans = remember(tabs) { androidx.compose.runtime.mutableStateMapOf<Int, IntRange>() }
     // measured from the left; right to left the scroll runs from the row's right edge (as ProfileTabs)
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val beside = with(androidx.compose.ui.platform.LocalDensity.current) { side.roundToPx() }
+    val faded = with(androidx.compose.ui.platform.LocalDensity.current) { fade.roundToPx() }
     LaunchedEffect(selected, spans[selected], scroll.viewportSize, scroll.maxValue, rtl) {
         val span = spans[selected] ?: return@LaunchedEffect
         val viewport = scroll.viewportSize
         if (viewport <= 0) return@LaunchedEffect
         val content = scroll.maxValue + viewport - 2 * beside
-        val start = if (rtl) content - span.last else span.first
-        val end = (if (rtl) content - span.first else span.last) + 2 * beside
+        // at the row's own ends nothing fades: no further than that
+        val start = ((if (rtl) content - span.last else span.first) - faded).coerceAtLeast(0)
+        val end = ((if (rtl) content - span.first else span.last) + 2 * beside + faded).coerceAtMost(scroll.maxValue + viewport)
         when {
             start < scroll.value -> scroll.animateScrollTo(start)
             end > scroll.value + viewport -> scroll.animateScrollTo(end - viewport)

@@ -299,7 +299,7 @@ private fun WavesTabBar(tabs: WavesTabsState, onTab: (String) -> Unit, onAdd: ()
     Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
         // the strip fades where it scrolls on, so a pill cut off at the "+" reads as more to scroll to
         val scroll = rememberScrollState()
-        val inView = rememberTabInView(scroll, tabs.tabs, tabs.tabs.indexOfFirst { it.key == tabs.selected }, side = 8.dp)
+        val inView = rememberTabInView(scroll, tabs.tabs, tabs.tabs.indexOfFirst { it.key == tabs.selected }, side = 8.dp, fade = EDGE_FADE)
         Row(
             Modifier.weight(1f).horizontalEdgeFade(scroll).horizontalScroll(scroll).padding(horizontal = 8.dp),
             horizontalArrangement = if (tabs.tabs.size <= 2) Arrangement.SpaceEvenly else Arrangement.spacedBy(4.dp),

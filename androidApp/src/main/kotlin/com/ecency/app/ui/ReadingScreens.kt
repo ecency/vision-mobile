@@ -123,7 +123,7 @@ fun FilterHomeFeeds(
         ) {
             // the strip fades where it scrolls on, as the Waves tabs do
             val scroll = rememberScrollState()
-            val inView = rememberTabInView(scroll, tabs, selected.intValue)
+            val inView = rememberTabInView(scroll, tabs, selected.intValue, fade = EDGE_FADE)
             Row(Modifier.weight(1f).horizontalEdgeFade(scroll).horizontalScroll(scroll)) {
                 val tap = rememberTabTap(selected.intValue, { entry.get("list:${tabs[selected.intValue].key}:$username") { LazyListState() } }) { selected.intValue = it }
                 tabs.forEachIndexed { index, filter -> Pill(filter.title, index == selected.intValue, tag = filter.name, modifier = inView(index)) { tap(index) } }

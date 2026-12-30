@@ -1,6 +1,12 @@
 package com.ecency.app
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
@@ -9,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -227,6 +234,34 @@ class Gaps3FlowsTest {
         // a reader at the top sees it there, as RN's list header grows in place
         tapWhenShown("spotlightAction")
         until("the link opened") { opened == listOf("https://example.com/feature") }
+    }
+
+    // ---- filter tabs ----
+
+    /** The row fades out where it scrolls on: a chosen tab in its middle stands clear of that on both sides. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aChosenTabStandsClearOfTheRowsFade() {
+        var selected by androidx.compose.runtime.mutableIntStateOf(0)
+        compose.setContent {
+            val scroll = androidx.compose.foundation.rememberScrollState()
+            val inView = com.ecency.app.ui.rememberTabInView(scroll, Unit, selected, fade = com.ecency.app.ui.EDGE_FADE)
+            androidx.compose.foundation.layout.Row(
+                with(androidx.compose.ui.Modifier) { width(200.dp).testTag("row").horizontalScroll(scroll) },
+            ) { for (i in 0..5) androidx.compose.foundation.layout.Box(inView(i).size(80.dp, 20.dp).testTag("t$i")) }
+        }
+        val density = compose.activity.resources.displayMetrics.density
+        val row = compose.onNodeWithTag("row").fetchSemanticsNode().boundsInRoot
+        for (tab in listOf(3, 2, 5, 0)) {
+            compose.runOnUiThread { selected = tab }
+            val clear = 24 * density - 1
+            until("tab $tab is clear of the fade") {
+                val at = compose.onNodeWithTag("t$tab").fetchSemanticsNode()
+                val left = at.positionInRoot.x
+                (tab == 0 || left >= row.left + clear) && (tab == 5 || left + at.size.width <= row.right - clear) &&
+                    left >= row.left - 1 && left + at.size.width <= row.right + 1
+            }
+        }
     }
 
     // ---- walkthrough marker ----
