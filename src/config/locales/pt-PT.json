@@ -220,7 +220,7 @@
     "role_muted": "Silenciado"
   },
   "trade": {
-    "swap_for": "A trocar {fromAmount} for {toAmount}",
+    "swap_for": "A trocar {fromAmount} por {toAmount}",
     "fee": "Taxa",
     "swap_pending_body": "Os pedidos de troca podem estar pendentes. Por favor, verifique as ordens em aberto nos detalhes do token selecionado",
     "swap_successful": "Troca Realizada Com Sucesso",
@@ -261,7 +261,7 @@
     "share": "partilhar",
     "edit-history": "Histórico de Edição",
     "unpin-blog": "Desafixar do blog",
-    "report": "relatório",
+    "report": "denunciar",
     "reply": "responder",
     "bookmarks": "adicionar aos marcadores",
     "translate": "Traduzir",
@@ -323,13 +323,13 @@
     "retry": "Tentar novamente"
   },
   "home": {
-    "feed": "Conteúdo de notícias",
+    "feed": "Feed",
     "my_comments": "Os meus comentários",
     "my_posts": "Os meus artigos",
     "trending": "Em tendência",
     "scroll_top": "Rolar até o topo",
     "popup_postfix": "Postado",
-    "top": "Cima",
+    "top": "Top",
     "posts": "Artigos",
     "blog": "Blogue",
     "communities": "Comunidades",
@@ -449,15 +449,15 @@
     "reply": "respondeu a",
     "older_then": "Mês passado e anteriores",
     "leaderboard": "Quadro de Liderança",
-    "unvote": "não curtiu",
+    "unvote": "votou negativamente",
     "activities": "Todos",
     "rvotes": "Votos",
     "follows": "Seguidores",
     "checkin": "Registou presença em {count} dia{suffix} esta semana. Continue assim!",
-    "mention_on": "Nova menção pessoal",
+    "mention_on": "Nova menção",
     "yesterday": "Ontem",
     "mention": "mencionado em",
-    "favorites": "criar nova publicação",
+    "favorites": "fez uma nova publicação",
     "tags": "publicou em #{tag}",
     "tags_bundle": "{count} novas publicações em #{tag}",
     "tags_title": "Novas publicações numa etiqueta que segue",
@@ -515,7 +515,7 @@
     "setting_thumb": "Botar Capa",
     "alert_init_body": "Abrir rascunho recente ou criar uma nova postagem",
     "reward_power_up": "Aumentar Poder em 100%",
-    "open_gallery": "Galeria Aberta",
+    "open_gallery": "Abrir Galeria",
     "open_files": "Escolher dos Ficheiros",
     "clipboard_no_image": "Nenhuma imagem encontrada na área de transferência",
     "clipboard_image_detected": "Imagem na área de transferência",
@@ -997,7 +997,7 @@
     "auth_expired": "A sua sessão expirou. Verifique o seu início de sessão para confirmar o acesso à sua conta.",
     "error": "Erro",
     "restart_ecency_desc": "Aplicar alterações exigirá uma reinicialização.",
-    "key_warning": "Operação requer chave ativa ou senha mestra. Por favor, tente novamente!",
+    "key_warning": "A operação requer chave ativa ou senha mestra. Por favor, faça login novamente!",
     "active_key_required_title": "Chave ativa necessária",
     "active_key_required_message": "A operação \"{operation}\" requer autoridade {requiredAuthority}. Inicie sessão com a sua chave privada ativa ou palavra-passe mestre.",
     "authorization_required_title": "Autorização necessária",
@@ -1013,7 +1013,7 @@
   },
   "user": {
     "mute": "MUTAR / BLOQUEAR",
-    "unmute": "NÃO SILENCIAR / DESBLOQUEAR",
+    "unmute": "DEIXAR DE SILENCIAR / DESBLOQUEAR",
     "unfollow": "Deixar de seguir",
     "add_to_favourites": "ADICIONAR OS FAVORITOS",
     "remove_from_favourites": "REMOVER DOS FAVORITOS",
@@ -1041,7 +1041,7 @@
     "pending": "Pendente"
   },
   "report": {
-    "confirm_report_title": "Confirmar Relatório!",
+    "confirm_report_title": "Confirmar denúncia!",
     "added": "Conteúdo questionável reportado",
     "failed": "Falha ao denunciar o conteúdo",
     "confirm_report_body": "Tem certeza que quer denunciar?"
@@ -1136,7 +1136,7 @@
     "title": "Promover",
     "days": "dias",
     "user": "Utilizador",
-    "permlink": "Publicar"
+    "permlink": "Publicação"
   },
   "refer": {
     "earned": "Pontos Ganhos",
@@ -1234,7 +1234,7 @@
     "mail": "Digite o seu endereço de email",
     "validation": {
       "username_exists": "O nome já existe. Tente outro diferente",
-      "username_length_error": "Número de caracteres deve ser entre 3 e 6",
+      "username_length_error": "Número de caracteres deve ser entre 3 e 16",
       "username_contains_symbols_error": "Pode conter apenas letras, números e hífen",
       "username_no_ascii_first_letter_error": "Deve começar com uma letra",
       "username_contains_double_hyphens": "Não deve conter hífens duplos",
@@ -1292,7 +1292,7 @@
     "error_recorder": "Não foi possível iniciar a gravação. Tente novamente."
   },
   "wallet": {
-    "delegations_out": "Delegações",
+    "delegations_out": "Delegações efetuadas",
     "estimated_value_desc": "De acordo com o valor da compra",
     "hive_power": {
       "name": "Poder Hive",
@@ -1322,7 +1322,7 @@
     "tokens_create": "Token Criado",
     "nft_delegate": "NFT Delegado",
     "withdraw_to_saving": "Levantar das poupanças",
-    "checkin_desc": "Checar regularmente dá-lhe 0,25 pontos.",
+    "checkin_desc": "Registar presença regularmente dá-lhe 0,25 pontos.",
     "fill_transfer_from_savings": "Poupanças executadas",
     "activities": "Atividades",
     "no_activities": "Ainda sem transações",
@@ -1484,7 +1484,7 @@
     "checkin_extra_title": "Uso do Bonús",
     "tokens_unstakeDone": "Tokens Líquidos",
     "inflation_issueNewTokens": "Novos Tokens BEE emitidos",
-    "no_selected_assets": "Adicionar da quantia disponível",
+    "no_selected_assets": "Adicionar a partir dos disponíveis",
     "nftmarket_sell": "Ordem Listada",
     "powering_down_hive_power": "Diminuindo ({subValue})",
     "referral_desc": "Convide amigos e ganhe Pontos",
@@ -1553,7 +1553,7 @@
     "author_reward": "Recompensa do Autor",
     "withdraw_hbd": "Sacar da Poupança",
     "convert_request": "Requerimento de Conversão",
-    "cancel_transfer_from_savings": "Cancelar a Poupança",
+    "cancel_transfer_from_savings": "Cancelar levantamento da poupança",
     "comment_desc": "Cada comentário que você faz ajuda você a aumentar o seu público e também ganha até 5 pontos.",
     "reblog_title": "Pontos por reblogue",
     "power_up": "Power Up",
@@ -1756,7 +1756,7 @@
     "server_fail": "Servidor não disponível",
     "notification": {
       "comment": "Comentar",
-      "bookmark": "Favoritos",
+      "bookmark": "Marcadores",
       "tags": "Etiquetas",
       "reblog": "Republicar",
       "favorite": "Favoritos",
@@ -1795,7 +1795,7 @@
     "dm-privacy-updated": "Definições de privacidade de mensagens diretas atualizadas com sucesso",
     "dm-privacy-failed": "Falha ao atualizar as definições de privacidade de mensagens diretas",
     "feedback_success": "Email aberto com sucesso",
-    "push_notification": "Puxar Notificações",
+    "push_notification": "Notificações push",
     "reset": "Reiniciar",
     "set_pin": "Definir PIN",
     "language": "Língua",
@@ -2468,7 +2468,7 @@
         "quests_done": "Missões concluídas",
         "read": "Ler",
         "remove_vote": "Remover voto",
-        "seek": "Procurar",
+        "seek": "Avançar ou recuar",
         "select_community": "Selecionar comunidade",
         "selected_filters": "Filtros selecionados",
         "the_audio_could_not_be_loaded": "Não foi possível carregar o áudio.",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Não foi possível contactar o servidor HiveAuth. Tente novamente.",
       "unexpected_redirect": "O servidor enviou um redirecionamento inesperado. Nada foi alterado. Tente novamente mais tarde.",
       "missing_key_hint": "Adicione-a em Definições, Gerir autoridades (Importar privada), ou inicie sessão novamente com ela.",
-      "this_key_is_also": "Esta chave é também a chave owner da conta. O Ecency não guarda uma chave que controle a função owner: atribua chaves próprias às funções active e posting e inicie sessão com essas.",
+      "this_key_is_also": "Esta chave é também a chave owner da conta. O Ecency não guarda uma chave que controle a função owner: inicie sessão com o HiveSigner ou o HiveAuth, ou atribua chaves próprias às funções active e posting e inicie sessão com essas.",
       "this_is_the_owner": "Esta é a chave owner. O Ecency nunca guarda nem usa a chave owner: inicie sessão com a palavra-passe mestra, ou com a chave posting ou active.",
       "this_password_only_matches": "Esta palavra-passe só corresponde à chave owner da conta. O Ecency nunca guarda nem usa a chave owner: inicie sessão com a chave posting ou active.",
       "this_key_cannot_sign": "Esta chave não consegue assinar sozinha pela conta: a conta precisa de mais do que uma assinatura (o seu peso está abaixo do limiar).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Defina um PIN como alternativa ao desbloqueio biométrico",
       "biometric_on_notice": "O bloqueio por PIN está ativado. Desbloqueie com biometria ou com o PIN.",
       "offer_title": "Desbloquear com biometria",
-      "offer_body": "Abra o Ecency com o rosto ou a impressão digital. Também definiu um PIN, que desbloqueia a aplicação quando a biometria não está disponível.",
+      "offer_body": "Abra o Ecency com o rosto ou a impressão digital. Também define um PIN, que desbloqueia a aplicação quando a biometria não está disponível.",
       "offer_use": "Usar biometria",
       "offer_use_pin": "Usar PIN"
     },
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Demasiados envios anteriores ainda estão a ser verificados com a rede. Aguarde que sejam confirmados antes de enviar mais.",
-      "check_later": "A rede não confirmou isto a tempo. Verifique a carteira ou o histórico antes de o enviar novamente; a aplicação volta a verificar no próximo arranque.",
+      "check_later": "A rede não confirmou isto a tempo. Verifique a carteira ou o histórico antes de o enviar novamente; a aplicação continua a verificar.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Criou {count, plural, one {# artigo} many {# artigo} other {# artigo}} este mês. Continue assim!",
-        "checkin": "Registou presença em {count, plural, one {# dia} many {# dia} other {# dia}} esta semana. Continue assim!",
+        "monthly_posts": "Criou {count, plural, one {# artigo} many {# artigos} other {# artigos}} este mês. Continue assim!",
+        "checkin": "Registou presença em {count, plural, one {# dia} many {# dias} other {# dias}} esta semana. Continue assim!",
         "tags_bundle": "{count, plural, one {# nova publicação} many {# de novas publicações} other {# novas publicações}} em #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# tentativa(s) errada(s)} many {# tentativa(s) errada(s)} other {# tentativa(s) errada(s)}}"
+        "attempts_postfix": "{count, plural, one {# tentativa falhada} many {# tentativas falhadas} other {# tentativas falhadas}}"
       },
       "perks": {
         "streak": "Sequência de {n} dias"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Restantes {executions} transferências",
-        "schedule_summary": "{executions} transferências, cada uma a cada {hours} horas"
+        "schedule_summary": "{executions, plural, one {# transferência} many {# transferências} other {# transferências}}, {hours, plural, =24 {todos os dias} =168 {todas as semanas} =731 {todos os meses} one {a cada hora} many {a cada # horas} other {a cada # horas}}"
       },
       "editor": {
         "short_content_hint": "Demasiado curto para ganhar pontos ({n, plural, one {# carácter} many {# de caracteres} other {# caracteres}} ou menos, sem contar ligações)"

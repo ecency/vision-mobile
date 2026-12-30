@@ -177,14 +177,14 @@
     "title": "Reblogginformation"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Ange ny PIN",
     "attempts_postfix": "misslyckade försök",
     "message_reset_warning": "Användardata raderas vid nästa misslyckade försök",
     "forgot_text": "Åh, jag har glömt den...",
     "write_again": "Skriv igen",
     "pin_not_matched": "PIN-koderna matchar inte, försök igen.",
     "biometric_desc": "Skanna ditt fingeravtryck på enhetens skanner för att fortsätta",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Ange PIN för att låsa upp"
   },
   "community": {
     "muted": "Tystad",
@@ -330,7 +330,7 @@
     "scroll_top": "Rulla högst upp",
     "popup_postfix": "Publicerat",
     "top": "Topp",
-    "posts": "Post",
+    "posts": "Inlägg",
     "blog": "Blogg",
     "communities": "Communities",
     "hot": "Hett",
@@ -903,7 +903,7 @@
     "no_internet": "Ingen anslutning!",
     "clear_alert": "Är du säker på att du vill rensa?",
     "success_favorite": "Favorit tillagd!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Ogiltig PIN-kod, kontrollera och försök igen.",
     "move": "Flytta",
     "remind_later": "Påminn senare",
     "success_subscribe": "Prenumeration lyckades!",
@@ -961,7 +961,7 @@
     "invalid_response": "Det gick inte att behandla begäran. Försök igen senare.",
     "permission_denied": "Behörighet nekad",
     "permission_text": "Gå till telefonens Inställningar och ändra Ecency-appens behörigheter.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "Är du säker på att du vill ta bort?",
     "wallet_updating": "Uppdatering av plånboken pågår, försök igen när uppdateringen är klar",
     "open_settings": "Öppna Inställningar",
     "notice": "Obs!",
@@ -2220,7 +2220,7 @@
         "logout_user": "Logga ut @{username}"
       },
       "profile": {
-        "voting_power": "Rösträtt {percent}",
+        "voting_power": "Röststyrka {percent}",
         "remove_favourite": "Ta bort från favoriter",
         "add_favourite": "Lägg till i favoriter"
       },
@@ -2476,7 +2476,7 @@
         "unread": "Oläst",
         "no_unread": "No unread notifications",
         "voice_position": "Röstens position",
-        "vote_weight": "Rösträtt",
+        "vote_weight": "Röstvikt",
         "vote_up": "Up",
         "vote_down": "Down",
         "upvote_percent": "Upvote {percent}%",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Det gick inte att nå HiveAuth-servern. Försök igen.",
       "unexpected_redirect": "Servern skickade en oväntad omdirigering. Inget ändrades. Försök igen senare.",
       "missing_key_hint": "Lägg till den under Inställningar, Hantera behörigheter (Importera privat), eller logga in igen med den.",
-      "this_key_is_also": "Den här nyckeln är också kontots owner-nyckel. Ecency sparar ingen nyckel som styr owner-rollen: ge dina active- och posting-roller egna nycklar och logga sedan in med dem.",
+      "this_key_is_also": "Den här nyckeln är också kontots owner-nyckel. Ecency sparar ingen nyckel som styr owner-rollen: logga in med HiveSigner eller HiveAuth, eller ge dina active- och posting-roller egna nycklar och logga in med dem.",
       "this_is_the_owner": "Det här är owner-nyckeln. Ecency sparar eller använder aldrig owner-nyckeln: logga in med ditt huvudlösenord, eller med din posting- eller active-nyckel.",
       "this_password_only_matches": "Det här lösenordet matchar bara kontots owner-nyckel. Ecency sparar eller använder aldrig owner-nyckeln: logga in med din posting- eller active-nyckel.",
       "this_key_cannot_sign": "Den här nyckeln kan inte signera för kontot på egen hand: kontot behöver mer än en signatur (dess vikt är under tröskeln).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Ange en PIN som reserv för biometrisk upplåsning",
       "biometric_on_notice": "PIN-lås är på. Lås upp med biometri eller med din PIN.",
       "offer_title": "Lås upp med biometri",
-      "offer_body": "Öppna Ecency med ansiktet eller fingeravtrycket. Du har också angett en PIN, som låser upp appen när biometri inte är tillgänglig.",
+      "offer_body": "Öppna Ecency med ansiktet eller fingeravtrycket. Du anger också en PIN, som låser upp appen när biometri inte är tillgänglig.",
       "offer_use": "Använd biometri",
       "offer_use_pin": "Använd PIN i stället"
     },
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "För många tidigare utskick kontrolleras fortfarande med nätverket. Vänta tills de bekräftats innan du skickar fler.",
-      "check_later": "Nätverket bekräftade inte detta i tid. Kontrollera din plånbok eller historik innan du skickar det igen; appen kontrollerar igen vid nästa start.",
+      "check_later": "Nätverket bekräftade inte detta i tid. Kontrollera din plånbok eller historik innan du skickar det igen; appen fortsätter att kontrollera.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3488,11 +3488,11 @@
     "plurals": {
       "notification": {
         "monthly_posts": "Du skapade {count, plural, one {# inlägg} other {# inlägg}} den här månaden. Fortsätt så!",
-        "checkin": "Du checkade in {count, plural, one {# dag} other {# dag}} den här veckan. Fortsätt så!",
+        "checkin": "Du checkade in {count, plural, one {# dag} other {# dagar}} den här veckan. Fortsätt så!",
         "tags_bundle": "{count, plural, one {# nytt inlägg} other {# nya inlägg}} i #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# misslyckade försök} other {# misslyckade försök}}"
+        "attempts_postfix": "{count, plural, one {# misslyckat försök} other {# misslyckade försök}}"
       },
       "perks": {
         "streak": "{n}-dagars svit"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "{executions} överföringar kvar",
-        "schedule_summary": "{executions} överföringar, var och en var {hours} timme"
+        "schedule_summary": "{executions, plural, one {# överföring} other {# överföringar}}, {hours, plural, =24 {varje dag} =168 {varje vecka} =731 {varje månad} one {varje timme} other {med # timmars mellanrum}}"
       },
       "editor": {
         "short_content_hint": "För kort för att ge poäng ({n, plural, one {# tecken} other {# tecken}} eller färre, länkar oräknade)"

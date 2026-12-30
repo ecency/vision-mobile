@@ -177,14 +177,14 @@
     "title": "اطلاعات reblog"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "تعیین PIN جدید",
     "attempts_postfix": "تلاش ناموفق",
     "message_reset_warning": "در تلاش ناموفق بعدی، داده‌های کاربر پاک خواهد شد",
     "forgot_text": "آه، فراموشش کردم...",
     "write_again": "دوباره بنویسید",
     "pin_not_matched": "PIN مطابقت ندارد، لطفاً دوباره تلاش کنید.",
     "biometric_desc": "برای ادامه، اثر انگشت خود را روی اسکنر دستگاه قرار دهید",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "برای باز کردن قفل، PIN را وارد کنید"
   },
   "community": {
     "muted": "بی‌صدا شده",
@@ -254,7 +254,7 @@
     "mute-post": "بی‌صدا کردن پست",
     "unmute-post": "لغو بی‌صدا کردن پست",
     "mute": "بی‌صدا / مسدود",
-    "reblog": "اشتراک گذاری",
+    "reblog": "بازنشر",
     "undo-reblog": "لغو بازنشر",
     "promote": "تبلیغ",
     "delete-post": "حذف",
@@ -263,7 +263,7 @@
     "unpin-blog": "برداشتن سنجاق از بلاگ",
     "report": "گزارش",
     "reply": "پاسخ دادن",
-    "bookmarks": "اضافه کردن به صفحات مورد علاقه",
+    "bookmarks": "افزودن به نشانک‌ها",
     "translate": "ترجمه",
     "voice": "صدا",
     "boost": "ارتقاء",
@@ -305,7 +305,7 @@
     "schedules": "جدول زمانی",
     "communities": "انجمن‌ها",
     "accounts": "حساب ها",
-    "bookmarks": "صفحات محبوب",
+    "bookmarks": "نشانک‌ها",
     "create_a_new_account": "ایجاد یک حساب جدید",
     "gallery": "گالری",
     "cancel": "صرف نظر",
@@ -330,7 +330,7 @@
     "scroll_top": "اسکرول به بالا",
     "popup_postfix": "منتشر شد",
     "top": "بالا",
-    "posts": "Post",
+    "posts": "پست‌ها",
     "blog": "وبلاگ",
     "communities": "انجمن ها",
     "hot": "داغ",
@@ -470,7 +470,7 @@
     "follow": "شما را دنبال میکند",
     "notification": "اطلاعیه ها",
     "this_month": "این ماه",
-    "referral": "معرف شما پیوست، به آنها خوش آمد بگوید",
+    "referral": "با معرفی شما پیوست، به او خوش‌آمد بگویید",
     "account_update": "حساب یا پروفایل شما به‌روزرسانی شد",
     "account_update_owner_key": "کلید owner شما تغییر کرد. اگر این کار شما نبوده، فوراً حساب خود را ایمن کنید.",
     "account_update_active_key": "کلید active شما تغییر کرد. اگر این کار شما نبوده، حساب خود را ایمن کنید.",
@@ -831,7 +831,7 @@
   },
   "cross_post": {
     "message_placeholder": "افکار خود را اینجا به اشتراک بگذارید...",
-    "description": "پاداش‌ها برای بازنشر خودکار رد می‌شوند و بحث‌های ذیل بازنشر متفاوت خواهد بود و از دستورالعمل‌های متفاوت جامعه پیروی می‌کند.",
+    "description": "پاداش‌ها برای پست متقابل به‌طور خودکار رد می‌شوند و بحث‌های ذیل پست متقابل متفاوت خواهد بود و از دستورالعمل‌های متفاوت جامعه پیروی می‌کند.",
     "title": "بازنشر متقابل"
   },
   "ai_usage": {
@@ -903,7 +903,7 @@
     "no_internet": "اتصال برقرار نیست!",
     "clear_alert": "آیا مطمئن هستید که می‌خواهید پاک کنید؟",
     "success_favorite": "مورد دلخواه اضافه شد",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "کد PIN نامعتبر است، لطفاً بررسی و دوباره تلاش کنید.",
     "move": "انتقال",
     "remind_later": "یادآوری بعداً",
     "success_subscribe": "اشتراک، موفق شد!",
@@ -961,7 +961,7 @@
     "invalid_response": "پردازش درخواست ممکن نشد، بعداً دوباره تلاش کنید.",
     "permission_denied": "خطای دسترسی",
     "permission_text": "لطفا به تنظیمات تلفن خود رفته و دسترسی Ecency را تغییر دهید.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "آیا مطمئنید که می‌خواهید حذف کنید؟",
     "wallet_updating": "به‌روزرسانی کیف پول در حال انجام است، پس از پایان به‌روزرسانی دوباره تلاش کنید",
     "open_settings": "باز کردن تنظیمات",
     "notice": "توجه!",
@@ -980,7 +980,7 @@
     "success_follow": "دنبال، موفق شد!",
     "success_unmute": "لغو بی‌صدا با موفقیت انجام شد!",
     "remove_all_alert": "آیا مطمئنید که می‌خواهید همه موارد انتخاب‌شده را حذف کنید؟",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "بازنشر شد!",
     "success_reblog_deleted": "بازنشر حذف شد!",
     "removed": "حذف شد",
     "copied": "کپی شد!",
@@ -1102,7 +1102,7 @@
     "select_action": "انتخاب اقدام",
     "ecency_waves": "Waves",
     "open_thread": "بازکردن موضوع",
-    "cross_post": "بازنشر توسط {username} در {community}",
+    "cross_post": "پست متقابل توسط {username} در {community}",
     "image_saved_error": "خطایی در ذخیره عکس بوجود آمد",
     "removed_hint": "محتوا در دسترس نیست",
     "link": "پیوند",
@@ -1158,7 +1158,7 @@
     "auth_request_as_current": "{requester} می‌خواهد شما را با حساب Ecency خود وارد کند.\n\nفقط نام کاربری و یک اثبات ورود به اشتراک گذاشته می‌شود. هیچ کلیدی از Ecency خارج نمی‌شود."
   },
   "payout": {
-    "breakdown": "درهم شکستن",
+    "breakdown": "جزئیات",
     "curation_payout": "پاداش مشارکت",
     "author_payout": "پاداش نویسنده",
     "payout_date": "پرداخت",
@@ -1166,7 +1166,7 @@
     "beneficiaries": "ذینفعان",
     "potential_payout": "پرداخت های بالقوه",
     "promoted": "ارتقا داده شده",
-    "warn_zero_payout": "مبلغ برای پرداخت باید به ۰. ۰۲ دلار برسد"
+    "warn_zero_payout": "مبلغ برای پرداخت باید به ۰.۰۲ دلار برسد"
   },
   "search": {
     "posts": "پست‌ها",
@@ -1194,7 +1194,7 @@
     "sign_warning": "فقط در صورتی تأیید کنید که به منبع این پیوند اعتماد دارید. تأیید، عملیات زیر را از حساب شما با کلید {authority} شما منتشر می‌کند."
   },
   "voters_dropdown": {
-    "rewards": "امتیازات",
+    "rewards": "پاداش‌ها",
     "percent": "درصد",
     "time": "وقت"
   },
@@ -1317,12 +1317,12 @@
     "nftmarket_changePrice": "قیمت سفارش تغییر کرد",
     "nft_updatePropertyDefinition": "تعریف ویژگی برای NFT به‌روزرسانی شد",
     "estimated_amount": "ارزش رای",
-    "delegations": "اجاره ها",
+    "delegations": "واگذاری‌ها",
     "engine_title": "توکن‌های Hive Engine",
     "tokens_create": "توکن ساخته شد",
     "nft_delegate": "NFT واگذار شد",
     "withdraw_to_saving": "برداشت از پس انداز",
-    "checkin_desc": "ورود به سیستم، بطور منظم ۰.۲۳ امیتاز بشما میدهد.",
+    "checkin_desc": "ثبت حضور منظم به شما ۰.۲۵ امتیاز می‌دهد.",
     "fill_transfer_from_savings": "پس انداز اجرا اشد",
     "activities": "فعالیت‌ها",
     "no_activities": "هنوز تراکنشی نیست",
@@ -1350,7 +1350,7 @@
     "manage_tokens_hint": "باز کردن مدیریت توکن",
     "refresh": "تازه‌سازی",
     "refresh_hint": "تازه‌سازی موجودی‌ها",
-    "delegate": "اجاره",
+    "delegate": "واگذاری",
     "nft_undelegateDone": "لغو واگذاری NFT تکمیل شد",
     "coin_details": "جزئیات",
     "balance_history": "تاریخچه موجودی",
@@ -1384,7 +1384,7 @@
     "market_sell": "توکن‌ها فروخته شدند",
     "nft_transferFee": "کارمزد انتقال NFT",
     "net_hive_power": "خالص استیک‌شده",
-    "delegation": "اجاره",
+    "delegation": "واگذاری",
     "fill_convert_request": "تبدیل اجرا شد",
     "comment_title": "امتیاز برای نظر دادن",
     "btc": {
@@ -1403,7 +1403,7 @@
     "savinghive": {
       "title": "پس‌انداز HIVE"
     },
-    "post_desc": "شما میتوانید با ایجاد پست بطور منظم، الا ۱۵ امتیاز بدست بیارید.",
+    "post_desc": "می‌توانید با پست گذاشتن منظم امتیاز کسب کنید. هر پست تا ۱۵ امتیاز به شما می‌دهد.",
     "nft_undelegate": "لغو واگذاری NFT آغاز شد",
     "escrow_dispute": "اختلاف سپرده",
     "market_expire": "سفارش منقضی شد",
@@ -1420,7 +1420,7 @@
     "tokens_issue": "توکن‌ها صادر شدند",
     "tokens_delegate": "توکن‌ها واگذار شدند",
     "nft_addAuthorizedIssuingAccounts": "حساب‌های مجاز صدور به NFT افزوده شدند",
-    "delegation_desc": "کسب امیتاز برای اجاره",
+    "delegation_desc": "برای واگذاری هر روز Points کسب کنید",
     "get_boost": "دریافت تقویت",
     "post": "پست",
     "change": "تغییر",
@@ -1500,7 +1500,7 @@
     "nftmarket_enableMarket": "بازار برای نماد NFT فعال شد",
     "market_placeOrder": "سفارش ثبت شد",
     "nft_create": "نماد NFT ایجاد شد",
-    "delegation_title": "پاداش اجاره دادن",
+    "delegation_title": "پاداش واگذاری",
     "nft_updateName": "نام NFT به‌روزرسانی شد",
     "market_buyRemaining": "توکن‌های باقی‌مانده منتقل شدند (خرید)",
     "referral": "معرف",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "انتقال دادن",
     "stake": "استیک",
-    "fill_order": "سفارش",
+    "fill_order": "سفارش انجام شد",
     "vote_value": "ارزش رأی",
     "nft_burn": "NFT سوزانده شد",
     "delegated_hive_power": "واگذاری‌های خروجی",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "برداشت از پس‌انداز",
     "convert_request": "درخواست تبدیل",
     "cancel_transfer_from_savings": "لغو پس انداز",
-    "comment_desc": "هر نظری که ثبت میکنید باعث میشود مخاطبان و دوستان خود را افزایش دهید و همچنین ۵ امتیاز را به همراه دارد.",
+    "comment_desc": "هر نظری که می‌نویسید به رشد مخاطبان شما کمک می‌کند و تا ۵ امتیاز هم برایتان به همراه دارد.",
     "reblog_title": "امتیاز برای اشتراک گذاری",
     "power_up": "به وستینگ",
     "transfer_to_saving": "به پس انداز",
@@ -1703,7 +1703,7 @@
     "delegate_engine": "واگذاری توکن",
     "confirm_summary_para": "این کار واگذاری قبلی شما به مقدار {prev} HP به این کاربر را جایگزین می‌کند.",
     "points": "انتقال Points",
-    "delegate": "اجاره",
+    "delegate": "واگذاری",
     "amount_select_title": "جزئیات عملیات",
     "stake_engine": "استیک توکن",
     "amount_select_desc_limit": " و باید بزرگ‌تر از ۰.۰۰۱ باشد",
@@ -1799,7 +1799,7 @@
     "reset": "راه اندازی مجدد",
     "set_pin": "تنظیم PIN",
     "language": "زبان",
-    "currency": "پول در گردش",
+    "currency": "واحد پول",
     "backup": "مدیریت",
     "settings": "تنظیمات",
     "server": "سرور",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "اتصال به سرور HiveAuth برقرار نشد. لطفاً دوباره تلاش کنید.",
       "unexpected_redirect": "سرور تغییر مسیر غیرمنتظره‌ای فرستاد. چیزی تغییر نکرد. لطفاً بعداً دوباره تلاش کنید.",
       "missing_key_hint": "آن را در تنظیمات، مدیریت اختیارات (وارد کردن کلید خصوصی) اضافه کنید، یا دوباره با آن وارد شوید.",
-      "this_key_is_also": "این کلید همچنین کلید owner این حساب است. Ecency کلیدی را که نقش owner را کنترل می‌کند نگه نمی‌دارد: برای نقش‌های active و posting کلیدهای جداگانه بسازید، سپس با آن‌ها وارد شوید.",
+      "this_key_is_also": "این کلید همچنین کلید owner این حساب است. Ecency کلیدی را که نقش owner را کنترل می‌کند نگه نمی‌دارد: با HiveSigner یا HiveAuth وارد شوید، یا برای نقش‌های active و posting کلیدهای جداگانه بسازید و با آن‌ها وارد شوید.",
       "this_is_the_owner": "این کلید owner است. Ecency هرگز کلید owner را ذخیره یا استفاده نمی‌کند: با رمز اصلی یا کلید posting یا active وارد شوید.",
       "this_password_only_matches": "این رمز فقط با کلید owner حساب مطابقت دارد. Ecency هرگز کلید owner را ذخیره یا استفاده نمی‌کند: با کلید posting یا active وارد شوید.",
       "this_key_cannot_sign": "این کلید به‌تنهایی نمی‌تواند برای حساب امضا کند: حساب به بیش از یک امضا نیاز دارد (وزن آن کمتر از آستانه است).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "ارسال‌های قبلی بیش از حد هنوز در حال بررسی با شبکه هستند. لطفاً پیش از ارسال بیشتر صبر کنید تا تأیید شوند.",
-      "check_later": "شبکه این را به‌موقع تأیید نکرد. لطفاً پیش از ارسال دوباره، کیف پول یا تاریخچه خود را بررسی کنید؛ برنامه در شروع بعدی دوباره بررسی می‌کند.",
+      "check_later": "شبکه این را به‌موقع تأیید نکرد. لطفاً پیش از ارسال دوباره، کیف پول یا تاریخچه خود را بررسی کنید؛ برنامه به بررسی ادامه می‌دهد.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "{executions} انتقال باقی‌مانده",
-        "schedule_summary": "{executions} انتقال، هر کدام هر {hours} ساعت"
+        "schedule_summary": "{executions, plural, one {# انتقال} other {# انتقال}}، {hours, plural, =24 {هر روز} =168 {هر هفته} =731 {هر ماه} one {هر ساعت} other {هر # ساعت}}"
       },
       "editor": {
         "short_content_hint": "برای کسب امتیاز بیش از حد کوتاه است ({n, plural, one {# نویسه} other {# نویسه}} یا کمتر، بدون احتساب پیوندها)"

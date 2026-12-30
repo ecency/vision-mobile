@@ -259,7 +259,7 @@
     "promote": "קדם",
     "delete-post": "מחק",
     "share": "שתף\\י",
-    "edit-history": "ערוך היסטוריה",
+    "edit-history": "היסטוריית עריכות",
     "unpin-blog": "בטל הצמדה מהבלוג",
     "report": "דיווח",
     "reply": "השב",
@@ -456,7 +456,7 @@
     "checkin": "ביצעתם צ'ק אין {count} ימים השבוע. המשיכו כך!",
     "mention_on": "אזכור חדש על",
     "yesterday": "אתמול",
-    "mention": "אוזכר ב",
+    "mention": "הזכיר/ה אותך ב",
     "favorites": "פרסם פוסט חדש",
     "tags": "פרסם/ה ב-#{tag}",
     "tags_bundle": "{count} פוסטים חדשים ב-#{tag}",
@@ -990,7 +990,7 @@
     "logging_out": "מתנתקים מ-{username}",
     "success": "הצלחה!",
     "something_wrong": "משהו השתבש",
-    "clear": "ריק",
+    "clear": "ניקוי",
     "already_rebloged": "כבר שיתפת!",
     "later": "מאוחר יותר",
     "continue": "המשך",
@@ -1169,7 +1169,7 @@
     "warn_zero_payout": "הסכום חייב להגיע ל-$0.02 כדי לקבל תשלום"
   },
   "search": {
-    "posts": "העלאות",
+    "posts": "פוסטים",
     "comments": "תגובות"
   },
   "qr": {
@@ -1799,7 +1799,7 @@
     "reset": "אתחל",
     "set_pin": "הגדר PIN",
     "language": "שפה",
-    "currency": "יתרת מטבע",
+    "currency": "מטבע",
     "backup": "נהל",
     "settings": "הגדרות",
     "server": "שרת",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "לא ניתן להגיע לשרת HiveAuth. נסו שוב.",
       "unexpected_redirect": "השרת שלח הפניה בלתי צפויה. דבר לא שונה. נסו שוב מאוחר יותר.",
       "missing_key_hint": "הוסיפו אותו תחת הגדרות, ניהול הרשאות (ייבוא פרטי), או התחברו שוב איתו.",
-      "this_key_is_also": "המפתח הזה הוא גם מפתח הבעלים של החשבון. Ecency אינה שומרת מפתח השולט בתפקיד הבעלים: תנו לתפקידים הפעיל והפרסום מפתחות משלהם, ואז התחברו איתם.",
+      "this_key_is_also": "המפתח הזה הוא גם מפתח הבעלים של החשבון. Ecency אינה שומרת מפתח השולט בתפקיד הבעלים: התחברו באמצעות HiveSigner או HiveAuth, או תנו לתפקידים הפעיל והפרסום מפתחות משלהם והתחברו איתם.",
       "this_is_the_owner": "זהו מפתח הבעלים. Ecency לעולם אינה שומרת או משתמשת במפתח הבעלים: התחברו עם סיסמת האב, או עם מפתח הפרסום או הפעיל.",
       "this_password_only_matches": "הסיסמה הזו תואמת רק למפתח הבעלים של החשבון. Ecency לעולם אינה שומרת או משתמשת במפתח הבעלים: התחברו עם מפתח הפרסום או הפעיל.",
       "this_key_cannot_sign": "המפתח הזה אינו יכול לחתום לבדו עבור החשבון: החשבון דורש יותר מחתימה אחת (משקלו מתחת לסף).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "יותר מדי שליחות קודמות עדיין נבדקות מול הרשת. המתינו לאישורן לפני שליחה נוספת.",
-      "check_later": "הרשת לא אישרה זאת בזמן. בדקו את הארנק או ההיסטוריה לפני שליחה חוזרת; האפליקציה תבדוק שוב בהפעלה הבאה.",
+      "check_later": "הרשת לא אישרה זאת בזמן. בדקו את הארנק או ההיסטוריה לפני שליחה חוזרת; האפליקציה ממשיכה לבדוק.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3455,7 +3455,7 @@
       "listen_channel": "האזנה",
       "dictation_channel_description": "מוצגת בזמן שהקלטה להקלדה מתבצעת ברקע, עם פעולת עצירה.",
       "dictation_title": "מקליט להקלדה",
-      "dictation_text": "Ecency מקליטה את ההקלדה שלכם. עצירה משאירה אותה לא שלוחה עד שתאשרו באפליקציה.",
+      "dictation_text": "Ecency מקליטה את ההכתבה שלכם. עצירה משאירה אותה לא שלוחה עד שתאשרו באפליקציה.",
       "listen_channel_description": "מודיעה לכם כשההאזנה לא יכלה להמשיך ברקע.",
       "listen_paused": "ההאזנה הושהתה",
       "listen_paused_text": "פתחו את Ecency כדי להמשיך להאזין.",
@@ -3492,7 +3492,7 @@
         "tags_bundle": "{count, plural, one {פוסט חדש #} two {# פוסטים חדשים} other {# פוסטים חדשים}} ב-#{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# ניסיונות כושלים} two {# ניסיונות כושלים} other {# ניסיונות כושלים}}"
+        "attempts_postfix": "{count, plural, one {ניסיון כושל אחד} two {# ניסיונות כושלים} other {# ניסיונות כושלים}}"
       },
       "perks": {
         "streak": "רצף של {n} ימים"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "נותרו {executions} העברות",
-        "schedule_summary": "{executions} העברות, כל אחת מדי {hours} שעות"
+        "schedule_summary": "{executions, plural, one {העברה אחת} two {# העברות} other {# העברות}}, {hours, plural, =24 {כל יום} =168 {כל שבוע} =731 {כל חודש} one {כל שעה} two {כל שעתיים} other {כל # שעות}}"
       },
       "editor": {
         "short_content_hint": "קצר מדי כדי לזכות בנקודות (עד {n, plural, one {תו #} two {# תווים} other {# תווים}}, לא כולל קישורים)"

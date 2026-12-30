@@ -104,7 +104,7 @@
     "unclaimed_rewards": "Nicht abgeholte Belohnungen",
     "days": "Tagen",
     "login_to_see": "Login",
-    "savings": "Gesichert",
+    "savings": "Sparguthaben",
     "reputation": "Reputation",
     "following": "Folge ich",
     "havent_posted": "hat bisher noch keine Beiträge veröffentlicht"
@@ -256,7 +256,7 @@
     "mute": "Stummschalten / Blockieren",
     "reblog": "Reblog",
     "undo-reblog": "Reblog rückgängig machen",
-    "promote": "Promote",
+    "promote": "Bewerben",
     "delete-post": "Löschen",
     "share": "Teilen",
     "edit-history": "Bearbeitungsverlauf",
@@ -433,7 +433,7 @@
     "this_week": "Diese Woche",
     "reblog": "geteilt",
     "unfollow": "folgt dir nicht mehr",
-    "epoint": "eSteem Punkte",
+    "epoint": "Points",
     "reply_body": "Tippe, um das Gespräch fortzusetzen...",
     "inactive": "Sei aktiv! Schreibe einen Beitrag, verdiene weiter",
     "monthly_posts": "Du hast diesen Monat {count} Beitrag{suffix} erstellt. Weiter so!",
@@ -449,7 +449,7 @@
     "reply": "hat geantwortet auf",
     "older_then": "Letzter Monat & älter",
     "leaderboard": "Rangliste",
-    "unvote": "abgewertet",
+    "unvote": "hat abgewertet",
     "activities": "Alle",
     "rvotes": "Stimmen",
     "follows": "Folgt",
@@ -470,7 +470,7 @@
     "follow": "folgt dir jetzt",
     "notification": "Benachrichtigungen",
     "this_month": "Diesen Monat",
-    "referral": "ist mit Deiner Empfehlung beigetreten. Sende eine Wilkommensnachricht",
+    "referral": "ist mit deiner Empfehlung beigetreten. Sende eine Willkommensnachricht",
     "account_update": "Dein Konto oder Profil wurde aktualisiert",
     "account_update_owner_key": "Dein Owner-Key wurde geändert. Falls du das nicht warst, sichere dein Konto umgehend.",
     "account_update_active_key": "Dein Active-Key wurde geändert. Falls du das nicht warst, sichere dein Konto.",
@@ -1006,7 +1006,7 @@
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Warnung",
     "success_unfollow": "Erfolgreich entfolgt!",
-    "move_question": "Bist du sicher, dass du zu Entwürfen wechseln möchtest?"
+    "move_question": "Bist du sicher, dass du das in die Entwürfe verschieben möchtest?"
   },
   "account_list": {
     "title": "Benutzer"
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token erstellt",
     "nft_delegate": "NFT delegiert",
     "withdraw_to_saving": "Ersparnisse lösen",
-    "checkin_desc": "Für regelmäßiges Einchecken erhälst Du 0.25 Punkte.",
+    "checkin_desc": "Für regelmäßiges Einchecken erhältst du 0,25 Punkte.",
     "fill_transfer_from_savings": "Sparen ausgeführt",
     "activities": "Aktivitäten",
     "no_activities": "Noch keine Transaktionen",
     "activities_failed": "Transaktionen konnten nicht geladen werden. Zum Wiederholen nach unten ziehen.",
     "tap_update": "Zum Aktualisieren tippen",
     "mining_lottery": "Lotterie gewonnen",
-    "checkin": "Einloggen",
+    "checkin": "Check-in",
     "tokens_transfer": "Tokens übertragen",
     "outgoing_transfer_title": "Übertragung/Verschenken",
     "burned_title": "KI-Nutzung",
@@ -1553,7 +1553,7 @@
     "author_reward": "Autoren-Belohnung",
     "withdraw_hbd": "Sparguthaben abheben",
     "convert_request": "Umwandlungsanfrage",
-    "cancel_transfer_from_savings": "Abbrechen",
+    "cancel_transfer_from_savings": "Sparauszahlung abbrechen",
     "comment_desc": "Jedes Kommentar hilft Dir Deine Leserschaft zu erweitern. Außerdem bekommst Du bis zu 5 Punkte je Kommentar.",
     "reblog_title": "Punkte für einen ReBlog",
     "power_up": "Zu Vesting",
@@ -1810,7 +1810,7 @@
     "nsfw_content": "NSFW",
     "default_footer": "Standard Fußzeile",
     "feedback_fail": "E-Mail Client konnte nicht geöffnet werden",
-    "reset_pin": "Pin Code festlegen",
+    "reset_pin": "PIN-Code zurücksetzen",
     "backup_keys_modal": {
       "reveal_public": "Öffentlichen anzeigen",
       "reveal_private": "Privaten anzeigen",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Der HiveAuth-Server war nicht erreichbar. Bitte versuche es erneut.",
       "unexpected_redirect": "Der Server hat eine unerwartete Weiterleitung gesendet. Es wurde nichts geändert. Bitte versuche es später erneut.",
       "missing_key_hint": "Füge ihn unter Einstellungen, Autoritäten verwalten (Privat importieren) hinzu oder melde dich erneut damit an.",
-      "this_key_is_also": "Dieser Schlüssel ist auch der Owner-Schlüssel dieses Kontos. Ecency speichert keinen Schlüssel, der die Owner-Rolle steuert: Gib deinen Active- und Posting-Rollen eigene Schlüssel und melde dich dann mit diesen an.",
+      "this_key_is_also": "Dieser Schlüssel ist auch der Owner-Schlüssel dieses Kontos. Ecency speichert keinen Schlüssel, der die Owner-Rolle steuert: Melde dich mit HiveSigner oder HiveAuth an, oder gib deinen Active- und Posting-Rollen eigene Schlüssel und melde dich mit diesen an.",
       "this_is_the_owner": "Das ist der Owner-Schlüssel. Ecency speichert oder verwendet den Owner-Schlüssel nie: Melde dich mit deinem Master-Passwort oder deinem Posting- oder Active-Schlüssel an.",
       "this_password_only_matches": "Dieses Passwort passt nur zum Owner-Schlüssel des Kontos. Ecency speichert oder verwendet den Owner-Schlüssel nie: Melde dich mit deinem Posting- oder Active-Schlüssel an.",
       "this_key_cannot_sign": "Dieser Schlüssel kann für das Konto nicht allein signieren: Das Konto braucht mehr als eine Signatur (sein Gewicht liegt unter dem Schwellenwert).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Lege eine PIN als Absicherung für die biometrische Entsperrung fest",
       "biometric_on_notice": "PIN-Sperre ist aktiviert. Entsperre mit Biometrie oder mit deiner PIN.",
       "offer_title": "Mit Biometrie entsperren",
-      "offer_body": "Öffne Ecency mit Gesicht oder Fingerabdruck. Du hast außerdem eine PIN festgelegt, die die App entsperrt, wenn Biometrie nicht verfügbar ist.",
+      "offer_body": "Öffne Ecency mit Gesicht oder Fingerabdruck. Außerdem legst du eine PIN fest, die die App entsperrt, wenn Biometrie nicht verfügbar ist.",
       "offer_use": "Biometrie verwenden",
       "offer_use_pin": "Stattdessen PIN verwenden"
     },
@@ -3190,7 +3190,7 @@
       "loading_title": "Wird geladen...",
       "blank_run": "[{count, plural, one {# leeres Zeichen} other {# leere Zeichen}}]",
       "no_value": "[none]",
-      "too_large": "Diese Seite wollte eine zu große Anfrage zum Signieren anzeigen, daher hat Ecency sie abgelehnt.",
+      "too_large": "Diese Seite wollte eine Anfrage signieren lassen, die zu groß ist, um angezeigt zu werden, daher hat Ecency sie abgelehnt.",
       "connect_title": "Share your account name with {host}?",
       "connect_authority": "None: only your account name is shared",
       "operations": "Operations",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Zu viele frühere Sendungen werden noch beim Netzwerk geprüft. Bitte warte, bis sie bestätigt sind, bevor du weitere sendest.",
-      "check_later": "Das Netzwerk hat dies nicht rechtzeitig bestätigt. Bitte prüfe dein Wallet oder den Verlauf, bevor du es erneut sendest; die App prüft beim nächsten Start erneut.",
+      "check_later": "Das Netzwerk hat dies nicht rechtzeitig bestätigt. Bitte prüfe dein Wallet oder den Verlauf, bevor du es erneut sendest; die App prüft weiter.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Du hast diesen Monat {count, plural, one {# Beitrag} other {# Beitrag}} erstellt. Weiter so!",
-        "checkin": "Du hast diese Woche an {count, plural, one {# Tag} other {# Tag}} eingecheckt. Weiter so!",
+        "monthly_posts": "Du hast diesen Monat {count, plural, one {# Beitrag} other {# Beiträge}} erstellt. Weiter so!",
+        "checkin": "Du hast diese Woche an {count, plural, one {# Tag} other {# Tagen}} eingecheckt. Weiter so!",
         "tags_bundle": "{count, plural, one {# neuer Beitrag} other {# neue Beiträge}} in #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# fehlgeschlagene(r) Versuch(e)} other {# fehlgeschlagene(r) Versuch(e)}}"
+        "attempts_postfix": "{count, plural, one {# fehlgeschlagener Versuch} other {# fehlgeschlagene Versuche}}"
       },
       "perks": {
         "streak": "{n}-Tage-Serie"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Verbleibende {executions} Überweisungen",
-        "schedule_summary": "{executions} Überweisungen, jeweils alle {hours} Stunden"
+        "schedule_summary": "{executions, plural, one {# Überweisung} other {# Überweisungen}}, {hours, plural, =24 {jeden Tag} =168 {jede Woche} =731 {jeden Monat} one {jede Stunde} other {alle # Stunden}}"
       },
       "editor": {
         "short_content_hint": "Zu kurz für Points ({n, plural, one {# Zeichen} other {# Zeichen}} oder weniger, Links ausgenommen)"

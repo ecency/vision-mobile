@@ -93,8 +93,8 @@
     "next_power_text": "إلغاء التجميد التالي خلال",
     "edit": {
       "website": "الموقع الإلكتروني",
-      "about": "حول التطبيق",
-      "display_name": "عرض الاسم",
+      "about": "نبذة",
+      "display_name": "اسم العرض",
       "cover_img": "صورة الغلاف",
       "profile_img": "الصورة الشخصية",
       "location": "الموقع الجغرافي",
@@ -182,7 +182,7 @@
     "message_reset_warning": "سيتم مسح بيانات المستخدم في المحاولة الفاشلة التالية",
     "forgot_text": "أوه، لقد نسيت ذلك...",
     "write_again": "أكتب مرة أخرى",
-    "pin_not_matched": "كلمة المرور ليست متطابقة. الرجاء المحاولة مرة أخرى.",
+    "pin_not_matched": "رمز PIN غير متطابق، يرجى المحاولة مرة أخرى.",
     "biometric_desc": "امسح بصمة إصبعك على الماسح الضوئي للجهاز للمتابعة",
     "enter_text": "أدخل الرقم السري للفتح"
   },
@@ -259,7 +259,7 @@
     "promote": "قم بالترويج لمقالك",
     "delete-post": "حذف",
     "share": "شارك",
-    "edit-history": "تعديل التاريخ",
+    "edit-history": "سجل التعديلات",
     "unpin-blog": "قم بإلغاء التثبيت من المدونة",
     "report": "الإبلاغ",
     "reply": "الرد",
@@ -446,10 +446,10 @@
     "reply_on": "رد جديد على",
     "leaderboard_title": "أفضل المستخدمين",
     "delegations": "مفوّض",
-    "reply": "الرد على",
+    "reply": "رد على",
     "older_then": "الشهر الماضي و الأقدم",
     "leaderboard": "المتصدرين",
-    "unvote": "مصوت سلباً",
+    "unvote": "صوّت سلبًا",
     "activities": "الكل",
     "rvotes": "الأصوات",
     "follows": "المتابعات",
@@ -457,7 +457,7 @@
     "mention_on": "إشارة جديدة لك في",
     "yesterday": "يوم أمس",
     "mention": "أشارك إليك في",
-    "favorites": "إنشاء مشاركة جديدة",
+    "favorites": "أنشأ منشورًا جديدًا",
     "tags": "نشر في #{tag}",
     "tags_bundle": "{count} منشورات جديدة في #{tag}",
     "tags_title": "منشورات جديدة في وسم تتابعه",
@@ -470,7 +470,7 @@
     "follow": "قام بمتابعتك",
     "notification": "الإشعارات",
     "this_month": "هذا الشهر",
-    "referral": "انضمو برابط إحالتك ، رحب بهم",
+    "referral": "انضم عبر رابط إحالتك، رحّب به",
     "account_update": "تم تحديث حسابك أو ملفك الشخصي",
     "account_update_owner_key": "تم تغيير مفتاح المالك الخاص بك. إذا لم تكن أنت من قام بذلك، فأمِّن حسابك فورًا.",
     "account_update_active_key": "تم تغيير مفتاحك النشِط. إذا لم تكن أنت من قام بذلك، فأمِّن حسابك.",
@@ -574,7 +574,7 @@
     "limited_lastchar": "يجب أن تنتهي العلامة بحرف أو رقم",
     "alert_btn_new": "منشور جديد",
     "url": "رابط الموقع",
-    "plain": "فارغ",
+    "plain": "عادي",
     "select_community": "اختيار مُجتمع",
     "enter_url_placeholder": "الرجاء إدخال الرابط",
     "label": "تسمية",
@@ -1322,14 +1322,14 @@
     "tokens_create": "الرمز المنشئ",
     "nft_delegate": "رموز غير قابلة للاستبدال مفوّضة",
     "withdraw_to_saving": "سحب المدخرات",
-    "checkin_desc": "التحقق بشكل منتظم يعطيك 0.25 نقطة.",
+    "checkin_desc": "تسجيل الحضور بانتظام يمنحك 0.25 نقطة.",
     "fill_transfer_from_savings": "تم الإدخار بنجاح",
     "activities": "الأنشطة والمستجدّات",
     "no_activities": "لا توجد معاملات بعد",
     "activities_failed": "تعذر تحميل المعاملات. اسحب للأسفل لإعادة المحاولة.",
     "tap_update": "انقر للتحديث",
     "mining_lottery": "تم الفوز باليانصيب",
-    "checkin": "تحقق في",
+    "checkin": "تسجيل الحضور",
     "tokens_transfer": "الرموز المحوّلة",
     "outgoing_transfer_title": "تحويل/إهداء",
     "burned_title": "استخدام الذكاء الاصطناعي",
@@ -1457,7 +1457,7 @@
     },
     "open_order": "طلب مفتوح",
     "vote": "تصويت",
-    "escrow_release": "إصدار الضمان",
+    "escrow_release": "الإفراج عن الضمان",
     "referral_title": "مكافآت الإحالة",
     "to_placeholder": "إسم المستخدم",
     "from": "من",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "سحب المدخرات",
     "convert_request": "طلب تحويل",
     "cancel_transfer_from_savings": "إلغاء من المدخرات",
-    "comment_desc": "يساعدك كل تعليق تدلي به على تنمية جمهورك وتكوين صداقات ، ولكنه يكسبك أيضًا 5 نقاط.",
+    "comment_desc": "يساعدك كل تعليق تدلي به على تنمية جمهورك، ويكسبك أيضًا ما يصل إلى 5 نقاط.",
     "reblog_title": "نقاط لإعادة النشر",
     "power_up": "إلى استحقاق",
     "transfer_to_saving": "إلى المدخرات",
@@ -1680,7 +1680,7 @@
     "delete_recurrent_transfer": "حذف التحويل المتكرر ",
     "withdraw_hbd": "سحب دولار HIVE",
     "executions_placeholder": "عدد التكرارات",
-    "already_delegated": "تفويض قوة LARYNX ",
+    "already_delegated": "تم التفويض بالفعل إلى ",
     "delegat_detail_head": "تفاصيل التفويض",
     "new_amount": "مبلغ جديد",
     "account_select_description": "العمليات المتعلقة بالأموال لا رجعة فيها، تأكد من صحة اسم المستخدم",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "تعذر الوصول إلى خادم HiveAuth. يرجى المحاولة مرة أخرى.",
       "unexpected_redirect": "أرسل الخادم إعادة توجيه غير متوقعة. لم يتغير شيء. يرجى المحاولة لاحقًا.",
       "missing_key_hint": "أضفه من الإعدادات، إدارة الصلاحيات (استيراد المفتاح الخاص)، أو سجّل الدخول مرة أخرى به.",
-      "this_key_is_also": "هذا المفتاح هو أيضًا مفتاح المالك لهذا الحساب. لا يحتفظ Ecency بمفتاح يتحكم في دور المالك: امنح دوري النشط والنشر مفتاحين خاصين بهما، ثم سجّل الدخول بهما.",
+      "this_key_is_also": "هذا المفتاح هو أيضًا مفتاح المالك لهذا الحساب. لا يحتفظ Ecency بمفتاح يتحكم في دور المالك: سجّل الدخول باستخدام HiveSigner أو HiveAuth، أو امنح دوري النشط والنشر مفتاحين خاصين بهما وسجّل الدخول بهما.",
       "this_is_the_owner": "هذا هو مفتاح المالك. لا يخزّن Ecency مفتاح المالك ولا يستخدمه أبدًا: سجّل الدخول بكلمة مرورك الرئيسية، أو بمفتاح النشر أو المفتاح النشط.",
       "this_password_only_matches": "كلمة المرور هذه تطابق مفتاح مالك الحساب فقط. لا يخزّن Ecency مفتاح المالك ولا يستخدمه أبدًا: سجّل الدخول بمفتاح النشر أو المفتاح النشط.",
       "this_key_cannot_sign": "لا يستطيع هذا المفتاح التوقيع عن الحساب وحده: يحتاج الحساب إلى أكثر من توقيع واحد (وزنه أقل من الحد الأدنى).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "لا تزال عمليات إرسال سابقة كثيرة قيد التحقق مع الشبكة. يرجى الانتظار حتى تتأكد قبل إرسال المزيد.",
-      "check_later": "لم تؤكد الشبكة ذلك في الوقت المناسب. يرجى التحقق من محفظتك أو السجل قبل إرساله مرة أخرى؛ يتحقق التطبيق مرة أخرى عند بدء تشغيله التالي.",
+      "check_later": "لم تؤكد الشبكة ذلك في الوقت المناسب. يرجى التحقق من محفظتك أو السجل قبل إرساله مرة أخرى؛ يواصل التطبيق التحقق.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "أنشأت {count, plural, zero {# منشور} one {# منشور} two {# منشور} few {# منشور} many {# منشور} other {# منشور}} هذا الشهر. واصل التميّز!",
-        "checkin": "سجّلت حضورك {count, plural, zero {# يوم} one {# يوم} two {# يوم} few {# يوم} many {# يوم} other {# يوم}} هذا الأسبوع. واصل التميّز!",
+        "monthly_posts": "أنشأت {count, plural, zero {# منشور} one {منشورًا واحدًا} two {منشورين} few {# منشورات} many {# منشورًا} other {# منشور}} هذا الشهر. واصل التميّز!",
+        "checkin": "سجّلت حضورك {count, plural, zero {# يوم} one {يومًا واحدًا} two {يومين} few {# أيام} many {# يومًا} other {# يوم}} هذا الأسبوع. واصل التميّز!",
         "tags_bundle": "{count, plural, zero {# منشور جديد} one {منشور جديد واحد} two {منشوران جديدان} few {# منشورات جديدة} many {# منشورًا جديدًا} other {# منشور جديد}} في #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, zero {# المحاولات الفاشلة} one {# المحاولات الفاشلة} two {# المحاولات الفاشلة} few {# المحاولات الفاشلة} many {# المحاولات الفاشلة} other {# المحاولات الفاشلة}}"
+        "attempts_postfix": "{count, plural, zero {# محاولة فاشلة} one {محاولة فاشلة واحدة} two {محاولتان فاشلتان} few {# محاولات فاشلة} many {# محاولة فاشلة} other {# محاولة فاشلة}}"
       },
       "perks": {
         "streak": "سلسلة {n} يوم"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "متبقٍّ {executions} تحويلات",
-        "schedule_summary": "{executions} تحويلات، كل {hours} ساعة"
+        "schedule_summary": "{executions, plural, zero {# تحويل} one {تحويل واحد} two {تحويلان} few {# تحويلات} many {# تحويلًا} other {# تحويل}}، {hours, plural, =24 {كل يوم} =168 {كل أسبوع} =731 {كل شهر} zero {كل # ساعة} one {كل ساعة} two {كل ساعتين} few {كل # ساعات} many {كل # ساعة} other {كل # ساعة}}"
       },
       "editor": {
         "short_content_hint": "قصير جدًا لكسب النقاط ({n, plural, zero {# حرف} one {حرف واحد} two {حرفان} few {# أحرف} many {# حرفًا} other {# حرف}} أو أقل، دون الروابط)"

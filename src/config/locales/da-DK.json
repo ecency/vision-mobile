@@ -114,7 +114,7 @@
     "wizard_config_label": "Konfiguration",
     "config_max_options": "Maks. valgmuligheder",
     "config_vote_change": "Tillad ændring af stemme",
-    "voters": "Stemmer",
+    "voters": "Stemmegivere",
     "interpret_vote": "Fortolk efter stemmer",
     "number_of_votes": "Antal stemmer",
     "poll_question": "Afstemningsspørgsmål",
@@ -177,14 +177,14 @@
     "title": "Reblog-info"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Angiv ny PIN",
     "attempts_postfix": "mislykkede forsøg",
     "message_reset_warning": "Brugerdata slettes ved næste mislykkede forsøg",
     "forgot_text": "Åh, jeg har glemt den...",
     "write_again": "Skriv igen",
     "pin_not_matched": "PIN-koderne stemmer ikke overens. Prøv venligst igen.",
     "biometric_desc": "Scan dit fingeraftryk på enhedens scanner for at fortsætte",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Indtast PIN for at låse op"
   },
   "community": {
     "muted": "Tavsgjort",
@@ -330,10 +330,10 @@
     "scroll_top": "Rul til toppen",
     "popup_postfix": "Udgivet",
     "top": "Top",
-    "posts": "Post",
+    "posts": "Indlæg",
     "blog": "Blog",
     "communities": "Fællesskaber",
-    "hot": "Populært",
+    "hot": "Hot",
     "popular": "Populær",
     "new": "Ny",
     "friends": "Følger",
@@ -903,7 +903,7 @@
     "no_internet": "Ingen forbindelse!",
     "clear_alert": "Er du sikker på, at du vil rydde?",
     "success_favorite": "Favorit tilføjet!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Ugyldig PIN-kode, tjek den og prøv igen.",
     "move": "Flyt",
     "remind_later": "Påmind mig senere",
     "success_subscribe": "Abonnement gennemført!",
@@ -961,7 +961,7 @@
     "invalid_response": "Anmodningen kunne ikke behandles, prøv igen senere.",
     "permission_denied": "Tilladelse nægtet",
     "permission_text": "Gå venligst til telefonens Indstillinger og ændr Ecency-appens tilladelser.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "Er du sikker på, at du vil fjerne dette?",
     "wallet_updating": "Wallet-opdatering i gang, prøv igen når opdateringen er færdig",
     "open_settings": "Åbn Indstillinger",
     "notice": "Bemærk!",
@@ -1665,7 +1665,7 @@
     "amount_information": "Træk i skyderen for at justere beløbet",
     "username_alert_detail": "Vælg venligst et andet brugernavn",
     "incoming_funds": "Indgående midler",
-    "withdraw_accounts": "Hæv konti",
+    "withdraw_accounts": "Udbetalingskonti",
     "save": "GEM",
     "address_view": "Vis adresse",
     "withdraw_to_saving": "Hæv til opsparing",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Kunne ikke nå HiveAuth-serveren. Prøv igen.",
       "unexpected_redirect": "Serveren sendte en uventet omdirigering. Intet blev ændret. Prøv igen senere.",
       "missing_key_hint": "Tilføj den under Indstillinger, Administrer myndigheder (Importér privat), eller log ind igen med den.",
-      "this_key_is_also": "Denne nøgle er også kontoens owner-nøgle. Ecency gemmer ikke en nøgle, der styrer owner-rollen: giv dine active- og posting-roller egne nøgler, og log derefter ind med dem.",
+      "this_key_is_also": "Denne nøgle er også kontoens owner-nøgle. Ecency gemmer ikke en nøgle, der styrer owner-rollen: log ind med HiveSigner eller HiveAuth, eller giv dine active- og posting-roller egne nøgler, og log ind med dem.",
       "this_is_the_owner": "Dette er owner-nøglen. Ecency gemmer eller bruger aldrig owner-nøglen: log ind med din hovedadgangskode eller din posting- eller active-nøgle.",
       "this_password_only_matches": "Denne adgangskode matcher kun kontoens owner-nøgle. Ecency gemmer eller bruger aldrig owner-nøglen: log ind med din posting- eller active-nøgle.",
       "this_key_cannot_sign": "Denne nøgle kan ikke signere for kontoen alene: kontoen kræver mere end én signatur (dens vægt er under tærsklen).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Angiv en PIN som reserve til biometrisk oplåsning",
       "biometric_on_notice": "PIN-lås er slået til. Lås op med biometri eller din PIN.",
       "offer_title": "Lås op med biometri",
-      "offer_body": "Åbn Ecency med dit ansigt eller fingeraftryk. Du har også angivet en PIN, som låser appen op, når biometri ikke er tilgængelig.",
+      "offer_body": "Åbn Ecency med dit ansigt eller fingeraftryk. Du angiver også en PIN, som låser appen op, når biometri ikke er tilgængelig.",
       "offer_use": "Brug biometri",
       "offer_use_pin": "Brug PIN i stedet"
     },
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "For mange tidligere afsendelser tjekkes stadig med netværket. Vent, til de er bekræftet, før du sender flere.",
-      "check_later": "Netværket bekræftede ikke dette i tide. Tjek din tegnebog eller historik, før du sender det igen; appen tjekker igen ved næste start.",
+      "check_later": "Netværket bekræftede ikke dette i tide. Tjek din tegnebog eller historik, før du sender det igen; appen bliver ved med at tjekke.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3488,11 +3488,11 @@
     "plurals": {
       "notification": {
         "monthly_posts": "Du oprettede {count, plural, one {# indlæg} other {# indlæg}} denne måned. Bliv ved sådan!",
-        "checkin": "Du tjekkede ind {count, plural, one {# dag} other {# dag}} denne uge. Bliv ved sådan!",
+        "checkin": "Du tjekkede ind {count, plural, one {# dag} other {# dage}} denne uge. Bliv ved sådan!",
         "tags_bundle": "{count, plural, one {# nyt indlæg} other {# nye indlæg}} i #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# mislykkede forsøg} other {# mislykkede forsøg}}"
+        "attempts_postfix": "{count, plural, one {# mislykket forsøg} other {# mislykkede forsøg}}"
       },
       "perks": {
         "streak": "{n}-dages stime"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Resterende {executions} overførsler",
-        "schedule_summary": "{executions} overførsler, hver {hours} time"
+        "schedule_summary": "{executions, plural, one {# overførsel} other {# overførsler}}, {hours, plural, =24 {hver dag} =168 {hver uge} =731 {hver måned} one {hver time} other {hver #. time}}"
       },
       "editor": {
         "short_content_hint": "For kort til at give point ({n, plural, one {# tegn} other {# tegn}} eller færre, links ikke medregnet)"

@@ -184,7 +184,7 @@
     "write_again": "Schrijf opnieuw",
     "pin_not_matched": "PIN komt niet overeen, probeer het opnieuw.",
     "biometric_desc": "Scan je vingerafdruk op de scanner van het apparaat om door te gaan",
-    "enter_text": "Enter PIN om te ontgrendelen"
+    "enter_text": "Voer PIN in om te ontgrendelen"
   },
   "community": {
     "muted": "Gedempt",
@@ -254,7 +254,7 @@
     "mute-post": "Bericht dempen",
     "unmute-post": "Dempen opheffen",
     "mute": "Dempen / Blokkeren",
-    "reblog": "delen",
+    "reblog": "herbloggen",
     "undo-reblog": "herblog ongedaan maken",
     "promote": "promoten",
     "delete-post": "Verwijderen",
@@ -1300,7 +1300,7 @@
     },
     "conversions_requested": "Aangevraagde conversies",
     "address_unavailable": "Adresgegevens zijn niet beschikbaar voor dit asset.",
-    "reblog": "Hersteem",
+    "reblog": "Herblog",
     "memo_placeholder": "Voer hier je notities in",
     "tokens_cancelUnstake": "Unstaken geannuleerd",
     "last_updated_placeholder": "--:--:--",
@@ -1386,7 +1386,7 @@
     "net_hive_power": "Netto gestaketd",
     "delegation": "Delegatie",
     "fill_convert_request": "Conversie uitgevoerd",
-    "comment_title": "Punten voor bericht",
+    "comment_title": "Punten voor reactie",
     "btc": {
       "buy": "BTC KRIJGEN",
       "address": "ONTVANGEN",
@@ -1440,7 +1440,7 @@
     "amount": "Hoeveelheid",
     "market_buy": "Tokens gekocht",
     "tokens_updateMetadata": "Tokenmetadata bijgewerkt",
-    "login": "Anmelden",
+    "login": "Aanmelden",
     "delegate_vesting_shares": "Delegeren",
     "ecency_point_transfer": "Overdragen",
     "comment": "Reageer",
@@ -1506,7 +1506,7 @@
     "referral": "Doorverwijzing",
     "received_hive_power": "Inkomende delegaties",
     "nft_enableDelegation": "Delegatie ingeschakeld voor NFT",
-    "unstake": "Ontstaken",
+    "unstake": "Unstaken",
     "steemconnect_title": "HiveSigner-overdracht",
     "hivepegged_withdraw": "HIVE opgenomen",
     "recurrent_transfer": "Terugkerende overschrijving",
@@ -1516,7 +1516,7 @@
     "reblog_desc": "Deel welke post je leuk vindt met je vrienden en verdien Points.",
     "tokens_stake": "Tokens gestaket",
     "community_reward": "Community-beloning",
-    "scheduled_power_downs": "Geplande ontstakingen",
+    "scheduled_power_downs": "Geplande unstakes",
     "information": "Weet je zeker dat je met de transactie wilt doorgaan?",
     "incoming_transfer_description": "",
     "transfer_token": "Overschrijven",
@@ -1633,8 +1633,8 @@
     "scan_qr_recipient": "Scan een QR-code voor de ontvanger",
     "schedule": "Inplannen",
     "select_token": "Token selecteren",
-    "powering_down_subheading": "Je bent momenteel aan het ontstaken.",
-    "power_down": "Ontstaken",
+    "powering_down_subheading": "Je bent momenteel aan het unstaken.",
+    "power_down": "Unstaken",
     "recurrence_placeholder": "Kies herhaling",
     "steemconnect_title": "HiveSigner-overdracht",
     "purchase_estm": "Points kopen",
@@ -1658,7 +1658,7 @@
     "review": "CONTROLEREN",
     "transfer_to_vesting": "Staken",
     "percent": "Percentage",
-    "powering_down": "Ontstaken",
+    "powering_down": "Bezig met unstaken",
     "invalid_amount": "Ongeldig bedrag",
     "next": "VOLGENDE",
     "recurrence": "Herhaling",
@@ -1689,7 +1689,7 @@
     "memo_placeholder": "Voer hier je notities in",
     "amount_select_description": "Voer een bedrag in binnen het maximaal beschikbare saldo {suffix}",
     "transfer_engine": "Token overdragen",
-    "powering_down_info": "Volgende ontstaken is over {days} dagen, {hp} HIVE",
+    "powering_down_info": "Volgende unstake is over {days} dagen, {hp} HIVE",
     "convert": "HBD naar HIVE converteren",
     "auto_vests": "Auto Vests",
     "vests": "Vests",
@@ -1758,7 +1758,7 @@
       "comment": "Reageer",
       "bookmark": "Bladwijzers",
       "tags": "Tags",
-      "reblog": "Hersteem",
+      "reblog": "Herblog",
       "favorite": "Favorieten",
       "mention": "Vermelding",
       "delegations": "Delegaties",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Kan de HiveAuth-server niet bereiken. Probeer het opnieuw.",
       "unexpected_redirect": "De server stuurde een onverwachte omleiding. Er is niets gewijzigd. Probeer het later opnieuw.",
       "missing_key_hint": "Voeg hem toe onder Instellingen, Autoriteiten beheren (Privé importeren), of log opnieuw in met die sleutel.",
-      "this_key_is_also": "Deze sleutel is ook de owner-sleutel van dit account. Ecency bewaart geen sleutel die de owner-rol beheert: geef je active- en posting-rol eigen sleutels en log dan met die in.",
+      "this_key_is_also": "Deze sleutel is ook de owner-sleutel van dit account. Ecency bewaart geen sleutel die de owner-rol beheert: log in met HiveSigner of HiveAuth, of geef je active- en posting-rol eigen sleutels en log met die in.",
       "this_is_the_owner": "Dit is de owner-sleutel. Ecency bewaart of gebruikt de owner-sleutel nooit: log in met je hoofdwachtwoord, of met je posting- of active-sleutel.",
       "this_password_only_matches": "Dit wachtwoord past alleen bij de owner-sleutel van het account. Ecency bewaart of gebruikt de owner-sleutel nooit: log in met je posting- of active-sleutel.",
       "this_key_cannot_sign": "Deze sleutel kan niet alleen voor het account ondertekenen: het account heeft meer dan één handtekening nodig (het gewicht ligt onder de drempel).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Stel een PIN in als back-up voor biometrisch ontgrendelen",
       "biometric_on_notice": "PIN-vergrendeling staat aan. Ontgrendel met biometrie of met je PIN.",
       "offer_title": "Ontgrendelen met biometrie",
-      "offer_body": "Open Ecency met je gezicht of vingerafdruk. Je hebt ook een PIN ingesteld, waarmee de app ontgrendelt als biometrie niet beschikbaar is.",
+      "offer_body": "Open Ecency met je gezicht of vingerafdruk. Je stelt ook een PIN in, waarmee de app ontgrendelt als biometrie niet beschikbaar is.",
       "offer_use": "Biometrie gebruiken",
       "offer_use_pin": "In plaats daarvan PIN gebruiken"
     },
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Te veel eerdere verzendingen worden nog bij het netwerk gecontroleerd. Wacht tot ze zijn bevestigd voordat je meer verstuurt.",
-      "check_later": "Het netwerk heeft dit niet op tijd bevestigd. Controleer je wallet of geschiedenis voordat je het opnieuw verzendt; de app controleert opnieuw bij de volgende start.",
+      "check_later": "Het netwerk heeft dit niet op tijd bevestigd. Controleer je wallet of geschiedenis voordat je het opnieuw verzendt; de app blijft controleren.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Je hebt deze maand {count, plural, one {# bericht} other {# bericht}} gemaakt. Ga zo door!",
-        "checkin": "Je hebt deze week {count, plural, one {# dag} other {# dag}} ingecheckt. Ga zo door!",
+        "monthly_posts": "Je hebt deze maand {count, plural, one {# bericht} other {# berichten}} gemaakt. Ga zo door!",
+        "checkin": "Je hebt deze week {count, plural, one {# dag} other {# dagen}} ingecheckt. Ga zo door!",
         "tags_bundle": "{count, plural, one {# nieuw bericht} other {# nieuwe berichten}} in #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# mislukte poging(en)} other {# mislukte poging(en)}}"
+        "attempts_postfix": "{count, plural, one {# mislukte poging} other {# mislukte pogingen}}"
       },
       "perks": {
         "streak": "Reeks van {n} dagen"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Resterend: {executions} overboekingen",
-        "schedule_summary": "{executions} overboekingen, telkens elke {hours} uur"
+        "schedule_summary": "{executions, plural, one {# overboeking} other {# overboekingen}}, {hours, plural, =24 {elke dag} =168 {elke week} =731 {elke maand} one {elk uur} other {elke # uur}}"
       },
       "editor": {
         "short_content_hint": "Te kort om punten te verdienen ({n, plural, one {# teken} other {# tekens}} of minder, links niet meegeteld)"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points per {s, plural, one {# seconde} other {# seconden}}"
       },
       "transfer": {
-        "powering_down_info": "Volgende ontstaken is over {days} dagen, {hp} HIVE"
+        "powering_down_info": "Volgende unstake is over {days, plural, one {# dag} other {# dagen}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Tussen {min} en {max, plural, one {# teken} other {# tekens}}"

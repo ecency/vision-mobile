@@ -17,7 +17,7 @@
     "daily": "Igapäevane",
     "weekly": "Iganädalane",
     "monthly": "Igakuine",
-    "checkin": "Registreeru",
+    "checkin": "Tee check-in",
     "post": "Avalda postitus",
     "comment": "Jäta kommentaare",
     "vote": "Kureeri postitusi",
@@ -64,7 +64,7 @@
     "item_wave": "Postita oma esimene Wave",
     "item_vote": "Hääleta Wave'i, mis sulle meeldib",
     "item_reply": "Vasta kellelegi",
-    "item_checkin": "Registreeri end sisse, et alustada oma seeriat",
+    "item_checkin": "Tee check-in, et alustada oma seeriat",
     "all_done_title": "Kõik tehtud 🎉",
     "all_done_subtitle": "Oled valmis. Jätka Wave'ide postitamist!"
   },
@@ -174,17 +174,17 @@
   "reblog": {
     "reblog_post": "Jaga postitust uuesti",
     "reblog_delete": "Tühista uuesti jagamine",
-    "title": "Jaga infot"
+    "title": "Jagamiste info"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Määra uus PIN",
     "attempts_postfix": "ebaõnnestunud katse(d)",
     "message_reset_warning": "Kasutaja andmed kustutatakse järgmisel ebaõnnestunud katsel",
     "forgot_text": "Ups, ma unustasin...",
     "write_again": "Sisesta uuesti",
-    "pin_not_matched": "Vale PIN, palun proovi uuesti.",
+    "pin_not_matched": "PIN-koodid ei ühti, palun proovi uuesti.",
     "biometric_desc": "Jätkamiseks skanni oma sõrmejälg seadme skanneril",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Avamiseks sisesta PIN"
   },
   "community": {
     "muted": "Vaigistatud",
@@ -254,7 +254,7 @@
     "mute-post": "Vaigista postitus",
     "unmute-post": "Lõpeta postituse vaigistamine",
     "mute": "Vaigista / blokeeri",
-    "reblog": "jaga",
+    "reblog": "jaga blogis",
     "undo-reblog": "tühista uuesti jagamine",
     "promote": "reklaami",
     "delete-post": "Kustuta",
@@ -903,7 +903,7 @@
     "no_internet": "Ühendus puudub!",
     "clear_alert": "Kas soovid tõesti selle tühjendada?",
     "success_favorite": "Lisatud lemmikuks!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Vigane PIN-kood, palun kontrolli ja proovi uuesti.",
     "move": "Liiguta",
     "remind_later": "Tuleta hiljem meelde",
     "success_subscribe": "Tellimine õnnestus!",
@@ -961,7 +961,7 @@
     "invalid_response": "Päringut ei õnnestunud töödelda, proovi hiljem uuesti.",
     "permission_denied": "Juurdepääs keelatud",
     "permission_text": "Palun mine telefoniSeadetesse ning muuda Ecency rakenduse õiguseid.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "Kas oled kindel, et soovid eemaldada?",
     "wallet_updating": "Rahakoti uuendamine on pooleli, proovi uuesti, kui uuendus lõpeb",
     "open_settings": "Ava seaded",
     "notice": "Märkus!",
@@ -1112,7 +1112,7 @@
     "link_explore_warning_title": "Ava see link Explore'is?",
     "link_explore_warning_desc": "Explore'i brauseril on juurdepääs sinu Hive rahakotile tehingute allkirjastamiseks. See link pärineb postituse sisust ja pole Ecency poolt kontrollitud — jätka ainult siis, kui sa seda usaldad:",
     "gallery_mode": "Galerii",
-    "reblogged": "jagatud %s poolt",
+    "reblogged": "jaganud",
     "copy_text": "Kopeeri tekst",
     "reblog_alert": "Kas oled kindel, et soovid edasi postitada?",
     "posted_by": "Postitanud {username} rakenduse {appname} kaudu ",
@@ -1136,7 +1136,7 @@
     "title": "Reklaami",
     "days": "päeva",
     "user": "Kasutaja",
-    "permlink": "Postita"
+    "permlink": "Postitus"
   },
   "refer": {
     "earned": "Teenitud punktid",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token loodud",
     "nft_delegate": "NFT delegeeritud",
     "withdraw_to_saving": "Hoiuse väljakanne",
-    "checkin_desc": "Regulaarselt sisse logides saad 0,25 punkti.",
-    "fill_transfer_from_savings": "Hoius alustatud",
+    "checkin_desc": "Regulaarse check-in'i eest saad 0,25 punkti.",
+    "fill_transfer_from_savings": "Säästudest väljavõtmine teostatud",
     "activities": "Tegevused",
     "no_activities": "Tehinguid veel pole",
     "activities_failed": "Tehinguid ei õnnestunud laadida. Proovi uuesti, tõmmates alla.",
     "tap_update": "Puuduta uuendamiseks",
     "mining_lottery": "Loterii võidetud",
-    "checkin": "Kasutus",
+    "checkin": "Check-in",
     "tokens_transfer": "Tokenid üle kantud",
     "outgoing_transfer_title": "Ülekanne/kinkimine",
     "burned_title": "Tehisintellekti kasutus",
@@ -1385,7 +1385,7 @@
     "nft_transferFee": "NFT ülekande tasu",
     "net_hive_power": "Netopanus",
     "delegation": "Volitus",
-    "fill_convert_request": "Vahetamine alustatud",
+    "fill_convert_request": "Konverteerimine teostatud",
     "comment_title": "Punktid kommentaaridest",
     "btc": {
       "buy": "OSTA BTC",
@@ -1415,7 +1415,7 @@
     "tokens_undelegateStart": "Delegeerimise lõpetamine alustatud",
     "undelegate": "Lõpeta delegeerimine",
     "pending_requests": "Ootel päringud",
-    "checkin_title": "Punktid sisse logimise eest",
+    "checkin_title": "Punktid aktiivsuse eest",
     "fill_vesting_withdraw": "Panustamise lõpetamine teostatud",
     "tokens_issue": "Tokenid väljastatud",
     "tokens_delegate": "Tokenid delegeeritud",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "Võta säästudest välja",
     "convert_request": "Konverteerimispäring",
     "cancel_transfer_from_savings": "Tühista ülekanne Hoiusest",
-    "comment_desc": "Iga kirjutatud kommentaar aitab kasvatada sinu kogukonda ning teenid 5 punkti.",
+    "comment_desc": "Iga kirjutatud kommentaar aitab kasvatada sinu auditooriumi ning toob sulle kuni 5 punkti.",
     "reblog_title": "Punktid jagamise eest",
     "power_up": "Vestingusse",
     "transfer_to_saving": "Hoiusesse",
@@ -1562,7 +1562,7 @@
     "hive_dollar": {
       "name": "Hive Dollar"
     },
-    "claim_reward_balance": "Tasu lunastatud ",
+    "claim_reward_balance": "Lunasta tasu ",
     "hivepegged_buy": "HIVE deponeeritud",
     "boost_account": "Võimenda",
     "savings_withdrawal": "Ootel väljavõtmised",
@@ -1691,7 +1691,7 @@
     "transfer_engine": "Kanna token üle",
     "powering_down_info": "Järgmine panustamise lõpetamine on {days} päeva pärast, {hp} HIVE",
     "convert": "Vaheta HBD HIVEks",
-    "auto_vests": "Automaatne Tulu",
+    "auto_vests": "Auto Vests",
     "vests": "Vests",
     "stop_information": "Oled kindel, et soovid peatada?",
     "amount": "Kogus",
@@ -2757,7 +2757,7 @@
       "title": "Reaktsioonid"
     },
     "tip": {
-      "login_required": "Näpunäidete saatmiseks logi sisse",
+      "login_required": "Jootraha saatmiseks logi sisse",
       "max_decimals": "Kuni {n, plural, one {# kümnendkoht} other {# kümnendkohta}}"
     },
     "trade": {
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth serverini ei õnnestunud jõuda. Proovi uuesti.",
       "unexpected_redirect": "Server saatis ootamatu ümbersuunamise. Midagi ei muudetud. Proovi hiljem uuesti.",
       "missing_key_hint": "Lisa see jaotises Seaded, Halda volitusi (Impordi privaatvõti) või logi selle võtmega uuesti sisse.",
-      "this_key_is_also": "See võti on ka selle konto owner-võti. Ecency ei hoia võtit, mis juhib owner-rolli: anna oma active- ja posting-rollile eraldi võtmed ja logi siis sisse nendega.",
+      "this_key_is_also": "See võti on ka selle konto owner-võti. Ecency ei hoia võtit, mis juhib owner-rolli: logi sisse HiveSigneri või HiveAuthiga või anna oma active- ja posting-rollile eraldi võtmed ja logi sisse nendega.",
       "this_is_the_owner": "See on owner-võti. Ecency ei salvesta ega kasuta owner-võtit kunagi: logi sisse oma master-parooli või posting- või active-võtmega.",
       "this_password_only_matches": "See parool sobib ainult konto owner-võtmega. Ecency ei salvesta ega kasuta owner-võtit kunagi: logi sisse oma posting- või active-võtmega.",
       "this_key_cannot_sign": "See võti ei saa ise selle konto eest allkirjastada: konto vajab rohkem kui ühte allkirja (selle kaal on alla läve).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Liiga palju varasemaid saatmisi kontrollitakse veel võrgus. Oota, kuni need on kinnitatud, enne kui saadad rohkem.",
-      "check_later": "Võrk ei kinnitanud seda õigel ajal. Kontrolli enne uuesti saatmist oma rahakotti või ajalugu; rakendus kontrollib uuesti järgmisel käivitusel.",
+      "check_later": "Võrk ei kinnitanud seda õigel ajal. Kontrolli enne uuesti saatmist oma rahakotti või ajalugu; rakendus jätkab kontrollimist.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Lõid sel kuul {count, plural, one {# postitust} other {# postitust}}. Jätka samas vaimus!",
-        "checkin": "Registreerusid sel nädalal {count, plural, one {# päeval} other {# päeval}}. Jätka samas vaimus!",
+        "monthly_posts": "Lõid sel kuul {count, plural, one {# postituse} other {# postitust}}. Jätka samas vaimus!",
+        "checkin": "Tegid sel nädalal check-in'i {count, plural, one {# päeval} other {# päeval}}. Jätka samas vaimus!",
         "tags_bundle": "{count, plural, one {# uus postitus} other {# uut postitust}} sildi all #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# ebaõnnestunud katse(d)} other {# ebaõnnestunud katse(d)}}"
+        "attempts_postfix": "{count, plural, one {# ebaõnnestunud katse} other {# ebaõnnestunud katset}}"
       },
       "perks": {
         "streak": "{n}-päevane seeria"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Jäänud {executions} ülekannet",
-        "schedule_summary": "{executions} ülekannet, iga {hours} tunni järel"
+        "schedule_summary": "{executions, plural, one {# ülekanne} other {# ülekannet}}, {hours, plural, =24 {iga päev} =168 {iga nädal} =731 {iga kuu} one {iga tund} other {iga # tunni järel}}"
       },
       "editor": {
         "short_content_hint": "Liiga lühike punktide teenimiseks ({n, plural, one {# tähemärk} other {# tähemärki}} või vähem, lingid välja arvatud)"

@@ -2,7 +2,7 @@
   "feature": {
     "spotlight": {
       "label": "Ma tu zanibûyî?",
-      "dismiss": "Bibe"
+      "dismiss": "Bigire"
     }
   },
   "pro": {
@@ -17,7 +17,7 @@
     "daily": "Rojane",
     "weekly": "Heftane",
     "monthly": "Mehane",
-    "checkin": "Têketin bike",
+    "checkin": "Check-in bike",
     "post": "Şandiyek biweşîne",
     "comment": "Şîroveyan bihêle",
     "vote": "Şandiyan kurate bike",
@@ -101,10 +101,10 @@
       "edit_profile": "Profîlê Biguherîne"
     },
     "edit_label": "Biguherîne",
-    "unclaimed_rewards": "Xelatên Bêxwedî",
+    "unclaimed_rewards": "Xelatên nehatine wergirtin",
     "days": "rojan",
     "login_to_see": "Têkevê û bibîne",
-    "savings": "Berhev bike",
+    "savings": "Teserûf",
     "reputation": "Navûdeng",
     "following": "Şopandin",
     "havent_posted": "heta niha ti tişt parve nebûye"
@@ -247,7 +247,7 @@
   "post_dropdown": {
     "cross-post": "Şandina Hevbeş",
     "pin-blog": "Bi blogê ve bizeliqîne",
-    "copy": "kopî bike",
+    "copy": "lînkê kopî bike",
     "copy-text": "nivîsê kopî bike",
     "open-thread": "mijarê veke",
     "unpin-community": "Ji civatê veqetîne",
@@ -446,7 +446,7 @@
     "reply_on": "Bersiva nû li ser",
     "leaderboard_title": "Bikarhênerên Sereke",
     "delegations": "wekîl kir",
-    "reply": "hate bersivandin",
+    "reply": "bersiv da",
     "older_then": "Meha Borî û Kevintir",
     "leaderboard": "Tabloya Lîderan",
     "unvote": "dengê neyînî da",
@@ -456,7 +456,7 @@
     "checkin": "Te vê heftê {count} roj{suffix} têketin kir. Wisa berdewam bike!",
     "mention_on": "Behsa nû li ser",
     "yesterday": "Doh",
-    "mention": "hate behskirin",
+    "mention": "behsa te kir",
     "favorites": "şandiyek nû çêkir",
     "tags": "di #{tag} de şand",
     "tags_bundle": "{count} şandiyên nû di #{tag} de",
@@ -680,7 +680,7 @@
     "connected": "Hate girêdan",
     "anonymous": "Bikarhênerê nenas",
     "editing_message": "Guhertina peyamê",
-    "dm_warning_body": "Li hember peyamên ji bikarhênerên nenas hişyar be. Li ser girêdanên gumanbar neke û agahiyên hesas wek şîfre an mifteyên taybet parve neke. Berî her çalakiyê nasnameya şanderê piştrast bike.",
+    "dm_warning_body": "Li hember peyamên ji bikarhênerên nenas hişyar be. Li ser girêdanên gumanbar netikîne û agahiyên hesas wek şîfre an mifteyên taybet parve neke. Berî her çalakiyê nasnameya şanderê piştrast bike.",
     "copy": "Kopî bike",
     "header_with_members": "{title} - {count} endam",
     "message_actions": "Vebijarkên peyamê",
@@ -892,7 +892,7 @@
     "invalid_pin": "Pînkod nederbasdar e, kontrol bike û dîsa biceribîne",
     "already_logged": "Jixwe tu têketî ye, ji kerema xwe tevlîkirina ajimêreke din biceribîne",
     "invalid_username": "Navê bikarhêner nederbasdar e, kontrol bike û dîsa biceribîne",
-    "invalid_credentials": "Navê bikarhêner nederbasdar e, kontrol bike û dîsa biceribîne",
+    "invalid_credentials": "Agahiyên têketinê nederbasdar in, kontrol bike û dîsa biceribîne",
     "unknow_error": "Çewtiyeke nenas, ji kerema xwe ji support@ecency.com re binivîse"
   },
   "alert": {
@@ -937,7 +937,7 @@
     "update_tokens_failed": "Nûvekirina token'an neserkeftî.",
     "swap_failed": "Guhertin neserkeftî.",
     "market_data_load_failed": "Barkirina daneyên bazarê neserkeftî.",
-    "close": "DAXISTIN",
+    "close": "BIGIRE",
     "update_available_title": "Nûvekirin berdest e v{version}",
     "restart_ecency": "Ecency ji nû ve dest pê bike?",
     "success_unfavorite": "Bijarde hate rakirin!",
@@ -1123,7 +1123,7 @@
     "muted_downvoted": "Naveroka ku bikarhêneran dijî deng dane",
     "muted_low_trust": "Hesabek bi navdariya kêm û lînkeke derve ya nepejirandî",
     "muted_reveal": "Ji bo nîşandanê bitikîne",
-    "promoted": "TÊ TANÎN",
+    "promoted": "PÊŞXISTÎ",
     "image_saved": "Wêne li Pêşangeha Wêneyan Hate Tomarkirin",
     "words": "Bêje",
     "reading": "Xwendin",
@@ -1158,7 +1158,7 @@
     "auth_request_as_current": "{requester} dixwaze te bi hesabê te yê Ecency têkeve.\n\nTenê navê te yê bikarhêner û delîlek têketinê tê parvekirin. Tu kilît ji Ecency dernakeve."
   },
   "payout": {
-    "breakdown": "Hilweşîne",
+    "breakdown": "Hûrgilî",
     "curation_payout": "Peredana Kuratorê",
     "author_payout": "Peredana Nivîskêr",
     "payout_date": "Peredan",
@@ -1214,9 +1214,9 @@
     "load_draft_tooltip": "Reşnivîsa xwe ya herî nû li vir bar bike"
   },
   "communities": {
-    "discover_communities": "Communities Keşf Bike",
+    "discover_communities": "Civatan Keşf Bike",
     "discover": "Keşf bike",
-    "no_communities": "Bi tevlîbûna Communities bi mirovên ku berjewendiyên te parve dikin re têkilî daynê.",
+    "no_communities": "Bi tevlîbûna civatan bi mirovên ku berjewendiyên te parve dikin re têkilî daynê.",
     "joined": "Endamî"
   },
   "register": {
@@ -1304,7 +1304,7 @@
     "memo_placeholder": "Notên xwe li vir binivîse",
     "tokens_cancelUnstake": "Unstake Hat Betalkirin",
     "last_updated_placeholder": "--:--:--",
-    "transfer_to_savings": "Bo Berhevkirinan",
+    "transfer_to_savings": "Bo Teserûfê",
     "tokens_enableDelegation": "Wekîltî Hat Çalakkirin",
     "low_liquidity": "Lîkîdîteya Kêm!",
     "promote": "Pêşxistin",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token Hat Çêkirin",
     "nft_delegate": "NFT Hat Wekîlkirin",
     "withdraw_to_saving": "Ji Berhevkirinan Bikişîne",
-    "checkin_desc": "Çavpêxistina bi rêkûpêk 0.25 puanan dide qezenckirin.",
-    "fill_transfer_from_savings": "Berhevkirin Pek Hat",
+    "checkin_desc": "Check-ina birêkûpêk 0.25 puanan dide te.",
+    "fill_transfer_from_savings": "Teserûf Pêk Hat",
     "activities": "Çalakî",
     "no_activities": "Hê muameleyek tune",
     "activities_failed": "Muamele barkirin nebûn. Ji bo ceribandinê bikşîne jêr.",
     "tap_update": "Ji bo nûkirinê bitepîne",
     "mining_lottery": "Pîyango Hat Birin",
-    "checkin": "Têketin",
+    "checkin": "Check-in",
     "tokens_transfer": "Token Hatin Veguhastin",
     "outgoing_transfer_title": "Veguhastin/Diyarî",
     "burned_title": "Bikaranîna AI",
@@ -1341,7 +1341,7 @@
     "nft_setPropertyPermissions": "Destûrên Taybetmendiyê ji bo Sembola NFT Hatin Danîn",
     "tokens_updateUrl": "Nûkirina URL ya Token",
     "nft_setGroupBy": "Group By ji bo Sembola NFT Hat Danîn",
-    "transfer_from_savings": "Ji Berhevkirinan",
+    "transfer_from_savings": "Ji Teserûfê",
     "memo_desc": "Ev bîrname gelemper e",
     "tokens_undelegateDone": "Rakirina Wekîltiyê Temam Bû",
     "outgoing_transfer_description": "",
@@ -1394,7 +1394,7 @@
     },
     "tokens_updatePrecision": "Nûkirina Hûrdekariya Token",
     "tokens_transferOwnership": "Xwedîtiya Token Hat Veguhastin",
-    "withdraw_vesting": "Bişkîne",
+    "withdraw_vesting": "Unstake bike",
     "set_withdraw_vesting_route": "Hesabên vekişandinê",
     "delegate_engine": "Wekîl bike",
     "market_close": "Ferman Hat Girtin",
@@ -1403,7 +1403,7 @@
     "savinghive": {
       "title": "Hilanîna HIVE"
     },
-    "post_desc": "Tu dikarî ji şandinên bi rêkûpêk puanan qezenc bike. Her şandinek 15 puanan qezencî te dike.",
+    "post_desc": "Tu dikarî ji şandinên bi rêkûpêk puanan qezenc bikî. Her şandinek heta 15 puanan bi te dide qezenckirin.",
     "nft_undelegate": "Rakirina Wekîltiyê ji bo NFT Dest Pê Kir",
     "escrow_dispute": "Nerazîbûna Emanetê",
     "market_expire": "Dema Fermanê Qediya",
@@ -1415,7 +1415,7 @@
     "tokens_undelegateStart": "Rakirina Wekîltiyê Dest Pê Kir",
     "undelegate": "Vekîltiyê Rake",
     "pending_requests": "Daxwazên Pendîng",
-    "checkin_title": "Puanên ji ecibandinê",
+    "checkin_title": "Puanên ji bo çalakiyê",
     "fill_vesting_withdraw": "Unstake hat cîbicîkirin",
     "tokens_issue": "Token Hatin Derxistin",
     "tokens_delegate": "Token Hatin Wekîlkirin",
@@ -1444,14 +1444,14 @@
     "delegate_vesting_shares": "Wekîl bike",
     "ecency_point_transfer": "Veguhastin",
     "comment": "Şîrove",
-    "power_down": "Bişkîne",
+    "power_down": "Unstake bike",
     "vote_title": "Puanên ji dengdanê",
     "nftmarket_buy": "Ferman Hat Kirîn",
     "apr": "APR",
     "vote_desc": "Tu bi dengdanê xelatan didî afirînerên din û bi giraniya 0.01 x puananên dengdanê jî qezenc dikî.",
     "curation_reward": "Xelata Kuratorê",
     "nft_updateUrl": "URL ya NFT Hat Nûkirin",
-    "unstake_engine": "Bişkîne",
+    "unstake_engine": "Unstake bike",
     "savinghbd": {
       "title": "Hilanîna HBD"
     },
@@ -1506,7 +1506,7 @@
     "referral": "Referans",
     "received_hive_power": "Wekîltiyên ketî",
     "nft_enableDelegation": "Wekîltî ji bo NFT Hat Çalakkirin",
-    "unstake": "Bişkîne",
+    "unstake": "Unstake bike",
     "steemconnect_title": "Veguhastina HiveSigner",
     "hivepegged_withdraw": "HIVE Hat Vekişandin",
     "recurrent_transfer": "Veguhastina Dûbare",
@@ -1520,8 +1520,8 @@
     "information": "Bawer î ku tu bi danûstendinê bidomî?",
     "incoming_transfer_description": "",
     "transfer_token": "Veguhastin",
-    "stake": "Bisekinîne",
-    "fill_order": "Fermana Transferê Bide",
+    "stake": "Stake bike",
+    "fill_order": "Ferman Pêk Hat",
     "vote_value": "Nirxa dengê",
     "nft_burn": "NFT Hat Şewitandin",
     "delegated_hive_power": "Wekîltiyên derketî",
@@ -1553,8 +1553,8 @@
     "author_reward": "Xelata Nivîskêr",
     "withdraw_hbd": "Hilanînê Vekişîne",
     "convert_request": "Daxwaza Veguhastinê",
-    "cancel_transfer_from_savings": "Ji Berhevkirinan Betal Bike",
-    "comment_desc": "Her şîroveyên ku tu dike, girseya bîner û hevalên te mezin dike, di heman demê de 5 puanan jî dide qezeckirin.",
+    "cancel_transfer_from_savings": "Ji Teserûfê Betal Bike",
+    "comment_desc": "Her şîroveya ku tu dikî girseya bînerên te mezin dike û heta 5 puanan jî bi te dide qezenckirin.",
     "reblog_title": "Puanên ji dîsweşandinê",
     "power_up": "Bo Vesting",
     "transfer_to_saving": "Bo Berhevkirinan",
@@ -1562,7 +1562,7 @@
     "hive_dollar": {
       "name": "Dolarê Hive"
     },
-    "claim_reward_balance": "Xelata Daxwazê ",
+    "claim_reward_balance": "Xelatê Bistîne ",
     "hivepegged_buy": "HIVE Hat Danîn",
     "boost_account": "Boost",
     "savings_withdrawal": "Vekişînên Pendîng",
@@ -1634,7 +1634,7 @@
     "schedule": "Bername",
     "select_token": "Token Hilbijêre",
     "powering_down_subheading": "Tu niha unstake dikî.",
-    "power_down": "Bişkîne",
+    "power_down": "Unstake bike",
     "recurrence_placeholder": "Dûbarebûnê Hilbijêre",
     "steemconnect_title": "Veguhastina HiveSigner",
     "purchase_estm": "Points Bikire",
@@ -1691,7 +1691,7 @@
     "transfer_engine": "Veguhastina Token",
     "powering_down_info": "Derxistina bê di {days} rojan de ye, {hp} HIVE",
     "convert": "HBD bibe HIVE",
-    "auto_vests": "Parastina Otomatîk",
+    "auto_vests": "VESTS-ên otomatîk",
     "vests": "Vests",
     "stop_information": "Bi rastî jî tu dixwazî rawestînî?",
     "amount": "Mîqdar",
@@ -1816,14 +1816,14 @@
       "reveal_private": "Taybet Nîşan Bide",
       "owner_key": "Kilîta Xwedan",
       "sign_input_placeholder": "Şîfreya sereke an Kilîta Taybet",
-      "import_key_modal_desc": "Kilîta Taybet ya takekesî an Şîfreya sereke ji bo derxistina hemû kilîtan",
+      "import_key_modal_desc": "Kilîta Taybet ya takekesî an Şîfreya sereke ji bo têxistina hemû kilîtan",
       "active_key": "Kilîta Çalak",
       "private": "Taybet",
       "sign": "Îmze Bike",
-      "import_failed": "Derxistina Kilîtan Têk Çû",
+      "import_failed": "Têxistina Kilîtan Têk Çû",
       "public": "Giştî",
       "enter_pass": "Şîfre an Kilîta Taybet Têxe",
-      "import_key": "Kilîta Taybet Derxe",
+      "import_key": "Kilîta Taybet Têxe",
       "key_copied": "Kilît li clipboardê hat kopîkirin",
       "memo_key": "Kilîta Memo",
       "no_keys": "Rêbaza te ya têketinê hivesigner e. Sepan tu kilîtek di cîhazê de tomarkirî tune. Ji kerema xwe ji bo çêkirina kilîtan bi şîfreya sereke têkeve",
@@ -1928,7 +1928,7 @@
     "body_creator": "Şandiyên nû yên {list} di qutiya te de.",
     "body_community": "Kurteya şandiyên nû yên {list} bi e-nameyê.",
     "body_site": "Çêtirînên Ecency di qutiya te de.",
-    "first_publish_title": "Spas ji bo şandiya te ya yekem!",
+    "first_publish_title": "Ji bo şandiya te ya yekem pîroz be!",
     "first_publish_body": "Tu kurteya agahdariyên xwe bi e-nameyê dixwazî? Hefteyî an mehane, her dem di Sazkariyan de biguherîne an derkeve.",
     "list_own": "Kurteya agahdariyên min",
     "list_site": "Nûçenameya Ecency",
@@ -2610,7 +2610,7 @@
       "trade": "Bazirganî",
       "ai_image_generator": "Çêkerê wêneyan ê AI",
       "select_assets": "Asetan hilbijêre",
-      "poll": "Nêrîngeh",
+      "poll": "Rapirsî",
       "bot_comments": "Şîroveyên botan"
     },
     "dapp_bridge_ops": {
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Negihîşt servera HiveAuth. Ji kerema xwe dîsa biceribîne.",
       "unexpected_redirect": "Server beralîkirinek ne li bendê şand. Tiştek nehat guhertin. Ji kerema xwe paşê dîsa biceribîne.",
       "missing_key_hint": "Wê di Sazkarî, Rayedariyan Birêve Bibe (Kilîta Taybet Têxe) de zêde bike an pê dîsa têkeve.",
-      "this_key_is_also": "Ev kilît di heman demê de kilîta xwedî ya vî hesabî ye. Ecency kilîta ku rola xwedî kontrol dike nahêle: ji rolên çalak û posting re kilîtên wan ên taybet bide, paşê pê têkeve.",
+      "this_key_is_also": "Ev kilît di heman demê de kilîta xwedî ya vî hesabî ye. Ecency kilîta ku rola xwedî kontrol dike nahêle: bi HiveSigner an HiveAuth têkeve, an jî ji rolên çalak û posting re kilîtên wan ên taybet bide û pê têkeve.",
       "this_is_the_owner": "Ev kilîta xwedî ye. Ecency kilîta xwedî tu carî nahêle û bi kar neyne: bi şîfreya serekî an bi kilîta posting an çalak têkeve.",
       "this_password_only_matches": "Ev şîfre tenê bi kilîta xwedî ya hesabî re li hev dike. Ecency kilîta xwedî tu carî nahêle û bi kar neyne: bi kilîta posting an çalak têkeve.",
       "this_key_cannot_sign": "Ev kilît bi tena serê xwe nikare ji bo hesabê îmze bike: hesab ji yekê zêdetir îmze dixwaze (giraniya wê di bin sînor de ye).",
@@ -2988,7 +2988,7 @@
       "no_internet": "Girêdana înternetê tune"
     },
     "stake": {
-      "confirm_summary": "{hp} HP ({vests} VESTS) bide @{to}",
+      "confirm_summary": "{hp} HP ({vests} VESTS) wek wekîltî bide @{to}",
       "delegation_change": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, {min} to {down} HP, or 0 to end it.",
       "delegation_change_up_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, or 0 to end it.",
       "delegation_change_down_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {min} to {down} HP, or 0 to end it.",
@@ -3061,7 +3061,7 @@
       "short_content_hint": "Ji bo qezenckirina Points pir kurt e (25 tîp an kêmtir, bêyî lînkan)",
       "daily_post": "Şandiya rojane {postProgress}/{postGoal}",
       "day_streak": "🔥 {streak, plural, one {rêzeya # rojan} other {rêzeya # rojan}}",
-      "grant_description": "Rayedariya posting ya hesabê Ecency @ecency.app bide hesabê xwe, da ku tu bêyî vekirina Keychain a her car bi şandiyê bikî. Dayîna wê rayedariya posting a hesabê te diguherîne û kilîta te ya çalak dixwaze."
+      "grant_description": "Rayedariya posting a li ser hesabê xwe bide hesabê Ecency @ecency.app, da ku tu bêyî vekirina Keychain her car bikarî biweşînî. Dayîna wê rayedariya posting a hesabê te diguherîne û kilîta te ya çalak dixwaze."
     },
     "governance": {
       "title_inactive": "Your stake has no say in Hive governance",
@@ -3365,7 +3365,7 @@
       "account_updated": "Hesab hat nûkirin",
       "account_updated_body": "Hûrgiliyên hesabê te hatin nûkirin",
       "followed": "@{source} @{target} şopand",
-      "unfollowed": "@{source} @{target} neşopand",
+      "unfollowed": "@{source} dev ji şopandina @{target} berda",
       "ignored": "@{source} @{target} paşguh kir",
       "blacklisted": "@{source} @{target} xist lîsteya reş",
       "posted_in": "@{source} di #{firstTag} de şand"
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Gelek şandinên berê hê bi torê re tên kontrolkirin. Ji kerema xwe berî şandina zêdetir bisekine heta ku werin piştrastkirin.",
-      "check_later": "Tor vê di wextê xwe de nepejirand. Ji kerema xwe berî şandina dîsa cizdan an dîrokê kontrol bike; sepan di destpêka din de dîsa kontrol dike.",
+      "check_later": "Tor vê di wextê xwe de nepejirand. Ji kerema xwe berî şandina dîsa cizdan an dîrokê kontrol bike; sepan kontrolkirinê didomîne.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3488,7 +3488,7 @@
     "plurals": {
       "notification": {
         "monthly_posts": "Te vê mehê {count, plural, one {# şandî} other {# şandî}} çêkir. Wisa berdewam bike!",
-        "checkin": "Te vê heftê {count, plural, one {# roj} other {# roj}} têketin kir. Wisa berdewam bike!",
+        "checkin": "Te vê heftê {count, plural, one {# roj} other {# roj}} check-in kir. Wisa berdewam bike!",
         "tags_bundle": "{count, plural, one {# şandiya nû} other {# şandiyên nû}} di #{tag} de"
       },
       "pincode": {
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Mayî {executions} veguhastin",
-        "schedule_summary": "{executions} veguhastin, her yek di her {hours} saetan de"
+        "schedule_summary": "{executions, plural, one {# veguhastin} other {# veguhastin}}, {hours, plural, =24 {her roj} =168 {her hefte} =731 {her meh} one {her saet} other {her # saetan carekê}}"
       },
       "editor": {
         "short_content_hint": "Ji bo qezenckirina Points pir kurt e ({n, plural, one {# tîp} other {# tîp}} an kêmtir, bêyî lînkan)"

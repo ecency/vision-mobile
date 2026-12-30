@@ -86,7 +86,7 @@
     "voting_power": "Balsavimo Galia",
     "follow_people": "Kai jūs sekate žmones, jūs matysite jų įrašus čia.",
     "hours": "val.",
-    "hive_power": "Įstatyti HIVE",
+    "hive_power": "Staked HIVE",
     "view_full": "PERŽIŪRĖTI PROFILĮ",
     "post": "Įrašai",
     "day": "d.",
@@ -174,7 +174,7 @@
   "reblog": {
     "reblog_post": "Persiųsti įrašą",
     "reblog_delete": "Atšaukti persiuntimą",
-    "title": "Pasidalinti įrašo informaciją"
+    "title": "Pasidalinimų informacija"
   },
   "pincode": {
     "set_new": "Įveskite naują PIN",
@@ -184,7 +184,7 @@
     "write_again": "Rašyti vėl",
     "pin_not_matched": "PIN kodas nesutampa. Bandykite dar kartą.",
     "biometric_desc": "Norėdami tęsti, nuskaitykite piršto atspaudą įrenginio skaitytuvu",
-    "enter_text": "Įveskite slaptažodį, kad atrakintumėte"
+    "enter_text": "Įveskite PIN, kad atrakintumėte"
   },
   "community": {
     "muted": "Be garso",
@@ -254,14 +254,14 @@
     "mute-post": "Nutildyti įrašą",
     "unmute-post": "Panaikinti įrašo nutildymą",
     "mute": "Nutildyti / blokuoti",
-    "reblog": "pasidalinti",
+    "reblog": "pasidalinti tinklaraštyje",
     "undo-reblog": "atšaukti persiuntimą",
     "promote": "reklamuok",
     "delete-post": "Ištrinti",
     "share": "dalintis",
-    "edit-history": "Redaguoti istoriją",
+    "edit-history": "Redagavimo istorija",
     "unpin-blog": "Atsegti nuo tinklaraščio",
-    "report": "raportuok",
+    "report": "pranešti",
     "reply": "atsakymas",
     "bookmarks": "pridėti į žymes",
     "translate": "Versti",
@@ -360,7 +360,7 @@
     "btn_confirm": "Patvirtinti",
     "placeholder_title": "Iškarpos pavadinimas",
     "btn_add": "Nuokarpa",
-    "label_no_snippets": "Iškarpa nerasta",
+    "label_no_snippets": "Iškarpų nerasta",
     "title_edit_snippet": "Redaguoti iškarpą",
     "message_incomplete": "Prašome pridėti pavadinimą ir tekstą prie nuokarpos"
   },
@@ -446,10 +446,10 @@
     "reply_on": "Naujas atsakymas",
     "leaderboard_title": "Top Naudotojai",
     "delegations": "deleguota",
-    "reply": "atsakyta",
+    "reply": "atsakė",
     "older_then": "Praėjęs mėnuo ir senesni",
     "leaderboard": "Lyderiai",
-    "unvote": "įvertinta neigiamai",
+    "unvote": "įvertino neigiamai",
     "activities": "Visi",
     "rvotes": "Balsai",
     "follows": "Sekimai",
@@ -507,14 +507,14 @@
   "editor": {
     "reward_decline": "Atsisakyti atlygio",
     "short_desc_placeholder": "Trumpa turinio santrauka",
-    "limited_length": "Ilgiausias kiekvienos paantraštės dydis turėtų būti 24",
+    "limited_length": "Kiekvienos žymos ilgis turi būti ne didesnis kaip 24",
     "short_desc": "Trumpas aprašymas",
     "my_blog": "Mano tinklaraštis",
     "reply_placeholder": "Pridėkite savo atsakymą...",
-    "scheduled_for": "Suplanuota iki",
+    "scheduled_for": "Suplanuota",
     "setting_thumb": "Nustatyti miniatūrą",
     "alert_init_body": "Atidaryti sukurtą juodraštį ar sukurti naują įrašą",
-    "reward_power_up": "Įstatyti 100 %",
+    "reward_power_up": "Stake 100 %",
     "open_gallery": "Atidaryti Galeriją",
     "open_files": "Pasirinkti iš failų",
     "clipboard_no_image": "Iškarpinėje paveikslėlių nerasta",
@@ -538,11 +538,11 @@
     "title": "Pavadinimas",
     "beneficiaries": "Pelno gavėjai",
     "community_comment_restriction": "Tik {title} bendruomenės nariai gali komentuoti šį įrašą",
-    "limited_space": "Naudokite tarpą, kad atskirtumėte paantraštę",
+    "limited_space": "Naudokite tarpą žymoms atskirti",
     "publish": "Skelbti",
     "limited_characters": "Naudokite tik mažąsias raides, skaičius ir vieną brūkšnį",
     "alert_init_title": "Naujas turinys",
-    "limited_lowercase": "Paantraštėje naudokite tik mažąsias raides",
+    "limited_lowercase": "Žymoje naudokite tik mažąsias raides",
     "two_thumbs_required": "Pridėkite daugiau paveikslėliu prieš nustatant įrašo miniatūrą",
     "uploaded_images": "Įkelti vaizdai",
     "setting_schedule": "Suplanuotas laikas",
@@ -554,12 +554,12 @@
     "default_placeholder": "Pasakykite mums ką nors...",
     "schedule_video_unsupported": "Vaizdo įrašų skelbimo planavimas negalimas",
     "draft_save_title": "Juodraštis išsaugomas",
-    "limited_dash": "Naudok vieną brūkšnį kiekvienoje paantraštėje",
+    "limited_dash": "Naudokite tik vieną brūkšnį kiekvienoje žymoje",
     "tags": "Žymės (atskirkite su tarpu)",
     "enter_label_placeholder": "Įveskite Žymą (Pasirinktinai)",
     "select_thumb": "Pasirinkite įrašo miniatiūrą",
     "setting_reblog": "Pasidalinti",
-    "link_type_text": "Žymės tipas",
+    "link_type_text": "Nuorodos tipas",
     "draft_save_new": "Išsaugoti kaip naują juodraštį",
     "schedule_modal_title": "Suplanuoti įrašai",
     "alert_pub_new_title": "Paskelbti naują įrašą",
@@ -571,7 +571,7 @@
     "draft_save_fail": "Nepavyko išsaugoti į juodraščius",
     "scheduled_immediate": "Nedelsiant",
     "preview": "Peržiūra",
-    "limited_lastchar": "Paantraštė privalo pasibaigti su raide arba skaičiumi",
+    "limited_lastchar": "Žyma turi baigtis raide arba skaičiumi",
     "alert_btn_new": "Naujas Įrašas",
     "url": "URL",
     "plain": "Paprastas",
@@ -580,7 +580,7 @@
     "label": "Žyma",
     "options": "Nustatymai",
     "limited_tags": "Leidžiama tik 10 žymių, ištrinkite reikiamą kiekį",
-    "reward_default": "Įstatyti 50 %",
+    "reward_default": "Stake 50 %",
     "limited_firstchar": "Paantraštė privalo prasidėti su raide",
     "video": "Vaizdo įrašai",
     "scheduled_later": "Vėliau",
@@ -622,7 +622,7 @@
     "next": "KITAS",
     "points_purchase_success": "Points įsigyti sėkmingai",
     "confirm_purchase_summary": "{points} pirkimas {username} už {price}",
-    "confirm_purchase": "Patvirtinkite pirkinį{username}"
+    "confirm_purchase": "Patvirtinkite pirkinį @{username}"
   },
   "leaderboard": {
     "monthly": "KAS MĖNESĮ",
@@ -819,7 +819,7 @@
       "posters": "Įrašų kūrėjai"
     },
     "other_result_filter": {
-      "tag": "Paantraštė",
+      "tag": "Žyma",
       "user": "Naudotojas"
     },
     "best": {
@@ -955,13 +955,13 @@
     "fetch_error": "Prisijungimo klaida, pakeiskite serverį ir restartuokite",
     "checking": "Patikra...",
     "failed_to_open": "Nepavyko atidaryti nuorodos",
-    "decrypt_fail_alert": "Programėlė šiuo metu nepatikima, prašome bandyti prisijungti iš naujo.",
+    "decrypt_fail_alert": "Programos būsena sugadinta, prisijunkite iš naujo, kad ją atstatytumėte.",
     "something_wrong_reload": "Bandyti dar kartą?",
     "success_shared": "Sėkmė! Turinys išsiųstas!",
     "invalid_response": "Negalėjome įvykdyti užklausos, pabandykite vėliau.",
     "permission_denied": "Leidimas nesuteiktas",
     "permission_text": "Prašome telefono nustatymuose pakeisti Ecency programėlės leidimus.",
-    "remove_alert": "Ar tikrai norite perkelti?",
+    "remove_alert": "Ar tikrai norite pašalinti?",
     "wallet_updating": "Pinigės atnaujinimas atliekamas, pabandykite kai atnaujinimas pasibaigs",
     "open_settings": "Atidaryti nustatymus",
     "notice": "Pranešimas!",
@@ -1006,7 +1006,7 @@
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Įspėjimas",
     "success_unfollow": "Nustoti sekti pavyko!",
-    "move_question": "Ar tikrai norite įrenginius perkelti į juodraščius?"
+    "move_question": "Ar tikrai norite perkelti į juodraščius?"
   },
   "account_list": {
     "title": "Vartotojai"
@@ -1112,7 +1112,7 @@
     "link_explore_warning_title": "Atidaryti šią nuorodą naršyklėje Explore?",
     "link_explore_warning_desc": "Naršyklė Explore gali pasiekti jūsų Hive piniginę, kad pasirašytų operacijas. Ši nuoroda yra iš įrašo turinio ir nėra patikrinta Ecency — tęskite tik jei ja pasitikite:",
     "gallery_mode": "Galerijos režimas",
-    "reblogged": "pasidalinta",
+    "reblogged": "pasidalino",
     "copy_text": "Nukopijuoti tekstą",
     "reblog_alert": "Ar tikrai norite pakartoti įrašą?",
     "posted_by": "{username} paskelbė per {appname} ",
@@ -1166,7 +1166,7 @@
     "beneficiaries": "Pelno gavėjai",
     "potential_payout": "Potencialus užmokestis",
     "promoted": "Reklama",
-    "warn_zero_payout": "Kiekis turi siekti $0.02, kad išsitraukti iš sąskaitos"
+    "warn_zero_payout": "Suma turi siekti $0.02, kad būtų išmokėta"
   },
   "search": {
     "posts": "Įrašai",
@@ -1292,13 +1292,13 @@
     "error_recorder": "Nepavyko pradėti įrašymo. Bandykite dar kartą."
   },
   "wallet": {
-    "delegations_out": "Paskyrimas iš",
+    "delegations_out": "Išeinantys delegavimai",
     "estimated_value_desc": "Atsižvelgiant į pirkinio vertę",
     "hive_power": {
       "name": "Įstatytas Hive",
       "title": "HIVE GALIA"
     },
-    "conversions_requested": "Pokalbių užklausos",
+    "conversions_requested": "Konvertavimo užklausos",
     "address_unavailable": "Adreso informacija šiam turtui nepasiekiama.",
     "reblog": "Pasidalinti",
     "memo_placeholder": "Įveskite savo užrašus čia",
@@ -1311,7 +1311,7 @@
     "undelegate_engine": "Atšaukti delegavimą",
     "total_hive_power": "Bendra staked dalis",
     "checkin_extra_desc": "Reguliarus programos naudojimas duoda jums papildomų galimybių užsidirbti taškų, būkite labiau aktyvus ir uždirbkite daugiau.",
-    "transfer_to_vesting": "Įstatyti",
+    "transfer_to_vesting": "Stake",
     "tokens_unstakeStart": "Pradėtas Unstake",
     "to": "Į",
     "nftmarket_changePrice": "Pakeista užsakymo kaina",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Žetonas sukurtas",
     "nft_delegate": "NFT deleguotas",
     "withdraw_to_saving": "Išsiimti santaupas",
-    "checkin_desc": "Reguliarus prisijungimas jums duos 0.25 taško.",
+    "checkin_desc": "Reguliarus apsilankymų žymėjimas jums duos 0,25 taško.",
     "fill_transfer_from_savings": "Santaupos nuimtos",
     "activities": "Veikla",
     "no_activities": "Operacijų dar nėra",
     "activities_failed": "Nepavyko įkelti operacijų. Patraukite žemyn, kad bandytumėte dar kartą.",
     "tap_update": "Bakstelėkite, kad atnaujintumėte",
     "mining_lottery": "Laimėta loterija",
-    "checkin": "Įsiregistruoti",
+    "checkin": "Pažymėti dieną",
     "tokens_transfer": "Žetonai pervesti",
     "outgoing_transfer_title": "Pavedimas/Dovanojimas",
     "burned_title": "DI naudojimas",
@@ -1394,7 +1394,7 @@
     },
     "tokens_updatePrecision": "Žetonų tikslumo atnaujinimas",
     "tokens_transferOwnership": "Žetono nuosavybė perduota",
-    "withdraw_vesting": "Išimti iš įstatymo",
+    "withdraw_vesting": "Unstake",
     "set_withdraw_vesting_route": "Išėmimo paskyros",
     "delegate_engine": "Deleguoti",
     "market_close": "Užsakymas uždarytas",
@@ -1427,12 +1427,12 @@
     "convert": "Konvertuoti",
     "no_activity": "Nėra naujos veiklos",
     "login_desc": "Pirmą kartą prisijungiant prie programos jūs uždirbate 100 taškų.",
-    "staked": "Užstatyta",
+    "staked": "Staked",
     "hbd": {
       "buy": "Gauti HBD",
       "title": "HBD"
     },
-    "stake_engine": "Įstatyti",
+    "stake_engine": "Stake",
     "estimated_balance": "Apytikris likutis",
     "withdraw_savings": "Išsiimti santaupas",
     "open_orders": "Atviri užsakymai",
@@ -1444,14 +1444,14 @@
     "delegate_vesting_shares": "Deleguoti",
     "ecency_point_transfer": "Pervesti",
     "comment": "Komentarai",
-    "power_down": "Išimti iš įstatymo",
+    "power_down": "Unstake",
     "vote_title": "Taškai už balsą",
     "nftmarket_buy": "Užsakymas nupirktas",
     "apr": "APR",
     "vote_desc": "Balsuodami, jūs skiriate atlygį kitiems kūrėjams ir parodote dėkingumą, atgaukite iki 0.01 x balso galios taško.",
     "curation_reward": "Kuracijos Atlygis",
     "nft_updateUrl": "NFT URL atnaujintas",
-    "unstake_engine": "Išimti iš įstatymo",
+    "unstake_engine": "Unstake",
     "savinghbd": {
       "title": "HBD santaupos"
     },
@@ -1506,7 +1506,7 @@
     "referral": "Pakviesti",
     "received_hive_power": "Gauti delegavimai",
     "nft_enableDelegation": "NFT delegavimas įjungtas",
-    "unstake": "Išimti iš įstatymo",
+    "unstake": "Unstake",
     "steemconnect_title": "Hivesigner pervedimas",
     "hivepegged_withdraw": "HIVE išimta",
     "recurrent_transfer": "Pasikartojantis pavedimas",
@@ -1520,7 +1520,7 @@
     "information": "Ar tikrai norite tęsti operaciją?",
     "incoming_transfer_description": "",
     "transfer_token": "Pervesti",
-    "stake": "Įstatyti",
+    "stake": "Stake",
     "fill_order": "Užpildyti užsakymą",
     "vote_value": "Balso vertė",
     "nft_burn": "NFT sudegintas",
@@ -1552,7 +1552,7 @@
     "filter_apply": "Taikyti",
     "author_reward": "Autorius Atlygis",
     "withdraw_hbd": "Išsiimti santaupas",
-    "convert_request": "Konvertuoti užklausą",
+    "convert_request": "Konvertavimo užklausa",
     "cancel_transfer_from_savings": "Atšaukti iš Santaupų",
     "comment_desc": "Kiekvienas jūsų komentaras padeda padidinti jūsų skaitytojų skaičių ir taip pat uždirbti iki 5 taškų.",
     "reblog_title": "Taškai už pasidalinimą",
@@ -1565,7 +1565,7 @@
     "claim_reward_balance": "Atsiimti atlygį ",
     "hivepegged_buy": "HIVE įnešta",
     "boost_account": "Boost",
-    "savings_withdrawal": "Laukiamas pinigų pervedimas",
+    "savings_withdrawal": "Laukiantys išėmimai",
     "savings": "Santaupos",
     "points": "Pervesti Points",
     "nft_issueMultiple": "Išleisti keli NFT",
@@ -1633,8 +1633,8 @@
     "scan_qr_recipient": "Nuskaitykite gavėjo QR kodą",
     "schedule": "Suplanuoti",
     "select_token": "Pasirinkti žetoną",
-    "powering_down_subheading": "Šiuo metu atšaukiate įkrovimą.",
-    "power_down": "Atšaukti įkrovimą",
+    "powering_down_subheading": "Šiuo metu vyksta jūsų unstake.",
+    "power_down": "Unstake",
     "recurrence_placeholder": "Pasirinkite pasikartojimą",
     "steemconnect_title": "Hivesigner pervedimas",
     "purchase_estm": "Pirkimo taškai",
@@ -1656,16 +1656,16 @@
     "confirm": "Patvirtinti delegaciją",
     "estimated_weekly": "Tikimasi per savaitę",
     "review": "PERŽIŪRĖTI",
-    "transfer_to_vesting": "Įkrauti",
+    "transfer_to_vesting": "Stake",
     "percent": "Procentai",
-    "powering_down": "Įkrovimo atšaukimas",
+    "powering_down": "Vyksta unstake",
     "invalid_amount": "Neteisinga suma",
     "next": "TOLIAU",
     "recurrence": "Pasikartojimas",
     "amount_information": "Vilkite slankiklį, kad sureguliuotumėte sumą",
     "username_alert_detail": "Prašome pasirinkti kitą naudotojo vardą",
     "incoming_funds": "Laukiamos įeinančios lėšos",
-    "withdraw_accounts": "Išsitraukti iš paskyrų",
+    "withdraw_accounts": "Išėmimo paskyros",
     "save": "IŠSAUGOTI",
     "address_view": "Peržiūrėti adresą",
     "withdraw_to_saving": "Atsiimti į Santaupas",
@@ -1689,9 +1689,9 @@
     "memo_placeholder": "Įveskite savo užrašus čia",
     "amount_select_description": "Įveskite sumą neviršydami didžiausio prieinamo likučio {suffix}",
     "transfer_engine": "Pervesti žetoną",
-    "powering_down_info": "Kitas įkrovimo atšaukimas po {days} d., {hp} HIVE",
+    "powering_down_info": "Kitas unstake po {days} d., {hp} HIVE",
     "convert": "Konvertuok HBD į HIVE",
-    "auto_vests": "Automatinis teisių suteikimas",
+    "auto_vests": "Auto Vests",
     "vests": "Teisių suteikimas",
     "stop_information": "Ar tikrai norite sustabdyti?",
     "amount": "Kiekis",
@@ -2547,8 +2547,8 @@
       "requests_unread": "Some of your pending requests or scheduled transfers could not be read.",
       "collateralized_convert_request": "Užtikrinto konvertavimo užklausa",
       "op_transfer": "pervedimas",
-      "op_power_up": "įstatymas",
-      "op_power_down_change": "išėmimo iš įstatymo pakeitimas",
+      "op_power_up": "power up",
+      "op_power_down_change": "power down pakeitimas",
       "op_delegation": "delegavimas",
       "op_savings_deposit": "santaupų įnašas",
       "op_savings_withdrawal": "santaupų išėmimas",
@@ -2621,8 +2621,8 @@
       "send_token": "Siųsti žetoną",
       "witness_vote": "Witness balsas",
       "proxy": "Nustatyti proxy",
-      "power_up": "Įstatyti",
-      "power_down": "Išimti iš įstatymo",
+      "power_up": "Power Up",
+      "power_down": "Power Down",
       "broadcast": "Transliuoti",
       "sign_tx": "Pasirašyti operaciją",
       "encode": "Užkoduoti žinutę",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Nepavyko pasiekti HiveAuth serverio. Bandykite dar kartą.",
       "unexpected_redirect": "Serveris atsiuntė netikėtą nukreipimą. Nieko nepakeista. Bandykite vėliau.",
       "missing_key_hint": "Pridėkite jį Nustatymuose, Tvarkyti įgaliojimus (Importuoti privatų), arba prisijunkite iš naujo su juo.",
-      "this_key_is_also": "Šis raktas yra ir šios paskyros owner raktas. Ecency nesaugo rakto, valdančio owner vaidmenį: suteikite active ir posting vaidmenims atskirus raktus, tada prisijunkite jais.",
+      "this_key_is_also": "Šis raktas yra ir šios paskyros owner raktas. Ecency nesaugo rakto, valdančio owner vaidmenį: prisijunkite su „HiveSigner“ arba „HiveAuth“ arba suteikite active ir posting vaidmenims atskirus raktus ir prisijunkite jais.",
       "this_is_the_owner": "Tai owner raktas. Ecency niekada nesaugo ir nenaudoja owner rakto: prisijunkite su master slaptažodžiu arba posting ar active raktu.",
       "this_password_only_matches": "Šis slaptažodis atitinka tik paskyros owner raktą. Ecency niekada nesaugo ir nenaudoja owner rakto: prisijunkite su posting ar active raktu.",
       "this_key_cannot_sign": "Šis raktas pats negali pasirašyti už paskyrą: paskyrai reikia daugiau nei vieno parašo (jos svoris mažesnis už slenkstį).",
@@ -2923,9 +2923,9 @@
     "hive_uri_op": {
       "recurring_transfers": "Pasikartojantys pervedimai",
       "delegate_hive_power": "Deleguoti Hive Power",
-      "power_up": "Įstatyti",
-      "set_withdraw_vesting_route": "Nustatyti išėmimo iš įstatymo maršrutą",
-      "power_down": "Išimti iš įstatymo",
+      "power_up": "Power Up",
+      "set_withdraw_vesting_route": "Nustatyti power down išėmimo maršrutą",
+      "power_down": "Power Down",
       "transfer_to_saving": "Pervesti į santaupas",
       "transfer_from_saving": "Pervesti iš santaupų",
       "cancel_transfer_from_saving": "Atšaukti pervedimą iš santaupų",
@@ -3106,7 +3106,7 @@
       "category_transfers": "Pervedimai",
       "category_market": "Rinkos pavedimai",
       "category_interest": "Palūkanos",
-      "category_stake": "Įstatymo operacijos",
+      "category_stake": "Stake operacijos",
       "category_rewards": "Atlygiai",
       "point_type_checkin": "Širdies dūžiai",
       "point_type_login": "Prisijungimas",
@@ -3124,7 +3124,7 @@
     },
     "profile_wallet": {
       "hive": "Hive",
-      "next_power_down": "Kitas išėmimas iš įstatymo po {hours, plural, one {# val.} few {# val.} many {# val.} other {# val.}}",
+      "next_power_down": "Kitas power down išėmimas po {hours, plural, one {# val.} few {# val.} many {# val.} other {# val.}}",
       "account_not_found": "Paskyra nerasta"
     },
     "wave_compose": {
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Per daug ankstesnių siuntimų vis dar tikrinama tinkle. Palaukite, kol jie bus patvirtinti, prieš siųsdami daugiau.",
-      "check_later": "Tinklas laiku to nepatvirtino. Prieš siųsdami dar kartą patikrinkite savo piniginę ar istoriją; programa patikrins dar kartą kitą kartą pasileidusi.",
+      "check_later": "Tinklas laiku to nepatvirtino. Prieš siųsdami dar kartą patikrinkite savo piniginę ar istoriją; programa tikrina toliau.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Šį mėnesį sukūrėte {count, plural, one {# įrašą} few {# įrašą} many {# įrašą} other {# įrašą}}. Taip ir toliau!",
-        "checkin": "Šią savaitę pažymėjote {count, plural, one {# dieną} few {# dieną} many {# dieną} other {# dieną}}. Taip ir toliau!",
+        "monthly_posts": "Šį mėnesį sukūrėte {count, plural, one {# įrašą} few {# įrašus} many {# įrašo} other {# įrašų}}. Taip ir toliau!",
+        "checkin": "Šią savaitę pažymėjote {count, plural, one {# dieną} few {# dienas} many {# dienos} other {# dienų}}. Taip ir toliau!",
         "tags_bundle": "{count, plural, one {# naujas įrašas} few {# nauji įrašai} many {# naujo įrašo} other {# naujų įrašų}} žymoje #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# nepavykę bandymas(ai)} few {# nepavykę bandymas(ai)} many {# nepavykę bandymas(ai)} other {# nepavykę bandymas(ai)}}"
+        "attempts_postfix": "{count, plural, one {# nepavykęs bandymas} few {# nepavykę bandymai} many {# nepavykusio bandymo} other {# nepavykusių bandymų}}"
       },
       "perks": {
         "streak": "{n} d. serija"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Liko {executions} pervedimų",
-        "schedule_summary": "{executions} pavedimų, kas {hours} val."
+        "schedule_summary": "{executions, plural, one {# pavedimas} few {# pavedimai} many {# pavedimo} other {# pavedimų}}, {hours, plural, =24 {kasdien} =168 {kas savaitę} =731 {kas mėnesį} =1 {kas valandą} one {kas # valandą} few {kas # valandas} many {kas # valandos} other {kas # valandų}}"
       },
       "editor": {
         "short_content_hint": "Per trumpa, kad uždirbtumėte taškų ({n, plural, one {# simbolis} few {# simboliai} many {# simbolio} other {# simbolių}} ar mažiau, nuorodos neįskaičiuojamos)"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points už {s, plural, one {# sekundę} few {# sekundes} many {# sekundės} other {# sekundžių}}"
       },
       "transfer": {
-        "powering_down_info": "Kitas įkrovimo atšaukimas po {days} d., {hp} HIVE"
+        "powering_down_info": "Kitas unstake po {days, plural, one {# dienos} few {# dienų} many {# dienos} other {# dienų}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Nuo {min} iki {max, plural, one {# simbolio} few {# simbolių} many {# simbolio} other {# simbolių}}"

@@ -107,7 +107,7 @@
     "savings": "Simpanan",
     "reputation": "Reputasi",
     "following": "Mengikut",
-    "havent_posted": "tidak mencatatkan apa-apa lagi"
+    "havent_posted": "belum menghantar apa-apa lagi"
   },
   "post_poll": {
     "choice_placeholder": "Pilihan {number}",
@@ -177,14 +177,14 @@
     "title": "Maklumat Siar Semula"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Tetapkan PIN baharu",
     "attempts_postfix": "percubaan gagal",
     "message_reset_warning": "Data pengguna akan dipadam pada percubaan gagal seterusnya",
     "forgot_text": "Aduh! Terlupa lah...",
     "write_again": "Menulis semula",
     "pin_not_matched": "PIN tidak sepadan, sila cuba lagi.",
     "biometric_desc": "Imbas cap jari anda pada pengimbas peranti untuk meneruskan",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Masukkan PIN untuk membuka kunci"
   },
   "community": {
     "muted": "Disenyapkan",
@@ -438,18 +438,18 @@
     "inactive": "Jadi aktif! Tulis sebuah kiriman, teruskan menjana",
     "monthly_posts": "Anda mencipta {count} siaran{suffix} bulan ini. Teruskan!",
     "replies": "Balasan",
-    "vote": "diundi",
+    "vote": "mengundi",
     "reblogs": "Siar Semula",
     "bookmarks": "membalas kandungan bertanda buku",
     "noactivity": "Tiada aktiviti terbaru",
-    "transfer": "dipindahkan",
+    "transfer": "memindahkan",
     "reply_on": "Balasan baharu pada",
     "leaderboard_title": "Pengguna Top",
-    "delegations": "didelegasikan",
-    "reply": "balas kepada",
+    "delegations": "mewakilkan",
+    "reply": "membalas",
     "older_then": "Bulan Lepas & Lebih Lama",
     "leaderboard": "Papan Pendahulu",
-    "unvote": "undi dibangkang",
+    "unvote": "mengundi menentang",
     "activities": "Semua",
     "rvotes": "Undi",
     "follows": "Ikutan",
@@ -465,7 +465,7 @@
     "spin": "Masa untuk dapatkan lebih banyak Mata",
     "last_week": "Minggu Lepas",
     "recent": "Terbaru",
-    "ignore": "abaikan anda",
+    "ignore": "mengabaikan anda",
     "blacklist": "menyenaraihitamkan anda",
     "follow": "mengikuti anda",
     "notification": "Pemberitahuan",
@@ -872,7 +872,7 @@
     "error_insufficient_points": "Points tidak mencukupi. Anda memerlukan {required} tetapi hanya ada {available}.",
     "error_content_policy": "Kandungan melanggar dasar kandungan kami. Sila ubah suai teks anda.",
     "error_rate_limit": "Terlalu banyak permintaan. Sila tunggu sebentar dan cuba lagi.",
-    "error_generic": "Sesuatu telah berlaku. Sila cuba lagi.",
+    "error_generic": "Sesuatu tidak kena. Sila cuba lagi.",
     "hide_translation": "Sembunyikan terjemahan"
   },
   "welcome": {
@@ -891,7 +891,7 @@
   "auth": {
     "invalid_pin": "Invalid pin code, please check and try again",
     "already_logged": "Anda telah daftar masuk, sila cuba dengan nama pengguna lain",
-    "invalid_username": "Kod PIN tidah sah, sila semak dan cuba lagi",
+    "invalid_username": "Nama pengguna tidak sah, sila semak dan cuba lagi",
     "invalid_credentials": "Kredensi tidah sah, sila semak dan cuba lagi",
     "unknow_error": "Ralat tidak diketahui, sila tulis kepada support@ecency.com"
   },
@@ -903,7 +903,7 @@
     "no_internet": "Tiada sambungan!",
     "clear_alert": "Pasti kamu ingin padamkan semua?",
     "success_favorite": "Kegemaran ditambah!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Kod PIN tidak sah, sila semak dan cuba lagi.",
     "move": "Pindah",
     "remind_later": "Ingatkan Kemudian",
     "success_subscribe": "Berjaya melanggan!",
@@ -945,7 +945,7 @@
     "delete": "Padam",
     "success_leave": "Berjaya keluar!",
     "fail_leave": "Gagal keluar!",
-    "confirm": "Muktamat",
+    "confirm": "Sahkan",
     "success_moved": "Pindah kepada Draf",
     "verify": "Sahkan",
     "update_available_body": "Menggunakan versi terkini Ecency memberi anda pengalaman terbaik",
@@ -980,16 +980,16 @@
     "success_follow": "Berjaya mengikut!",
     "success_unmute": "Berjaya nyahsenyap!",
     "remove_all_alert": "Adakah anda pasti mahu membuang semua item yang dipilih?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Telah disiar semula!",
     "success_reblog_deleted": "Reblog dibuang!",
-    "removed": "Buang",
+    "removed": "Dibuang",
     "copied": "Disalin!",
     "google_play_version": "Kami perasan peranti anda mempunyai versi Google Play yang lama. Sila kemas kini perkhidmatan Google Play dan cuba lagi!",
     "connection_fail": "Sambungan Gagal!",
     "can_not_be_empty": "Tajuk dan isi tidak boleh kosong!",
     "logging_out": "Sedang log keluar {username}",
     "success": "Berjaya!",
-    "something_wrong": "Sesuatu telah berlaku",
+    "something_wrong": "Sesuatu tidak kena",
     "clear": "Padamkan",
     "already_rebloged": "Anda sudah mengulang siar!",
     "later": "Kemudian",
@@ -1136,7 +1136,7 @@
     "title": "Promosikan",
     "days": "hari",
     "user": "Pengguna",
-    "permlink": "Hantar"
+    "permlink": "Hantaran"
   },
   "refer": {
     "earned": "Points Diperoleh",
@@ -1386,7 +1386,7 @@
     "net_hive_power": "Bersih dipertaruh",
     "delegation": "Delegasi",
     "fill_convert_request": "Penukaran terlaksana",
-    "comment_title": "Mata ganjaran -> comment_title",
+    "comment_title": "Mata ganjaran untuk komen",
     "btc": {
       "buy": "DAPATKAN BTC",
       "address": "TERIMA",
@@ -1405,7 +1405,7 @@
     },
     "post_desc": "Anda boleh mendapatkan mata dengan menghantar kiriman secara berkala. Menghantar kiriman memberikan anda sehingga 15 mata.",
     "nft_undelegate": "Penyahdelegasian Dimulakan untuk NFT",
-    "escrow_dispute": "Pertikai Escrow",
+    "escrow_dispute": "Pertikaian Escrow",
     "market_expire": "Pesanan Tamat Tempoh",
     "boost": "Boost",
     "dropdown_transfer": "Pindah",
@@ -1422,7 +1422,7 @@
     "nft_addAuthorizedIssuingAccounts": "Akaun Pengeluaran Sah Ditambah pada NFT",
     "delegation_desc": "Dapatkan Mata setiap hari bagi delegasi",
     "get_boost": "Dapatkan Boost",
-    "post": "Hantar",
+    "post": "Hantaran",
     "change": "Perubahan",
     "convert": "Tukar",
     "no_activity": "Tiada aktiviti terbaru",
@@ -1445,7 +1445,7 @@
     "ecency_point_transfer": "Pindah",
     "comment": "Komen",
     "power_down": "Nyahpertaruh",
-    "vote_title": "Mata ganjaran -> vote_title",
+    "vote_title": "Mata ganjaran untuk undian",
     "nftmarket_buy": "Pesanan Dibeli",
     "apr": "APR",
     "vote_desc": "Dengan mengundi, anda memberikan ganjaran kepada pencipta lain dan juga mendapatkan semula mata sehingga 0.01 x pemberat undi.",
@@ -1461,14 +1461,14 @@
     "referral_title": "Ganjaran Rujukan",
     "to_placeholder": "Nama Pengguna",
     "from": "Daripada",
-    "post_title": "Mata ganjaran -> post_title",
+    "post_title": "Mata ganjaran untuk hantaran",
     "transfer": "Pindah",
     "available_assets": "Aset Tersedia",
     "witnesses_proposeRound": "Saksi Cadang Pusingan",
     "next": "SETERUSNYA",
     "points_activity": "Aktiviti",
     "swap_token": "Tukar Token",
-    "checkin_extra": "Mata ganjaran",
+    "checkin_extra": "Bonus",
     "market_sellRemaining": "Token Baki Dipindahkan (Jual)",
     "tokens_transferFee": "Yuran Pemindahan Token",
     "claim_all": "Tuntut Semua",
@@ -1555,7 +1555,7 @@
     "convert_request": "Permintaan Tukar",
     "cancel_transfer_from_savings": "Batalkan Dari Simpanan",
     "comment_desc": "Setiap komen yang anda tulis membantu anda untuk mengembangkan pengikut dan juga memberikan anda sehingga 5 mata.",
-    "reblog_title": "Mata ganjaran -> reblog_title",
+    "reblog_title": "Mata ganjaran untuk reblog",
     "power_up": "Tingkatkan Kuasa",
     "transfer_to_saving": "Ke Simpanan",
     "transfer_engine": "Pindah",
@@ -1689,7 +1689,7 @@
     "memo_placeholder": "Masukkan catatan anda di sini",
     "amount_select_description": "Masukkan jumlah dalam baki maksimum yang tersedia {suffix}",
     "transfer_engine": "Pindahkan Token",
-    "powering_down_info": "Penyahpegunaan seterusnya dalam {days} hari, {hp} HIVE",
+    "powering_down_info": "Penyahpertaruhan seterusnya dalam {days} hari, {hp} HIVE",
     "convert": "Tukar HBD kepada HIVE",
     "auto_vests": "Vests Automatik",
     "vests": "Vests",
@@ -1749,8 +1749,8 @@
     "feedback_body": "Tulis mesej anda di sini!\n\nNama pengguna Hive: {username}\nVersi aplikasi: {appVersion}\nPlatform: {platform}\n",
     "show_imgs": "Tunjuk Imej",
     "nsfw": {
-      "always_hide": "Tutup",
-      "always_show": "Benarkan",
+      "always_hide": "Sentiasa sembunyikan",
+      "always_show": "Sentiasa tunjukkan",
       "always_warn": "Beri amaran dahulu"
     },
     "server_fail": "Pelayan tidak tersedia",
@@ -2769,7 +2769,7 @@
     },
     "paid": {
       "check_again": "Semak lagi",
-      "give_up": "Putus asa",
+      "give_up": "Lepaskan",
       "unknown": "Belum ada jawapan. Permintaan mungkin masih berjalan. Semak lagi untuk mendapatkan keputusannya: ia tidak dicaj kali kedua.",
       "pending": "Permintaan anda masih diproses. Semak lagi sebentar lagi: ia tidak dicaj kali kedua.",
       "kept": "This is the result of your last request. It is already paid for, and waits here until you use it or ask for a new one.",
@@ -2807,11 +2807,11 @@
       "no_longer_free_cost": "Rakaman ini tidak lagi percuma hari ini. Kosnya {cost} Points.",
       "no_longer_free": "Rakaman ini tidak lagi percuma hari ini.",
       "held_title": "Recording stopped",
-      "held_locked": "Rakaman berhenti apabila Ecency dikunci. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau putus asa.",
-      "held_no_background": "Rakaman berhenti apabila Ecency meninggalkan skrin (ia tidak dapat memaparkan pemberitahuan rakaman). Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau putus asa.",
-      "held_stopped": "Rakaman dihentikan daripada pemberitahuan. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau putus asa.",
-      "held_focus_lost": "Rakaman berhenti kerana panggilan atau bunyi aplikasi lain. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau putus asa.",
-      "held_interrupted": "Rakaman berhenti kerana aplikasi lain mengambil mikrofon. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau putus asa.",
+      "held_locked": "Rakaman berhenti apabila Ecency dikunci. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau lepaskannya.",
+      "held_no_background": "Rakaman berhenti apabila Ecency meninggalkan skrin (ia tidak dapat memaparkan pemberitahuan rakaman). Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau lepaskannya.",
+      "held_stopped": "Rakaman dihentikan daripada pemberitahuan. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau lepaskannya.",
+      "held_focus_lost": "Rakaman berhenti kerana panggilan atau bunyi aplikasi lain. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau lepaskannya.",
+      "held_interrupted": "Rakaman berhenti kerana aplikasi lain mengambil mikrofon. Tiada apa dihantar. Ketik Transkripsi untuk menghantarnya, atau lepaskannya.",
       "held_account": "Recording stopped when the account changed. Nothing was sent. Tap Transcribe to send it, or give it up.",
       "held_closed": "Recording stopped when this window closed. Nothing was sent. Tap Transcribe to send it, or give it up.",
       "unavailable": "Rakaman tidak tersedia pada peranti ini.",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Tidak dapat menghubungi pelayan HiveAuth. Sila cuba lagi.",
       "unexpected_redirect": "Pelayan menghantar ubah hala yang tidak dijangka. Tiada apa diubah. Sila cuba lagi kemudian.",
       "missing_key_hint": "Tambahkannya di bawah Tetapan, Urus Autoriti (Import Peribadi), atau log masuk semula dengannya.",
-      "this_key_is_also": "Kunci ini juga kunci owner akaun ini. Ecency tidak menyimpan kunci yang mengawal peranan owner: beri peranan active dan posting kunci tersendiri, kemudian log masuk dengan kunci itu.",
+      "this_key_is_also": "Kunci ini juga kunci owner akaun ini. Ecency tidak menyimpan kunci yang mengawal peranan owner: log masuk dengan HiveSigner atau HiveAuth, atau beri peranan active dan posting kunci tersendiri dan log masuk dengan kunci itu.",
       "this_is_the_owner": "Ini ialah kunci owner. Ecency tidak pernah menyimpan atau menggunakan kunci owner: log masuk dengan kata laluan induk, atau kunci posting atau active anda.",
       "this_password_only_matches": "Kata laluan ini hanya sepadan dengan kunci owner akaun. Ecency tidak pernah menyimpan atau menggunakan kunci owner: log masuk dengan kunci posting atau active anda.",
       "this_key_cannot_sign": "Kunci ini tidak boleh menandatangani untuk akaun bersendirian: akaun memerlukan lebih daripada satu tandatangan (wajarannya di bawah ambang).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Terlalu banyak penghantaran terdahulu masih disemak dengan rangkaian. Sila tunggu sehingga disahkan sebelum menghantar lebih banyak.",
-      "check_later": "Rangkaian tidak mengesahkan ini tepat pada masanya. Sila semak dompet atau sejarah anda sebelum menghantarnya semula; aplikasi menyemak semula pada permulaan seterusnya.",
+      "check_later": "Rangkaian tidak mengesahkan ini tepat pada masanya. Sila semak dompet atau sejarah anda sebelum menghantarnya semula; aplikasi terus menyemak.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Baki {executions} pemindahan",
-        "schedule_summary": "{executions} pemindahan, setiap satu setiap {hours} jam"
+        "schedule_summary": "{executions, plural, other {# pemindahan}}, {hours, plural, =24 {setiap hari} =168 {setiap minggu} =731 {setiap bulan} =1 {setiap jam} other {setiap # jam}}"
       },
       "editor": {
         "short_content_hint": "Terlalu pendek untuk mendapat mata ({n, plural, other {# aksara}} atau kurang, pautan dikecualikan)"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points setiap {s, plural, other {# saat}}"
       },
       "transfer": {
-        "powering_down_info": "Penyahpegunaan seterusnya dalam {days} hari, {hp} HIVE"
+        "powering_down_info": "Penyahpertaruhan seterusnya dalam {days, plural, other {# hari}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Antara {min} dan {max, plural, other {# aksara}}"

@@ -177,14 +177,14 @@
     "title": "Impormasyon sa Reblog"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Magtakda ng bagong PIN",
     "attempts_postfix": "nabigong pagsubok",
     "message_reset_warning": "Buburahin ang data ng user sa susunod na nabigong pagsubok",
     "forgot_text": "Naku, nakalimutan ko...",
     "write_again": "Sumulat ulit",
     "pin_not_matched": "Hindi tugma ang PIN, Pakisubukang muli.",
     "biometric_desc": "I-scan ang iyong fingerprint sa scanner ng device para magpatuloy",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Ilagay ang PIN para i-unlock"
   },
   "community": {
     "muted": "Naka-mute",
@@ -432,17 +432,17 @@
     },
     "this_week": "Ngayong Linggo",
     "reblog": "nireblogged",
-    "unfollow": "hindi kana sinundan",
+    "unfollow": "in-unfollow ka",
     "epoint": "Puntos",
     "reply_body": "I-tap para ipagpatuloy ang usapan...",
     "inactive": "Maging aktibo! Magsulat ng post, kumita ng tuloy-tuloy",
     "monthly_posts": "Gumawa ka ng {count} post{suffix} ngayong buwan. Ituloy mo lang!",
     "replies": "Mga Tugon",
-    "vote": "binoto",
+    "vote": "bumoto",
     "reblogs": "Mga Reblog",
     "bookmarks": "tumugon sa naka-bookmark na nilalaman",
     "noactivity": "Walang aktibidad kamakailan",
-    "transfer": "nailipat",
+    "transfer": "naglipat",
     "reply_on": "Bagong sagot sa",
     "leaderboard_title": "Mga users na nasa tuktok",
     "delegations": "nag-delegate",
@@ -465,7 +465,7 @@
     "spin": "Panahon na para kumita ng mas maraming Points",
     "last_week": "Nakaraang Linggo",
     "recent": "Kamakailan",
-    "ignore": "ayaw kang makita",
+    "ignore": "in-ignore ka",
     "blacklist": "ni-blacklist ka",
     "follow": "sinundan ka",
     "notification": "Mga Abiso",
@@ -741,7 +741,7 @@
   },
   "free_estm": {
     "timer_text": "Libre ikot sa sunod na",
-    "button": "IKUTIN & MANALO",
+    "button": "IKOTIN & MANALO",
     "get_spin": "Limang(5) Ikot",
     "spin_right": "Ikot na natitira",
     "title": "Libreng Points"
@@ -903,7 +903,7 @@
     "no_internet": "Walang koneksyon!",
     "clear_alert": "Sigurado kang nais mong burahin?",
     "success_favorite": "Paborito ay nadagdag!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Maling PIN code, pakisuri at subukang muli.",
     "move": "Ilipat",
     "remind_later": "Ipaalala Mamaya",
     "success_subscribe": "Matagumpay ang pag-subscribe!",
@@ -961,7 +961,7 @@
     "invalid_response": "Hindi maproseso ang kahilingan, Subukang muli mamaya.",
     "permission_denied": "Hindi pinahintulutan",
     "permission_text": "Mangyaring pumunta sa Settings ng telepono at baguhin ang mga permiso ng Ecency app.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "Sigurado ka bang gusto mong alisin?",
     "wallet_updating": "Isinasagawa ang pag-update ng wallet, subukang muli kapag tapos na ang update",
     "open_settings": "Buksan ang Settings",
     "notice": "Paalala!",
@@ -980,7 +980,7 @@
     "success_follow": "Nagtagumpay sa pagsunod!",
     "success_unmute": "Nagtagumpay sa pag-unmute!",
     "remove_all_alert": "Sigurado ka bang gusto mong alisin ang lahat ng napiling item?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Na-reblog!",
     "success_reblog_deleted": "Inalis ang reblog!",
     "removed": "Naitanggal",
     "copied": "Nakopya!",
@@ -1005,7 +1005,7 @@
     "auth_method_hiveauth": "HiveAuth",
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Babala",
-    "success_unfollow": "Nagtagumpay sa hindi pagsunod!",
+    "success_unfollow": "Matagumpay na na-unfollow!",
     "move_question": "Sigurado kang ililipat mo sa drafts?"
   },
   "account_list": {
@@ -1222,7 +1222,7 @@
   "register": {
     "username": "Pumili ng username",
     "title_description": "Isang account para asikasuhin ang lahat",
-    "form_description": "Sa pag-sign in, pumapayag ka sa mga Tuntunin ng Paggamit at Mga Patakaran sa Privacy.",
+    "form_description": "Sa pag-sign up, pumapayag ka sa mga Tuntunin ng Paggamit at Mga Patakaran sa Privacy.",
     "registering": "Inire-rehistro ang Iyong Account...",
     "title": "Mag sign up",
     "button": "Sumali",
@@ -1322,7 +1322,7 @@
     "tokens_create": "Nalikha ang Token",
     "nft_delegate": "Na-delegate ang NFT",
     "withdraw_to_saving": "I-withdraw ang inipon",
-    "checkin_desc": "Ang regular na pagsuri ay nagbibigay sa iyo ng 0.25 na puntos.",
+    "checkin_desc": "Ang regular na pag-check in ay nagbibigay sa iyo ng 0.25 na puntos.",
     "fill_transfer_from_savings": "Ang pag-ipon ay naisagawa",
     "activities": "Mga Aktibidad",
     "no_activities": "Wala pang transaksyon",
@@ -1570,7 +1570,7 @@
     "points": "Maglipat ng Points",
     "nft_issueMultiple": "Naipalabas ang Maraming NFT",
     "receive": "Tumanggap",
-    "comment_benefactor_reward": "Makaka-benepisyo sa Gantimpala"
+    "comment_benefactor_reward": "Gantimpala ng Benefactor"
   },
   "history": {
     "edit": "Kasaysayan ng Pag-edit",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Hindi maabot ang HiveAuth server. Pakisubukang muli.",
       "unexpected_redirect": "Nagpadala ang server ng hindi inaasahang redirect. Walang binago. Pakisubukang muli mamaya.",
       "missing_key_hint": "Idagdag ito sa Settings, Pamahalaan ang Authorities (Import Private), o mag-sign in muli gamit ito.",
-      "this_key_is_also": "Owner key rin ng account na ito ang key na ito. Hindi iniimbak ng Ecency ang key na kumokontrol sa owner role: bigyan ng sariling key ang active at posting role mo, saka mag-sign in gamit ang mga iyon.",
+      "this_key_is_also": "Owner key rin ng account na ito ang key na ito. Hindi iniimbak ng Ecency ang key na kumokontrol sa owner role: mag-sign in gamit ang HiveSigner o HiveAuth, o bigyan ng sariling key ang active at posting role mo at mag-sign in gamit ang mga iyon.",
       "this_is_the_owner": "Ito ang owner key. Hindi kailanman iniimbak o ginagamit ng Ecency ang owner key: mag-sign in gamit ang master password mo, o ang posting o active key mo.",
       "this_password_only_matches": "Ang password na ito ay tumutugma lang sa owner key ng account. Hindi kailanman iniimbak o ginagamit ng Ecency ang owner key: mag-sign in gamit ang posting o active key mo.",
       "this_key_cannot_sign": "Hindi makapirma nang mag-isa ang key na ito para sa account: kailangan ng account ng higit sa isang pirma (mas mababa sa threshold ang weight nito).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Masyadong maraming naunang padala ang sinusuri pa sa network. Hintaying makumpirma ang mga ito bago magpadala ng iba.",
-      "check_later": "Hindi ito nakumpirma ng network sa takdang oras. Tingnan ang wallet o history mo bago ito ipadalang muli; susuriin ulit ito ng app sa susunod na pagbukas.",
+      "check_later": "Hindi ito nakumpirma ng network sa takdang oras. Tingnan ang wallet o history mo bago ito ipadalang muli; patuloy itong sinusuri ng app.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,12 +3487,12 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Gumawa ka ng {count, plural, one {# post} other {# post}} ngayong buwan. Ituloy mo lang!",
-        "checkin": "Nag-check in ka ng {count, plural, one {# araw} other {# araw}} ngayong linggo. Ituloy mo lang!",
+        "monthly_posts": "Gumawa ka ng {count, plural, one {# post} other {# na post}} ngayong buwan. Ituloy mo lang!",
+        "checkin": "Nag-check in ka ng {count, plural, one {# araw} other {# na araw}} ngayong linggo. Ituloy mo lang!",
         "tags_bundle": "{count, plural, one {# bagong post} other {# bagong post}} sa #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# nabigong pagsubok} other {# nabigong pagsubok}}"
+        "attempts_postfix": "{count, plural, one {# nabigong pagsubok} other {# na nabigong pagsubok}}"
       },
       "perks": {
         "streak": "{n}-araw na streak"
@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Natitirang {executions} transfer",
-        "schedule_summary": "{executions} na paglilipat, bawat isa kada {hours} oras"
+        "schedule_summary": "{executions, plural, one {# paglilipat} other {# na paglilipat}}, {hours, plural, =24 {araw-araw} =168 {linggo-linggo} =731 {buwan-buwan} =1 {kada oras} one {kada # oras} other {kada # na oras}}"
       },
       "editor": {
         "short_content_hint": "Masyadong maikli para kumita ng points ({n, plural, one {# karakter} other {# karakter}} o mas kaunti, hindi kasama ang mga link)"
