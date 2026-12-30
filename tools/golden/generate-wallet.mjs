@@ -1,11 +1,11 @@
 // Golden vectors for the wallet operations (WalletOperations.kt, WalletOps.kt), fully offline:
-// - operation JSON from the @ecency/sdk 2.12.10 builders and mutations themselves (the shape the RN app broadcasts);
+// - operation JSON from the @ecency/sdk 2.12.11 builders and mutations themselves (the shape the RN app broadcasts);
 // - serialized bytes, transaction id and digest from the SDK's own serializer (HiveTxTransaction), checked against
 //   hived's own code by generate-wax.mjs;
 // - deterministic RFC 6979 signatures (noble, extraEntropy false), plus the SDK's own randomised signature must recover.
 //
 // The SDK and noble come from a scratch install (not from the RN app's node_modules, which pins an older SDK):
-//   npm install --prefix /tmp/golden-wallet @ecency/sdk@2.12.10 @noble/curves@2 @noble/hashes@2 @tanstack/react-query@5 react
+//   npm install --prefix /tmp/golden-wallet @ecency/sdk@2.12.11 @noble/curves@2 @noble/hashes@2 @tanstack/react-query@5 react
 //   GOLDEN_MODULES=/tmp/golden-wallet node tools/golden/generate-wallet.mjs \
 //     shared/src/commonTest/kotlin/com/ecency/core/hive/WalletGoldenVectors.kt
 //
@@ -26,7 +26,7 @@ const out = process.argv[2]
 if (!out) throw new Error('usage: generate-wallet.mjs <output.kt>')
 const version = (pkg) => JSON.parse(readFileSync(join(base, 'node_modules', pkg, 'package.json'), 'utf8')).version
 const sdkVersion = version('@ecency/sdk')
-if (sdkVersion !== '2.12.10') throw new Error(`expected @ecency/sdk 2.12.10, found ${sdkVersion}`)
+if (sdkVersion !== '2.12.11') throw new Error(`expected @ecency/sdk 2.12.11, found ${sdkVersion}`)
 
 const hex = (b) => Buffer.from(b).toString('hex')
 const SEED = 'ecency-native-spike-golden-vector-throwaway'
@@ -63,6 +63,10 @@ const cases = [
   ['withdraw_vesting', [sdk.buildWithdrawVestingOp(U, '123456.789012 VESTS')]],
   ['withdraw_vesting_stop', [sdk.buildWithdrawVestingOp(U, '0.000000 VESTS')]],
   ['delegate_vesting_shares', [sdk.buildDelegateVestingSharesOp(U, 'ecency', '2000000.000000 VESTS')]],
+  // more digits than a JavaScript number holds: every one of them is signed
+  ['transfer_large', [sdk.buildTransferOp(U, 'ecency', '9007199254740.993 HIVE', '')]],
+  ['withdraw_vesting_large', [sdk.buildWithdrawVestingOp(U, '450000000000.000001 VESTS')]],
+  ['delegate_vesting_shares_large', [sdk.buildDelegateVestingSharesOp(U, 'ecency', '9007199254.740993 VESTS')]],
   ['undelegate_vesting_shares', [sdk.buildDelegateVestingSharesOp(U, 'ecency', '0.000000 VESTS')]],
   ['set_withdraw_vesting_route', [sdk.buildSetWithdrawVestingRouteOp(U, 'spike-bob', 2500, true)]],
   ['set_withdraw_vesting_route_remove', [sdk.buildSetWithdrawVestingRouteOp(U, 'spike-bob', 0, false)]],
