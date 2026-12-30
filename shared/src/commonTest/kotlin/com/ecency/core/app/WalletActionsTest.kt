@@ -839,8 +839,15 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         assertNull(m.current.availableVests)
         assertFalse(m.current.reviewEnabled)
-        assertIs<StakePrompt.Alert>(m.current.prompt)
+        assertNotNull(m.current.loadError)
         assertTrue(m.current.hp != "0.000", m.current.hp)
+        // nor does a power down open on it, with 0 HP to take out
+        w.rpc["condenser_api.get_withdraw_routes"] = { "[]" }
+        val p = w.env.powerDownModel(routesOnly = false)
+        p.start()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(p.current.loadError)
+        assertFalse(p.current.loaded)
     }
 
     /**
@@ -2506,7 +2513,7 @@ class WalletActionsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("LEO", "BNB"), m.current.selected.map { it.symbol })
         assertTrue(m.current.available.none { it.layer == com.ecency.core.api.wallet.AssetLayer.HIVE || it.layer == com.ecency.core.api.wallet.AssetLayer.POINTS })
-        m.toggle("BNB")
+        m.toggle(m.current.selected.single { it.symbol == "BNB" })
         m.confirm()
         testScheduler.advanceUntilIdle()
         val op = w.broadcastOps().single()

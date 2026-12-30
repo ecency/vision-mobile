@@ -41,14 +41,12 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.ecency.app.AndroidCopy
 import com.ecency.app.KeyClipboard
 import com.ecency.core.app.AppEnvironment
-import com.ecency.core.app.AuthUiCopy
 import com.ecency.core.app.BackupKeysCopy
 import com.ecency.core.app.OwnerKeyCopy
 import com.ecency.core.app.OwnerKeyQuestion
 import com.ecency.core.app.OwnerKeyState
 import com.ecency.core.app.OwnerKeysModel
 import com.ecency.core.app.RootPrompt
-import com.ecency.core.hive.KeyRole
 
 /**
  * The question about a stored key that is also its account's owner key ([OwnerKeysModel]), drawn when it is its turn
@@ -78,14 +76,14 @@ private fun OwnerKeySheet(model: OwnerKeysModel, state: OwnerKeyState, question:
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp).testTag("ownerKeySheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(OwnerKeyCopy.TITLE, color = colors.text, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.semantics { heading() }.testTag("ownerKeyTitle"))
+            Text(OwnerKeyCopy.title(question), color = colors.text, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.semantics { heading() }.testTag("ownerKeyTitle"))
             Text(OwnerKeyCopy.body(question), color = colors.text, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.testTag("ownerKeyBody"))
             Text(
                 OwnerKeyCopy.note(question), fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.testTag("ownerKeyNote"),
                 color = if (question.isUrgent) colors.redText else colors.text, fontWeight = if (question.isUrgent) FontWeight.Bold else FontWeight.Normal,
             )
             val shown = state.shown
-            if (shown != null) ShownKey(shown.text, onCopy = model::askCopy, onHide = model::hide)
+            if (shown != null) ShownKey(shown.text, OwnerKeyCopy.shownKey(question), onCopy = model::askCopy, onHide = model::hide)
             else WideButton(OwnerKeyCopy.SHOW, containerColor = colors.blue, "ownerKeyShow", enabled = !state.isOpening && !state.isRemoving, onClick = model::show)
             state.error?.let { Text(it, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("ownerKeyError")) }
             if (state.isRemoving) Spinner(Modifier.align(Alignment.CenterHorizontally))
@@ -99,7 +97,7 @@ private fun OwnerKeySheet(model: OwnerKeysModel, state: OwnerKeyState, question:
             onDismissRequest = model::cancelCopy,
             properties = secure,
             title = { Text(BackupKeysCopy.WARNING) },
-            text = { KeyCopyWarning(OwnerKeyCopy.COPY_WARNING, "ownerKeyCopyWarning") },
+            text = { KeyCopyWarning(OwnerKeyCopy.warnBeforeCopy(question), "ownerKeyCopyWarning") },
             confirmButton = {
                 TextButton(onClick = { model.confirmCopy()?.let { host.copySensitive(it.text) } }, modifier = Modifier.testTag("ownerKeyCopyConfirm")) { Text(OwnerKeyCopy.COPY) }
             },
@@ -125,14 +123,14 @@ private fun OwnerKeySheet(model: OwnerKeysModel, state: OwnerKeyState, question:
  * service, and copied only where the clipboard can be cleared again (KeysScreen.kt).
  */
 @Composable
-private fun ShownKey(key: String, onCopy: () -> Unit, onHide: () -> Unit) {
+private fun ShownKey(key: String, spoken: String, onCopy: () -> Unit, onHide: () -> Unit) {
     val colors = LocalEcencyColors.current
     val canCopy = KeyClipboard.canCopyPrivateKey()
     Text(
         key, color = colors.text, fontSize = 17.sp, lineHeight = 26.sp, fontFamily = FontFamily.Monospace, style = ltrFieldStyle(),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.lightBackground).padding(12.dp).clearAndSetSemantics {
             testTag = "ownerKeyValue"
-            contentDescription = AuthUiCopy.privateKeyShown(BackupKeysCopy.title(KeyRole.OWNER))
+            contentDescription = spoken
             password()
         },
     )

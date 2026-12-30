@@ -1,6 +1,7 @@
 # Android literals that read like copy but are not shown text (see build-logic UiLiteralLintTest).
 # One per line: File.kt<TAB>literal as in the source<TAB>why it stays English.
 BiometricKey.kt	AndroidKeyStore	keystore provider name
+EditorPlatform.kt	could not delete the drafts	exception message, never shown: the delete counts as not done
 EditorPlatform.kt	could not store the draft	exception message the editor maps to its own copy
 ImageSaver.kt	Ecency	brand: the gallery album name
 MainActivity.kt	Ecency	brand in the feedback platform line

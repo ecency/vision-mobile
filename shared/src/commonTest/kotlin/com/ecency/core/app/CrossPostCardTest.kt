@@ -277,4 +277,37 @@ class CrossPostCardTest {
         assertFalse(plain.current.items.single().isMuted)
         plain.close()
     }
+
+    /** What a moderator changed here shows on the card of a cross-post too, whichever of the two posts it was, at once and after a read. */
+    @Test
+    fun aModeratorsChangeOfEitherPostShowsOnTheCard() = runTest {
+        for (key in listOf(article, share)) {
+            val app = app()
+            val feed = feed(app)
+            for (muted in listOf(true, false)) {
+                app.env.recentPostChanges.muted(key, muted)
+                app.env.emit(AppEvent.PostChanged(key))
+                testScheduler.advanceUntilIdle()
+                assertEquals(muted, feed.current.items.single().isMuted, "$key, at once")
+                feed.refresh()
+                testScheduler.advanceUntilIdle()
+                assertEquals(muted, feed.current.items.single().isMuted, "$key, a node that does not know yet")
+            }
+            feed.close()
+        }
+    }
+
+    @Test
+    fun aChangeOfTheCrossPostDoesNotUncoverAMutedOriginal() = runTest {
+        val app = app(original = { original.replace("\"gray\":false", "\"gray\":true") })
+        val feed = feed(app)
+        app.env.recentPostChanges.pinned(share, true)
+        app.env.emit(AppEvent.PostChanged(share))
+        testScheduler.advanceUntilIdle()
+        val card = feed.current.items.single()
+        assertTrue(card.isPinned)
+        assertTrue(card.isMuted, "the original is still muted")
+        assertTrue(!card.mutedText.isNullOrEmpty())
+        feed.close()
+    }
 }

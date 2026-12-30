@@ -31,7 +31,7 @@ object AppTestKeys {
         fun auth(role: KeyRole, apps: List<String> = emptyList()) =
             """{"weight_threshold":1,"account_auths":[${apps.joinToString(",") { "[\"$it\",1]" }}],"key_auths":[["${pub(user, role)}",1]]}"""
         return """{"name":"$user","owner":${auth(KeyRole.OWNER)},"active":${auth(KeyRole.ACTIVE)},"posting":${auth(KeyRole.POSTING, postingApps)},""" +
-            """"memo_key":"${pub(user, KeyRole.MEMO)}","json_metadata":"","posting_json_metadata":"","reputation":0,"post_count":1}"""
+            """"memo_key":"${pub(user, KeyRole.MEMO)}","json_metadata":"","posting_json_metadata":"","reputation":0,"post_count":1,"last_owner_update":"1970-01-01T00:00:00"}"""
     }
 }
 

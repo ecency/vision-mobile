@@ -276,9 +276,15 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
                 // RN quickPostModal inputContainer: 120 to 200 high, a longer reply scrolls inside, so Reply stays in sight
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 200.dp).padding(top = 8.dp).testTag("replyText"),
             )
+            if (state.notKept) {
+                Text(ComposeReplyModel.NOT_KEPT, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 6.dp).testTag("replyNotKept"))
+            }
             state.error?.let {
                 Text(it.message, color = colors.redText, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.padding(top = 6.dp).testTag("replyError"))
-                if (state.canRetryImage) TextButton(onClick = model::retryImage, modifier = Modifier.testTag("replyImageRetry")) { Text(UiCopy.TRY_AGAIN, color = colors.blueText) }
+                if (state.canRetryImage) Row {
+                    TextButton(onClick = model::retryImage, modifier = Modifier.testTag("replyImageRetry")) { Text(UiCopy.TRY_AGAIN, color = colors.blueText) }
+                    TextButton(onClick = model::clearError, modifier = Modifier.testTag("replyImageGiveUp")) { Text(com.ecency.core.app.EditorUiCopy.DISCARD, color = colors.redText) }
+                }
             }
             // RN quick post: too short to earn points
             if (com.ecency.core.app.Quests.showsShortHint("me", false, state.text)) {

@@ -42,7 +42,10 @@ sealed interface AppEvent {
     /** A reply was broadcast under [root]; its discussion should show it. */
     data class CommentPosted(val root: PostKey, val comment: PostKey) : AppEvent
 
-    /** [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. */
+    /**
+     * [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. A read may still
+     * answer with the state before: what [AppEnvironment.recentPostChanges] holds of it goes over that.
+     */
     data class PostChanged(val key: PostKey) : AppEvent
 
     /** [key] was deleted from this device: lists drop it, its screen goes back. */
@@ -168,6 +171,13 @@ class AppEnvironment(
         beforeRemove = { com.ecency.core.legacy.LegacyMigration.forget(vault.vault, legacy?.storage, it) },
         // and so do an owner key its user saved and the password it comes from
         forgetOwnerKeys = { account -> legacy?.run { com.ecency.core.legacy.LegacyMigration.forgetKeys(vault.vault, storage, pinKey, defaultPin, account) } },
+        // the next start does it when it cannot be done now
+        bringOwnerKey = { name ->
+            legacy?.run {
+                runCatching { com.ecency.core.legacy.LegacyMigration.bringOwnerKey(vault.vault, storage, pinKey, defaultPin, name) }
+                    .onFailure { ErrorReports.quiet(it, "legacy.bringOwnerKey") }
+            }
+        },
     )
 
     /** The HiveAuth relay client (sign-in and wallet signing). */
@@ -282,8 +292,8 @@ class AppEnvironment(
 
     val localVotes = LocalVotes { security.monotonicMillis() }
 
-    /** Reblogs made and undone here that a node may not list yet. */
-    internal val recentReblogs = RecentReblogs { security.monotonicMillis() }
+    /** Reblogs, and a moderator's mutes and pins, made and undone here that a node may not show yet. */
+    internal val recentPostChanges = RecentPostChanges { security.monotonicMillis() }
 
     /** Non-secret preferences (feed tabs, content filters). Each platform sets its own store at start. */
     var prefs: Prefs = InMemoryPrefs()
@@ -424,8 +434,8 @@ class AppEnvironment(
 
     /**
      * A sheet opened over the app's screens, or closed. A prompt that opens by itself waits until none is open
-     * ([RootPromptsModel]): on iPhone it would close the sheet, with what was typed in it. Android's prompts are windows
-     * over the sheet, which stays: it reports none. Main thread.
+     * ([RootPromptsModel]): on iPhone it would close the sheet, with what was typed in it, on Android cover it while
+     * somebody works in it. Main thread.
      */
     fun sheetOpened() {
         sheets.value += 1
@@ -566,6 +576,9 @@ class AppEnvironment(
     /** RN's app-wide "Not enough Resource Credits" offer ([offerRcIfShort]). One per app. */
     val rcOffer: RcOfferModel by lazy { RcOfferModel(dispatchers) }
 
+    /** Who the transfer and the delegation form warn about. One per app. */
+    val scamAccounts: ScamAccounts by lazy { ScamAccounts(auth.http, { prefs }, security.monotonicMillis) }
+
     /** Online or not, fed by the platform's network monitor. One per app. */
     val connectivity: ConnectivityModel by lazy { ConnectivityModel(dispatchers) }
 
@@ -690,18 +703,19 @@ class AppEnvironment(
         guardedStep { if (drafts == null) localDrafts.clearAll() else drafts.forEach { localDrafts.clear(it) } }
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { paidIntents.forget(drafts) } }
         guardedStep { dictationRecorder?.let { DictationClips.purgeLeft(it, drafts) } }
-        // the restart journal names the account: it leaves with it (a wipe clears the store, this the memory)
+        // nothing signs again for an account that left (a pending holds its key in memory)
+        guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { walletSends.accountsLeft(drafts) } }
+        // nor does a broadcast retry the broadcaster keeps after a network error (it holds the key too)
+        guardedStep { if (drafts == null) api.broadcaster.clear() else drafts.forEach { api.broadcaster.forgetAccount(it) } }
+        // the restart journal names the account: it leaves with it (a wipe clears the store, this the memory), after its
+        // sends stopped: one still asking the chain would write its entry back
         guardedStep { sendJournal.forget(drafts) }
         // the exchange deposit memos it sent go with it
         guardedStep { exchangeMemos.forget(drafts) }
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { pointActivities.forget(drafts) } }
-        // nothing signs again for an account that left (a pending holds its key in memory)
-        guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { walletSends.accountsLeft(drafts) } }
-        // so do its pending swaps (WalletModel saves them across restarts), after its sends stopped: a send's outcome
+        // its pending swaps too (WalletModel saves them across restarts), after its sends stopped: a send's outcome
         // can no longer record one
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { wallet.forgetSwaps(drafts) } }
-        // nor does a broadcast retry the broadcaster keeps after a network error (it holds the key too)
-        guardedStep { if (drafts == null) api.broadcaster.clear() else drafts.forEach { api.broadcaster.forgetAccount(it) } }
         // a chat token never outlives its account (RN setChatApiToken(null) + clearMattermostBootstrapCache on logout)
         guardedStep { kotlinx.coroutines.withContext(dispatchers.main) { chat.forget(drafts) } }
         // no Listen audio, lock screen card, media notification or dictation outlives the account that was current
@@ -953,8 +967,8 @@ class AppEnvironment(
         override fun read(account: String, slot: String) = draftStorage.read(account, slot)
         override fun write(account: String, slot: String, value: String?) = draftStorage.write(account, slot, value)
         override fun clear(account: String) = draftStorage.clear(account)
-        override fun clearAll() = draftStorage.clearAll()
-    }, dispatchers) }
+        override fun clearAll(except: Set<String>) = draftStorage.clearAll(except)
+    }, dispatchers) { prefs } }
 
     /** The image host transport; refuses everything until an app sets one ([create] sets Ktor's). */
     var imageTransport: com.ecency.core.api.ecency.ImageUploadTransport = com.ecency.core.api.ecency.ImageUploadTransport.refusing()
@@ -1165,6 +1179,9 @@ class AppEnvironment(
 
     /** Paid requests that have no answer yet, per account. */
     val paidIntents: PaidIntents by lazy { PaidIntents(this) }
+
+    /** Photos taken in the app that are not in their text yet, per account. */
+    internal val keptPhotos: KeptPhotos by lazy { KeptPhotos(this) }
 
     /** The platform's microphone recorder for dictation; null until an app sets one (then dictation says it is unavailable). */
     var dictationRecorder: DictationRecorder? = null

@@ -131,7 +131,7 @@ object SentryReporting {
             m.formatted = CrashScrubber.scrub(m.formatted)
             m.params = m.params?.map { CrashScrubber.scrub(it) ?: "" }
         }
-        event.exceptions?.forEach { it.value = CrashScrubber.scrub(it.value) }
+        event.exceptions?.forEach { it.value = CrashScrubber.scrubFailure(it.value) }
         // handled reports group by a fingerprint that holds a normalised message: it is scrubbed like every text
         event.fingerprints = event.fingerprints?.map { CrashScrubber.scrub(it) ?: "" }
         event.breadcrumbs?.forEach { scrub(it) }

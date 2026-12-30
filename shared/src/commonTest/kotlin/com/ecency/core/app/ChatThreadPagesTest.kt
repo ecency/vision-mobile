@@ -365,11 +365,9 @@ class ChatThreadPagesTest {
             f.run(1)
             older.complete(Unit)
             f.run(1)
-            assertEquals("said 4", texts(m).last())
-            assertTrue(m.current.hasMore)
-            m.loadMore()
-            f.run(1)
+            // no row came into view that would ask for the page before it: it follows at once
             assertEquals("said 0", texts(m).last())
+            assertTrue(m.current.hasMore)
             assertEquals(null, difference(f, m))
         } finally {
             m.close()

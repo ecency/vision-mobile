@@ -55,6 +55,44 @@ class VideoPlatformTest {
         assertNull(EditorVideos.describe(context, Uri.fromFile(File(context.cacheDir, "missing.mp4"))))
     }
 
+    /** The file of a recording, or of a picked video's copy, has a name only the app needs. */
+    @Test
+    fun aVideoIsNotCalledByTheNameTheAppGaveItsFile() = runBlocking {
+        val uri = EditorVideos.newCaptureUri(context)
+        EditorImages.captureFile(context, uri)!!.writeBytes(ByteArray(1234))
+        assertEquals("recording.mp4", EditorVideos.describe(context, uri, recorded = true)!!.source.name)
+        assertEquals("holiday.mp4", EditorVideos.describe(context, uri, name = "holiday.mp4")!!.source.name)
+    }
+
+    /** A provider's name for a video, and the thread it was asked on. */
+    class NamingProvider : android.content.ContentProvider() {
+        override fun onCreate() = true
+
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): android.database.Cursor {
+            askedOn = Thread.currentThread()
+            return android.database.MatrixCursor(arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>("holiday.mp4", 5L)) }
+        }
+
+        override fun getType(uri: Uri) = "video/mp4"
+        override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
+        override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, args: Array<out String>?) = 0
+
+        companion object {
+            var askedOn: Thread? = null
+        }
+    }
+
+    /** The app a video is picked from may take its time to say what it is called: the screen does not wait for it. */
+    @Test
+    fun aPickedVideoIsAskedForItsNameOffTheMainThread() {
+        org.robolectric.Robolectric.setupContentProvider(NamingProvider::class.java, "spike.videos")
+        val name = runBlocking { MediaPickers.nameOf(context, Uri.parse("content://spike.videos/1")) }
+        assertEquals("holiday.mp4", name)
+        org.junit.Assert.assertNotNull(NamingProvider.askedOn)
+        org.junit.Assert.assertNotSame(android.os.Looper.getMainLooper().thread, NamingProvider.askedOn)
+    }
+
     @Test
     fun framesAreJpegsWithTheirSize() {
         val image = EditorVideos.jpeg(Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888), "thumbnail-1.jpg")

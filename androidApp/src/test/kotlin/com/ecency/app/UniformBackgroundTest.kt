@@ -255,12 +255,15 @@ class UniformBackgroundTest {
                 // tracks and filled fields: the theme's light background, not Material's purple gray
                 seen["surfaceContainerHighest"] = s.surfaceContainerHighest
                 seen["surfaceVariant"] = s.surfaceVariant
+                // the part of a slider's track that is not chosen: it shows on the page
+                seen["secondaryContainer"] = s.secondaryContainer
             }
         }
         compose.waitForIdle()
         val expected = listOf("background", "surface", "surfaceContainerLowest", "surfaceContainerLow", "surfaceContainerHigh", "surfaceBright", "surfaceDim", "surfaceTint", "sheet", "dialog")
             .associateWith { hex(colors.background.toArgb()) } +
-            listOf("surfaceContainerHighest", "surfaceVariant").associateWith { hex(colors.lightBackground.toArgb()) }
+            listOf("surfaceContainerHighest", "surfaceVariant").associateWith { hex(colors.lightBackground.toArgb()) } +
+            ("secondaryContainer" to hex((if (dark) colors.lightBackground else colors.borderTop).toArgb()))
         assertEquals("dark=$dark", expected, seen.mapValues { hex(it.value.toArgb()) })
     }
 

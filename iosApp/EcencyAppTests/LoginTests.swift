@@ -1,3 +1,4 @@
+import Combine
 import EcencyCore
 import SwiftUI
 import WebKit
@@ -84,6 +85,134 @@ final class LoginTests: XCTestCase {
         form.open = false
         await waitUntil { prompts.current.prompt == .accountNotice }
         XCTAssertEqual(prompts.current.prompt, .accountNotice)
+    }
+
+    private struct WordsHost: View {
+        @ObservedObject var form: Form
+        @ObservedObject var tool: Form
+        let words: Bool
+        var kept = false
+        var body: some View {
+            Color.clear.themedSheet(isPresented: $form.open) {
+                SwiftUI.Text("a form").themedSheet(isPresented: $tool.open) { SwiftUI.Text("a tool over it").holdsSheet(words, kept: kept) }
+            }
+        }
+    }
+
+    /// A tapped link or notification shows in front of a sheet that a screen opened, with the sheet over it, unless one of
+    /// them holds typed words.
+    func testWhatArrivesFromOutsideTakesThePlaceOfAScreensSheetWithoutWords() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for words in [false, true] {
+            let form = Form(), tool = Form()
+            tool.open = false
+            let giveWay = PassthroughSubject<Bool, Never>()
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: WordsHost(form: form, tool: tool, words: words).environment(\.sheetsGiveWay, giveWay))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+            tool.open = true
+            await waitUntil { host.presentedViewController?.presentedViewController?.viewIfLoaded?.window != nil }
+            XCTAssertNotNil(host.presentedViewController?.presentedViewController)
+            giveWay.send(false)
+            XCTAssertEqual(form.open, words)
+            if !words { await waitUntil { host.presentedViewController == nil } }
+            XCTAssertEqual(host.presentedViewController != nil, words)
+        }
+    }
+
+    /// A text that is there again the next time stays in front of a link, but not of a screen the user chose at a
+    /// question of the app: they would not see it open.
+    func testAKeptTextGivesWayOnlyToAScreenTheUserChose() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for kept in [false, true] {
+            let form = Form(), tool = Form()
+            tool.open = false
+            let giveWay = PassthroughSubject<Bool, Never>()
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: WordsHost(form: form, tool: tool, words: true, kept: kept).environment(\.sheetsGiveWay, giveWay))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+            tool.open = true
+            await waitUntil { host.presentedViewController?.presentedViewController?.viewIfLoaded?.window != nil }
+            XCTAssertNotNil(host.presentedViewController?.presentedViewController)
+            giveWay.send(false)
+            XCTAssertTrue(form.open)
+            giveWay.send(true)
+            XCTAssertEqual(form.open, !kept)
+        }
+    }
+
+    /// The app's one sheet at the root, and one that a screen in it opened.
+    private struct RootHost: View {
+        @ObservedObject var root: Form
+        @ObservedObject var form: Form
+        let shown: () -> Void
+        var body: some View {
+            NavigationStack { Color.clear.themedSheet(isPresented: $form.open) { SwiftUI.Text("a form") } }
+                .themedSheet(isPresented: $root.open) { SwiftUI.Text("sign in").onAppear(perform: shown) }
+        }
+    }
+
+    /// A sign-in that a link asks for opens in the same turn as a screen's sheet gives way: it is seen, and stays.
+    func testASignInALinkAsksForShowsAfterAScreensSheetGaveWay() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let form = Form(), root = Form()
+        root.open = false
+        let giveWay = PassthroughSubject<Bool, Never>()
+        var shown = false
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: RootHost(root: root, form: form) { shown = true }.environment(\.sheetsGiveWay, giveWay))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+        try await Task.sleep(for: .seconds(1))
+        giveWay.send(false)
+        root.open = true
+        XCTAssertFalse(form.open)
+        await waitUntil { shown }
+        XCTAssertTrue(shown)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(root.open)
+        XCTAssertNotNil(host.presentedViewController?.viewIfLoaded?.window)
+    }
+
+    private struct VideoHost: View {
+        @ObservedObject var form: Form
+        let video: Observed<VideoUploadState>
+        var body: some View { Color.clear.themedSheet(isPresented: $form.open) { VideoUploadSheet(video: video) } }
+    }
+
+    /// The end of its sheet drops a chosen video that was not sent, and the thumbnail picked for it.
+    func testAChosenVideoThatWasNotSentStaysInFrontOfWhatArrives() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let args = try XCTUnwrap(AppScreenEditor.companion.of(arg: "draft:d1") as? AppScreenEditor).args
+        let editor = env.editorModel(args: args)
+        let model = env.videoUploadModel(editor: editor)
+        defer { model.close(); editor.close() }
+        let clip = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        try Data(repeating: 7, count: 2000).write(to: clip)
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let form = Form()
+        let giveWay = PassthroughSubject<Bool, Never>()
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: VideoHost(form: form, video: Observed(model, ownsModel: false)).environment(\.sheetsGiveWay, giveWay))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+        await EditorVideos.adopt(clip, name: "clip.mov", recorded: false, asked: model.asked, into: model)
+        XCTAssertTrue(model.current.hasVideo)
+        try await Task.sleep(for: .milliseconds(500))
+        giveWay.send(false)
+        XCTAssertTrue(form.open)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(model.current.hasVideo)
     }
 
     /// The wallet comes up by itself for a request while the app is in front. For one that came behind the wallet it waits

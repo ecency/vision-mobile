@@ -30,7 +30,7 @@ object AccountNoticeCopy {
 
     fun noSigningKeyTitle(account: String) = L.native.accountNotice.noSigningKeyTitle(account = account)
 
-    fun noSigningKey(account: String) = L.native.accountNotice.noSigningKey(account = account, manageKeys = MANAGE_KEYS)
+    fun noSigningKey(account: String) = L.native.accountNotice.noSigningKeyHere(account = account, manageKeys = MANAGE_KEYS)
 
     val MISSING_ROLES_TITLE: String get() = L.native.accountNotice.missingRolesTitle
 

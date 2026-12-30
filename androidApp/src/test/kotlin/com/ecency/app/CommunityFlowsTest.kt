@@ -70,6 +70,10 @@ class CommunityFlowsTest {
     @Volatile private var longLog = false
     @Volatile private var olderFails = false
     @Volatile private var logFails = false
+
+    /** Do not load: the members after the team, and the team too. */
+    @Volatile private var membersFail = false
+    @Volatile private var teamFails = false
     private val searches: MutableList<AuthHttpRequest> = Collections.synchronizedList(mutableListOf())
 
     private fun activity(id: Int) =
@@ -85,13 +89,13 @@ class CommunityFlowsTest {
         val id = req["id"]!!.jsonPrimitive.content
         fun ok(result: String) = HttpResult(200, """{"jsonrpc":"2.0","result":$result,"id":$id}""")
         when (req["method"]!!.jsonPrimitive.content) {
-            "bridge.get_community" -> ok(community())
+            "bridge.get_community" -> if (teamFails) HttpResult(500, "") else ok(community())
             "bridge.list_all_subscriptions" -> ok("""[["hive-100001","Test Community","guest",""]]""")
             "bridge.list_communities" -> ok(
                 """[{"id":2,"name":"hive-200002","title":"Second Place","about":"Another one","context":{},"is_nsfw":false,"type_id":1,"num_authors":3,"num_pending":7,"subscribers":12}""" +
                     (3 until 3 + moreCommunities).joinToString("") { """,{"id":$it,"name":"hive-30000$it","title":"More $it","about":"","context":{},"is_nsfw":false,"type_id":1,"num_authors":1,"num_pending":1,"subscribers":1}""" } + "]",
             )
-            "bridge.list_subscribers" -> ok("""[["spike-alice","guest",null,""],["spike-bob","member","Writer",""]]""")
+            "bridge.list_subscribers" -> if (membersFail) HttpResult(500, "") else ok("""[["spike-alice","guest",null,""],["spike-bob","member","Writer",""]]""")
             "bridge.account_notifications" -> when {
                 logFails -> HttpResult(500, "")
                 !longLog -> ok("[${activity(9)}]")
@@ -386,6 +390,28 @@ class CommunityFlowsTest {
         compose.await("node.broadcasts().isNotEmpty()") { idleMain(); node.broadcasts().isNotEmpty() }
         assertEquals("""["setRole",{"community":"hive-100001","account":"spike-alice","role":"muted"}]""", lastCommunityOp())
         compose.await("compose.onAllNodes(hasText(\"Muted\"), useUnmergedTree = true).fetchSemanticsNodes().isNo...") { idleMain(); compose.onAllNodes(hasText("Muted"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** Nobody, or only the team: the screen says that members did not load, not that there are none, and Retry reads them. */
+    @Test
+    fun membersThatDidNotLoadOfferRetry() {
+        launchSignedIn()
+        for (team in listOf(false, true)) {
+            membersFail = true
+            teamFails = !team
+            push(AppScreen.CommunityMembers("hive-100001", "Test Community"))
+            waitFor("retry")
+            assertEquals(team, exists("member:spike-owner"))
+            assertFalse(exists("member:spike-alice"))
+            compose.onNodeWithText("Pull to refresh", substring = true).assertDoesNotExist()
+            membersFail = false
+            teamFails = false
+            compose.onNodeWithTag("retry").performClick()
+            compose.await("the members") { idleMain(); !exists("retry") && exists("member:spike-owner") }
+            compose.scrollListTo("members", hasTestTag("member:spike-alice"))
+            compose.runOnUiThread { navigator.pop() }
+            idleMain()
+        }
     }
 
     @Test

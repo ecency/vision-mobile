@@ -1,3 +1,4 @@
+import Combine
 import EcencyCore
 import SwiftUI
 
@@ -258,6 +259,16 @@ struct InlineErrorRow: View {
     }
 }
 
+extension View {
+    /// The search bar for account names and token symbols: the keyboard neither corrects nor capitalizes what is typed
+    /// (Android `NameKeyboard`), as a corrected name finds nobody.
+    func nameSearch(text: Binding<String>, prompt: String? = nil) -> some View {
+        searchable(text: text, prompt: prompt.map { Text($0) })
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+    }
+}
+
 /// RN FabButton's look, shared by the compose pen and the lists' scroll to top.
 enum FabMetrics {
     /// The circle: fixed, a text size never grows it (the glyph inside follows Dynamic Type up to xxxLarge).
@@ -341,6 +352,8 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
     let isPresented: Binding<Bool>?
     let item: Binding<Item?>?
     let fullScreen: Bool
+    /// Of the app's one sheet, which `AppContainer.giveWay` closes itself.
+    var holds: SheetHolds?
     let onDismiss: (() -> Void)?
     let presented: (Item?) -> Presented
     @Environment(\.appTheme) private var theme
@@ -349,7 +362,12 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
         presented(item).environment(\.appTheme, theme)
             // also for the sheet's own alerts, which drew their buttons in the light theme's blue in the dark one
             .tint(theme.rootTint)
-            .presentationBackground(theme.background).modifier(SaysItIsOpen())
+            .presentationBackground(theme.background).modifier(SaysItIsOpen(rootHolds: holds, close: close))
+    }
+
+    private func close() {
+        isPresented?.wrappedValue = false
+        item?.wrappedValue = nil
     }
 
     func body(content: Content) -> some View {
@@ -382,13 +400,22 @@ extension EnvironmentValues {
 }
 
 /// Every sheet counts while it is open: a prompt that opens by itself would close it, so it waits (shared
-/// `RootPromptRule`; what someone tapped outside the app follows `AppContainer.giveWay`).
+/// `RootPromptRule`). For what someone tapped outside the app it closes, unless it is held (`AppContainer.giveWay`); a
+/// sheet over another one goes and stays with that one.
 private struct SaysItIsOpen: ViewModifier {
+    let rootHolds: SheetHolds?
+    let close: () -> Void
     @StateObject private var open = OpenSheet()
+    @StateObject private var ownHolds = SheetHolds()
     @Environment(\.sheetOwner) private var owner
+    @Environment(\.sheetsGiveWay) private var giveWay
+    /// Those of the sheet this one is over.
+    @Environment(\.sheetHolds) private var outerHolds
 
     func body(content: Content) -> some View {
-        content.onAppear { open.appears(owner) }.onDisappear { open.goes() }
+        content.environment(\.sheetHolds, outerHolds ?? rootHolds ?? ownHolds)
+            .onAppear { open.appears(owner) }.onDisappear { open.goes() }
+            .onReceive(giveWay) { chosen in if outerHolds == nil, rootHolds == nil, !ownHolds.stays(chosen: chosen) { close() } }
     }
 }
 
@@ -411,6 +438,73 @@ final class OpenSheet: ObservableObject {
     deinit { goes() }
 }
 
+/// What in a sheet, or in one over it, must not go with it: words nobody sent, a choice nobody applied, a picture, a
+/// payment, a question that waits for its answer (`holdsSheet`).
+final class SheetHolds: ObservableObject {
+    /// Each with whether the sheet has it again when it is opened another time.
+    private var holders = [ObjectIdentifier: Bool]()
+
+    var held: Bool { !holders.isEmpty }
+
+    /// [chosen]: for a screen the user chose at a question of the app, before which a kept text goes too.
+    func stays(chosen: Bool) -> Bool { chosen ? holders.values.contains(false) : held }
+
+    func hold(_ held: Bool, kept: Bool = false, by holder: ObjectIdentifier) { holders[holder] = held ? kept : nil }
+
+    func clear() { holders.removeAll() }
+}
+
+private struct SheetHoldsKey: EnvironmentKey {
+    static let defaultValue: SheetHolds? = nil
+}
+
+private struct SheetsGiveWayKey: EnvironmentKey {
+    static let defaultValue = PassthroughSubject<Bool, Never>()
+}
+
+extension EnvironmentValues {
+    /// Of the sheet a view is in; nil on the app's own screens.
+    fileprivate var sheetHolds: SheetHolds? {
+        get { self[SheetHoldsKey.self] }
+        set { self[SheetHoldsKey.self] = newValue }
+    }
+
+    /// `AppContainer.sheetsGiveWay`.
+    var sheetsGiveWay: PassthroughSubject<Bool, Never> {
+        get { self[SheetsGiveWayKey.self] }
+        set { self[SheetsGiveWayKey.self] = newValue }
+    }
+}
+
+/// What one view holds; it lets go with the view.
+private final class SheetHolder: ObservableObject {
+    private weak var sheet: SheetHolds?
+
+    func hold(_ held: Bool, kept: Bool, _ sheet: SheetHolds?) {
+        self.sheet = sheet
+        sheet?.hold(held, kept: kept, by: ObjectIdentifier(self))
+    }
+
+    deinit { sheet?.hold(false, by: ObjectIdentifier(self)) }
+}
+
+private struct HoldsSheet: ViewModifier {
+    let held: Bool
+    let kept: Bool
+    @StateObject private var holder = SheetHolder()
+    @Environment(\.sheetHolds) private var sheet
+
+    func body(content: Content) -> some View {
+        content.onChange(of: [held, kept], initial: true) { holder.hold(held, kept: kept, sheet) }
+    }
+}
+
+extension View {
+    /// While [held], the sheet this view is in stays in front of what someone opens from outside the app. [kept]: all of
+    /// it is there again the next time, so it goes before a screen the user chose at a question of the app.
+    func holdsSheet(_ held: Bool = true, kept: Bool = false) -> some View { modifier(HoldsSheet(held: held, kept: kept)) }
+}
+
 /// `isPresented` presentations carry no item.
 private struct NoItem: Identifiable { var id: Int { 0 } }
 
@@ -420,10 +514,10 @@ extension View {
         modifier(ThemedPresentation<NoItem, C>(isPresented: isPresented, item: nil, fullScreen: false, onDismiss: onDismiss) { _ in content() })
     }
 
-    /// `.sheet(item:)` on the theme background.
-    func themedSheet<Item: Identifiable, C: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+    /// `.sheet(item:)` on the theme background. [holds]: only the app's one sheet.
+    func themedSheet<Item: Identifiable, C: View>(item: Binding<Item?>, holds: SheetHolds? = nil, onDismiss: (() -> Void)? = nil,
                                                   @ViewBuilder content: @escaping (Item) -> C) -> some View {
-        modifier(ThemedPresentation<Item, C?>(isPresented: nil, item: item, fullScreen: false, onDismiss: onDismiss) { $0.map(content) })
+        modifier(ThemedPresentation<Item, C?>(isPresented: nil, item: item, fullScreen: false, holds: holds, onDismiss: onDismiss) { $0.map(content) })
     }
 
     /// `.fullScreenCover(isPresented:)` on the theme background.
@@ -477,6 +571,12 @@ private struct SheetMetrics: Equatable {
     var content: CGFloat
 }
 
+/// All but what is above a sheet: rows scrolled past its upper edge were drawn over the screen behind it. The other
+/// sides stay open, the last row shows down to the screen's edge.
+private struct BelowTopEdge: Shape {
+    func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX - 1000, y: rect.minY, width: rect.width + 2000, height: rect.height + 1000)) }
+}
+
 private struct FittedDetents: ViewModifier {
     @State private var fitted: CGFloat?
     /// What sits around the scroller (a navigation bar, a pinned footer), learnt from a settled sheet.
@@ -487,6 +587,7 @@ private struct FittedDetents: ViewModifier {
 
     func body(content view: Content) -> some View {
         view
+            .clipShape(BelowTopEdge())
             // one geometry pass reads the sheet and resolves both anchors
             .overlayPreferenceValue(SheetAnchorsKey.self) { anchors in
                 GeometryReader { proxy in

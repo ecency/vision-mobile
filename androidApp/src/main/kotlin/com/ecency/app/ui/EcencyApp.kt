@@ -564,7 +564,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
     // the first frame of whatever comes first: lock cover, PIN pad or the feed
     val openTip = remember(routes) { { key: PostKey -> routes.requireLogin { tip = key } } }
     // the one "Show Images" read (ContentImages behind env.notifications), for feed cards and post bodies alike
-    androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides feedx, LocalVideoCaptures provides host.videoCaptures, LocalTip provides openTip, LocalShowImages provides showImages, com.ecency.app.render.LocalPostLinkCards provides env.postLinkCards) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalFeedx provides feedx, LocalSheetOwner provides env, LocalVideoCaptures provides host.videoCaptures, LocalTip provides openTip, LocalShowImages provides showImages, com.ecency.app.render.LocalPostLinkCards provides env.postLinkCards) {
     // test tags as resource ids: the Baseline Profile generator and benchmarks find the screens by them (#3702)
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     Box(Modifier.fillMaxSize().background(colors.background).semantics { testTagsAsResourceId = true }.onFirstDraw { firstFrame.run { PerfMarks.markOnce(PerfEvent.FIRST_FRAME) } }) {
@@ -588,6 +588,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             return@Box
         }
 
+        SettleSheets()
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // one screen of the stack or the pane (the tabs are drawn by the host below)
@@ -624,7 +625,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                         }
                         is AppScreen.Bookmarks -> Guarded({ entry.get("bookmarks") { env.bookmarksModel(screen.tab) } }) { model ->
                             BookmarksScreen(
-                                env, model, onBack = { navigator.pop() },
+                                env, model, { tab -> entry.get("list:${tab.name}") { LazyListState() } }, onBack = { navigator.pop() },
                                 onPost = { a, p -> navigator.push(AppScreen.Post(a, p)) },
                                 onUser = { navigator.push(AppScreen.Profile(it)) },
                                 onTag = { navigator.push(AppScreen.TagResult(it)) },
@@ -870,7 +871,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
         voteTarget?.let { card ->
             val preview by produceState<com.ecency.core.app.VotePreview?>(null, session.username) { value = env.votePreview() }
             // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
-            val chosen = sheets.vote.field("weight") { com.ecency.core.app.VoteSheetState.open(env.voteWeights.percentFor(card), card.votedByMe, card.downvotedByMe) }
+            val chosen = sheets.voteWeight { com.ecency.core.app.VoteSheetState.open(env.voteWeights.percentFor(card), card.votedByMe, card.downvotedByMe) }
             VoteSheet(card, preview = preview, weight = chosen, onVote = { weight ->
                 voteTarget = null
                 haptics(com.ecency.core.app.HapticEvent.VOTE)
@@ -932,11 +933,12 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             onCreateAccount = { accounts = false; navigator.push(AppScreen.Register()) },
         )
         AuthOverlays(
-            env, host, onOpenLogin = { navigator.push(AppScreen.Login) }, onOpenSignup = { navigator.push(AppScreen.Register(it)) }, onOpenScreen = { routes.push(it) },
+            env, host, onOpenLogin = { sheets.giveWay(); navigator.push(AppScreen.Login) },
+            onOpenSignup = { sheets.giveWay(); navigator.push(AppScreen.Register(it)) }, onOpenScreen = { sheets.giveWay(); routes.push(it) },
             onSignedIn = { while (navigator.state.top.let { it == AppScreen.Login || it is AppScreen.Register }) navigator.pop() },
         )
         // ---- accounts and shell gaps: delete confirmation, update prompt, announcement (ShellPrompts.kt) ----
-        ShellPrompts(env, host, onEntry = { navigator.open(it, loggedIn) })
+        ShellPrompts(env, host, onEntry = { navigator.openArrived(it, loggedIn, chosen = true) })
 
         // settings flows (enable, change, disable, biometric) cover the app like the RN PIN screen
         // in a window of its own, so the pad (PIN confirmation for a link, settings) is above any open sheet
@@ -946,7 +948,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                 properties = androidx.compose.ui.window.DialogProperties(
                     dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
                 ),
-            ) { LockPrompt(env, host, lock, it, biometricAvailable) }
+            ) { PageBars(); LockPrompt(env, host, lock, it, biometricAvailable) }
         }
         // turning the lock on with a biometric enrolled: biometrics first, "Use PIN instead" to the plain setup
         if (lock.biometricOffer && lock.prompt == null) {
@@ -956,6 +958,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                     dismissOnBackPress = true, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
                 ),
             ) {
+                PageBars()
                 BiometricOfferScreen(
                     onUseBiometric = { host.confirmBiometric(onSuccess = env.appLock::acceptBiometricOffer) },
                     onUsePin = env.appLock::usePinInstead,
@@ -1259,7 +1262,7 @@ private fun LockPrompt(env: AppEnvironment, host: AppHost, lock: AppLockState, p
 private fun BoxScope.MessagesLayer(env: AppEnvironment, onOpen: (AppScreen) -> Unit, onEntry: (NavEntry) -> Unit) {
     val messages by env.ui.state.collectAsState()
     // above every sheet and dialog opened before it (a window of its own)
-    ToastWindow(messages.toast, env.ui::dismiss) { ToastView(it, env.ui::dismiss, Modifier.align(Alignment.BottomCenter), announces = false) }
+    ToastWindow(messages.toast, env.ui::dismiss) { ToastView(it, env.ui::dismiss, Modifier.align(it.alignment), announces = false) }
     messages.banner?.let { BannerView(it, { b -> b.entry?.let(onEntry) ?: b.screen?.let(onOpen) }, env.ui::dismiss, Modifier.align(Alignment.TopCenter)) }
 }
 

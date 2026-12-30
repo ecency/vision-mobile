@@ -131,8 +131,42 @@ class FeedModel internal constructor(
             posts = posts.filterKeys { it !in gone } + locals.associateBy { it.key }
             base = cards + base.filter { it.rowKey !in gone }
             localKeys = locals.mapTo(HashSet()) { it.key }
+            moderate()
             redisplay()
         }
+    }
+
+    /**
+     * What a moderator muted or pinned here moments ago, or took back, over the posts this list holds and their cards: at
+     * once when it is done, and again after every read, which may have been asked for before it.
+     */
+    private fun moderate() {
+        val recent = env.recentPostChanges
+        val changed = recent.moderated()
+        if (changed.isEmpty()) return
+        // a cross-post's row changes with the post it shares too: that one is what its card shows and its menu acts on
+        fun isChanged(post: Post) = post.key in changed || post.crossPostOriginal?.key in changed
+        fun rows(posts: Map<PostKey, Post>) = posts.filterValues(::isChanged)
+        fun set(posts: Map<PostKey, Post>) = posts + rows(posts).mapValues { recent.over(it.value) }
+        fun set(card: PostCard, post: Post?): PostCard = if (post == null) card else post.moderated.let {
+            card.copy(
+                isPinned = post.stats.isPinned,
+                isMuted = it.isMuted,
+                mutedText = if (it.isMuted) MutedReveals.text(it.moderationReason, it.community) else null,
+            )
+        }
+        posts = set(posts)
+        promotedPosts = set(promotedPosts)
+        pinnedPost = pinnedPost?.let(recent::over)
+        base = Cards.replaceChanged(base, rows(posts).keys, { it.rowKey }) { set(it, posts[it.rowKey]) }
+        promotedCards = Cards.replaceChanged(promotedCards, rows(promotedPosts).keys, { it.rowKey }) { set(it, promotedPosts[it.rowKey]) }
+        pinnedCard = pinnedCard?.let { card -> if (pinnedPost?.let(::isChanged) == true) set(card, pinnedPost) else card }
+    }
+
+    /** A reblog this list's account took back here moments ago: it leaves the account's own blog, also when a node still lists it. */
+    private fun isUndoneReblog(key: PostKey): Boolean {
+        val blog = (source as? FeedSource.Account)?.takeIf { it.sort == AccountPostsSort.BLOG }?.account ?: return false
+        return key.author != blog && env.recentPostChanges.isReblogged(blog, key) == false
     }
 
     private fun display(): List<PostCard> {
@@ -184,6 +218,7 @@ class FeedModel internal constructor(
                 if (permlink != pinnedPermlink) return@launch
                 pinnedPost = post
                 pinnedCard = cards(listOf(post), nsfw).firstOrNull()
+                moderate()
                 if (current.loaded) redisplay()
             } catch (e: CancellationException) {
                 throw e
@@ -200,6 +235,7 @@ class FeedModel internal constructor(
         setState { if (next == it.items) it else it.copy(items = next) }
     }
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var posts: Map<PostKey, Post> = emptyMap()
 
     /** When the shown cards began to be read ([Freshness.stamp]); a long trip away since makes them stale. */
@@ -233,6 +269,17 @@ class FeedModel internal constructor(
                     // a load running now may have read the local posts before this one: once it is in, it shows too
                     val running = job?.takeIf { it.isActive }
                     if (running == null) showLocal() else scope.launch { running.join(); showLocal() }
+                }
+                if (event is AppEvent.PostChanged) {
+                    if (event.key in env.recentPostChanges.moderated()) {
+                        moderate()
+                        redisplay()
+                    }
+                    if (isUndoneReblog(event.key) && base.any { it.rowKey == event.key }) {
+                        base = base.filter { it.rowKey != event.key }
+                        posts = posts - event.key
+                        redisplay()
+                    }
                 }
                 // deleted from this device: the card goes at once (RN removes it from the list cache)
                 if (event is AppEvent.PostDeleted) deleted += event.key
@@ -288,10 +335,10 @@ class FeedModel internal constructor(
         scope.async { state.first { !it.isRefreshing && !it.isLoading } }.await()
     }
 
-    /** Next page; no-op while loading, at the end, or after an error (use [retry]). */
+    /** Next page; no-op while one is on its way, at the end, or after an error (use [retry]). */
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || s.error != null || !s.loaded) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.items.isNotEmpty()) || s.endReached || s.error != null || !s.loaded) return
         load(reset = false, refreshing = false)
     }
 
@@ -330,6 +377,7 @@ class FeedModel internal constructor(
             if (env.session.current.username != observer) return@launch
             promotedPosts = list.associateBy { it.key }
             promotedCards = cards
+            moderate()
             redisplay()
             env.localVotes.retireConfirmed(list, user)
         }
@@ -390,6 +438,7 @@ class FeedModel internal constructor(
                 posts = (if (reset) emptyMap() else posts) + all.associateBy { it.key }
                 // a later page holding a post shown from its local copy: the page's copy, once
                 base = if (reset) cards else base.filter { c -> fresh.none { it.key == c.rowKey } } + cards
+                moderate()
                 if (reset) readAt = stamp
                 if (reset && withPromoted) loadPromoted(nsfw)
                 setState {
@@ -478,6 +527,7 @@ class FeedModel internal constructor(
                 pager = next
                 posts = all.associateBy { it.key }
                 base = cards
+                moderate()
                 readAt = stamp
                 if (withPromoted) loadPromoted(nsfw)
                 setState { it.copy(items = display(), endReached = next.isEndReached, loaded = true, error = null, notFound = null, pages = if (kept) loaded else pages) }
@@ -512,7 +562,7 @@ class FeedModel internal constructor(
         val deletedHere = env.api.posts.deletedRecently()
         return posts.filter {
             (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) &&
-                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors &&
+                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors && !isUndoneReblog(it.key) &&
                 listOf(it.key, it.subject.key).none { key -> key in deleted || key in deletedHere }
         }
     }

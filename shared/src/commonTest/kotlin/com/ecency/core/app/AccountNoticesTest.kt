@@ -4,6 +4,7 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthException
 import com.ecency.core.hive.KeyRole
+import com.ecency.core.l10n.L10n
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.PinLock
@@ -27,7 +28,7 @@ class AccountNoticesTest {
             val found = listOf(alice, bob).filter { "\"$it\"" in req.body }
             fun auth(user: String, role: KeyRole) = """{"weight_threshold":1,"account_auths":[],"key_auths":[["${keys(user, role)}",1]]}"""
             FakeTransport.result(req, found.joinToString(",", "[", "]") { u ->
-                """{"name":"$u","owner":${auth(u, KeyRole.OWNER)},"active":${auth(u, KeyRole.ACTIVE)},"posting":${auth(u, KeyRole.POSTING)},"memo_key":"${keys(u, KeyRole.MEMO)}"}"""
+                """{"name":"$u","owner":${auth(u, KeyRole.OWNER)},"active":${auth(u, KeyRole.ACTIVE)},"posting":${auth(u, KeyRole.POSTING)},"memo_key":"${keys(u, KeyRole.MEMO)}","last_owner_update":"1970-01-01T00:00:00"}"""
             })
         } else HttpResult(500, "")
     }
@@ -103,6 +104,24 @@ class AccountNoticesTest {
         val next = nextStart(app)
         assertEquals(bob, next.env.accountNotices.current.notice?.account)
         assertEquals(AccountNoticeKind.NO_SIGNING_KEY, next.env.accountNotices.current.notice?.kind)
+    }
+
+    /** The owner key the old app kept is still here until its user saved it: the notice behind that question does not say that it went. */
+    @Test
+    fun aNoticeAboutAnAccountWhoseOwnerKeyIsStillHereDoesNotSayThatItWent() = runTest {
+        val app = app()
+        KeyVault(app.store).save(VaultAccount(alice, AuthType.OWNER_KEY, accessToken = "t", keysToCheck = listOf(AppTestKeys.wif(alice, KeyRole.OWNER)), keptByRn = true))
+        KeyVault(app.store).setCurrentUsername(alice)
+        app.env.prefs.putString(AccountNoticesModel.PENDING, alice)
+        start(app)
+        assertEquals(alice, app.env.ownerKeys.current.question?.account)
+        val notice = app.env.accountNotices.current.notice!!
+        assertEquals(AccountNoticeKind.NO_SIGNING_KEY, notice.kind)
+        assertEquals(
+            "@spike-alice has no posting or active key stored here. Sign in again with your master password or with a posting or active key, " +
+                "or add a key under Settings, Manage Authorities (Import Private).",
+            notice.body,
+        )
     }
 
     @Test
@@ -328,5 +347,18 @@ class AccountNoticesTest {
             AppError.from(AuthException.MissingKey(KeyRole.POSTING), "test.where").message,
         )
         assertTrue(AppError.from(AuthException.MissingKey(KeyRole.ACTIVE), "test.where").message.startsWith("active key is required to perform this transaction"))
+    }
+
+    /** A language whose translation is from before shows no reason that is not true any more. */
+    @Test
+    fun theNoticeAboutMissingKeysGivesNoOldReasonInAnyLanguage() {
+        try {
+            L10n.setLanguage("de-DE")
+            val text = AccountNoticeCopy.noSigningKey("spike-alice")
+            assertTrue("@spike-alice" in text)
+            assertFalse("Owner-Schlüssel" in text, text)
+        } finally {
+            L10n.setLanguage(L10n.SOURCE)
+        }
     }
 }

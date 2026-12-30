@@ -46,6 +46,7 @@ struct EcencyApp: App {
                                 LockGate(lock: app.lock, overlay: app.lockOverlay) {
                                     RootView(connectivity: app.connectivity).environmentObject(app)
                                         .environment(\.sheetOwner, app.env)
+                                        .environment(\.sheetsGiveWay, app.sheetsGiveWay)
                                         // copy is read from the catalog: the screens are built again in the new language
                                         .id(language)
                                         // a picked iCloud item downloading, with its cancel (MediaPicking)

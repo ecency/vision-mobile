@@ -640,7 +640,8 @@ private fun ListView(
 }
 
 private val MARKER_BOX = BodyRoom.LIST.dp
-private val BULLETS = listOf("\u2022", "\u25E6", "\u25AA")
+// the square asks to be drawn as text: alone it may come as a coloured picture
+private val BULLETS = listOf("\u2022", "\u25E6", "\u25AA\uFE0E")
 
 @Composable
 private fun NoParagraphSpacing(content: @Composable () -> Unit) {

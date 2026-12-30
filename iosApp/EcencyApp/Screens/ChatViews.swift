@@ -545,6 +545,7 @@ struct RenameGroupSheet: View {
         .fittedDetents()
         .onChange(of: s.saved) { _, saved in if saved != nil { dismiss() } }
         .accessibilityElement(children: .contain)
+        .holdsSheet(!s.unchanged || s.saving)
         .accessibilityIdentifier("rename-sheet")
     }
 }
@@ -631,6 +632,7 @@ struct NewGroupSheet: View {
         .presentationDetents([.large])
         .onChange(of: s.createdChannelId) { _, id in if let id { onCreated(id) } }
         .accessibilityElement(children: .contain)
+        .holdsSheet(!s.selected.isEmpty || !s.term.isEmpty || s.creating)
         .accessibilityIdentifier("new-group-sheet")
     }
 }
@@ -697,6 +699,8 @@ struct ChatThreadView: View {
             // in the pane its title and chips are in the pane's header (one header, not two)
             if !isInPane { header(s) }
             if s.showDmWarning { dmWarning }
+            // the messages stay, so nothing else on screen tells that they are not what the chat has now
+            if let error = s.refreshError { chatNotLoaded(error, id: "chat-refresh-error") { thread.refresh() } }
             messages(s)
             if let typing = s.typing {
                 Text("•••  \(typing)").scaledFont(12).foregroundStyle(theme.secondary)
@@ -868,7 +872,9 @@ struct ChatThreadView: View {
                             .onAppear { if item.rowId == s.items.last?.rowId { thread.loadMore() } }
                         }
                         Group {
-                            if s.isLoading { ProgressView().padding(16) } else if !s.hasMore && !s.items.isEmpty {
+                            if s.isLoading { ProgressView().padding(16) } else if let error = s.olderError, !s.items.isEmpty {
+                                chatNotLoaded(error, id: "chat-older-error") { thread.retryOlder() }
+                            } else if !s.hasMore && !s.items.isEmpty {
                                 Text(ChatThreadModel.companion.NO_MORE).scaledFont(12).foregroundStyle(theme.secondary).padding(16)
                                     .accessibilityIdentifier("chat-no-more")
                             }
@@ -882,8 +888,16 @@ struct ChatThreadView: View {
             .refreshable { try? await thread.refreshAndWait() }
             .overlay {
                 if s.account != nil, s.items.isEmpty, s.loaded, !s.isLoading {
-                    Text(s.error ?? ChatThreadModel.companion.EMPTY).scaledFont(14).foregroundStyle(s.error != nil ? theme.dangerText : theme.secondary)
-                        .multilineTextAlignment(.center).padding(32).announces(s.error).accessibilityIdentifier("chat-empty")
+                    VStack(spacing: 8) {
+                        Text(s.error ?? ChatThreadModel.companion.EMPTY).scaledFont(14).foregroundStyle(s.error != nil ? theme.dangerText : theme.secondary)
+                            .multilineTextAlignment(.center).announces(s.error).accessibilityIdentifier("chat-empty")
+                        // over a join prompt it is the join that failed
+                        if s.error != nil, s.joinNotice == nil {
+                            Button { thread.retryOlder() } label: { Text(UiCopy.shared.RETRY).scaledFont(14, weight: .bold).foregroundStyle(theme.accentText).tapTarget() }
+                                .accessibilityIdentifier("chat-empty-retry")
+                        }
+                    }
+                    .padding(32)
                 }
                 if let notice = s.joinNotice { joinPrompt(notice, s) }
             }
@@ -895,6 +909,17 @@ struct ChatThreadView: View {
             .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-messages")
         }
+    }
+
+    /// What of the conversation could not be read, on one line with Retry (Android `NotLoaded`).
+    private func chatNotLoaded(_ error: String, id: String, retry: @escaping () -> Void) -> some View {
+        AdaptiveStack {
+            Text(error).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText).announces(error).accessibilityIdentifier(id)
+            Spacer(minLength: 0)
+            Button(action: retry) { Text(UiCopy.shared.RETRY).scaledFont(13, weight: .bold).foregroundStyle(theme.accentText).tapTarget() }
+                .accessibilityIdentifier("\(id)-retry")
+        }
+        .padding(.horizontal, 16)
     }
 
     /// In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work.
@@ -1432,7 +1457,7 @@ struct ChatComposer: View {
                             .flipsForRightToLeftLayoutDirection(true)
                     }
                     .frame(width: 44, height: 44)
-                    .background(Circle().fill(s.canSend || s.sending ? theme.accent : theme.accent.opacity(0.4)))
+                    .background(Circle().fill(s.canSend || s.sending ? theme.accent : theme.icon))
                     .animation(motion.fade(), value: s.canSend)
                 }
                 .disabled(!s.canSend)
@@ -1533,6 +1558,7 @@ struct EmojiPickerSheet: View {
         }
         .padding(16)
         .presentationDetents([.large])
+        .holdsSheet(!query.isEmpty)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("emoji-picker")
     }
@@ -1716,7 +1742,7 @@ struct MembersSheet: View {
 
 // MARK: - settings
 
-/// RN settings "Chat Privacy" (signed in): who may send direct messages.
+/// RN settings "Chat Privacy" (signed in): who may send direct messages, once it was read.
 struct ChatPrivacyRow: View {
     @StateObject private var model: Observed<ChatPrivacyState>
 
@@ -1728,15 +1754,27 @@ struct ChatPrivacyRow: View {
 
     var body: some View {
         let s = model.state
-        Picker(ChatPrivacyModel.companion.TITLE, selection: Binding(get: { s.value.apiValue }, set: { value in
-            if value != s.value.apiValue, let choice = DmPrivacy.entries.first(where: { $0.apiValue == value }) { privacy.select(privacy: choice) }
-        })) {
-            ForEach(DmPrivacy.entries, id: \.apiValue) { Text($0.label).tag($0.apiValue) }
+        Group {
+            if s.loaded {
+                Picker(ChatPrivacyModel.companion.TITLE, selection: Binding(get: { s.value.apiValue }, set: { value in
+                    if value != s.value.apiValue, let choice = DmPrivacy.entries.first(where: { $0.apiValue == value }) { privacy.select(privacy: choice) }
+                })) {
+                    ForEach(DmPrivacy.entries, id: \.apiValue) { Text($0.label).tag($0.apiValue) }
+                }
+                .pickerStyle(.menu)
+                .disabled(s.saving)
+                .accessibilityIdentifier("settings-dm-privacy")
+            } else {
+                LabeledContent(ChatPrivacyModel.companion.TITLE) {
+                    if s.failed {
+                        Button(UiCopy.shared.RETRY) { privacy.start() }.accessibilityIdentifier("settings-dm-privacy-retry")
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
         }
-        .pickerStyle(.menu)
-        .disabled(s.saving)
         .onAppear { privacy.start() }
-        .accessibilityIdentifier("settings-dm-privacy")
     }
 }
 

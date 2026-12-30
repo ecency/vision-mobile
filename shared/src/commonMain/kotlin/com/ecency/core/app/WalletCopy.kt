@@ -84,6 +84,7 @@ object WalletCopy {
     val SAVINGS: String get() = L.wallet.savings
     val ESTIMATED_VALUE: String get() = L.wallet.estimatedValue
     val PENDING_REQUESTS: String get() = L.wallet.pendingRequests
+    val REQUESTS_UNREAD: String get() = L.native.wallet.requestsUnread
     val ACTIVITIES: String get() = L.wallet.activities
     val NO_ACTIVITIES: String get() = L.wallet.noActivities
     val ACTIVITIES_FAILED: String get() = L.wallet.activitiesFailed
@@ -106,6 +107,7 @@ object WalletCopy {
     val TAP_UPDATE: String get() = L.wallet.tapUpdate
     val EXPIRING: String get() = L.wallet.expiring
     val EXPIRING_SOON: String get() = L.wallet.expiringSoon
+    val EXPIRING_UNREAD: String get() = L.native.wallet.expiringUnread
     val ADDRESS_UNAVAILABLE: String get() = L.wallet.addressUnavailable
     val CONFIRM: String get() = L.alert.confirm
     val CANCEL: String get() = L.alert.cancel

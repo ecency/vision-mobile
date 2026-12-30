@@ -146,7 +146,7 @@ fun EditorAndDraftsScreen(screen: AppScreen, env: AppEnvironment, entry: StackEn
     val colors = LocalEcencyColors.current
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
         when (screen) {
-            is AppScreen.Editor -> Guarded({ entry.get("editor") { env.editorModel(screen.args) } }) { model ->
+            is AppScreen.Editor -> Guarded({ entry.get("editor") { env.editorModel(screen.args).also { it.reports(nav.reopens) } } }) { model ->
                 EditorScreen(env, model, entry, nav, bodyActions)
             }
             is AppScreen.Drafts -> Guarded({ entry.get("drafts") { env.draftsModel(screen.tab) } }) { model -> DraftsScreen(env, model, nav) }
@@ -286,6 +286,18 @@ private fun ToolButton(
     }
 }
 
+/** Tells the navigation what opens this editor again, for as long as it lives: under the app lock no screen is drawn. */
+private fun EditorModel.reports(reopens: (com.ecency.core.app.EditorArgs) -> Unit) {
+    var told = reopenArgs
+    watch {
+        val now = reopenArgs
+        if (now != told) {
+            told = now
+            reopens(now)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav: ScreenNav, bodyActions: PostActions) {
@@ -296,7 +308,6 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     val uploads = remember(model) { entry.get("uploads") { env.uploadsModel(model) } }
     val uploadState by uploads.state.collectAsState()
     LaunchedEffect(model) { model.start() }
-    LaunchedEffect(state.draftId) { nav.reopens(model.reopenArgs) }
 
     var confirmSubmit by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -374,16 +385,17 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
     uploadState.alert?.let { text ->
         AlertDialog(
             // a tap beside it must not give a picture up
-            onDismissRequest = { if (!uploadState.canRetry) uploads.clearAlert() }, title = { Text(UiCopy.FAIL) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
+            onDismissRequest = { if (!uploadState.canRetry) uploads.clearAlert() }, title = { Text(UiCopy.SOMETHING_WRONG) }, text = { Text(text, Modifier.testTag("uploadAlert")) },
             confirmButton = {
                 if (uploadState.canRetry) TextButton(onClick = uploads::retry, modifier = Modifier.testTag("uploadRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = uploads::clearAlert) { Text(UiCopy.OK) }
             },
-            dismissButton = if (uploadState.canRetry) ({ TextButton(onClick = uploads::clearAlert, modifier = Modifier.testTag("uploadGiveUp")) { Text(UiCopy.CANCEL) } }) else null,
+            dismissButton = if (uploadState.canRetry) ({ TextButton(onClick = uploads::clearAlert, modifier = Modifier.testTag("uploadGiveUp")) { Text(EditorUiCopy.DISCARD) } }) else null,
         )
     }
 
     // ---- pickers (registered here so a result still arrives after its sheet closed) ----
-    fun upload(uris: List<android.net.Uri>, insert: Boolean = true) {
+    // [taken]: with the camera just now, so the picture is in no library
+    fun upload(uris: List<android.net.Uri>, insert: Boolean = true, taken: Boolean = false) {
         if (uris.isEmpty()) return
         if (uris.size > ImageUploader.MAX_IMAGES_PER_PICK) env.ui.toast(EditorUiCopy.tooManyImages(ImageUploader.MAX_IMAGES_PER_PICK))
         // an upload outlives this screen's composition (the lock may cover it): the app context and the model's scope
@@ -392,7 +404,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
             // decoded and resized off the main thread, subsampled: a full-size bitmap is never held
             val files = uris.take(ImageUploader.MAX_IMAGES_PER_PICK).mapIndexedNotNull { i, uri -> EditorImages.prepare(appContext, uri, i) }
             uris.drop(ImageUploader.MAX_IMAGES_PER_PICK).forEach { EditorImages.deleteIfCapture(appContext, it) }
-            if (files.isEmpty()) env.ui.toast(UiCopy.INVALID_IMAGE) else uploads.upload(files, insert = insert)
+            if (files.isEmpty()) env.ui.toast(UiCopy.INVALID_IMAGE) else if (taken) uploads.uploadTaken(files) else uploads.upload(files, insert = insert)
         }
     }
     // RN hasSharedIntent: content shared into the app lands in a new post once it loaded (text at the caret, images
@@ -416,7 +428,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         val uri = cameraUri
         cameraUri = null
         when {
-            ok && uri != null -> upload(listOf(uri))
+            ok && uri != null -> upload(listOf(uri), taken = true)
             ok -> env.ui.toast(EditorUiCopy.PHOTO_LOST)
             uri != null -> EditorImages.deleteIfCapture(context, uri) // cancelled: no temp file stays behind
         }
@@ -778,7 +790,7 @@ fun EditorScreen(env: AppEnvironment, model: EditorModel, entry: StackEntry, nav
         "link" -> LinkDialog(state, openSheet, onInsert = { label, url, type -> model.insertLink(label, url, type) }) { sheet = null }
         "snippets" -> SnippetsSheet(remember { entry.get("snippets") { env.snippetsModel() } }, openSheet, onPick = { model.insertSnippet(it); sheet = null }) { sheet = null }
         "poll" -> PollSheet(state.pollToEdit(System.currentTimeMillis()), openSheet, onAttach = { model.setPoll(it); sheet = null }, onReset = { model.setPoll(null) }) { sheet = null }
-        "options" -> OptionsSheet(env, model, state) { sheet = null }
+        "options" -> OptionsSheet(env, model, state, openSheet) { sheet = null }
         "aiAssist" -> {
             val assist = openSheet.model { env.aiAssistModel(model) }
             // the AI hub: the image generator and dictation open in its place, each as it opened from the toolbar before
@@ -1027,14 +1039,14 @@ internal fun PollSheet(current: PollDraft?, form: OpenSheet, onAttach: (PollDraf
 /** RN postOptionsModal with its beneficiary section. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorState, onDismiss: () -> Unit) {
+private fun OptionsSheet(env: AppEnvironment, model: EditorModel, state: EditorState, form: OpenSheet, onDismiss: () -> Unit) {
     val colors = LocalEcencyColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var later by remember { mutableStateOf(state.scheduledFor != null) }
-    var templateName by remember { mutableStateOf<String?>(null) }
-    var benefAccount by remember { mutableStateOf("") }
-    var benefPercent by remember { mutableStateOf("") }
+    var templateName by form.field<String?>("template") { null }
+    var benefAccount by form.field("benefAccount") { "" }
+    var benefPercent by form.field("benefPercent") { "" }
     var benefError by remember { mutableStateOf<String?>(null) }
     @Composable fun Label(text: String) = Text(text, color = colors.darkGray, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {

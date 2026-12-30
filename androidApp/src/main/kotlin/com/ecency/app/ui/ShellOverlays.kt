@@ -49,7 +49,10 @@ import com.ecency.core.app.UiMessage
 import kotlinx.coroutines.delay
 import com.ecency.core.app.UiCopy
 
-/** RN ToastNotification: a dark gray pill 100 dp above the bottom, white bold text, gone after 4 s. */
+/** Where [ToastView] stands in the box that fills the screen. */
+val UiMessage.Toast.alignment: Alignment get() = if (atTop) Alignment.TopCenter else Alignment.BottomCenter
+
+/** RN ToastNotification: a dark gray pill 100 dp above the bottom (or over the title), white bold text, gone after 4 s. */
 @Composable
 fun ToastView(toast: UiMessage.Toast, onDone: (Long) -> Unit, modifier: Modifier = Modifier, announces: Boolean = true) {
     val colors = LocalEcencyColors.current
@@ -59,7 +62,7 @@ fun ToastView(toast: UiMessage.Toast, onDone: (Long) -> Unit, modifier: Modifier
         onDone(toast.id)
     }
     Box(
-        modifier.padding(bottom = 100.dp, start = 5.dp, end = 5.dp).widthIn(min = minWidth).shadow(3.dp, RoundedCornerShape(22.dp))
+        modifier.then(if (toast.atTop) Modifier.statusBarsPadding().padding(top = 8.dp) else Modifier.padding(bottom = 100.dp)).padding(horizontal = 5.dp).widthIn(min = minWidth).shadow(3.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp)).background(colors.darkGrayBackground).clickable(role = Role.Button) { onDone(toast.id) }
             .padding(vertical = 12.dp, horizontal = 10.dp).semantics { if (announces) liveRegion = LiveRegionMode.Polite }.testTag("toast"),
         contentAlignment = Alignment.Center,
@@ -152,7 +155,7 @@ fun ToastWindow(toast: UiMessage.Toast?, onDone: (Long) -> Unit, fallback: @Comp
                 androidx.compose.runtime.CompositionLocalProvider(LocalEcencyColors provides colors) {
                     val liftDp = with(LocalDensity.current) { lift.toDp() }
                     Box(Modifier.fillMaxSize().imePadding().padding(bottom = liftDp).testTag("toastWindow")) {
-                        ToastView(toast, { done(it) }, Modifier.align(Alignment.BottomCenter), announces = false)
+                        ToastView(toast, { done(it) }, Modifier.align(toast.alignment), announces = false)
                     }
                 }
             }

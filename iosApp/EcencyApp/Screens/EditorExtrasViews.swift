@@ -88,6 +88,7 @@ struct ComposeTranslateSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() }.accessibilityIdentifier("translate-close") } }
         }
         .onAppear { model.start() }
+        .holdsSheet(state.translating || !state.translated.isEmpty)
         .accessibilityIdentifier("translate-sheet")
     }
 }
@@ -263,7 +264,7 @@ struct AiAssistSheet: View {
             .navigationTitle(AiAssistModel.companion.TITLE).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() }.accessibilityIdentifier("ai-close") } }
         }
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { assist.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
+        .alert(assist.state.alertTitle ?? UiCopy.shared.FAIL, isPresented: Binding(get: { assist.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .alert(AiAssistModel.companion.REPLACE_TITLE, isPresented: Binding(get: { assist.state.asksReplace }, set: { if !$0 { model.dismissReplace() } })) {
@@ -271,6 +272,7 @@ struct AiAssistSheet: View {
             Button(UiCopy.shared.CANCEL, role: .cancel) { model.dismissReplace() }
         } message: { Text(AiAssistModel.companion.REPLACE_BODY) }
         .onAppear { model.start() }
+        .holdsSheet(state.unsent)
         .accessibilityIdentifier("ai-assist-sheet")
     }
 }
@@ -390,10 +392,11 @@ struct AiImageSheet: View {
                 }
             }
         }
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { image.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
+        .alert(image.state.alertTitle ?? UiCopy.shared.FAIL, isPresented: Binding(get: { image.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .onAppear { model.start() }
+        .holdsSheet(!state.prompt.isEmpty || state.running || state.unresolved || state.resultUrl != nil)
         .accessibilityIdentifier("ai-image-sheet")
     }
 }
@@ -474,6 +477,7 @@ struct DictationSheet: View {
             // the system's microphone prompt, on the first Record
             if ask { IosDictationRecorder.requestPermission { granted in model.permissionAnswered(granted: granted) } }
         }
+        .holdsSheet(state.unsent)
         .accessibilityIdentifier("dictation-sheet")
     }
 }
@@ -625,10 +629,12 @@ struct VideoUploadSheet: View {
         }
         .fittedDetents()
         .interactiveDismissDisabled(state.uploading)
+        // also one from the library that was not sent: the sheet's end drops it, with the thumbnail chosen for it
+        .holdsSheet(state.hasVideo && !state.done)
         .themedSheet(item: $picker) { which in
             switch which {
             case .library: VideoPicker { libraryClosed() }.ignoresSafeArea()
-            case .camera: VideoCameraPicker { url in picker = nil; picked(url, nil, recorded: true, asked: model.asked) }.ignoresSafeArea()
+            case .camera: VideoCameraPicker { url in picker = nil; picked(url, nil, recorded: true, asked: model.asked) }.ignoresSafeArea().holdsSheet()
             case .thumbnail:
                 // RN _handleOpenImagePicker: prepared like any upload (no metadata, 1920 px), then the signed image upload
                 PhotoPicker(limit: 1, onResults: { _ in picker = nil }, onPicked: { pickedThumb($0) }).ignoresSafeArea()

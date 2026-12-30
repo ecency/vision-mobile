@@ -103,7 +103,7 @@ internal enum class HeldReason(val code: String) {
     /** The sheet closed, or the app ended before the recording was sent. */
     CLOSED("closed"),
 
-    /** Stopped under "Stop (Free)", and no longer free. */
+    /** Stopped, or tapped to be sent, as free, and no longer free. */
     COST("cost"),
 
     /** The server could not transcribe it and charged nothing. */
@@ -162,14 +162,22 @@ data class DictationState(
      */
     enum class Retry { CHECK, TRY, CONFIRM }
 
+    /** As [TipState.unsent]: a recording, or a clip without its text. */
+    val unsent: Boolean get() = phase != DictationPhase.IDLE || retry != null
+
     val isPriceReady: Boolean get() = price != null && !priceLoading && !priceFailed
 
     /**
      * The alert's own title, or null for the generic failure title. A clip held unsent (the notification's Stop, the
-     * lock, a call) is not a failure: it says "Recording stopped".
+     * lock, a call) is not a failure: it says "Recording stopped". Nor is one without a word in it: the sheet's own title.
      */
     val alertTitle: String?
-        get() = if (alert != null && alert == heldAlert) DictationModel.HELD_TITLE else null
+        get() = when (alert) {
+            null -> null
+            heldAlert -> DictationModel.HELD_TITLE
+            DictationModel.EMPTY -> DictationModel.TITLE
+            else -> null
+        }
 
     val busy: Boolean get() = phase == DictationPhase.TRANSCRIBING || askPermission
 
@@ -258,13 +266,13 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     StateModel<DictationState>(DictationState(), env.dispatchers) {
     private var flow: PaidFlow<String>? = null
     private var started = false
+    /** [SecurityConfig.monotonicMillis]: the length is billed, and the phone's clock can be set meanwhile. */
     private var startedAtMillis = 0L
     private var tick: Job? = null
-    private var ticks = 0
 
     /** The current clip may have reached the server: it was read and handed to the transport, now or before a restart. */
     private var mayHaveBeenSent = false
-    private var priceAtMillis = 0L
+    private val price = ShownPrice(env)
 
     /** The platform shows this recording in the background (notification and Stop); else it may not go on there. */
     private var backgroundShown = true
@@ -318,7 +326,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             ErrorReports.quiet(e, "dictation.price")
             null
         }
-        if (price != null) priceAtMillis = env.nowMillis()
+        if (price != null) this.price.wasRead()
         // a price that cannot be read again is the last known cost, and never free
         setState { it.copy(priceLoading = false, price = price ?: it.price?.copy(freeRemaining = 0), priceFailed = price == null && it.price == null) }
         val points = try {
@@ -375,8 +383,10 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val s = current
         when {
             s.phase == DictationPhase.RECORDING -> stop()
-            // points are spent for the account that recorded, unlocked; a request that went out before is asked for as it is
-            s.retry != null -> if (!s.busy && (flow?.intent?.held == null || maySend())) submit()
+            // asked for as it is, and never charged anew
+            s.retry == DictationState.Retry.CHECK -> if (!s.busy) submit()
+            // points are spent for the account that recorded, unlocked ([submit])
+            s.retry != null -> if (!s.busy && (flow?.intent?.held == null || maySend())) submitAsShown()
             else -> record()
         }
     }
@@ -409,17 +419,15 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             setState { it.copy(recorderFailed = true) }
             return
         }
-        startedAtMillis = env.nowMillis()
+        startedAtMillis = env.security.monotonicMillis()
         setState { it.copy(phase = DictationPhase.RECORDING, seconds = 0, notice = null) }
         backgroundShown = env.dictationSessions.started(this)
         val max = current.price?.maxSeconds ?: DEFAULT_MAX_SECONDS
         tick?.cancel()
-        ticks = 0
         tick = scope.launch {
             while (true) {
                 delay(TICK_MILLIS)
-                ticks++
-                val elapsed = (env.nowMillis() - startedAtMillis).coerceAtLeast(0)
+                val elapsed = env.security.monotonicMillis() - startedAtMillis
                 setState { it.copy(seconds = ((elapsed + 999) / 1000).toInt()) }
                 // RN: a second before the server's cap, so the clip is not refused after its upload
                 if (elapsed >= (max - 1) * 1000L) {
@@ -435,8 +443,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val r = recorder ?: return
         tick?.cancel()
         env.dictationSessions.ended(this)
-        // wall clock, taken before the recorder flushes: the figure the user saw is the one that is billed
-        val elapsed = (env.nowMillis() - startedAtMillis).coerceAtLeast(1)
+        // taken before the recorder flushes: the figure the user saw is the one that is billed
+        val elapsed = (env.security.monotonicMillis() - startedAtMillis).coerceAtLeast(1)
         val path = runCatching { r.stop() }.getOrNull()
         if (path == null) {
             runCatching { r.cancel() }
@@ -451,30 +459,32 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             waits(if (env.appLock.current.hidesContent) HeldReason.LOCKED else HeldReason.ACCOUNT, elapsed)
             return
         }
-        val seconds = ((elapsed + 999) / 1000).toInt()
-        setState { it.copy(seconds = seconds) }
-        val owner = current.owner
-        // "Stop (Free)" on a price that has been on screen for a while: the free units may be used up by now. The
-        // price is read again, and a clip that stopped being free is not uploaded under that label: it waits for a
-        // tap on a button that names the cost.
-        if (owner != null && current.price?.cost(seconds) == 0.0 && env.nowMillis() - priceAtMillis > PRICE_MAX_AGE_MILLIS) {
-            setState { it.copy(phase = DictationPhase.TRANSCRIBING) }
-            scope.launch {
-                val read = refresh(owner)
-                val cost = current.price?.cost(seconds)
-                if (cost == 0.0) {
-                    setState { it.copy(phase = DictationPhase.IDLE) }
-                    submit()
-                } else {
-                    // kept as COST only when it is known not to be free: that text is shown again after a restart
-                    if (read) keep(path, elapsed, HeldReason.COST)
-                    waits(HeldReason.COST, elapsed)
-                    if (!read) setState { it.copy(alert = L.dictation.priceError) } else if (cost != null) setState { it.copy(alert = L.native.dictation.noLongerFreeCost(cost = PaidCalls.format(cost))) }
-                }
-            }
-            return
+        // the button named the cost of the seconds on screen: the last part of one may begin another unit
+        val shown = current.estimatedCost
+        setState { it.copy(seconds = ((elapsed + 999) / 1000).toInt()) }
+        submitAsShown(shown)
+    }
+
+    /**
+     * Sends the clip that was kept, if it costs no more than the button said, [shown] ([ShownPrice]). Else, and when the
+     * button could not name a cost (null), the button says it now and waits for another tap.
+     */
+    private fun submitAsShown(shown: Double? = current.estimatedCost) {
+        val owner = current.owner ?: return
+        val isKnown = shown != null && !price.isOld
+        if (isKnown && current.estimatedCost == shown) return submit()
+        setState { it.copy(phase = DictationPhase.TRANSCRIBING, alert = null) }
+        scope.launch {
+            val read = isKnown || refresh(owner)
+            val rose = if (shown == null) L.dictation.priceError.takeIf { !read }
+            else ShownPrice.rose(shown, current.estimatedCost ?: shown, read, unread = L.dictation.priceError) { L.native.dictation.noLongerFreeCost(cost = it) }
+            setState { it.copy(phase = DictationPhase.IDLE) }
+            if (rose == null && shown != null) return@launch submit()
+            val waiting = flow?.intent?.takeIf { it.held != null }
+            // known not to be free: that text is shown again after a restart
+            if (waiting != null && read && shown == 0.0) flow?.hold(waiting.payload, HeldReason.COST.code)
+            setState { it.copy(retry = if (waiting != null) DictationState.Retry.CONFIRM else it.retry, alert = rose) }
         }
-        submit()
     }
 
     /** The clip [path] is this editor's request now, not sent yet. */
@@ -500,6 +510,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val r = recorder ?: return
         val clip = request.payload.str("clip") ?: return
         if (current.phase == DictationPhase.TRANSCRIBING) return
+        // only asked about: it may have been charged already
+        val isCheck = request.held == null && current.retry == DictationState.Retry.CHECK
         setState { it.copy(phase = DictationPhase.TRANSCRIBING, retry = it.retry.takeIf { request.held == null }, alert = null) }
         scope.launch {
             if (request.held != null) {
@@ -512,8 +524,14 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     return@launch
                 }
             }
-            // it may use up the free units, whatever becomes of its answer: the price is read again before the next one
-            priceAtMillis = 0
+            // the price and the clip were read before this: the app may be locked by now, or another account signed in
+            if (!isCheck && !maySend()) {
+                val isLocked = env.appLock.current.hidesContent
+                if (request.held != null) waits(if (isLocked) HeldReason.LOCKED else HeldReason.ACCOUNT, request.payload.long("duration_ms") ?: 0)
+                else setState { it.copy(phase = DictationPhase.IDLE, alert = PaidCopy.otherAccount(f.owner).takeIf { !isLocked }) }
+                return@launch
+            }
+            price.expire()
             val outcome = f.ask(payload = { request.payload }, onPending = { setState { it.copy(notice = PaidCopy.PENDING) } })
             when (outcome) {
                 is PaidOutcome.Delivered -> if (!f.ownerSignedIn()) {
@@ -624,7 +642,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val r = recorder ?: return
         tick?.cancel()
         env.dictationSessions.ended(this)
-        val elapsed = (env.nowMillis() - startedAtMillis).coerceAtLeast(1)
+        val elapsed = (env.security.monotonicMillis() - startedAtMillis).coerceAtLeast(1)
         val path = runCatching { r.stop() }.getOrNull()
         if (path == null) {
             runCatching { r.cancel() }
@@ -637,11 +655,10 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
     }
 
     /**
-     * A clip too short for a word (a double tap on Record, which ends in Stop) goes, and costs nothing: it is said.
-     * [millis] is the phone's clock, which can be set back meanwhile: the ticks have to agree before a clip goes.
+     * A clip of [millis], too short for a word (a double tap on Record, which ends in Stop), goes, and costs nothing: it is said.
      */
     private fun droppedAsEmpty(path: String, millis: Long): Boolean {
-        if (maxOf(millis, ticks * TICK_MILLIS) >= MIN_CLIP_MILLIS) return false
+        if (millis >= MIN_CLIP_MILLIS) return false
         runCatching { recorder?.delete(path) }
         setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, alert = EMPTY) }
         return true
@@ -667,9 +684,6 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
 
     companion object {
         const val KIND = "transcribe"
-
-        /** A price older than this is read again before a clip is sent as free. */
-        const val PRICE_MAX_AGE_MILLIS = 60_000L
 
         /** RN DEFAULT_MAX_SECONDS. */
         const val DEFAULT_MAX_SECONDS = 300

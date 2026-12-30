@@ -8,10 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -282,6 +279,8 @@ class GovernanceCardModel internal constructor(private val env: AppEnvironment) 
         scope.launch {
             val final = CompletableDeferred<WalletSend>()
             env.walletSends.send(user, ops, KeyRole.ACTIVE, actionId) { final.complete(it) }
+            // taken in the same step: a logout may stop the send before anything else could look for it
+            val job = env.walletSends.jobOf(actionId)
             // the chain cannot tell yet: the send keeps asking in the app (WalletSends); the card says so once
             val checking = launch {
                 env.walletSends.state.first { it.sends[actionId]?.phase is SendPhase.Checking }
@@ -289,16 +288,14 @@ class GovernanceCardModel internal constructor(private val env: AppEnvironment) 
                 // the app keeps asking the chain: the sheet gives way, the card waits with its button off
                 setState { if (it.username == user) it.copy(confirming = false) else it }
             }
-            // a logout cancels the send without an outcome: its entry leaves the sends
-            val gone = async { env.walletSends.state.map { actionId in it.sends }.dropWhile { !it }.first { !it } }
             val result = try {
                 select<WalletSend?> {
                     final.onAwait { it }
-                    gone.onAwait { null }
+                    // a logout stops the send without an outcome
+                    job?.onJoin { null }
                 }
             } finally {
                 checking.cancel()
-                gone.cancel()
                 withContext(NonCancellable + env.dispatchers.main) {
                     if (inFlight[user] == actionId) inFlight.remove(user)
                     env.walletSends.disown(actionId)

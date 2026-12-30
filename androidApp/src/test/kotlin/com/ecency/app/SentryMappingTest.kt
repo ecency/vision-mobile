@@ -124,6 +124,16 @@ class SentryMappingTest {
         assertNull(out.user)
     }
 
+    /** A crash and a purchase name nobody either; the app's own messages stay as they are. */
+    @Test
+    fun aCrashNamesNoAccount() {
+        fun sent(message: String) = configured(id).beforeSend!!.execute(
+            SentryReporting.Reporter.event(com.ecency.core.app.CrashReport("IllegalArgumentException", message)), io.sentry.Hint(),
+        )!!.exceptions!!.single().value
+        assertEquals("Key <q> was already used.", sent("Key \"some-author\" was already used."))
+        assertEquals("IAP order failed: unknown account <user>", sent("IAP order failed: unknown account some-author"))
+    }
+
     @Test
     fun aMasterPasswordAVaultFieldAndATokenAfterItsNameNeverLeave() {
         val password = "P5" + "K".repeat(50)

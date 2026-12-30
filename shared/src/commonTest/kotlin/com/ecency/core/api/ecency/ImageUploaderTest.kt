@@ -50,13 +50,15 @@ class ImageUploaderTest {
         }
     }
 
-    /** The window's title says "Fail!" already: a lost connection is named, as in the reply and wave windows. */
+    /** The window's title says that something went wrong: the text says what, whatever the server answered. */
     @Test
     fun aLostConnectionIsNamed() {
         assertEquals(AppError.NETWORK_MESSAGE, ImageUploader.message(EcencyHttpException(0, "network error")))
         assertEquals(AppError.NETWORK_MESSAGE, ImageUploader.message(EcencyHttpException(503)))
         assertEquals(L.alert.qoutaExceeded, ImageUploader.message(EcencyHttpException(429)))
-        assertEquals(L.alert.fail, ImageUploader.message(IllegalStateException()))
+        for (e in listOf(EcencyHttpException(401), EcencyHttpException(404), IllegalStateException())) {
+            assertEquals("The picture could not be uploaded. Please try again.", ImageUploader.message(e), "$e")
+        }
     }
 
     /** ECENCY-MOBILE-3S4: the image host refused this account (403): not retried, said so, an expected warning with no code. */

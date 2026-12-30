@@ -546,6 +546,7 @@ struct WavesPickerSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(UiCopy.shared.DONE) { dismiss() }.accessibilityIdentifier("waves-picker-done") } }
         }
         .fittedDetents()
+        .holdsSheet(!input.isEmpty)
     }
 
     private func submit() {
@@ -811,6 +812,9 @@ struct WaveComposerSheet: View {
         // a text editor that fills the sheet cannot be measured (#3728)
         .presentationDetents([.large])
         .interactiveDismissDisabled(state.isSending)
+        .holdsSheet(!text.isEmpty || state.imageUrl != nil || state.isAttaching || state.canRetryImage || state.poll != nil
+            || state.videoEmbedUrl != nil || state.isVideoUploading || state.isSending || pendingSource != nil,
+            kept: state.isKept && pendingSource == nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("wave-composer")
         .themedSheet(item: $aiSheet, onDismiss: {
@@ -836,9 +840,13 @@ struct WaveComposerSheet: View {
         }
         .themedSheet(isPresented: $pollSheet) {
             let current = state.poll?.renewed(millis: Int64(Date().timeIntervalSince1970 * 1000))
-            PollSheet(current: current, form: SheetForm(PollForm(current)), onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
+            // one the app lock closed halfway goes on where it was
+            let written = model.pollInWork?.renewed(millis: Int64(Date().timeIntervalSince1970 * 1000)) ?? current
+            PollSheet(current: current, form: SheetForm(PollForm(written)), onTyped: { model.pollTyped(poll: $0) },
+                      onAttach: { model.setPoll(poll: $0); pollSheet = false }, onReset: { model.setPoll(poll: nil); pollSheet = false })
                 .environment(\.appTheme, theme)
         }
+        .onChange(of: pollSheet) { _, shown in if !shown { model.pollClosed() } }
         .onChange(of: state.sent) { _, sent in if sent != nil { onClose() } }
         // a share link while the sheet is open: the model took the text, the editor follows
         .onChange(of: state.prefillSeq) { _, _ in text = composer.state.text }
@@ -847,7 +855,7 @@ struct WaveComposerSheet: View {
         .alert(state.errorTitle, isPresented: Binding(get: { composer.state.error != nil }, set: { _ in })) {
             // closing the message gives the picture up, so only its own buttons do
             if state.canRetryImage { Button(UiCopy.shared.TRY_AGAIN) { model.retryImage() } }
-            Button(state.canRetryImage ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearError() }
+            Button(state.canRetryImage ? EditorUiCopy.shared.DISCARD : UiCopy.shared.OK, role: .cancel) { model.clearError() }
         } message: {
             Text(state.error?.text ?? "")
         }
@@ -1345,11 +1353,13 @@ struct ImageAttachPickers: ViewModifier {
                 }
                 switch which {
                 case .photos: PhotoPicker(limit: 1, onResults: results, onPicked: picked).ignoresSafeArea()
-                case .camera: CameraPicker(onResults: results, onPicked: picked).ignoresSafeArea()
+                case .camera: CameraPicker(onResults: results, onPicked: picked).ignoresSafeArea().holdsSheet()
                 }
             }
-            // an unsupported file is said by the importer; nothing picked ends the attach
+            // an unsupported or broken file is said by the importer; nothing picked ends the attach
             .mediaFileImporter(surface: $files) { _, images in offer?.picked(image: images.first) }
+            // the composer is a sheet: it covers the app's own bar
+            .overlay(alignment: .bottom) { if MediaLoading.shared.isShown { MediaLoadingNotice().padding(16) } }
     }
 }
 

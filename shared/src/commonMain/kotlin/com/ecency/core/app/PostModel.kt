@@ -180,18 +180,21 @@ class PostModel internal constructor(
     }
 
     /** Fetches both again, bypassing caches. */
-    fun refresh() {
-        loadPost(refresh = true)
+    fun refresh() = refresh(pulled = false)
+
+    private fun refresh(pulled: Boolean) {
+        loadPost(refresh = true, pulled)
         loadComments(refresh = true)
     }
 
     /**
      * [refresh], then suspends until the post and its comments finished loading (or failed): for pull
-     * to refresh. Cancelled when the model is closed. Call on the main thread.
+     * to refresh. A post that could not be read again stays, and a toast says so. Cancelled when the
+     * model is closed. Call on the main thread.
      */
     @Throws(CancellationException::class)
     suspend fun refreshAndWait() {
-        refresh()
+        refresh(pulled = true)
         // waits in the model's scope, so closing the model ends the wait instead of leaving it hanging
         scope.async { state.first { !it.isLoading && !it.isRefreshing && !it.commentsLoading } }.await()
     }
@@ -207,7 +210,7 @@ class PostModel internal constructor(
         loadComments(refresh = false)
     }
 
-    private fun loadPost(refresh: Boolean) {
+    private fun loadPost(refresh: Boolean, pulled: Boolean = false) {
         postLoads++
         postJob?.cancel()
         if (env.takedowns.hidesAccount(key.author)) return showMissing(takenDown = true)
@@ -225,7 +228,9 @@ class PostModel internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isLoading = false, isRefreshing = false, error = AppError.from(e, "post.loadPost")) }
+                val error = AppError.from(e, "post.loadPost")
+                setState { it.copy(isLoading = false, isRefreshing = false, error = error) }
+                if (pulled && current.post != null) env.ui.toast(error)
             }
         }
     }

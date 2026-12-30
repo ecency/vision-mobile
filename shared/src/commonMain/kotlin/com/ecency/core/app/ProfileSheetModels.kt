@@ -44,11 +44,22 @@ data class QuickProfileState(
     val actionRunning: Boolean = false,
     /** Signed in: the action row shows (RN). */
     val showActions: Boolean = false,
-)
+    /** Whether the reader follows or mutes the account was read, or could not be (then the app's mute list tells). */
+    val relationRead: Boolean = false,
+    /** Whether the account is a favourite was read, or could not be. */
+    val favoriteRead: Boolean = false,
+) {
+    /** The follow button works: once following it is done, and following a muted account would end the mute. */
+    val canFollow: Boolean get() = relationRead && !isFollowing && !isMuted && !actionRunning
+
+    /** The favourite button works. */
+    val canFavorite: Boolean get() = favoriteRead && !actionRunning
+}
 
 /**
  * RN quickProfileModal: account, follow counts, resource credits and voting power, and for a signed-in viewer
- * the relationship and favourite state, with follow and favourite actions. The full profile screen is another
+ * the relationship and favourite state, with follow and favourite actions, each once its state was read (RN's
+ * wait for the whole sheet). The full profile screen is another
  * wave's; "VIEW FULL PROFILE" opens [AppScreen.Profile].
  */
 class QuickProfileModel internal constructor(private val env: AppEnvironment, username: String) :
@@ -61,19 +72,26 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         val me = env.session.current.username
         setState { it.copy(isLoading = true, isOwn = me == user, showActions = me != null) }
         job = scope.launch {
+            // shown as they come: the buttons do not wait for the slowest read
+            if (me != null && me != user) {
+                launch {
+                    val relation = quiet { env.api.hive.relationship(me, user) }
+                    setState { it.copy(relationRead = true, isFollowing = relation?.follows ?: false, isMuted = relation?.ignores ?: (user in env.mutedAuthors)) }
+                }
+                launch {
+                    val favorite = quiet { env.accountApi.isFavorite(me, user) }
+                    setState { it.copy(favoriteRead = true, isFavorite = favorite ?: false) }
+                }
+            }
             coroutineScope {
                 val account = async { quiet { env.api.accounts.getAccount(user) } }
                 val profile = async { quiet { env.api.accounts.getProfile(user, me) } }
                 val counts = async { quiet { env.api.hive.followCount(user) } }
                 val rc = async { quiet { env.api.hive.rcAccount(user) } }
-                val relation = async { if (me != null && me != user) quiet { env.api.hive.relationship(me, user) } else null }
-                val favorite = async { if (me != null && me != user) quiet { env.accountApi.isFavorite(me, user) } else null }
                 val a = account.await()
                 val p = profile.await()
                 val c = counts.await()
                 val r = rc.await()
-                val rel = relation.await()
-                val fav = favorite.await()
                 val now = env.nowMillis()
                 setState {
                     it.copy(
@@ -87,9 +105,6 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
                         followers = c?.followers,
                         following = c?.following,
                         resourceCredits = r?.let { v -> LocaleFormat.percent(com.ecency.core.api.model.Mana.rcPercent(v, now), 0, 0) },
-                        isFollowing = rel?.follows ?: false,
-                        isMuted = rel?.ignores ?: false,
-                        isFavorite = fav ?: false,
                     )
                 }
             }
@@ -103,7 +118,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
     fun follow() {
         val me = env.session.current.username ?: return
         val s = current
-        if (s.isOwn || s.isFollowing || s.actionRunning) return
+        if (s.isOwn || !s.canFollow) return
         setState { it.copy(actionRunning = true) }
         finish(env) {
             try {
@@ -141,7 +156,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
     fun toggleFavorite() {
         val me = env.session.current.username ?: return
         val s = current
-        if (s.isOwn || s.actionRunning) return
+        if (s.isOwn || !s.canFavorite) return
         setState { it.copy(actionRunning = true) }
         finish(env) {
             try {

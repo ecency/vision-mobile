@@ -3,6 +3,7 @@ package com.ecency.core.api
 import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.arr
 import com.ecency.core.api.model.obj
+import com.ecency.core.render.blocks.isHiveAccountName
 import com.ecency.core.api.model.str
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
@@ -279,6 +280,8 @@ object BadActors {
             throw EcencyHttpException.ofSendFailure(e)
         }
         if (result.status !in 200..299) throw result.failure("HTTP ${result.status}")
-        return parse(result.body)
+        // a page is an answer too (a network's sign-in, an error text), but no list
+        return parse(result.body).takeIf { names -> names.any(::isHiveAccountName) && names.none { '<' in it } }
+            ?: throw EcencyHttpException(result.status, "scam account list unreadable")
     }
 }

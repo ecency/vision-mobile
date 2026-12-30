@@ -101,7 +101,7 @@ fun ReadingBar(info: ReadingInfo, recap: RecapModel? = null) {
                 }
             }
             r.shownText?.let { text -> RecapBox(recap, text, r.showTranslation, r.translating, r.target) }
-            FailAlert(r.alert, "recapAlert", recap::clearAlert)
+            FailAlert(r.alert, "recapAlert", recap::clearAlert, title = r.alertTitle)
         }
     }
 }

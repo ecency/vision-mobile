@@ -18,12 +18,14 @@ import kotlin.time.Instant
 /** RN en-US `free_estm.*` and the spin game's alerts. */
 object SpinCopy {
     val TITLE: String get() = L.freeEstm.title
-    val SPIN_LEFT: String get() = L.freeEstm.spinRight
     val BUTTON: String get() = L.freeEstm.button
     val GET_SPIN: String get() = L.freeEstm.getSpin
     val TIMER_TEXT: String get() = L.freeEstm.timerText
     val KEY_MISSING: String get() = L.native.spin.keyMissing
     val UNKNOWN_ERROR: String get() = L.alert.unknowError
+
+    /** The label under the number of spins (RN wrote "Spin Left" for every number). */
+    fun spinsLeft(count: Int) = L.native.spin.spinsLeft(count = count)
 
     fun score(score: Int) = L.native.spin.score(score = score)
 
@@ -135,7 +137,7 @@ class SpinGameModel internal constructor(private val env: AppEnvironment) : Stat
         // RN `fetchData={statusCheck}`: a delivered 5 spins pack shows its spins, one paid just before the screen opened too
         scope.launch {
             env.purchases.outcomes.filter { it is PurchaseOutcome.Delivered && it.productId == PurchaseSkus.SPINS }.map { }
-                .onStart { if (env.purchases.spinsPaidAt?.let { env.security.monotonicMillis() - it < PACK_LOOKS.sum() } == true) emit(Unit) }
+                .onStart { if (env.purchases.spinsPaidWithin(PACK_LOOKS.sum())) emit(Unit) }
                 .collectLatest { showPack() }
         }
     }

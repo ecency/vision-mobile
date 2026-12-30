@@ -2005,7 +2005,7 @@
       "author_comments": "{count, plural, one {# comment} other {# comments}}",
       "top_post": "Your top post",
       "votes_comments": "{votes, plural, one {# vote} other {# votes}} · {comments, plural, one {# comment} other {# comments}}",
-      "busiest": "Busiest month: {month}. Most of your writing landed on {weekday}s.",
+      "busiest": "Busiest month: {month}. Favorite day to write: {weekday}.",
       "people_title": "Your people",
       "people_line": "{followers, plural, one {# new follower} other {# new followers}}. These people showed up most.",
       "people_line_no_followers": "These people showed up most.",
@@ -2131,7 +2131,7 @@
       "intro_text_visitor": "Posts, comments, votes and communities: here is how their year added up.",
       "writing_title_visitor": "What they wrote",
       "top_post_visitor": "Top post",
-      "busiest_visitor": "Busiest month: {month}. Most of their writing landed on {weekday}s.",
+      "busiest_visitor": "Busiest month: {month}. Their favorite day to write: {weekday}.",
       "people_title_visitor": "Their people",
       "where_you_lived_visitor": "Where they lived",
       "persona_eyebrow_visitor": "{year} persona",
@@ -2431,6 +2431,7 @@
         "thumbnail_number": "Thumbnail {number}",
         "recording_busy": "A recording is already in progress. Finish it in the camera first.",
         "photo_lost": "The photo was lost while the camera was open. Please take it again.",
+        "photo_waits": "The photo you took has not been added yet.",
         "add_snippet_button": "+ Snippet",
         "words_count": "{count, plural, one {# word} other {# words}}",
         "community_search": "search"
@@ -2542,6 +2543,8 @@
       "leave_title": "Still sending",
       "leave_message": "This is still being sent or checked with the network. You can leave this screen: the app tells you when it is done.",
       "stay": "Stay",
+      "expiring_unread": "Your delegations on their way back could not be read.",
+      "requests_unread": "Some of your pending requests or scheduled transfers could not be read.",
       "collateralized_convert_request": "Collateralized Convert Request",
       "op_transfer": "transfer",
       "op_power_up": "power up",
@@ -2719,7 +2722,10 @@
       "memo_encrypt_from_link": "This request has a memo starting with #, which would go on the blockchain as public text. Ecency encrypts memos only in its own wallet: send this transfer from there.",
       "decrypt_memo": "Decrypt memo",
       "decrypt_memo_failed": "This memo cannot be read with the keys on this device.",
-      "replaces": "Replaces: {amount}, {schedule}"
+      "replaces": "Replaces: {amount}, {schedule}",
+      "schedules_unread": "Your scheduled transfers could not be read: a new one replaces any you already have to the same person.",
+      "scam_list_unread": "The list of known scam accounts could not be checked.",
+      "recipient_unread": "The recipient could not be checked."
     },
     "dapps": {
       "signing_info": "Ecency acts as your Hive signing extension. When a dApp asks you to log in with a browser extension like Keychain, Keeper, or Peak Vault, select that option. Ecency will handle the signing securely.",
@@ -2755,7 +2761,11 @@
       "max_decimals": "Maximum {n, plural, one {# decimal place} other {# decimal places}}"
     },
     "trade": {
-      "swap_summary": "{fromAmount} for {toAmount}"
+      "swap_summary": "{fromAmount} for {toAmount}",
+      "swap_pending": "Swap pending"
+    },
+    "recurrent": {
+      "unsubscribe_confirmation": "Stop the recurring transfer to {username}?"
     },
     "paid": {
       "check_again": "Check again",
@@ -2772,7 +2782,7 @@
     "ai": {
       "run_ai_assist": "Run AI Assist ({costText})",
       "no_longer_free_cost": "This run is no longer free today. It costs {cost} {unit}.",
-      "no_longer_free": "This run is no longer free today.",
+      "costs_more": "This costs more now: {cost} {unit}.",
       "content_violates_our_content": "Content violates our content policy. Please modify your text. Points were not refunded.",
       "generate_image": "Generate Image ({costLabel})",
       "use_prompt": "Use: \"{prompt}\"",
@@ -2864,6 +2874,7 @@
       "an_earlier_attempt_was": "An earlier attempt was published after this one. Check which version you want to keep.",
       "could_not_check_your": "Could not check your account's posting authority. Check your connection and try again.",
       "this_post_was_changed": "This post was changed elsewhere since you opened it. Copy your text, go back and open it again to edit the latest version.",
+      "could_not_check_whether": "Could not check whether your last update went through, so nothing was sent: try again in a moment.",
       "link_text_placeholder": "Text here"
     },
     "app_error": {
@@ -2984,6 +2995,7 @@
       "delegation_change_zero_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: only 0, to end it, fits what you can delegate.",
       "delegation_unchanged": "Your delegation to @{to} is already {current} HP. Change the amount, or set 0 to end it.",
       "unknown_current": "Your current delegation to @{to} could not be read. This amount replaces it as the new total.",
+      "routes_unread": "Your withdraw accounts could not be read: a power down may go to another account.",
       "delegation_minimum": "Hive needs a delegation of at least {min} HP, and a change to one of at least {step} HP. To end a delegation, set it to 0.",
       "weekly": "+ {hive} HIVE",
       "already_delegated_to": "Already delegated to @{recipient}"
@@ -2992,6 +3004,7 @@
       "owner_not_stored": "Public only. Ecency never stores the owner key.",
       "owner_still_stored": "The private key is still stored here. Ecency asks you to save it before it is removed.",
       "owner_unchecked": "A key stored here may be the owner key. It has not been checked yet.",
+      "outdated": "The private key stored here is an older one: this account has another key for this role on Hive now.",
       "shared_owner": "This account uses the same key for its owner role and its {names} role. Whoever has that key controls the whole account. Give the {names} role a key of its own and keep the owner key offline.",
       "copy_warning": "Anyone with this private key controls this part of your account. Other apps can read the clipboard; paste it only where you trust it. It is cleared from the clipboard after 2 minutes."
     },
@@ -3008,10 +3021,16 @@
       "remove_body_unused": "The owner key of @{account} cannot be shown here again. Posting, voting and payments work as before. Remove it only if you saved it outside of Ecency.",
       "remove": "Remove key",
       "kept_body": "The earlier version of Ecency kept the owner key of @{account} for you. This key controls the whole account: whoever has it can change every other key. This version of Ecency does not need it. Save it somewhere safe, then Ecency can forget it.",
+      "replaced_body": "The owner key of @{account} was replaced on Hive less than 30 days ago, and the one before it, stored here, can still help to get the account back if somebody else did that.",
       "kept_later": "You can also do this later. Until then the key stays on this device. Logging out or deleting the app removes it.",
+      "spare_title": "Save this key",
+      "spare_body": "This key still belongs to @{account} on Hive, but the app does not use it.",
+      "spare_remove_body": "This key of @{account} cannot be shown here again: remove it only if you saved it outside of Ecency.",
+      "still_used": "Nothing was removed: this key is no longer the owner key of @{account}.",
       "not_checked": "The key was not removed: the account could not be checked on Hive. Check your connection and try again.",
-      "logout": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Save it first.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Save them first.}}",
-      "wipe": "{count, plural, one {Still stored here: the owner key of {accounts}. It goes too, for good. Go on only if it is saved somewhere else.} other {Still stored here: the owner keys of {accounts}. They go too, for good. Go on only if they are saved somewhere else.}}",
+      "logout": "{count, plural, one {Still stored here: the owner key of {accounts}, or the one before it. It goes too, for good. Save it first.} other {Still stored here: the owner keys of {accounts}, or the ones before them. They go too, for good. Save them first.}}",
+      "wipe": "{count, plural, one {Still stored here: the owner key of {accounts}, or the one before it. It goes too, for good. Go on only if it is saved somewhere else.} other {Still stored here: the owner keys of {accounts}, or the ones before them. They go too, for good. Go on only if they are saved somewhere else.}}",
+      "logout_spare": "{count, plural, one {A key of {accounts} that is stored here and that the app does not use goes too, for good.} other {Keys of {accounts} that are stored here and that the app does not use go too, for good.}}",
       "logout_unchecked": "{count, plural, one {A key stored here for {accounts} may be the owner key. It has not been checked yet. It goes too, for good. Go on only if the owner key is saved somewhere else.} other {Keys stored here for {accounts} may be the owner keys. They have not been checked yet. They go too, for good. Go on only if the owner keys are saved somewhere else.}}"
     },
     "app_lock": {
@@ -3148,12 +3167,13 @@
     },
     "uploads": {
       "add_to_gallery": "Add to gallery",
+      "failed": "The picture could not be uploaded. Please try again.",
       "refused": "The image server does not accept uploads from this account."
     },
     "account_notice": {
       "manage_keys": "Settings, Manage Authorities",
       "no_signing_key_title": "Sign in again as @{account}",
-      "no_signing_key": "Ecency no longer keeps the owner key or the master password on this device, and @{account} has no posting or active key stored here. Sign in again with your master password or with a posting or active key, or add a key under {manageKeys} (Import Private).",
+      "no_signing_key_here": "@{account} has no posting or active key stored here. Sign in again with your master password or with a posting or active key, or add a key under {manageKeys} (Import Private).",
       "missing_roles_title": "Some keys were not added",
       "cannot_post": "post, vote or comment",
       "cannot_transfer": "send transfers or change account settings",
@@ -3253,6 +3273,7 @@
     },
     "compose_reply": {
       "account_changed": "This reply was written as another account. Close it and write it again.",
+      "not_kept": "This reply could not be kept on this device. Send it before you close the app.",
       "write_something_first": "Write something first.",
       "please_sign_in_first": "Please sign in first."
     },
@@ -3360,6 +3381,7 @@
     "send_journal": {
       "your_from_went_through": "Your {label} from @{account} went through.",
       "not_sent": "Your {label} from @{account} did not go through. Nothing was sent; you can start it again.",
+      "unconfirmed": "Could not confirm whether your {label} from @{account} went through. Please check your wallet or history; start it again only if it is not there.",
       "checking_whether_your_from": "Checking whether your {label} from @{account} went through. Please check your wallet before sending it again."
     },
     "signing": {
@@ -3373,7 +3395,8 @@
     },
     "spin": {
       "key_missing": "Game key missing",
-      "score": "{score, plural, one {# Point} other {# Points}}"
+      "score": "{score, plural, one {# Point} other {# Points}}",
+      "spins_left": "{count, plural, one {spin left} other {spins left}}"
     },
     "daily_reset": {
       "today_resets_in": "Today (UTC), resets in {time}",
@@ -3392,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Too many earlier sends are still being checked with the network. Please wait until they are confirmed before sending more.",
-      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app checks again at its next start.",
+      "check_later": "The network did not confirm this in time. Please check your wallet or history before sending it again; the app goes on checking.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3480,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
-        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, each every {hours, plural, one {# hour} other {# hours}}"
+        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, {hours, plural, =24 {every day} =168 {every week} one {every hour} other {every # hours}}"
       },
       "editor": {
         "short_content_hint": "Too short to earn points ({n, plural, one {# character} other {# characters}} or fewer, links excluded)"

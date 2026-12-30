@@ -47,7 +47,8 @@ class RecreationTest {
 
     @Before
     fun setUp() {
-        EcencyGraph.install(node.env())
+        // the length of a recording: the device's own steady clock stands still in these tests
+        EcencyGraph.install(node.env(monotonic = { node.now }))
         acceptTerms()
         SingletonImageLoader.setUnsafe { ctx ->
             ImageLoader.Builder(ctx).components {
@@ -276,6 +277,54 @@ class RecreationTest {
         scenario.recreate()
         compose.await("the message") { compose.onAllNodes(hasTestTag("crossPostMessage") and hasText("Worth a read")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("nothing was sent", node.broadcasts().isEmpty())
+        scenario.close()
+    }
+
+    /** Somebody works in the sheet in front, also when a turn of the phone or the app lock takes it away for a moment. */
+    @Test
+    fun aPromptThatOpensByItselfWaitsUntilTheOpenSheetIsClosed() {
+        com.ecency.core.secure.PinLock(com.ecency.core.secure.KeyVault(node.store)).setPin("1234")
+        node.signIn()
+        fun unlock() {
+            waitFor("pinScreen")
+            "1234".forEach { compose.onAllNodes(hasTestTag("pinKey$it"))[0].performClick() }
+        }
+        fun dismiss() {
+            compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))[0].performSemanticsAction(SemanticsActions.Dismiss)
+            settle()
+        }
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        unlock()
+        waitFor("open:alice/trending-one")
+        val env = EcencyGraph.current()!!
+        fun prompt() = env.rootPrompts.current.prompt
+        compose.onAllNodes(hasTestTag("tip"), useUnmergedTree = true)[0].performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("tipSheet")
+        settle()
+
+        scenario.onActivity { env.digest.show("creator", "alice") }
+        settle()
+        assertEquals("over an open sheet", null, prompt())
+        scenario.recreate()
+        waitFor("tipSheet")
+        settle()
+        assertEquals("after a recreation", null, prompt())
+        scenario.onActivity { env.appLock.lockIfEnabled() }
+        unlock()
+        waitFor("tipSheet")
+        settle()
+        assertEquals("after the lock", null, prompt())
+
+        dismiss()
+        waitFor("digestSheet")
+        assertFalse(exists("tipSheet"))
+        settle()
+        dismiss()
+        compose.await("the prompt is answered") { !exists("digestSheet") }
+        settle()
+        // no sheet is counted that is gone
+        scenario.onActivity { env.digest.show("creator", "alice") }
+        waitFor("digestSheet")
         scenario.close()
     }
 

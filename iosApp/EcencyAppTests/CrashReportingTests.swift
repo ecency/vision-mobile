@@ -28,6 +28,23 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertEqual(CrashReporting.scrub(screen).data as? [String: String], ["screen": "HostingController"])
     }
 
+    /// Whose name or button was tapped before an error is no part of its report.
+    func testATappedControlLeavesOnlyItsKind() {
+        let options = Options()
+        CrashReporting.configure(options, dsn: "", bundleId: "app", version: "1", build: "1", debug: false)
+        XCTAssertFalse(options.reportAccessibilityIdentifier)
+        let tap = Breadcrumb(level: .info, category: "touch")
+        tap.message = "buttonPressed:"
+        tap.data = [
+            "view": "<UIButton: 0x1; frame = (0 0; 44 44); text = 'tester'; layer = <CALayer: 0x2>>",
+            "accessibilityIdentifier": "reblogger:tester",
+            "title": "@tester",
+        ]
+        let kept = CrashReporting.scrub(tap)
+        XCTAssertEqual(kept.data as? [String: String], ["view": "UIButton"])
+        XCTAssertEqual(kept.message, "buttonPressed:")
+    }
+
     func testSpansWithUrlsPathsOrQueriesAreDroppedAndTheRestScrubbed() {
         // Bitcoin wiki example key, controls nothing
         let wif = "5JdeC9P7Pbd1uGdFVEsJ41EkEnADbbHGq6p1BwFxm6txNBsQnsw"
@@ -84,6 +101,18 @@ final class CrashReportingTests: XCTestCase {
         XCTAssertFalse(stack.contains(wif))
         XCTAssertTrue(stack.contains("Editor.submit"))
         XCTAssertEqual(context?["memo"] as? String, "<redacted>")
+    }
+
+    /// A crash, a purchase and a start that failed name nobody either; the app's own messages stay as they are.
+    func testACrashNamesNoAccount() {
+        func sent(_ message: String) -> String? {
+            let report = CrashReport(type: "IllegalStateException", message: message, tags: [:], fingerprint: [], contextName: "", context: [:], isMessage: false, level: "error")
+            return CrashReporting.beforeSend(CrashReporting.Reporter.event(report))?.exceptions?.first?.value
+        }
+        XCTAssertEqual(sent("IAP order failed: unknown account some-author"), "IAP order failed: unknown account <user>")
+        XCTAssertEqual(sent("Post some-author/my-topic does not exist"), "Post <post> does not exist")
+        let failed = NSError(domain: "Start", code: 1, userInfo: ["KotlinException": KotlinThrowable(message: "Account: some-author has no keys")])
+        XCTAssertEqual(CrashReporting.beforeSend(CrashReporting.startFailureEvent(failed))?.exceptions?.first?.value, "Account: <user> has no keys")
     }
 
     func testASwiftErrorGoesThroughTheSharedReports() {

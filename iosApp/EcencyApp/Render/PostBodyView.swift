@@ -292,7 +292,8 @@ struct ListBlockView: View {
     let trimBottom: Bool
     @Environment(\.postTheme) private var theme
 
-    private static let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}"]
+    // the square asks to be drawn as text (U+FE0E), else it is a coloured emoji
+    private static let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}\u{FE0E}"]
     private static let markerBox = CGFloat(BodyRoom.shared.LIST)
     @Environment(\.dynamicTypeSize) private var typeSize
 

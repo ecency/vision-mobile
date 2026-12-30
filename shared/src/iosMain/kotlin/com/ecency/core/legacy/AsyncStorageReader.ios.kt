@@ -28,8 +28,8 @@ import platform.Foundation.writeToFile
  * are null there and live in a file named md5(key) (RCTMD5Hash, lowercase hex). Native 4.x is an update of the RN app
  * (same bundle id, app.esteem.mobile.ios), so this is the RN app's own folder ([defaultDirectory]).
  *
- * No manifest file means no RN data. A manifest or value file that exists but cannot be read (data
- * protection before first unlock, I/O error) or parsed is [LegacyImportError.StorageUnreadable].
+ * No manifest file means no RN data, and an entry whose value file is gone is no value (as in RN). A manifest or value file
+ * that exists but cannot be read (data protection before first unlock, I/O error) or parsed is [LegacyImportError.StorageUnreadable].
  * Writes and removes are only for [LegacyCleanup].
  */
 class AsyncStorageReader(
@@ -64,7 +64,7 @@ class AsyncStorageReader(
             return runCatching { entry.jsonPrimitive.content }.getOrElse { throw LegacyImportError.StorageUnreadable(it) }
         }
         val path = valuePath(key)
-        if (!exists(path)) throw LegacyImportError.StorageUnreadable()
+        if (!exists(path)) return null
         return readText(path) ?: throw LegacyImportError.StorageUnreadable()
     }
 
@@ -89,10 +89,20 @@ class AsyncStorageReader(
 
     override fun remove(key: String) = lock.withLock { removeLocked(key) }
 
-    override fun hasStaleCopies(): Boolean = lock.withLock { staleDirectories.any(::exists) }
+    override fun hasStaleCopies(): Boolean = lock.withLock { staleDirectories.any(::exists) || leftOverFiles().isNotEmpty() }
 
     override fun removeStaleCopies() = lock.withLock {
         staleDirectories.filter(::exists).forEach { deleteFile(it) }
+        leftOverFiles().forEach { deleteFile(it) }
+    }
+
+    /**
+     * Value files with secrets that the manifest does not point to: the app ended between the two steps of a write or a
+     * removal. Nothing reads them, RN neither.
+     */
+    private fun leftOverFiles(): List<String> {
+        val manifest = manifest() ?: return emptyList()
+        return LegacyCleanup.KEYS.filter { manifest[it] !is JsonNull }.map { valuePath(it) }.filter { exists(it) }
     }
 
     private fun removeLocked(key: String) {

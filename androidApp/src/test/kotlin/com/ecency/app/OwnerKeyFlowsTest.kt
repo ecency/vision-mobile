@@ -63,13 +63,17 @@ class OwnerKeyFlowsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    /** The accounts' owner key when it is one of its own. */
+    private var ownOwnerKey: String? = null
+
     private val node = TestNode().apply {
         extra = { method, req ->
             // each account has the one key, in every role
             val pub = key.publicKey().toString()
-            val auth = """{"weight_threshold":1,"account_auths":[],"key_auths":[["$pub",1]]}"""
+            fun auth(pub: String) = """{"weight_threshold":1,"account_auths":[],"key_auths":[["$pub",1]]}"""
+            val auth = auth(pub)
             val asked = if (method == "condenser_api.get_accounts") listOf("tester", "other").filter { "\"$it\"" in req.toString() } else emptyList()
-            asked.takeIf { it.isNotEmpty() }?.joinToString(",", "[", "]") { """{"name":"$it","owner":$auth,"active":$auth,"posting":$auth,"memo_key":"$pub"}""" }
+            asked.takeIf { it.isNotEmpty() }?.joinToString(",", "[", "]") { """{"name":"$it","owner":${auth(ownOwnerKey ?: pub)},"active":$auth,"posting":$auth,"memo_key":"$pub","last_owner_update":"1970-01-01T00:00:00"}""" }
         }
     }
     private val env by lazy { node.env() }
@@ -188,7 +192,7 @@ class OwnerKeyFlowsTest {
             .performSemanticsAction(SemanticsActions.Dismiss)
         until("closed") { !exists("ownerKeySheet") }
         assertStored("closed without an answer")
-        assertEquals("asked again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
+        assertEquals("looked at again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
         assertTrue(exists("tabBar"))
     }
 
@@ -211,7 +215,7 @@ class OwnerKeyFlowsTest {
         back()
         until("the sheet closed") { !exists("ownerKeySheet") }
         assertStored("went back")
-        assertEquals("asked again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
+        assertEquals("looked at again at the next start", "tester", env.prefs.getString(OwnerKeysModel.CHECK))
     }
 
     @Test
@@ -249,6 +253,31 @@ class OwnerKeyFlowsTest {
         until("removed") { !exists("ownerKeySheet") }
         assertEquals(inUse to emptyList<String>(), KeyVault(node.store).account("tester")!!.run { postingKey to keysToCheck })
         assertFalse("no key in use went", exists("accountNotice:KEY_SHARED_WITH_OWNER"))
+    }
+
+    /** No owner key, but one the account still has on Hive while the app signs with another: nothing calls it an owner key. */
+    @Test
+    fun aKeyTheAppDoesNotUseIsAskedAboutAsWhatItIs() {
+        val inUse = PrivateKey.fromSeed("ecency-native-owner-key-flows-in-use")
+        ownOwnerKey = PrivateKey.fromSeed("ecency-native-owner-key-flows-owner").publicKey().toString()
+        launch(stored = { VaultAccount(it, AuthType.POSTING_KEY, postingKey = inUse.toWif(), activeKey = inUse.toWif(), memoKey = inUse.toWif(), accessToken = "access-$it", keysToCheck = listOf(node.key.toWif())) })
+        waitFor("ownerKeySheet")
+        assertEquals("Save this key", text("ownerKeyTitle"))
+        assertEquals("This key still belongs to @tester on Hive, but the app does not use it.", text("ownerKeyBody"))
+        assertEquals("not in red", look("ownerKeyBody"), look("ownerKeyNote"))
+        show()
+        val spoken = compose.onNodeWithTag("ownerKeyValue", useUnmergedTree = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)
+        assertEquals(listOf("@tester, private key shown"), spoken)
+        tap("ownerKeyCopy")
+        waitFor("ownerKeyCopyWarning")
+        assertFalse(text("ownerKeyCopyWarning"), "whole account" in text("ownerKeyCopyWarning"))
+        compose.onNodeWithTag("ownerKeyCopyConfirm").performClick()
+        tap("ownerKeySaved")
+        waitFor("ownerKeyRemoveBody")
+        assertFalse(text("ownerKeyRemoveBody"), "owner key" in text("ownerKeyRemoveBody"))
+        compose.onNodeWithTag("ownerKeyRemoveConfirm").performClick()
+        until("removed") { !exists("ownerKeySheet") }
+        assertEquals(inUse.toWif() to emptyList<String>(), KeyVault(node.store).account("tester")!!.run { activeKey to keysToCheck })
     }
 
     @Test
@@ -334,7 +363,7 @@ class OwnerKeyFlowsTest {
         waitFor("ownerKeySheet")
         tap("ownerKeyShow")
         until("the PIN pad") { env.appLock.current.isVerifying && exists("pinScreen") }
-        val goes = "Still stored here: the owner key of @tester. It goes too, for good."
+        val goes = "Still stored here: the owner key of @tester, or the one before it. It goes too, for good."
         assertTrue(forgotten(), goes in forgotten())
         assertFalse(goes in text("pinMessage"))
         type("4321")
@@ -388,7 +417,7 @@ class OwnerKeyFlowsTest {
         }
         later("the start")
         fun assertWarns(where: String, cancel: String) {
-            until(where) { compose.onAllNodes(hasText("Still stored here: the owner key of @tester.", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            until(where) { compose.onAllNodes(hasText("Still stored here: the owner key of @tester, or the one before it.", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("only once it was called off", exists("ownerKeySheet"))
             compose.onNodeWithTag(cancel).performClick()
             until("$where closed") { !exists(cancel) }
@@ -400,12 +429,16 @@ class OwnerKeyFlowsTest {
         waitFor("drawer")
         compose.onNodeWithTag("menu:logout").apply { runCatching { performScrollTo() } }.performClick()
         assertWarns("the menu", "logoutCancel")
-        compose.onNodeWithTag("drawerAccounts").apply { runCatching { performScrollTo() } }.performClick()
-        waitFor("accountSwitcher")
-        tap("logout:tester")
-        assertWarns("one account", "logoutCancel")
-        tap("accountLogoutAll")
-        assertWarns("all accounts", "logoutCancel")
+        // the accounts sheet gives way to the question
+        for ((where, button) in listOf("one account" to "logout:tester", "all accounts" to "accountLogoutAll")) {
+            if (!exists("drawerAccounts")) compose.onNodeWithTag("account").performClick()
+            waitFor("drawerAccounts")
+            compose.onNodeWithTag("drawerAccounts").apply { runCatching { performScrollTo() } }.performClick()
+            waitFor("accountSwitcher")
+            tap(button)
+            assertWarns(where, "logoutCancel")
+            assertFalse(exists("accountSwitcher"))
+        }
         assertStored("nobody signed out")
     }
 }

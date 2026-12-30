@@ -136,6 +136,13 @@ class PurchaseFlowsTest {
 
     private fun hasText(t: String) = compose.onAllNodes(androidx.compose.ui.test.hasText(t), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** The message about a purchase does not lie over the button [tag], for the next one. */
+    private fun toastLeavesFree(tag: String) {
+        waitFor("toast")
+        fun bounds(of: String) = compose.onNodeWithTag(of, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        assertFalse("${bounds("toast")} over ${bounds(tag)}", bounds("toast").overlaps(bounds(tag)))
+    }
+
     private fun orders() = node.auth.requests.filter { it.url.endsWith("/private-api/purchase-order") }
 
     private fun order(i: Int = 0) = Json.parseToJsonElement(orders()[i].body!!).jsonObject
@@ -237,6 +244,7 @@ class PurchaseFlowsTest {
         assertEquals("499spins", order().getValue("product").jsonPrimitive.content)
         compose.await("a word about it") { env.ui.current.toast?.text == PurchaseCopy.DELIVERED }
         assertTrue(exists("buy-499spins"))
+        toastLeavesFree("buy-499spins")
         // Ecency adds the spins some seconds later: they show on the open screen
         game = """{"status":3,"key":"pack-key","remaining":5}"""
         compose.await("the spins") {
@@ -259,6 +267,8 @@ class PurchaseFlowsTest {
         click("buy-999boosts")
         compose.await("the order") { orders().isNotEmpty() }
         assertEquals("999boosts", order().getValue("product").jsonPrimitive.content)
+        compose.await("a word about it") { env.ui.current.toast?.text == PurchaseCopy.DELIVERED }
+        toastLeavesFree("buy-999boosts")
     }
 
     @Test

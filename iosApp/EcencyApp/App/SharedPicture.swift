@@ -18,6 +18,27 @@ enum SharedPicture {
         }
     }
 
+    /// Saves the first [max] pictures of [providers] and answers, on the main queue, with their file names in the order
+    /// they were chosen, whichever is saved first. One that cannot be read gives its place to the next one.
+    static func save(_ providers: [NSItemProvider], atMost max: Int, into folder: URL, done: @escaping ([String]) -> Void) {
+        let first = providers.prefix(max)
+        guard !first.isEmpty else { return done([]) }
+        var names = [String?](repeating: nil, count: first.count)
+        let lock = NSLock()
+        let group = DispatchGroup()
+        for (place, provider) in first.enumerated() {
+            group.enter()
+            save(from: provider, into: folder) { name in
+                lock.lock(); names[place] = name; lock.unlock()
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            let saved = names.compactMap { $0 }
+            save(Array(providers.dropFirst(max)), atMost: max - saved.count, into: folder) { done(saved + $0) }
+        }
+    }
+
     private static func write(_ item: NSSecureCoding?, into folder: URL) -> String? {
         if let url = item as? URL { return url.isFileURL ? copy(url, into: folder) : nil }
         if let data = item as? Data {

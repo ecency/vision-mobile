@@ -207,6 +207,81 @@ class SavedOwnerKeyTest {
         assertNull(nextStart(rn, app).question)
     }
 
+    /** Who signed in to the old app with the owner key itself is asked about it too, and a sign-out says that it goes. */
+    @Test
+    fun anOwnerKeyWithoutAPasswordIsAskedAbout() = runTest {
+        val rn = oldStorage(entry(alice, "ownerKey", mapOf("ownerKey" to wif(alice, KeyRole.OWNER), "accessToken" to "t")))
+        val app = start(rn)
+        assertEquals(OwnerKeyKind.FROM_RN, assertNotNull(app.question, "the user is asked").kind)
+        assertTrue("owner key of @spike-alice" in app.env.ownerKeys.logoutMessage(null, listOf(alice)).orEmpty())
+        assertEquals(alice, nextStart(rn, app).question?.account, "until they answer")
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(nextStart(rn, app).question)
+    }
+
+    /** The owner key was changed since the sign-in to the old app. The key from then is the account's active key all the same. */
+    @Test
+    fun aKeyTheOldAppFiledAsTheOwnerKeyStaysWhenItIsTheActiveKey() = runTest {
+        val active = wif(alice, KeyRole.ACTIVE)
+        val rn = oldStorage(entry(alice, "ownerKey", mapOf("ownerKey" to active, "accessToken" to "t")))
+        val app = start(rn)
+        assertEquals(active, app.stored().activeKey)
+        assertEquals(listOf(active), app.stored().privateKeys)
+        assertNull(app.question)
+        assertNull(app.env.accountNotices.current.notice, "the account can sign")
+        assertEquals(setOf(KeyRole.ACTIVE), app.env.session.current.accounts.single().storedKeys)
+        assertEquals(emptyList(), rn.entries(), "the vault holds all of it")
+        assertEquals(listOf(active), nextStart(rn, app).stored().privateKeys)
+    }
+
+    /** The password does not open in the entry, only beside it, and nothing else gives the account's other keys. It goes with the saved owner key, they stay. */
+    @Test
+    fun theOtherKeysOfAPasswordThatGoesStay() = runTest {
+        val rn = oldStorage(entryWithoutItsPassword())
+        val app = start(rn)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.OWNER).map { wif(alice, it) }, app.stored().privateKeys)
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(app.question)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE, KeyRole.MEMO).map { wif(alice, it) }, app.stored().keysInUse)
+        assertEquals(emptyList(), app.stored().keysToCheck)
+    }
+
+    /** But for one that its user saved and removed earlier. */
+    @Test
+    fun aPasswordThatGoesBringsNoSavedKeyBack() = runTest {
+        val rn = oldStorage(entryWithoutItsPassword())
+        val app = start(rn)
+        KeyVault(app.store).save(app.stored().copy(savedOwnerKeys = listOf(AppTestKeys.pub(alice, KeyRole.MEMO))))
+        saveAndRemove(app)
+        assertGone(rn)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE).map { wif(alice, it) }, app.stored().privateKeys)
+    }
+
+    private fun entryWithoutItsPassword() = entry(
+        alice, "ownerKey",
+        mapOf("masterKey" to AppTestKeys.PASSWORD, "postingKey" to wif(alice, KeyRole.POSTING), "ownerKey" to wif(alice, KeyRole.OWNER), "accessToken" to "t"),
+        lost = setOf("masterKey"),
+    )
+
+    /** The old entry gave nothing to sign in with. Its owner key is asked about as soon as its user signed in again, not only at the next start. */
+    @Test
+    fun aSignInAsksAboutTheOwnerKeyThatWasHeldBack() = runTest {
+        val before = entry(alice, "ownerKey", mapOf("ownerKey" to wif(alice, KeyRole.OWNER)))
+        val rn = oldStorage(before)
+        val app = start(rn)
+        assertNull(app.question)
+        assertEquals(listOf(before), rn.entries())
+        app.env.session.loginWithKey(alice, wif(alice, KeyRole.POSTING))
+        testScheduler.advanceUntilIdle()
+        assertEquals(alice, assertNotNull(app.question, "the user is asked").account)
+        assertEquals(wif(alice, KeyRole.POSTING), app.stored().postingKey)
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(nextStart(rn, app).question)
+    }
+
     /** Another account did not read back, so the import is done again at the next start. */
     @Test
     fun anImportThatIsRepeatedAsksNothingAboutASavedOwnerKey() = runTest {

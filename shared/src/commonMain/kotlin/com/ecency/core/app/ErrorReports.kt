@@ -261,7 +261,7 @@ object ErrorReports {
         // addresses, URIs and file paths never leave as they are (an upload URL, a picked file's content:// URI), nor
         // account names (the issue's title: a typed username, ECENCY-MOBILE-3R6); secrets first, so an e-mail address
         // goes whole
-        val message = withoutNames(withoutPlaces(CrashScrubber.scrub(startOf(e.message.orEmpty())).orEmpty()).replace(QUOTED_IN_MESSAGE, "<q>"))
+        val message = withoutNames(withoutPlaces(CrashScrubber.scrub(startOf(e.message.orEmpty())).orEmpty()))
         val now = s.nowMillis()
         while (true) {
             val before = seen.load()
@@ -366,13 +366,35 @@ object ErrorReports {
 
     private val URL = Regex("\\b[a-z][a-z0-9+.-]*://[^\\s,;)]*[^\\s,;):.]",RegexOption.IGNORE_CASE)
     /**
-     * Account names replaced: @names, and the account the chain or HiveSigner names in its own words ("Account x
-     * already submitted", "Account: x has", "Account x does not exist").
+     * Posts and account names replaced: author/permlink, @names, and the account that hived, hivemind or HiveSigner
+     * names in its own words ("Account x already submitted", "Account: x has", "Account x does not exist", "unknown
+     * account x", "Missing Posting Authority x"); quoted ones, and the key of a list's row, which is one. What no screen
+     * showed (a crash, a purchase) goes through here too, on its way out ([CrashScrubber.scrubFailure]).
      */
     fun withoutNames(text: String): String =
-        text.replace(AT_NAME, "@<user>").replace(ACCOUNT_NAME) { "${it.groupValues[1]}<user>" }
+        text.replace(ROW_KEY, "Key <q>").replace(QUOTED_IN_MESSAGE, "<q>").replace(POST_NAME, "<post>").replace(AT_NAME, "@<user>").replace(NAME_BEFORE) { "${it.groupValues[1]}<user>" }
+            .replace(NAME_AFTER) { "${it.groupValues[1]}<user>" }
 
-    private val ACCOUNT_NAME = Regex("\\b([Aa]ccount:? )[A-Za-z][A-Za-z0-9.-]{2,15}(?= (?:has|already|does not exist)\\b)")
+    private const val NAME = "[A-Za-z][A-Za-z0-9.-]{2,15}"
+    private val NAME_BEFORE = Regex("\\b([Aa]ccount:? )$NAME(?= (?:has|already|does not exist)\\b)")
+
+    /** The name right after the words that announce one, unless the sentence goes on there. */
+    private val NAME_AFTER = Regex(
+        "\\b((?:[Uu]nknown|[Ii]nvalid|[Nn]o such) account:? |[Aa]ccount(?: name)?: |[Mm]issing (?:[Pp]osting|[Aa]ctive|[Oo]wner) [Aa]uthority:? )" +
+            "(?!(?:and|for|from|has|is|name|not|on|or|to|type|was)\\b)$NAME",
+    )
+
+    /**
+     * An author, or the number the chain has for one (then only with a permlink that has a dash: 3/4 is none), and a
+     * permlink; a content type (text/html), two words of ours and a class or file path (com/ecency/core) are none.
+     */
+    private val POST_NAME = Regex(
+        "(?<![\\w./@-])(?:@?(?!(?:application|audio|font|image|message|model|multipart|text|video)/|(?:and/or|read/write|ssl/tls|tls/ssl)\\b)" +
+            "[a-z][a-z0-9.-]{2,15}/[a-z0-9]|\\d+/[a-z0-9]\\w*-)[\\w-]*(?!\\.?[\\w/-])",
+    )
+
+    /** Compose's words for two rows with one key: the key is an account or a post, whatever stands before it. */
+    private val ROW_KEY = Regex("\\bKey \"[^\"]*\"(?= was already used)")
     private val QUOTED = Regex("\"[^\"]*\"|'[^']*'|`[^`]*`")
 
     /**

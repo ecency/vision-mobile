@@ -36,11 +36,14 @@ interface DraftStorage {
     /** Null removes the entry. */
     fun write(account: String, slot: String, value: String?)
 
-    /** Removes everything kept for [account]: its drafts, reply drafts, edit recovery copies and capture temp files. */
+    /** Removes everything kept for [account]: its drafts, reply drafts, edit recovery copies. Fails when some of it stayed. */
     fun clear(account: String)
 
-    /** Removes every account's entries (the wipe after a third wrong PIN, "forgot PIN", logging every account out). */
-    fun clearAll()
+    /**
+     * Removes every account's entries (the wipe after a third wrong PIN, "forgot PIN", logging every account out) but those
+     * of [except], who signed in since. Fails when some of them stayed.
+     */
+    fun clearAll(except: Set<String>)
 }
 
 class InMemoryDraftStorage : DraftStorage {
@@ -58,7 +61,9 @@ class InMemoryDraftStorage : DraftStorage {
         values.keys.filter { it.startsWith("draft/$account/") }.forEach { values.remove(it) }
     }
 
-    override fun clearAll() = values.clear()
+    override fun clearAll(except: Set<String>) {
+        values.keys.removeAll { key -> except.none { key.startsWith("draft/$it/") } }
+    }
 }
 
 /**
@@ -234,24 +239,20 @@ data class LocalDraft(
  * Local drafts by account and slot. The account is part of every key, so one account's draft can never show
  * up for another (RN keys its id-less draft `DEFAULT_USER_DRAFT_ID_<username>` for the same reason).
  */
-class LocalDrafts(private val storage: DraftStorage, private val dispatchers: AppDispatchers) {
+class LocalDrafts(private val storage: DraftStorage, private val dispatchers: AppDispatchers, private val prefs: () -> Prefs) {
     suspend fun load(account: String, slot: String): LocalDraft? = withContext(dispatchers.io) {
         runCatching { LocalDraft.decode(storage.read(account, slot)) }.getOrNull()
     }
 
     /**
-     * False when the device refused the write (disk full), and for an account that left the device ([departed]):
+     * False when the device refused the write (disk full) or could not list it ([keep]), and for an account that left the device ([departed]):
      * the caller keeps the text in memory and says so. A screen that closes after a logout or a wipe flushes its
      * text on the way out; that late write must not put back what the teardown just deleted.
      */
     suspend fun save(account: String, slot: String, draft: LocalDraft): Boolean = withContext(dispatchers.io) {
         // one writer or clear at a time: a write that got in before a clear is deleted by it, one after is refused
         gate.withLock {
-            !hasLeft(account) && runCatching {
-                // listed first: a text that is kept can always be found. A list that cannot be written keeps no text away
-                runCatching { list(account, slot, kept = true) }
-                storage.write(account, slot, draft.encode())
-            }.isSuccess
+            !hasLeft(account) && runCatching { keep(account, slot, draft.encode()) }.isSuccess
         }
     }
 
@@ -305,11 +306,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** As [save]: refused for an account that left the device. */
     suspend fun saveRaw(account: String, slot: String, value: String): Boolean = withContext(dispatchers.io) {
         gate.withLock {
-            !hasLeft(account) && runCatching {
-                // as [save]: listed first
-                runCatching { list(account, slot, kept = true) }
-                storage.write(account, slot, value)
-            }.isSuccess
+            !hasLeft(account) && runCatching { keep(account, slot, value) }.isSuccess
         }
     }
 
@@ -322,6 +319,16 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
                 }
             }
         }
+    }
+
+    /**
+     * Writes a slot, listed first: what is kept can always be found. A list the device refuses keeps no text away; it is
+     * tried once more after the text, and refused again the slot does not count as kept, so its writer tries again.
+     */
+    private fun keep(account: String, slot: String, value: String) {
+        val listed = runCatching { list(account, slot, kept = true) }.isSuccess
+        storage.write(account, slot, value)
+        if (!listed) list(account, slot, kept = true)
     }
 
     /**
@@ -339,6 +346,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     private fun indexOf(slot: String): String? = when {
         slot.startsWith(TEMPLATE) || slot.startsWith(CLEARED) -> OWN_SLOTS
         slot.startsWith(PAID) -> PAID_SLOTS
+        slot.startsWith(PHOTO) -> PHOTO_SLOTS
         else -> null
     }
 
@@ -351,17 +359,42 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
         runCatching { gate.withLock { listed(account, PAID_SLOTS) } + PAID_UNLISTED }.getOrNull()
     }
 
-    /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time. */
-    suspend fun clear(account: String): Boolean {
-        departed(listOf(account))
-        return bounded { storage.clear(account) }
+    /** Where [account]'s photos are that are not in their text yet ([KeptPhotos]). */
+    internal suspend fun photoSlots(account: String): List<String> = withContext(dispatchers.io) {
+        runCatching { gate.withLock { listed(account, PHOTO_SLOTS) } }.getOrDefault(emptyList())
     }
 
-    /** The wipe: every account's drafts go. False when it failed or did not finish in time. */
+    /** [account] signed out: nothing it wrote stays on the device. False when it failed or did not finish in time: done again later ([finishClears]). */
+    suspend fun clear(account: String): Boolean {
+        departed(listOf(account))
+        return bounded(account) { storage.clear(account) }
+    }
+
+    /** The wipe: every account's drafts go. False as for [clear]. */
     suspend fun clearAll(): Boolean {
         departed(null)
-        return bounded { storage.clearAll() }
+        // nobody, unless someone signed in while it waited for its turn
+        return bounded(EVERYBODY) { storage.clearAll(back) }
     }
+
+    /**
+     * Deletes what an earlier sign-out or wipe could not: at the start, and before an account signs in. The drafts of
+     * [signedIn], the accounts of this device, stay, and so do those of who signs in while this runs.
+     */
+    suspend fun finishClears(signedIn: List<String>) {
+        for (who in left()) when {
+            // it signed in while this ran
+            who !in left() -> Unit
+            who == EVERYBODY -> bounded(who) { storage.clearAll(signedIn.toSet() + back) }
+            who in signedIn -> settled(who)
+            else -> clear(who)
+        }
+    }
+
+    /** The accounts that left and whose drafts may still be here, [EVERYBODY] after a wipe. */
+    private fun left(): List<String> = prefs().names(LEFT)
+
+    private fun settled(who: String) = prefs().putNames(LEFT, left() - who)
 
     private val gate = Mutex()
 
@@ -370,6 +403,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** After a wipe every account counts as gone, except the ones that signed in since ([back]). */
     @Volatile private var allGone = false
 
+    /** Who signed in since the start or the last wipe and did not leave again. */
     @Volatile private var back: Set<String> = emptySet()
 
     /**
@@ -389,7 +423,8 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** [account] signed in (again): its drafts are kept from here on. */
     fun returned(account: String) {
         gone = gone - account
-        if (allGone) back = back + account
+        back = back + account
+        settled(account)
     }
 
     internal fun hasLeft(account: String): Boolean = account in gone || (allGone && account !in back)
@@ -398,16 +433,25 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
     /**
      * Runs [block] on the IO dispatcher and waits for it at most [CLEAR_BOUND_MILLIS]: a logout or a wipe never
-     * hangs on a stuck disk. The delete itself is not abandoned, it finishes whenever the disk answers.
+     * hangs on a stuck disk. The delete itself is not abandoned, it finishes whenever the disk answers. [who] left is
+     * noted until it is done, also over the end of the app.
      */
-    private suspend fun bounded(block: () -> Unit): Boolean {
+    private suspend fun bounded(who: String, block: () -> Unit): Boolean {
+        prefs().putNames(LEFT, if (who == EVERYBODY) listOf(who) else (left() + who).distinct())
         val work = clears.async { gate.withLock { runCatching(block).isSuccess } }
-        return withTimeoutOrNull(CLEAR_BOUND_MILLIS) { work.await() } ?: false
+        val done = withTimeoutOrNull(CLEAR_BOUND_MILLIS) { work.await() } ?: false
+        if (done) settled(who)
+        return done
     }
 
     companion object {
         /** The longest a logout or a wipe waits for the drafts to be deleted. */
         const val CLEAR_BOUND_MILLIS = 5_000L
+
+        private const val LEFT = "drafts.left"
+
+        /** Every account, without a name. */
+        private const val EVERYBODY = "*"
 
         /** The id-less new post (RN DEFAULT_USER_DRAFT_ID + username). */
         const val NEW_POST = "new"
@@ -443,6 +487,14 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
         /** Where a version that kept no list yet may have left a recording's request. */
         private val PAID_UNLISTED = listOf(NEW_POST, STAGED, WaveComposeModel.PAID_SCOPE).map { "$PAID${DictationModel.KIND}:$it" }
+
+        /** Before the id and the text's slot of a photo ([KeptPhotos]). */
+        internal const val PHOTO = "photo:"
+
+        /** The [PHOTO] slots in use, one a line ([photoSlots]). */
+        private const val PHOTO_SLOTS = "photoSlots"
+
+        internal fun photo(id: String, scope: String) = "$PHOTO$id:$scope"
 
         fun draft(id: String) = "id:$id"
 

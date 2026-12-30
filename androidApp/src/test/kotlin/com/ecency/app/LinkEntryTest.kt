@@ -440,6 +440,100 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** Also a link that leads to a form, a shop or the sign-up; a tip with something in it keeps its place. */
+    @Test
+    fun aLinkToATransferAShopOrTheSignUpTakesThePlaceOfAnOpenSheet() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        val links = listOf(
+            "ecency://transfer?to=bob" to AppScreen.Transfer("transfer", "HIVE", "hive", "bob"),
+            "https://ecency.com/purchase?type=boost&username=bob" to AppScreen.AccountBoost("bob"),
+            "https://ecency.com/signup?referral=bob" to AppScreen.Register("bob"),
+        )
+        for ((url, screen) in links) {
+            scenario.onActivity { nav.sheets.gallery = listOf("https://images.example/one.jpg") to 0; it.handleLink(link(url)) }
+            compose.await("$screen") { idle(); nav.screens.lastOrNull() == screen }
+            assertEquals("$screen shows in front", null, nav.sheets.gallery)
+        }
+
+        var tip by nav.sheets.tip
+        val key = com.ecency.core.api.model.PostKey("alice", "trending-one")
+        scenario.onActivity { nav.reset(); tip = key }
+        compose.await("the tip's account") { idle(); nav.sheets.tip.peekModel<com.ecency.core.app.TipModel>()?.current?.user == "tester" }
+        for ((url, screen) in links) {
+            scenario.onActivity { nav.sheets.tip.peekModel<com.ecency.core.app.TipModel>()!!.setAmount("1"); it.handleLink(link(url)) }
+            compose.await("$screen") { idle(); nav.screens.lastOrNull() == screen }
+            assertEquals(key, tip)
+        }
+        scenario.close()
+    }
+
+    /** What was chosen in a sheet and not applied is nowhere else either: a weight for a vote, the feed's filters. */
+    @Test
+    fun aLinkLeavesAChoiceNobodyAppliedInFront() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("a post in the feed") { idle(); env.session.current.username == "tester" && exists("tabBar") }
+        val nav = navigator(scenario)
+        val sheets = nav.sheets
+        var vote by sheets.vote
+        val card = com.ecency.core.app.PostCard(
+            com.ecency.core.api.model.PostKey("alice", "trending-one"), "alice", "", 25, "t", "", null, "2026-01-01T00:00:00", 0L, "c", null, null,
+            1.0, "$1.00", false, 4, 0, false, false, false, false, emptyList(), null,
+        )
+        for (chosen in listOf(false, true)) {
+            scenario.onActivity { nav.reset(); vote = card; sheets.reading.customise = true }
+            compose.await("both sheets") { idle(); exists("voteSubmit") && exists("customiseSheet") }
+            if (chosen) {
+                click("votePreset:25")
+                compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("customiseSheet")))[0]
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            }
+            compose.waitForIdle()
+            scenario.onActivity { it.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one")) }
+            compose.await("the post") { idle(); nav.screens.lastOrNull() == post }
+            assertEquals("chosen: $chosen", chosen to chosen, (vote != null) to sheets.reading.customise)
+        }
+        scenario.close()
+    }
+
+    /** A reply without a word is no text nobody sent, whatever is open over it; what is typed or waits in the tool is. */
+    @Test
+    fun aLinkTakesThePlaceOfAnEmptyReplyAndTheToolOverIt() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("exists(\"tabBar\")") { idle(); exists("tabBar") && env.session.current.username == "tester" }
+        val nav = navigator(scenario)
+        var reply by nav.sheets.reply
+        var tool by nav.sheets.reply.sheet
+        val parent = com.ecency.core.api.model.Post("alice", "trending-one")
+        fun assistant() = nav.sheets.reply.sheet.peekModel<com.ecency.core.app.AiAssistModel>()
+        fun openTheAssistant() {
+            scenario.onActivity { reply = env.replyModel(parent.key, parent); tool = "aiAssist" }
+            compose.await("the assistant") { idle(); assistant()?.current?.owner == "tester" }
+        }
+
+        openTheAssistant()
+        scenario.onActivity { it.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one")) }
+        compose.await("the post") { idle(); nav.screens.lastOrNull() == post }
+        assertEquals(null to null, reply to tool)
+
+        openTheAssistant()
+        scenario.onActivity {
+            assistant()!!.setText("Words for the assistant")
+            it.handleLink(link("https://ecency.com/hive-100001/@bob/a-post"))
+        }
+        compose.await("the other post") { idle(); nav.screens.lastOrNull() == AppScreen.Post("bob", "a-post") }
+        assertEquals("aiAssist", tool)
+        assertEquals("Words for the assistant", assistant()?.current?.text)
+        scenario.close()
+    }
+
     /** Signed out, a share asks for the sign-in: also that shows in front. */
     @Test
     fun aShareThatNeedsASignInTakesThePlaceOfAnOpenSheet() {

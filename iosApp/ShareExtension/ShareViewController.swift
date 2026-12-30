@@ -31,20 +31,13 @@ final class ShareViewController: UIViewController {
         guard !providers.isEmpty, let folder = Self.newFolder() else { return finish(nil) }
         var texts: [String] = []
         var images: [String] = []
-        var pictures = 0
         let lock = NSLock()
         let group = DispatchGroup()
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                guard pictures < Self.maxImages else { continue }
-                pictures += 1
-                group.enter()
-                SharedPicture.save(from: provider, into: folder) { name in
-                    defer { group.leave() }
-                    guard let name else { return }
-                    lock.lock(); images.append(name); lock.unlock()
-                }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+        let pictures = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        group.enter()
+        SharedPicture.save(pictures, atMost: Self.maxImages, into: folder) { images = $0; group.leave() }
+        for provider in providers where !pictures.contains(provider) {
+            if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 group.enter()
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     defer { group.leave() }

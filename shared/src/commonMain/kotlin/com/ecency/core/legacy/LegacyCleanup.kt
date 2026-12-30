@@ -17,7 +17,7 @@ typealias HeldElsewhere = (name: String, field: String, value: String) -> Boolea
  * [LegacyMigration.run] calls it only after a verified migration; it never touches anything else
  * (settings, drafts, cache stay for later imports).
  *
- * Removed: stale copies of the whole RN storage ([LegacyStorage.hasStaleCopies]), "user" (PIN-encrypted keys and tokens), "sc_accounts" (HiveSigner tokens), "auth" (unsalted
+ * Removed: copies that RN does not read ([LegacyStorage.hasStaleCopies]), "user" (PIN-encrypted keys and tokens), "sc_accounts" (HiveSigner tokens), "auth" (unsalted
  * PIN hash), and inside "persist:root" the encrypted app and unlock PINs (`application.pin`,
  * `application.encUnlockPin`), every account's `local` copy of its encrypted keys and the fields of
  * [SIGN_IN_FIELDS].
@@ -29,6 +29,10 @@ typealias HeldElsewhere = (name: String, field: String, value: String) -> Boolea
  */
 object LegacyCleanup {
     private val SECRET_KEYS = listOf("user", "sc_accounts", "auth")
+
+    /** Every value with secrets in it. */
+    internal val KEYS: List<String> get() = SECRET_KEYS + ROOT
+
     /** Lists of per-account entries, keyed by "username". */
     private val ACCOUNT_LISTS = setOf("user", "sc_accounts")
     private val PIN_FIELDS = listOf("pin", "encUnlockPin")

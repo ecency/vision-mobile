@@ -884,10 +884,12 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
     val camera = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri
         cameraUri = null
-        if (ok && uri != null) picked(uri) else {
-            uri?.let { com.ecency.app.EditorImages.deleteIfCapture(context, it) } // cancelled: no temp file stays behind
-            picking = null
+        when {
+            ok && uri != null && picking != null -> picked(uri)
+            ok -> env.ui.toast(com.ecency.core.app.EditorUiCopy.PHOTO_LOST)
+            uri != null -> com.ecency.app.EditorImages.deleteIfCapture(context, uri) // cancelled: no temp file stays behind
         }
+        picking = null
     }
     // the camera app needs the camera permission the QR scanner declared; refused, it is said (RN's alert) and nothing waits
     val cameraGate = rememberCameraGate {
@@ -1043,6 +1045,8 @@ private fun EditBadge(modifier: Modifier = Modifier) {
 fun BookmarksScreen(
     env: AppEnvironment,
     model: BookmarksModel,
+    /** Where each tab's list stands, kept with the screen. */
+    listStates: (BookmarksTab) -> LazyListState,
     onBack: () -> Unit,
     onPost: (author: String, permlink: String) -> Unit,
     onUser: (String) -> Unit,
@@ -1063,7 +1067,7 @@ fun BookmarksScreen(
             }
         }
         val tab = state.tab
-        val listState = remember(tab) { LazyListState() }
+        val listState = listStates(tab)
         val list = when (tab) {
             BookmarksTab.BOOKMARKS -> state.bookmarks
             BookmarksTab.FAVORITES -> state.favorites

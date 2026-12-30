@@ -37,7 +37,7 @@ enum class AuthType(val id: String) {
  * are derived, checked and kept, the password and the owner key it derives are let go ([com.ecency.core.auth.KeyLogin]).
  * A stored entry that holds one is cleaned by [KeyVault.dropRetiredSecrets]. Two owner keys stay until
  * their user saved them ([com.ecency.core.app.OwnerKeysModel]): a key stored for another role that turns out to be the owner
- * key too, and the one the RN app kept of an account that signed in with its master password ([keptByRn]).
+ * key too, and the one the RN app kept of an account ([keptByRn]).
  */
 data class VaultAccount(
     val username: String,

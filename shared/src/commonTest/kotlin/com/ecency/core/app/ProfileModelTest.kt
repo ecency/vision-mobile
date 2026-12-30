@@ -881,6 +881,113 @@ class ProfileModelTest {
         profile.close()
     }
 
+    /** Follow and favourite in the author sheet wait for what the reader has: a muted author is not followed by a quick tap. */
+    @Test
+    fun theAuthorSheetOffersFollowOnceItKnowsWhatTheReaderHas() = runTest {
+        for (answer in listOf("nothing", "muted", "no answer", "no answer, on the mute list")) {
+            val relation = CompletableDeferred<Unit>()
+            val rest = CompletableDeferred<Unit>()
+            val app = app(rpc = { req ->
+                when (req.method) {
+                    "bridge.get_relationship_between_accounts" -> {
+                        relation.await()
+                        if ("no answer" in answer) HttpResult(500, "down") else FakeTransport.result(req, """{"follows":false,"ignores":${answer == "muted"}}""")
+                    }
+                    "condenser_api.get_follow_count" -> { rest.await(); null }
+                    else -> null
+                }
+            })
+            with(ProfileFixtures) { signIn(app) }
+            if ("on the mute list" in answer) app.env.setAuthorMuted("alice", true)
+            val muted = "mute" in answer
+            val sheet = app.env.quickProfileModel("alice")
+            sheet.start()
+            testScheduler.runCurrent()
+            assertFalse(sheet.current.canFollow, answer)
+            sheet.follow()
+            testScheduler.runCurrent()
+            assertTrue(app.broadcasts().isEmpty(), answer)
+            relation.complete(Unit)
+            testScheduler.advanceTimeBy(5_000)
+            testScheduler.runCurrent()
+            // the follow counts are still read
+            assertTrue(sheet.current.isLoading, answer)
+            assertEquals(muted, sheet.current.isMuted, answer)
+            assertEquals(!muted, sheet.current.canFollow, answer)
+            sheet.follow()
+            testScheduler.runCurrent()
+            rest.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(if (muted) 0 else 1, app.broadcasts().size, answer)
+            assertEquals(!muted, sheet.current.isFollowing, answer)
+            assertFalse(sheet.current.canFollow, answer)
+            sheet.close()
+        }
+    }
+
+    @Test
+    fun theAuthorSheetOffersTheFavouriteOnceItWasRead() = runTest {
+        val held = CompletableDeferred<Unit>()
+        val app = app(ecency = ProfileFixtures.ecency(favorite = true))
+        with(ProfileFixtures) { signIn(app) }
+        app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/favorites-check")) held.await() }
+        val sheet = app.env.quickProfileModel("alice")
+        sheet.start()
+        testScheduler.runCurrent()
+        assertFalse(sheet.current.canFavorite)
+        sheet.toggleFavorite()
+        testScheduler.runCurrent()
+        assertTrue(app.authBackend.sent.none { it.url.endsWith("/private-api/favorites-add") })
+        held.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(sheet.current.canFavorite && sheet.current.isFavorite)
+        sheet.toggleFavorite()
+        testScheduler.advanceUntilIdle()
+        assertFalse(sheet.current.isFavorite)
+        sheet.close()
+    }
+
+    /** Pulled, and tapped while it reads: what was read before the tap does not undo it on screen. */
+    @Test
+    fun aFollowAndAFavouriteMadeWhileTheProfileIsReadAgainStay() = runTest {
+        var hold: CompletableDeferred<Unit>? = null
+        var followers = 10
+        val app = app(rpc = { req ->
+            when (req.method) {
+                "bridge.get_relationship_between_accounts" -> FakeTransport.result(req, """{"follows":false,"ignores":false}""")
+                "condenser_api.get_follow_count" -> FakeTransport.result(req, """{"account":"alice","follower_count":$followers,"following_count":56}""")
+                "condenser_api.broadcast_transaction" -> { followers = 11; null }
+                "bridge.get_profile" -> { hold?.await(); null }
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val m = app.env.profileModel("alice", "")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isFollowing || m.current.isFavorite)
+        hold = CompletableDeferred()
+        m.refresh()
+        testScheduler.runCurrent()
+        m.toggleFollow()
+        testScheduler.runCurrent()
+        m.toggleFavorite()
+        testScheduler.runCurrent()
+        assertTrue(m.current.isFollowing && m.current.isFavorite)
+        assertEquals(11, m.current.header!!.followers)
+        hold.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isLoading)
+        assertTrue(m.current.isFollowing, "still followed")
+        assertTrue(m.current.isFavorite, "still a favourite")
+        assertEquals(11, m.current.header!!.followers)
+        // the next read shows what the server has
+        m.refresh()
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.isFollowing || m.current.isFavorite)
+        m.close()
+    }
+
     @Test
     fun aRefusedFavouriteStillFails() = runTest {
         val app = app(ecency = ProfileFixtures.ecency { r ->

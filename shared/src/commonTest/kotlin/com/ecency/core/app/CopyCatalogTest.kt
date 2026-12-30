@@ -42,19 +42,22 @@ class CopyCatalogTest {
         "AccountNoticeCopy.noSigningKey" to { AccountNoticeCopy.noSigningKey("7") },
         "AccountNoticeCopy.MISSING_ROLES_TITLE" to { AccountNoticeCopy.MISSING_ROLES_TITLE },
         "AccountNoticeCopy.OWNER_KEY_NOT_KEPT_TITLE" to { AccountNoticeCopy.OWNER_KEY_NOT_KEPT_TITLE },
-        "OwnerKeyCopy.TITLE" to { OwnerKeyCopy.TITLE },
         "OwnerKeyCopy.SHOW" to { OwnerKeyCopy.SHOW },
         "OwnerKeyCopy.HIDE" to { OwnerKeyCopy.HIDE },
-        "OwnerKeyCopy.COPY_WARNING" to { OwnerKeyCopy.COPY_WARNING },
         "OwnerKeyCopy.SAVED" to { OwnerKeyCopy.SAVED },
         "OwnerKeyCopy.REMOVE_TITLE" to { OwnerKeyCopy.REMOVE_TITLE },
         "OwnerKeyCopy.REMOVE" to { OwnerKeyCopy.REMOVE },
     ) + OwnerKeyKind.entries.map { OwnerKeyQuestion(1, "7", it) }.flatMap { question ->
         listOf(
+            "OwnerKeyCopy.title(${question.kind})" to { OwnerKeyCopy.title(question) },
+            "OwnerKeyCopy.warnBeforeCopy(${question.kind})" to { OwnerKeyCopy.warnBeforeCopy(question) },
+            "OwnerKeyCopy.shownKey(${question.kind})" to { OwnerKeyCopy.shownKey(question) },
             "OwnerKeyCopy.body(${question.kind})" to { OwnerKeyCopy.body(question) },
             "OwnerKeyCopy.note(${question.kind})" to { OwnerKeyCopy.note(question) },
             "OwnerKeyCopy.removeBody(${question.kind})" to { OwnerKeyCopy.removeBody(question) },
         )
+    } + (JournalOutcome.entries + null).map {
+        "JournalEntry.message($it)" to { JournalEntry(account = "7", actionId = "7", txId = "7", expiration = "7", operation = "transfer", outcome = it).message }
     } + listOf(
         "PaidCopy.POINTS" to { PaidCopy.POINTS },
         "PaidCopy.CHECK_AGAIN" to { PaidCopy.CHECK_AGAIN },
@@ -216,8 +219,6 @@ class CopyCatalogTest {
         "CommunityCopy.USERNAME_PLACEHOLDER" to { CommunityCopy.USERNAME_PLACEHOLDER },
         "CommunityCopy.INVALID_USERNAME" to { CommunityCopy.INVALID_USERNAME },
         "CommunityCopy.NO_MEMBERS" to { CommunityCopy.NO_MEMBERS },
-        "CommunityCopy.MEMBERS_INCOMPLETE" to { CommunityCopy.MEMBERS_INCOMPLETE },
-        "CommunityCopy.MEMBERS_LOAD_FAILED" to { CommunityCopy.MEMBERS_LOAD_FAILED },
         "CommunityCopy.NO_ACTIVITIES" to { CommunityCopy.NO_ACTIVITIES },
         "CommunityCopy.CANCEL" to { CommunityCopy.CANCEL },
         "CommunityCopy.FAIL" to { CommunityCopy.FAIL },
@@ -244,6 +245,7 @@ class CopyCatalogTest {
         "ModNotes.DEFAULT_TITLE" to { ModNotes.DEFAULT_TITLE },
         "ModNotes.DEFAULT_PLACEHOLDER" to { ModNotes.DEFAULT_PLACEHOLDER },
         "ComposeReplyModel.ACCOUNT_CHANGED" to { ComposeReplyModel.ACCOUNT_CHANGED },
+        "ComposeReplyModel.NOT_KEPT" to { ComposeReplyModel.NOT_KEPT },
         "ComposeTranslateModel.TITLE" to { ComposeTranslateModel.TITLE },
         "ComposeTranslateModel.REVIEW_NOTE" to { ComposeTranslateModel.REVIEW_NOTE },
         "ComposeTranslateModel.TOO_SHORT" to { ComposeTranslateModel.TOO_SHORT },
@@ -556,7 +558,7 @@ class CopyCatalogTest {
         "SigningModel.INVALID_KEY" to { SigningModel.INVALID_KEY },
         "SigningModel.KEY_MISMATCH" to { SigningModel.KEY_MISMATCH },
         "SpinCopy.TITLE" to { SpinCopy.TITLE },
-        "SpinCopy.SPIN_LEFT" to { SpinCopy.SPIN_LEFT },
+        "SpinCopy.spinsLeft" to { SpinCopy.spinsLeft(7) },
         "SpinCopy.BUTTON" to { SpinCopy.BUTTON },
         "SpinCopy.GET_SPIN" to { SpinCopy.GET_SPIN },
         "SpinCopy.TIMER_TEXT" to { SpinCopy.TIMER_TEXT },

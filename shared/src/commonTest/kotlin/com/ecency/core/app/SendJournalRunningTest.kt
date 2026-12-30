@@ -7,6 +7,7 @@ import com.ecency.core.hive.ChainTime
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.InMemorySecureStore
 import com.ecency.core.secure.SecureStoreException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -69,6 +70,27 @@ class SendJournalRunningTest {
         assertIs<SendPhase.Done>(w.env.walletSends.phase("a1"))
         assertEquals(2, w.app.broadcasts().map { TestApp.signedTxId(it) }.distinct().size, "signed anew once")
         assertTrue(w.env.sendJournal.current.entries.isEmpty())
+    }
+
+    /** A pull to refresh and a send that ends in doubt can ask in the same moment. */
+    @Test
+    fun askedTwiceAtOnceTheJournalAsksTheChainOnce() = runTest {
+        val w = world(this)
+        w.env.sendJournal.start()
+        testScheduler.runCurrent()
+        var lookups = 0
+        w.statusAnswer = { lookups++; "\"unknown\"" }
+        w.env.sendJournal.record(w.user, "a1", "transfer", "ab".repeat(20), ChainTime.fromEpochSeconds(w.app.clock() / 1000 + 60))
+        repeat(2) { w.env.sendJournal.recheck() }
+        testScheduler.runCurrent()
+        assertEquals(1, lookups)
+        assertTrue(w.env.sendJournal.current.checking)
+        pass(6_000)
+        assertEquals(2, lookups)
+        w.statusAnswer = { "\"within_reversible_block\"" }
+        pass(20_000)
+        assertFalse(w.env.sendJournal.current.checking)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.WENT_THROUGH), w.env.sendJournal.current.entries.map { it.outcome })
     }
 
     @Test
@@ -325,6 +347,26 @@ class SendJournalRunningTest {
         assertIs<SendPhase.Done>(w.env.walletSends.phase("a2"))
     }
 
+    /** A send still asking the chain writes what it hears; the logout stops it before it clears what is kept of the account. */
+    @Test
+    fun aLogoutLeavesNothingOfASendInTheJournal() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = lost
+        w.statusAnswer = { "\"unknown\"" }
+        send(w)
+        pass(100_000)
+        assertIs<SendPhase.Checking>(w.env.walletSends.phase("a1"))
+        val asked = CompletableDeferred<Unit>()
+        w.gates["transaction_status_api.find_transaction"] = asked
+        pass(30_000)
+        w.app.store.beforeGet = { if (it == SendJournal.ENTRY) asked.complete(Unit) }
+        w.env.session.logout(w.user)
+        pass(1_000)
+        w.app.store.beforeGet = null
+        assertNull(w.app.store.getString(SendJournal.ENTRY))
+        assertEquals(emptyList(), w.env.sendJournal.current.entries)
+    }
+
     /** The screen stops waiting after a quarter of an hour, and nobody knows more than before. */
     @Test
     fun aPaymentNobodyCouldConfirmIsAskedAboutInTheSameRun() = runTest {
@@ -338,6 +380,39 @@ class SendJournalRunningTest {
         send(w, "a2")
         pass(1_000)
         assertEquals(notConfirmed, w.asked())
+    }
+
+    /** The screen stopped waiting: the journal goes on asking, and its notice ends with what it hears. */
+    @Test
+    fun aPaymentTheScreenGaveUpOnIsStillFollowed() = runTest {
+        for ((status, outcome) in listOf("within_irreversible_block" to JournalOutcome.WENT_THROUGH, "expired_irreversible" to JournalOutcome.NOT_SENT)) {
+            val w = world(this)
+            w.broadcastAnswer = lost
+            w.statusAnswer = { "\"unknown\"" }
+            send(w)
+            pass(WalletSends.CHECK_BOUND_MILLIS + 120_000)
+            assertIs<SendPhase.Unconfirmed>(w.env.walletSends.phase("a1"))
+            assertEquals(listOf<JournalOutcome?>(null), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
+            w.statusAnswer = { "\"$status\"" }
+            pass(60_000)
+            assertEquals(listOf<JournalOutcome?>(outcome), w.env.sendJournal.current.forAccount(w.user).map { it.outcome }, status)
+        }
+    }
+
+    /** Without an answer for an hour nobody asks any more, and the notice says so; the next look asks the chain anew. */
+    @Test
+    fun aNoticeSaysThatNobodyCouldTell() = runTest {
+        val w = world(this)
+        w.broadcastAnswer = lost
+        w.statusAnswer = { "\"unknown\"" }
+        send(w)
+        pass(WalletSends.CHECK_BOUND_MILLIS + 2 * 3_600_000)
+        assertFalse(w.env.sendJournal.current.checking)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.UNCONFIRMED), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
+        w.statusAnswer = { "\"within_irreversible_block\"" }
+        w.env.sendJournal.recheck()
+        pass(1_000)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.WENT_THROUGH), w.env.sendJournal.current.forAccount(w.user).map { it.outcome })
     }
 
     /** The chain's clock ends the wait, or no server remembers so far back: nobody knows more than before then either. */

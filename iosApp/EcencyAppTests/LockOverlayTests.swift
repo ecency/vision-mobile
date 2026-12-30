@@ -137,6 +137,29 @@ final class LockOverlayTests: XCTestCase {
         XCTAssertTrue(toasts.isShowing)
     }
 
+    /// A look at the app switcher or Control Centre does not use up a message's time.
+    func testAMessageIsStillThereAfterTheAppSwitcher() throws {
+        env.appLock.start()
+        wait { $0.isLocked }
+        for d in "1234" { env.appLock.enterDigit(digit: Int32(String(d))!) }
+        wait { $0.loaded && !$0.hidesContent }
+        let toasts = ToastOverlay(ui: env.ui, lock: env.appLock)
+        toasts.attach(to: try XCTUnwrap(overlay.window?.windowScene))
+        defer { toasts.window?.isHidden = true }
+        env.ui.toast(text: "Operation successful")
+        let shown = try XCTUnwrap(env.ui.current.toast)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1)) // let the message's own watcher render
+        XCTAssertTrue(toasts.isShowing)
+
+        toasts.overlay.onEvent(.deactivated)
+        RunLoop.current.run(until: Date().addingTimeInterval(TimeInterval(shown.durationMillis) / 1000 + 1))
+        XCTAssertEqual(env.ui.current.toast?.text, "Operation successful")
+        XCTAssertTrue(toasts.isShowing)
+        toasts.overlay.onEvent(.activated)
+        RunLoop.current.run(until: Date().addingTimeInterval(TimeInterval(shown.durationMillis) / 1000 + 1))
+        XCTAssertNil(env.ui.current.toast, "seen for its time, then gone")
+    }
+
     func testThePinPadHoldsVoiceOverAndTheKeyWindowGoesBackToItsOwner() {
         let scene = overlay.window!.windowScene!
         // two app windows; the second one is key, so "the first visible window" would be the wrong owner

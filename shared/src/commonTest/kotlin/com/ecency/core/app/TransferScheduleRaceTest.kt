@@ -174,15 +174,17 @@ class TransferScheduleRaceTest {
     }
 
     @Test
-    fun aLateScheduleNeverChangesWhatTheConfirmationShowed() = runTest {
+    fun aLateScheduleNeverChangesWhatWasTyped() = runTest {
         val (w, m, gate) = heldSchedule()
         m.setAmount("2")
         m.setExecutions("3")
         m.next()
-        assertIs<TransferPrompt.Confirm>(m.current.prompt)
-        gate.complete(Unit) // bob's schedule lands while the confirmation shows
+        assertNull(m.current.prompt, "asked before the schedule it replaces was known")
+        gate.complete(Unit)
         testScheduler.advanceUntilIdle()
-        assertEquals("2", m.current.amount, "the confirmation's amount changed under it")
+        m.next()
+        assertIs<TransferPrompt.Confirm>(m.current.prompt)
+        assertEquals("2", m.current.amount, "the typed amount changed")
         assertEquals("3", m.current.executions)
         m.confirm()
         testScheduler.advanceUntilIdle()

@@ -110,6 +110,7 @@ class WaveVideoTest {
             video.setThumbs(pick, (1..5).map { PickedImage(byteArrayOf(it.toByte()), "frame$it.jpg", "image/jpeg", 16, 9) })
             video.start()
             assertTrue(composer.current.isVideoUploading)
+            assertFalse(composer.current.isKept)
             assertFalse(composer.current.canPublish, "RN: PUBLISH waits for the video")
             idle()
             return composer
@@ -129,6 +130,7 @@ class WaveVideoTest {
         assertEquals(embed, composer.current.videoEmbedUrl)
         assertEquals(thumb, composer.current.videoThumbUrl)
         assertFalse(composer.current.isVideoUploading)
+        assertTrue(composer.current.isKept)
         assertFalse(composer.current.canAddVideo, "RN: one video, the button is off")
         assertEquals(VideoUploadModel.ONE_PER_POST, composer.video().refusal())
         assertEquals(golden.text.length, composer.current.length, "the counter is the typed text only, as RN")

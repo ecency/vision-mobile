@@ -1084,6 +1084,67 @@ class WavesModelsTest {
         assertTrue(app.reportTypes().isEmpty(), "an edit of the wave that is out earns nothing")
     }
 
+    /** A wave's text is not on the device, so a photo taken for it stays there until the wave is out. */
+    @Test
+    fun aPhotoStaysOnTheDeviceUntilItsWaveIsOut() = runTest {
+        val app = app(Backend())
+        val storage = InMemoryDraftStorage()
+        app.env.draftStorage = storage
+        signIn(app)
+        app.env.waves.attacher = object : WaveImageAttacher {
+            override suspend fun attach(username: String, source: WaveImageSource): String? = null
+            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                taken(PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8))
+                return "https://images.ecency.com/DQm/photo.jpg"
+            }
+        }
+        val composer = app.env.waves.composer()
+        composer.setText("Look at this")
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.ecency.com/DQm/photo.jpg", composer.current.imageUrl)
+        assertTrue(storage.values.keys.any { "photo" in it })
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertTrue(storage.values.keys.none { "photo" in it }, storage.values.keys.toString())
+    }
+
+    /** Another picture is shared into the composer over a photo that waits, and the wave goes out: the photo is still offered. */
+    @Test
+    fun aPhotoThatWaitsOutlivesAnotherPictureAndItsWave() = runTest {
+        val app = app(Backend())
+        app.env.draftStorage = InMemoryDraftStorage()
+        app.env.imageHost = "https://images.example"
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, _, _ -> HttpResult(200, """{"url":"https://images.example/DQm/other.jpg"}""") }
+        signIn(app)
+        app.env.waves.attacher = object : WaveImageAttacher {
+            override suspend fun attach(username: String, source: WaveImageSource): String? = null
+            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                val image = PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8)
+                taken(image)
+                throw ImageNotSent(image, IllegalStateException("offline"))
+            }
+        }
+        val composer = app.env.waves.composer()
+        composer.setText("Look at this")
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        assertTrue(composer.current.canRetryImage)
+        composer.attachPrepared(PickedImage(ByteArray(10), "other.jpg", "image/jpeg", 12, 8))
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.example/DQm/other.jpg", composer.current.imageUrl)
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        val next = app.env.waves.composer()
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.current.canRetryImage)
+        next.clearError()
+        testScheduler.advanceUntilIdle()
+        assertFalse(next.current.canRetryImage, "given up")
+    }
+
     @Test
     fun deletingAJustPublishedWaveRemovesItsLocalCopyToo() = runTest {
         val backend = Backend()
@@ -1693,6 +1754,78 @@ class WavesModelsTest {
         assertTrue(shorts.current.playbackOf(PostKey("a", "s1")) is ShortPlayback.Web)
         shorts.setFocused(false)
         shorts.close()
+    }
+
+    /** Back after a while: the reels posted meanwhile all come, below the ones that are there, so that the one on screen stays. */
+    @Test
+    fun noReelIsLeftOutBetweenTheNewestAndTheOnesReadBefore() = runTest {
+        val backend = Backend()
+        var newest = 30
+        var fails: (String) -> Boolean = { false }
+        backend.shorts = { url ->
+            if (fails(url)) error("no connection")
+            val from = Regex("cursor=c-s(\\d+)").find(url)?.let { it.groupValues[1].toInt() - 1 } ?: newest
+            (from downTo maxOf(1, from - 19)).joinToString(",", "[", "]") { short("a", "s$it") }
+        }
+        fun calls() = backend.sent.count { it.contains("/waves/shorts") }
+        val shorts = ShortsModel(app(backend).env)
+        fun minute() {
+            testScheduler.advanceTimeBy(WavesFeedModel.REFETCH_MILLIS)
+            testScheduler.runCurrent()
+        }
+        fun shown() = shorts.current.items.map { it.key.permlink.drop(1).toInt() }
+        try {
+            shorts.start()
+            shorts.setFocused(true)
+            testScheduler.runCurrent()
+            assertEquals((30 downTo 11).toList(), shown())
+            minute()
+            assertEquals(2, calls(), "one page is enough")
+            newest = 72
+            minute()
+            assertEquals((30 downTo 11) + (72 downTo 31), shown())
+            assertEquals(5, calls(), "read on until they meet")
+            // half of them did not arrive: the next minute brings all
+            newest = 100
+            fails = { "cursor=" in it }
+            minute()
+            assertEquals(62, shown().size)
+            fails = { false }
+            minute()
+            assertEquals((11..100).toSet(), shown().toSet())
+            assertEquals(90, shown().size)
+            // far apart: as many pages as a wave list reads, no more
+            newest = 300
+            val before = calls()
+            minute()
+            assertEquals(before + WavesFeedModel.MAX_REFETCH_PAGES, calls())
+        } finally {
+            shorts.close()
+        }
+    }
+
+    /** With no reel to show there is none to meet: the newest page alone is asked for. */
+    @Test
+    fun withoutAReelOnlyTheNewestPageIsReadAgain() = runTest {
+        val backend = Backend()
+        val app = app(backend)
+        backend.shorts = { url ->
+            val from = Regex("cursor=c-s(\\d+)").find(url)?.let { it.groupValues[1].toInt() - 1 } ?: 90
+            (from downTo from - 19).joinToString(",", "[", "]") { short("a", "s$it", video = false) }
+        }
+        val shorts = ShortsModel(app.env)
+        try {
+            shorts.start()
+            shorts.setFocused(true)
+            testScheduler.runCurrent()
+            assertEquals(emptyList(), shorts.current.items)
+            val asked = backend.sent.count { it.contains("/waves/shorts") }
+            testScheduler.advanceTimeBy(WavesFeedModel.REFETCH_MILLIS)
+            testScheduler.runCurrent()
+            assertEquals(asked + 1, backend.sent.count { it.contains("/waves/shorts") })
+        } finally {
+            shorts.close()
+        }
     }
 
     @Test

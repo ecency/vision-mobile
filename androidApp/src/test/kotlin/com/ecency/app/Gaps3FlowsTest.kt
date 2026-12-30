@@ -1,6 +1,12 @@
 package com.ecency.app
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
@@ -9,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
@@ -120,6 +127,44 @@ class Gaps3FlowsTest {
         assertFalse(env.rcOffer.current.open)
     }
 
+    /** The refused reply was in front of the offer: it goes, its text stays. One the phone did not keep and a tip stay in front. */
+    @Test
+    fun topUpShowsInFrontOfTheReplyThatWasRefused() {
+        signIn()
+        val navigator = Navigator()
+        launch(navigator)
+        until("signed in") { env.session.current.username == "tester" }
+        var reply by navigator.sheets.reply
+        var tip by navigator.sheets.tip
+        val parent = com.ecency.core.api.model.Post("alice", "trending-one")
+        val topUp = AppScreen.of(RouteName.REDEEM, RcErrors.TOP_UP_REDEEM_TYPE)
+        fun choose() {
+            compose.runOnIdle { env.rcOffer.raise() }
+            waitFor("rcTopUp")
+            compose.onNodeWithTag("rcTopUp").performClick()
+            until("the top up") { top(navigator) == topUp }
+        }
+
+        compose.runOnIdle { reply = env.replyModel(parent.key, parent).also { it.setText("A whole answer") } }
+        choose()
+        assertEquals(null, reply)
+        assertEquals("A whole answer", env.replyModel(parent.key, parent).current.text)
+
+        val disk = env.draftStorage
+        env.draftStorage = object : com.ecency.core.app.DraftStorage by disk { override fun write(account: String, slot: String, value: String?) = error("no room") }
+        compose.runOnIdle { navigator.reset(); reply = env.replyModel(parent.key, parent).also { it.setText("A whole answer, and more") } }
+        until("not kept") { reply?.current?.notKept == true }
+        choose()
+        assertEquals("A whole answer, and more", reply?.current?.text)
+        env.draftStorage = disk
+
+        compose.runOnIdle { navigator.reset(); tip = parent.key }
+        until("the tip's account") { navigator.sheets.tip.peekModel<com.ecency.core.app.TipModel>()?.current?.user == "tester" }
+        compose.runOnIdle { navigator.sheets.tip.peekModel<com.ecency.core.app.TipModel>()!!.setAmount("1") }
+        choose()
+        assertEquals(parent.key, tip)
+    }
+
     @Test
     fun boostOpensTheBoostAndCancelOpensNothing() {
         signIn()
@@ -189,6 +234,34 @@ class Gaps3FlowsTest {
         // a reader at the top sees it there, as RN's list header grows in place
         tapWhenShown("spotlightAction")
         until("the link opened") { opened == listOf("https://example.com/feature") }
+    }
+
+    // ---- filter tabs ----
+
+    /** The row fades out where it scrolls on: a chosen tab in its middle stands clear of that on both sides. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun aChosenTabStandsClearOfTheRowsFade() {
+        var selected by androidx.compose.runtime.mutableIntStateOf(0)
+        compose.setContent {
+            val scroll = androidx.compose.foundation.rememberScrollState()
+            val inView = com.ecency.app.ui.rememberTabInView(scroll, Unit, selected, fade = com.ecency.app.ui.EDGE_FADE)
+            androidx.compose.foundation.layout.Row(
+                with(androidx.compose.ui.Modifier) { width(200.dp).testTag("row").horizontalScroll(scroll) },
+            ) { for (i in 0..5) androidx.compose.foundation.layout.Box(inView(i).size(80.dp, 20.dp).testTag("t$i")) }
+        }
+        val density = compose.activity.resources.displayMetrics.density
+        val row = compose.onNodeWithTag("row").fetchSemanticsNode().boundsInRoot
+        for (tab in listOf(3, 2, 5, 0)) {
+            compose.runOnUiThread { selected = tab }
+            val clear = 24 * density - 1
+            until("tab $tab is clear of the fade") {
+                val at = compose.onNodeWithTag("t$tab").fetchSemanticsNode()
+                val left = at.positionInRoot.x
+                (tab == 0 || left >= row.left + clear) && (tab == 5 || left + at.size.width <= row.right - clear) &&
+                    left >= row.left - 1 && left + at.size.width <= row.right + 1
+            }
+        }
     }
 
     // ---- walkthrough marker ----

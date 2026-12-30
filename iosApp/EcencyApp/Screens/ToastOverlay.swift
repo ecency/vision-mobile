@@ -15,7 +15,8 @@ final class PassthroughWindow: UIWindow {
 /// RN ToastNotification in a window of its own, above every sheet of the app window and the signing prompts
 /// (`.alert`), below the lock window (`.alert + 1`), so a toast posted while a sheet is open shows on top and
 /// nothing shows over the lock. A toast nobody can see, under the lock or while the app is away, waits: its time runs
-/// once the content shows again. It never becomes the key window and lets every touch outside the pill through.
+/// once the content shows again. With the app switcher, Control Centre or a question of iOS in front it stays drawn and
+/// its time starts anew after it. It never becomes the key window and lets every touch outside the pill through.
 @MainActor
 final class ToastOverlay {
     static let level = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 0.5)
@@ -27,18 +28,22 @@ final class ToastOverlay {
     var window: PassthroughWindow? { overlay.window }
     private var watchers: [Closeable] = []
     private var away = false
+    private var inFront = true
 
     init(ui: UiMessages, lock: AppLockModel) {
         self.ui = ui
         self.lock = lock
-        hosting = UIHostingController(rootView: ToastOverlayView(toast: nil, model: ui, onFrame: { _ in }))
+        hosting = UIHostingController(rootView: ToastOverlayView(toast: nil, running: false, model: ui, onFrame: { _ in }))
         hosting.view.backgroundColor = .clear
         overlay = OverlayWindow(content: hosting, level: Self.level, identifier: "toast-window") { PassthroughWindow(windowScene: $0) }
         overlay.onEvent = { [weak self] event in
             switch event {
             case .background, .gone: self?.away = true
-            case .activated: self?.away = false
-            case .placed, .deactivated: break
+            case .deactivated: self?.inFront = false
+            case .activated:
+                self?.away = false
+                self?.inFront = true
+            case .placed: break
             }
             self?.render()
         }
@@ -56,7 +61,7 @@ final class ToastOverlay {
 
     private func render() {
         let toast = away || lock.current.hidesContent ? nil : ui.current.toast
-        hosting.rootView = ToastOverlayView(toast: toast, model: ui, onFrame: { [weak self] in self?.window?.touchFrame = $0 })
+        hosting.rootView = ToastOverlayView(toast: toast, running: inFront, model: ui, onFrame: { [weak self] in self?.window?.touchFrame = $0 })
         if toast == nil { window?.touchFrame = .null }
         window?.isHidden = toast == nil
     }
@@ -67,19 +72,22 @@ private struct ToastFrame: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = value.union(nextValue()) }
 }
 
-/// The toast: centred at the bottom, 100 pt up (above the keyboard when it is up), RN's 22 pt corners.
+/// The toast: centred at the bottom, 100 pt up (above the keyboard when it is up), or over the screen's title (`atTop`), RN's 22 pt corners.
 struct ToastOverlayView: View {
     let toast: UiMessageToast?
+    /// False while something is in front of the app: the toast's time stands still.
+    let running: Bool
     let model: UiMessages
     let onFrame: (CGRect) -> Void
 
     var body: some View {
-        ThemedRoot { ToastPill(toast: toast, model: model, onFrame: onFrame) }
+        ThemedRoot { ToastPill(toast: toast, running: running, model: model, onFrame: onFrame) }
     }
 }
 
 private struct ToastPill: View {
     let toast: UiMessageToast?
+    let running: Bool
     let model: UiMessages
     let onFrame: (CGRect) -> Void
     @Environment(\.colorScheme) private var scheme
@@ -106,11 +114,12 @@ private struct ToastPill: View {
                         // VoiceOver: announced when posted (below); the escape gesture dismisses it
                         .accessibilityAction(.escape) { model.dismiss(id: toast.id_) }
                         .padding(.horizontal, 5)
-                        .padding(.bottom, 100)
+                        .padding(toast.atTop ? .top : .bottom, toast.atTop ? 8 : 100)
                         // full width as well as full height: GeometryReader places its content top leading
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .task(id: toast.id_) {
-                            UIAccessibility.post(notification: .announcement, argument: toast.text)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: toast.atTop ? .top : .bottom)
+                        .task(id: toast.id_) { UIAccessibility.post(notification: .announcement, argument: toast.text) }
+                        .task(id: "\(toast.id_) \(running)") {
+                            guard running else { return }
                             // taken off the screen before its time (the lock, the background): it comes again
                             guard (try? await Task.sleep(nanoseconds: UInt64(toast.durationMillis) * 1_000_000)) != nil else { return }
                             model.dismiss(id: toast.id_)

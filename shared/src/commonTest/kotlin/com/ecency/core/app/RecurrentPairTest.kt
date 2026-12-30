@@ -61,7 +61,7 @@ class RecurrentPairTest {
         chain = listOf(schedule(4, "1.500 HIVE", 5, 0), schedule(5, "2.000 HIVE", 3, 7))
         val d = details(world(this))
         d.deleteRecurrent(d.current.recurrent.last())
-        assertEquals("Unsubscribe recurrent transfer to spike-bob?\nAmount: 2.000 HIVE", assertIs<DetailsPrompt.DeleteRecurrent>(d.current.prompt).question)
+        assertEquals("Stop the recurring transfer to spike-bob?\nAmount: 2.000 HIVE", assertIs<DetailsPrompt.DeleteRecurrent>(d.current.prompt).question)
     }
 
     @Test

@@ -55,6 +55,38 @@ final class PlatformTests: XCTestCase {
         XCTAssertNil(saved(NSItemProvider(item: "text" as NSString, typeIdentifier: UTType.image.identifier)), "no picture")
     }
 
+    /// Pictures shared together keep the order they were chosen in, and five of them arrive while five can be read.
+    func testSharedPicturesKeepTheirOrderAndAFailedOneGivesItsPlaceToTheNext() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        /// A picture [width] wide, by which the test knows it again, handed over after [delay]; no picture when it [fails].
+        func provider(_ width: Int, after delay: TimeInterval = 0, fails: Bool = false) throws -> NSItemProvider {
+            let size = CGSize(width: width, height: 4)
+            let picture = UIGraphicsImageRenderer(size: size, format: format).pngData { $0.fill(CGRect(origin: .zero, size: size)) }
+            let file = root.appendingPathComponent("source-\(width).png")
+            try (fails ? Data("no picture".utf8) : picture).write(to: file)
+            let provider = NSItemProvider()
+            provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { answer in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { answer(file, false, nil) }
+                return nil
+            }
+            return provider
+        }
+        func saved(_ providers: [NSItemProvider]) throws -> [Int] {
+            let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var names: [String] = []
+            let answered = expectation(description: "answered")
+            SharedPicture.save(providers, atMost: 5, into: folder) { names = $0; answered.fulfill() }
+            wait(for: [answered], timeout: 10)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, names.count, "no file nobody uses")
+            return names.map { Int(UIImage(contentsOfFile: folder.appendingPathComponent($0).path)?.size.width ?? 0) }
+        }
+        XCTAssertEqual(try saved((1...6).map { try provider($0, after: 0.6 - Double($0) * 0.1) }), [1, 2, 3, 4, 5], "the last one is saved first")
+        XCTAssertEqual(try saved((1...7).map { try provider($0, fails: $0 == 2) }), [1, 3, 4, 5, 6])
+        XCTAssertEqual(try saved([provider(1, fails: true)]), [])
+    }
+
     func testAShareFolderIsReadWithItsTextsAndImages() throws {
         let id = try share(texts: ["hello"], files: ["a.jpg": Data([1, 2, 3])], images: ["a.jpg"])
         let shared = ShareInbox.read(URL(string: "app.esteem.mobile.ios.share://inbox/\(id.uuidString)")!, root: root)

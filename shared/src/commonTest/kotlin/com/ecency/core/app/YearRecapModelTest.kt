@@ -298,7 +298,7 @@ class YearRecapModelTest {
         assertEquals(listOf("Posts" to "325", "Comments" to "12,445"), writing.figures.map { it.label to it.value })
         assertEquals("243,086", writing.hero)
         assertEquals("About a 972-page book.", writing.bookLine)
-        assertEquals("Busiest month: April. Most of their writing landed on Wednesdays.", writing.busiest)
+        assertEquals("Busiest month: April. Their favorite day to write: Wednesday.", writing.busiest)
     }
 
     /** A year of ones: every count reads in the singular, no amount reads 0, and no book of 0 pages. */
@@ -353,7 +353,7 @@ class YearRecapModelTest {
             }
         }
         val writing = recap(app, writer).current.pages.filterIsInstance<RecapPage.Writing>().single()
-        assertEquals("Busiest month: April.", writing.busiest, "no sentence ending in \"on s.\"")
+        assertEquals("Busiest month: April.", writing.busiest, "no sentence about a day that is not known")
         assertEquals("9 days", writing.figures.single { it.label == "Longest streak" }.value)
     }
 

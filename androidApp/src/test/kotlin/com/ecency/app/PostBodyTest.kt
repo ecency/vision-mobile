@@ -65,6 +65,14 @@ class PostBodyTest {
         assertEquals(listOf(LinkTarget.Author("ecency"), LinkTarget.Tag("hive", null)), taps)
     }
 
+    /** The third level's square is drawn as text (U+FE0E asks for it), not as a coloured picture. */
+    @Test
+    fun theThirdLevelOfAListHasATextMark() {
+        val body = BlockBuilder.build("<ul><li>one<ul><li>two<ul><li>three</li></ul></li></ul></li></ul>")
+        compose.setContent { PostBody(body, 360.dp, actions) }
+        for (mark in listOf("\u2022", "\u25E6", "\u25AA\uFE0E")) compose.onNodeWithText(mark, useUnmergedTree = true).assertExists()
+    }
+
     @Test
     fun videoThumbnailOpensTheYoutubePlayer() {
         val blocks = listOf(Block.Video("https://www.youtube.com/embed/abc", null, youtubeId = "abc", startSeconds = 42))

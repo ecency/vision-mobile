@@ -346,12 +346,13 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
-    /** A claim as one action (claims are not repeat safe: a second claim of the same rewards is a new one). */
+    /**
+     * A claim as one action (claims are not repeat safe: a second claim of the same rewards is a new one). False also when
+     * a logout stopped it: the claim is over then, and after the next login the reward can be claimed again.
+     */
     private suspend fun broadcast(user: String, ops: kotlinx.serialization.json.JsonArray, authority: KeyRole): Boolean {
-        val result = kotlinx.coroutines.CompletableDeferred<WalletSend>()
         val actionId = env.idempotencyKey()
-        env.walletSends.send(user, ops, authority, actionId) { result.complete(it) }
-        val final = result.await()
+        val final = env.walletSends.outcomeOf(user, ops, authority, actionId) ?: return false
         env.walletSends.disown(actionId)
         return when (val p = final.phase) {
             is SendPhase.Done -> true

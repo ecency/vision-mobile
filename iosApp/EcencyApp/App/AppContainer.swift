@@ -270,7 +270,7 @@ final class AppContainer: ObservableObject {
     }
     @Published var sheet: AppSheet? {
         didSet {
-            if oldValue?.id != sheet?.id { sheetHeld = false }
+            if oldValue?.id != sheet?.id { sheetHolds.clear() }
             // the login sheet closed and nobody signed in: a share link's text, and a link's screen, that waited for that login go
             if oldValue?.id == "login", sheet?.id != "login", !env.session.current.isLoggedIn {
                 env.waves.dropComposeText()
@@ -279,19 +279,32 @@ final class AppContainer: ObservableObject {
         }
     }
     @Published var alert: AppAlert?
-    /// The open sheet holds a text nobody sent or a payment (`holdsSheet`): what arrives from outside leaves it in front.
-    var sheetHeld = false
+    /// Whether [sheet] holds a text nobody sent or a payment (`holdsSheet`): what arrives from outside leaves it in front.
+    let sheetHolds = SheetHolds()
+    /// Asks the sheets that a screen opened itself, which only that screen can close (`themedSheet`).
+    let sheetsGiveWay = PassthroughSubject<Bool, Never>()
 
     /// Something from outside (a notification, a link, a widget, a share) opens a screen: the sheet that would hide it
     /// closes, but not one that is held, nor a sign-in under way. A prompt that opens by itself closes none: it waits
-    /// (`RootPromptRule`; README "What may close an open sheet").
-    func giveWay() {
+    /// (`RootPromptRule`; README "What may close an open sheet"). [chosen]: the user chose the screen at a question of
+    /// the app, so a text that is kept goes too (`holdsSheet`).
+    func giveWay(chosen: Bool = false) {
+        sheetsGiveWay.send(chosen)
         linkSheet = nil
         confirm = nil
         confirmLogout = false
         switch sheet {
         case .login, .register: break
-        default: if !sheetHeld { sheet = nil }
+        default: if !sheetHolds.stays(chosen: chosen) { sheet = nil }
+        }
+    }
+
+    /// A sign-in or a sign-up a link asks for: after what gave way, and after a sheet that is held.
+    private func showArrived(_ next: AppSheet) {
+        giveWay()
+        switch sheet {
+        case nil, .login, .register: sheet = next
+        default: nextSheet = next
         }
     }
 
@@ -603,6 +616,10 @@ final class AppContainer: ObservableObject {
             if options.fakeData, UserDefaults.standard.string(forKey: "demoChat") == "typing" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { DemoAuthServices.shared.chat?.typing(channelId: parts[1], who: "spike-bob") }
             }
+            // -demoChat unreadable: a moment after it opened no page of messages can be read any more (fake data only)
+            if options.fakeData, UserDefaults.standard.string(forKey: "demoChat") == "unreadable" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { DemoAuthServices.shared.chat?.refusePages() }
+            }
             #endif
         case let video? where video.hasPrefix("video:"):
             // -openScreen video:<embed url> (debug, as Android's `--es video`): the video sheet for that embed, checked
@@ -794,7 +811,6 @@ final class AppContainer: ObservableObject {
             openAfterAccountsLoaded(entry)
             return
         }
-        env.waves.openLink(url: url.absoluteString) // ecency.com/waves?text=...: the composer opens with the text
         if let entry = ContentLinks.shared.entry(url: url.absoluteString) {
             openAfterAccountsLoaded(entry)
         } else if let page = ContentLinks.shared.browserFallback(url: url.absoluteString), let pageURL = URL(string: page) {
@@ -803,6 +819,8 @@ final class AppContainer: ObservableObject {
             giveWay()
             if sheet == nil { sheetURL(pageURL) } else { nextSheet = .browser(pageURL) }
         }
+        // ecency.com/waves?text=...: the composer opens with the text, after what was open gave way
+        env.waves.openLink(url: url.absoluteString)
     }
 
     /// The entry waiting for the accounts (a cold start link); the newest wins.
@@ -869,7 +887,7 @@ final class AppContainer: ObservableObject {
     /// The announcement's primary button: an in-app screen or a web page, never an auth link.
     func openAnnouncementTarget(_ target: AnnouncementTarget?) {
         switch target {
-        case let inApp as AnnouncementTargetInApp: open(entry: inApp.entry)
+        case let inApp as AnnouncementTargetInApp: openArrived(inApp.entry)
         case let web as AnnouncementTargetWeb: if let url = URL(string: web.url) { sheet = .browser(url) }
         default: break
         }
@@ -932,12 +950,13 @@ final class AppContainer: ObservableObject {
             switch nav {
             case let login as LinkNavigationLogin:
                 env.session.requestLogin(username: login.username)
-                sheet = .login
+                showArrived(.login)
             case let signup as LinkNavigationSignup:
                 // RN deepLinkParser: the register screen with the link's values (env.signupPrefill)
-                sheet = .register(signup.referral)
+                showArrived(.register(signup.referral))
             case let screen as LinkNavigationScreen:
                 // an ecency://transfer naming only the recipient: the transfer screen for it
+                giveWay()
                 push(screen.screen)
             case is LinkNavigationSignedIn:
                 switch sheet {

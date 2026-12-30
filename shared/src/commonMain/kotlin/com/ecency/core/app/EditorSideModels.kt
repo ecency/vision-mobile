@@ -15,11 +15,13 @@ import com.ecency.core.editor.MediaInsertStatus
 import com.ecency.core.l10n.L
 import com.ecency.core.render.RenderHelper
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -284,6 +286,7 @@ class DraftsModel internal constructor(private val env: AppEnvironment, tab: Int
             draftPages.deleted()
             // its device copy too (one kept for a publish that may have gone out has no draft left to open it)
             env.localDrafts.delete(user, LocalDrafts.draft(id))
+            env.keptPhotos.dropAll(user, LocalDrafts.draft(id))
             all = all.filter { it.id != id }
             setState { publishDrafts(it).copy(selectedDrafts = it.selectedDrafts - id) }
         }
@@ -400,6 +403,9 @@ internal object ImageUploads {
 internal class ImageNotSent(val image: PickedImage, override val cause: Exception) : Exception(cause.message, cause)
 
 object UploadsCopy {
+    /** A photo taken in the app before it was closed, offered with "Try again" ([KeptPhotos]). */
+    val PHOTO_WAITS: String get() = L.native.ui.editor.photoWaits
+
     /** RN uploads gallery "+" pill: images go into the gallery, not into the body. */
     val ADD_TO_GALLERY: String get() = L.native.uploads.addToGallery
 
@@ -408,7 +414,10 @@ object UploadsCopy {
 }
 
 /** An image the platform picked and prepared (HEIC converted, resized to 1920 px, off the main thread). */
-class PickedImage(val bytes: ByteArray, val name: String, val mime: String, val width: Int = 0, val height: Int = 0)
+class PickedImage(val bytes: ByteArray, val name: String, val mime: String, val width: Int = 0, val height: Int = 0) {
+    /** Its id among the photos taken in the app ([KeptPhotos.mark]); null for one that is in a library or elsewhere too. */
+    internal var kept: String? = null
+}
 
 data class UploadsState(
     val username: String? = null,
@@ -496,22 +505,64 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
     /** Pictures whose upload failed and could still pass, each with its `insert`: one taken here is nowhere else. */
     private val failed = mutableListOf<Pair<PickedImage, Boolean>>()
 
+    init {
+        if (editor != null) scope.launch { offerKept(editor) }
+    }
+
+    /** The photos taken for this text whose upload ended with the app, once the text is there ("Restore ...?" first). */
+    private suspend fun offerKept(editor: EditorModel) {
+        val owner = editor.textIsThere()
+        val waiting = env.keptPhotos.of(owner, editor.paidScope).filter { it.kept !in editor.unsentPhotos }
+        if (waiting.isEmpty()) return
+        editor.unsentPhotos += waiting.mapNotNull { it.kept }
+        failed += waiting.map { it to true }
+        setState { it.copy(alert = it.alert ?: UploadsCopy.PHOTO_WAITS, canRetry = true) }
+    }
+
     /** The message was read; the pictures it was about are given up. */
     fun clearAlert() {
+        giveUp(failed.mapNotNull { it.first.kept })
         failed.clear()
         setState { it.copy(alert = null, canRetry = false) }
+    }
+
+    /** Photos taken here ([PickedImage.kept]) that nobody wants any more, or that no server takes. */
+    private fun giveUp(photos: List<String>) {
+        val owner = owner() ?: return
+        editor?.unsentPhotos?.removeAll(photos.toSet())
+        env.keptPhotos.dropLater(owner, photos)
     }
 
     /** "Try again" on the message (RN had none: a picture taken in the app was gone). */
     fun retry() {
         val again = failed.toList()
-        clearAlert()
+        failed.clear()
+        setState { it.copy(alert = null, canRetry = false) }
         again.groupBy({ it.second }, { it.first }).forEach { (insert, files) -> upload(files, insert) }
     }
 
-    /** Work that belongs to these uploads and must not stop when the screen leaves composition (preparing picked files). */
+    /**
+     * Preparing picked files: it belongs to these uploads and must not stop when the screen leaves composition. The post
+     * waits for it as for the upload that follows, or it could go out without the picture.
+     */
     fun launch(block: suspend () -> Unit) {
-        scope.launch { block() }
+        scope.launch {
+            editor?.uploadsChanged(1)
+            try {
+                block()
+            } finally {
+                editor?.uploadsChanged(-1)
+            }
+        }
+    }
+
+    /**
+     * [launch] for the iPhone, whose pickers read the chosen files themselves: the post waits until the returned
+     * [Closeable] is closed.
+     */
+    fun reading(): Closeable {
+        editor?.uploadsChanged(1)
+        return Closeable(Job().also { job -> job.invokeOnCompletion { editor?.uploadsChanged(-1) } })
     }
 
     private fun dispatch(items: List<MediaInsert>) {
@@ -534,6 +585,10 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
      * (or disappears when its upload fails); without, the images are only added to the gallery (RN addToUploads).
      */
     fun upload(files: List<PickedImage>, insert: Boolean) {
+        if (insert && editor != null && !editor.hasItsText) {
+            uploadOnceTextIsThere(files, editor)
+            return
+        }
         val user = owner() ?: return
         val sized = files.filter { it.bytes.size <= ImageUploader.MAX_BYTES }
         if (sized.size < files.size) setState { it.copy(alert = TOO_LARGE) }
@@ -544,7 +599,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
             var n = 2
             while (name in taken) name = UploadNames.numbered(UploadNames.safe(file.name), n++)
             taken += name
-            if (name == file.name) file else PickedImage(file.bytes, name, file.mime, file.width, file.height)
+            if (name == file.name) file else PickedImage(file.bytes, name, file.mime, file.width, file.height).also { it.kept = file.kept }
         }
         if (accepted.isEmpty()) return
         if (insert) dispatch(accepted.map { MediaInsert(filename = it.name, status = MediaInsertStatus.UPLOADING) })
@@ -558,14 +613,16 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
                         val id = "${file.name}#$index#${env.nowMillis()}"
                         async {
                             try {
+                                if (editor != null) env.keptPhotos.keep(user, file) { editor.paidScope }
                                 val url = uploadOne(user, file, id)
                                 if (insert) dispatch(listOf(MediaInsert(url = url, filename = file.name, status = MediaInsertStatus.READY))) else addToGallery(user, url)
+                                if (editor != null) file.kept?.let { arrived(editor, file, it, url) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 ErrorReports.quiet(e, "uploads.upload")
                                 failures += e
-                                if (ImageUploader.mayPassLater(e)) failed += file to insert
+                                if (ImageUploader.mayPassLater(e)) failed += file to insert else giveUp(listOfNotNull(file.kept))
                                 if (insert) dispatch(listOf(MediaInsert(filename = file.name, status = MediaInsertStatus.FAILED)))
                             } finally {
                                 sent.remove(id)
@@ -588,8 +645,54 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
             }
             if (!insert) refresh()
         }
+        running(job)
+    }
+
+    private fun running(job: Job) {
         uploadJobs += job
         job.invokeOnCompletion { uploadJobs -= job }
+    }
+
+    /**
+     * The text is still read (the system may end the app behind the camera, whose photo then comes first), or asked about:
+     * it would replace what is put in now. The photos taken here are on the device meanwhile.
+     */
+    private fun uploadOnceTextIsThere(files: List<PickedImage>, editor: EditorModel) {
+        editor.uploadsChanged(1)
+        running(
+            scope.launch {
+                try {
+                    val owner = editor.state.first { it.owner != null }.owner!!
+                    files.forEach { env.keptPhotos.keep(owner, it) { editor.paidScope } }
+                    editor.textIsThere()
+                    upload(files, insert = true)
+                } finally {
+                    editor.uploadsChanged(-1)
+                }
+            },
+        )
+    }
+
+    /** [files] were just taken with the camera, for the text: they stay on the device until they are in it ([KeptPhotos]). */
+    fun uploadTaken(files: List<PickedImage>) {
+        files.forEach { editor?.unsentPhotos?.add(env.keptPhotos.mark(it)) }
+        upload(files, insert = true)
+    }
+
+    /**
+     * [file] got through as [url]: the photo [id] goes with the next save of the text that has the address
+     * ([EditorModel.placedPhotos]). Its place in the text can be gone by now (the writer took it out, or wrote the text
+     * anew): then it is offered again.
+     */
+    private suspend fun arrived(editor: EditorModel, file: PickedImage, id: String, url: String) {
+        if (url !in editor.current.body) {
+            failed += file to true
+            setState { it.copy(alert = it.alert ?: UploadsCopy.PHOTO_WAITS, canRetry = true) }
+            return
+        }
+        editor.unsentPhotos -= id
+        editor.placedPhotos[id] = url
+        withContext(NonCancellable) { editor.saveLocal() }
     }
 
     private suspend fun uploadOne(user: String, file: PickedImage, id: String): String =
@@ -617,6 +720,8 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
     /** Stops every running upload; their placeholders leave the body. */
     fun cancelUploads() {
         uploadJobs.toList().forEach { it.cancel() }
+        val waiting = failed.mapNotNull { it.first.kept }
+        giveUp(editor?.unsentPhotos.orEmpty().filter { it !in waiting })
     }
 
     fun toggleSelected(id: String) = setState { it.copy(selected = if (id in it.selected) it.selected - id else it.selected + id) }

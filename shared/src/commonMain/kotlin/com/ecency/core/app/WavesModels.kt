@@ -164,6 +164,7 @@ class WavesFeedModel internal constructor(
 
     private var pager: WavesPager? = null
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var pollJob: Job? = null
     private var refetchJob: Job? = null
 
@@ -330,7 +331,7 @@ class WavesFeedModel internal constructor(
 
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || s.error != null || !s.loaded) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.items.isNotEmpty()) || s.endReached || s.error != null || !s.loaded) return
         load(reset = false, refreshing = false)
     }
 

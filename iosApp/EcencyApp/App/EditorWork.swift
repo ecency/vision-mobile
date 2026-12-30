@@ -53,9 +53,17 @@ final class EditorWork: ObservableObject {
         return kept
     }
 
-    func upload(_ images: [PickedImage], insert: Bool = true) {
+    /// From the Files importer, which says itself what is wrong with a file: nothing when it was closed without one.
+    func uploadFiles(_ images: [PickedImage]) {
+        if !images.isEmpty { upload(images) }
+    }
+
+    /// `taken`: with the camera just now, so the picture is in no library.
+    func upload(_ images: [PickedImage], insert: Bool = true, taken: Bool = false) {
         if images.isEmpty {
             env.ui.toast(text: UiCopy.shared.INVALID_IMAGE)
+        } else if taken {
+            uploader.uploadTaken(files: images)
         } else {
             uploader.upload(files: images, insert: insert)
         }
@@ -66,5 +74,11 @@ final class EditorWork: ObservableObject {
 @MainActor
 final class SheetForm<Value>: ObservableObject {
     @Published var value: Value
-    init(_ value: Value) { self.value = value }
+    /// As the sheet opened: what differs is the user's (`holdsSheet`).
+    let start: Value
+
+    init(_ value: Value) {
+        self.value = value
+        start = value
+    }
 }

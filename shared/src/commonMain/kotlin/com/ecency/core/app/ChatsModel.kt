@@ -602,7 +602,7 @@ class ChatsModel internal constructor(private val env: AppEnvironment) : StateMo
         scope.launch {
             try {
                 val id = result.channel.id
-                val joined = env.chat.call(user) { env.chat.api.join(it.token, id) }
+                val joined = env.chat.call(user) { env.chat.api.join(it.token, id) }.channel
                 val joinedId = joined?.id ?: id
                 val viewed = try {
                     env.chat.call(user) { env.chat.api.markViewed(it.token, joinedId) }

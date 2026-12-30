@@ -13,6 +13,15 @@ final class PlatformUITests: XCTestCase {
 
     private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
+    /// Cancels what the page asked for on load, once its sheet stands: iOS drops a touch while a sheet still slides in, and
+    /// a tap does not wait for one that the page opened. Its yes works a second after it opened.
+    private func cancelTheRequest(_ app: XCUIApplication) {
+        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["bridge-confirm"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["bridge-cancel"].tap()
+        XCTAssertTrue(any(app, "bridge-sheet").waitForNonExistence(timeout: 10))
+    }
+
     func testExploreOpensADappInItsTabAndTabsAddAndClose() {
         let app = launch(["-openScreen", "explore"])
         let peakd = app.buttons["dapp-PeakD"]
@@ -62,7 +71,7 @@ final class PlatformUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["bridge-host"].label, "dapp.example")
         XCTAssertEqual(app.staticTexts["bridge-authority"].label, "POSTING")
         XCTAssertEqual(app.staticTexts["bridge-title"].label, "Vote")
-        app.buttons["bridge-cancel"].tap()
+        cancelTheRequest(app)
         // the page hears the rejection through the bridge
         let rejected = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'User rejected the request.'")).firstMatch
         XCTAssertTrue(rejected.waitForExistence(timeout: 10))
@@ -70,8 +79,7 @@ final class PlatformUITests: XCTestCase {
 
     func testATappedLinkInAPageAsksEachTime() {
         let app = launch(["-openScreen", "dapp"])
-        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
-        app.buttons["bridge-cancel"].tap()
+        cancelTheRequest(app)
         let link = app.webViews.links["Vote link"].firstMatch
         for _ in 0..<2 {
             XCTAssertTrue(link.waitForExistence(timeout: 10))
@@ -86,8 +94,7 @@ final class PlatformUITests: XCTestCase {
     /// The page presses the link itself, long after the tap: the user opens it, then answers what it asks for.
     func testALinkPressedWithoutATapIsOpenedByTheUser() {
         let app = launch(["-openScreen", "dapp"])
-        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
-        app.buttons["bridge-cancel"].tap()
+        cancelTheRequest(app)
         let later = app.webViews.buttons["Vote link in 6 seconds"].firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 10))
         later.tap()
@@ -111,8 +118,7 @@ final class PlatformUITests: XCTestCase {
 
     func testSeveralOperationsAreConfirmedOnceTheLastWasInView() {
         let app = launch(["-openScreen", "dapp"])
-        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
-        app.buttons["bridge-cancel"].tap()
+        cancelTheRequest(app)
         let several = app.webViews.buttons["Four votes"].firstMatch
         XCTAssertTrue(several.waitForExistence(timeout: 10))
         several.tap()
@@ -131,8 +137,7 @@ final class PlatformUITests: XCTestCase {
 
     func testALongFieldIsShownWholeOnTheSheet() {
         let app = launch(["-openScreen", "dapp"])
-        XCTAssertTrue(any(app, "bridge-sheet").waitForExistence(timeout: 20))
-        app.buttons["bridge-cancel"].tap()
+        cancelTheRequest(app)
         // the demo page pads a custom_json with 2,001 spaces and a 1,500 character note before the transfer
         let padded = app.webViews.buttons["Padded custom json"].firstMatch
         XCTAssertTrue(padded.waitForExistence(timeout: 10))

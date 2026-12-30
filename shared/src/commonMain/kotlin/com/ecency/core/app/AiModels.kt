@@ -86,6 +86,8 @@ internal class PaidFlow<T>(
      * unfinished intent is never replaced: its key is bound to what was asked the first time.
      */
     suspend fun ask(payload: () -> JsonObject, onPending: () -> Unit = {}): PaidOutcome<T> {
+        // the payer switched away while the price was read: nothing goes out, so nothing is left whose answer could be asked for
+        if ((intent == null || intent?.held != null) && !ownerSignedIn()) return PaidOutcome.Refused(PaidCalls.ACCOUNT_CHANGED)
         val current = intent?.let { if (it.held == null) it else asked(it) } ?: env.paidIntents.begin(owner, kind, scope(), payload()).let { (created, ok) ->
             stored = ok
             intent = created
@@ -139,6 +141,45 @@ internal class PaidFlow<T>(
             is PaidOutcome.Delivered -> true
             is PaidOutcome.Refused -> outcome.status != 401 && outcome.status != 403 && outcome.status != PaidCalls.ACCOUNT_CHANGED
             is PaidOutcome.Pending, PaidOutcome.Unknown -> false
+        }
+    }
+}
+
+/**
+ * The price on a button that charges. It is read again before a run once it is a minute old: it may have changed, and a free
+ * run may be used up by now (another device, another editor). A run that costs more than its button said is not sent ([rose]):
+ * the button shows the new cost and waits for another tap.
+ */
+internal class ShownPrice(private val env: AppEnvironment) {
+    /** [SecurityConfig.monotonicMillis]; null: read again before the next run. */
+    private var readAtMillis: Long? = null
+
+    val isOld: Boolean get() = readAtMillis?.let { env.security.monotonicMillis() - it > MAX_AGE_MILLIS } ?: true
+
+    fun wasRead() {
+        readAtMillis = env.security.monotonicMillis()
+    }
+
+    /** A run goes out: it may use up the free one, whatever becomes of its answer. */
+    fun expire() {
+        readAtMillis = null
+    }
+
+    companion object {
+        const val MAX_AGE_MILLIS = 60_000L
+
+        /**
+         * What is said instead of sending a run whose button said [shown] and that costs [now]; null: it costs no more, so
+         * it is sent. [isRead] false: [now] is the last known cost, and nobody knows whether the run is still free.
+         */
+        fun rose(
+            shown: Double, now: Double, isRead: Boolean, unread: String,
+            noLongerFree: (String) -> String = { L.native.ai.noLongerFreeCost(cost = it, unit = PaidCopy.POINTS) },
+        ): String? = when {
+            now <= shown -> null
+            !isRead -> unread
+            shown == 0.0 -> noLongerFree(PaidCalls.format(now))
+            else -> L.native.ai.costsMore(cost = PaidCalls.format(now), unit = PaidCopy.POINTS)
         }
     }
 }
@@ -227,6 +268,8 @@ data class AiAssistState(
     val notice: String? = null,
     /** An alert to show once ("Fail!"). */
     val alert: String? = null,
+    /** The alert's own title where nothing failed: the run costs more than its button said. */
+    val alertTitle: String? = null,
     val result: AiAssistResult? = null,
     val selectedTitle: Int = 0,
     /** The editor's text is longer than one run takes: [text] is its first part, the rest stays as it is. */
@@ -235,10 +278,18 @@ data class AiAssistState(
     val asksReplace: Boolean = false,
     /** The actions offered, in RN's order: every one for a post, improve, grammar and summary for a wave (RN supportedActions). */
     val actions: List<String> = AiAssistModel.ACTIONS,
+    /** Somebody changed [text], which is the editor's to begin with. */
+    val typed: Boolean = false,
 ) {
+    /** As [TipState.unsent]: words typed here, a request under way or a paid answer. */
+    val unsent: Boolean get() = typed && text.isNotBlank() || running || unresolved || result != null
+
     val selectedPrice: AiAssistPrice? get() = action?.let { a -> prices.firstOrNull { it.action == a } }
 
     val isFree: Boolean get() = (selectedPrice?.freeRemaining ?: 0) > 0
+
+    /** What the tap costs. */
+    val cost: Double? get() = selectedPrice?.let { if (isFree) 0.0 else it.cost }
 
     /** RN getMinInput. */
     val minInput: Int get() = if (action == null || action == "improve" || action == "check_grammar") 50 else 100
@@ -345,7 +396,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         }
     }
 
-    private var pricesAtMillis = 0L
+    private val price = ShownPrice(env)
 
     /** Try again after a failed price or balance read. */
     fun reload() {
@@ -365,7 +416,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
             ErrorReports.quiet(e, "ai.prices")
             null
         }?.filter { p -> p.action in ACTIONS }
-        if (!prices.isNullOrEmpty()) pricesAtMillis = env.nowMillis()
+        if (!prices.isNullOrEmpty()) price.wasRead()
         // prices that cannot be read again are the last known costs, and never free
         setState { it.copy(loadingPrices = false, prices = prices ?: it.prices.map { p -> p.copy(freeRemaining = 0) }) }
         val points = try {
@@ -402,12 +453,12 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
 
     fun setText(text: String) {
         if (current.running || current.unresolved) return
-        setState { it.copy(text = text.take(MAX_ASSIST_INPUT)) }
+        setState { it.copy(text = text.take(MAX_ASSIST_INPUT), typed = it.typed || text != it.text) }
     }
 
     fun selectTitle(index: Int) = setState { it.copy(selectedTitle = index) }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    fun clearAlert() = setState { it.copy(alert = null, alertTitle = null) }
 
     /** The button: a new run (charged as the label says), or "Check again" for the run without an answer. */
     fun submit() {
@@ -416,28 +467,19 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         if (!s.canSubmit) return
         val action = s.action ?: return
         val text = Js.trim(s.text).take(MAX_ASSIST_INPUT)
-        val cost = s.selectedPrice?.cost ?: 0.0
-        setState { it.copy(running = true, alert = null, notice = if (it.unresolved) it.notice else null) }
+        val cost = s.cost ?: 0.0
+        setState { it.copy(running = true, alert = null, alertTitle = null, notice = if (it.unresolved) it.notice else null) }
         scope.launch {
-            // A new run under a label that has been on screen for a while: the free allowance may be used up by now
-            // (another device, another editor). The price is read again, and a run that stopped being free is not
-            // sent under "(Free)": the button shows the cost and waits for another tap.
-            if (f.intent == null && env.nowMillis() - pricesAtMillis > PRICE_MAX_AGE_MILLIS) {
-                val wasFree = s.isFree
+            if (f.intent == null && price.isOld) {
                 val read = refresh(f.owner)
                 val now = current
-                if (wasFree && !now.isFree) {
-                    val gone = now.selectedPrice?.let { p -> L.native.ai.noLongerFreeCost(cost = PaidCalls.format(p.cost), unit = PaidCopy.POINTS) } ?: L.native.ai.noLongerFree
-                    setState { it.copy(running = false, alert = if (read) gone else L.aiAssist.errorGeneric) }
-                    return@launch
-                }
-                if (now.selectedPrice == null || !(now.isFree || (now.balance != null && !now.insufficient))) {
-                    setState { it.copy(running = false) }
+                val rose = now.cost?.let { ShownPrice.rose(cost, it, read, unread = L.aiAssist.errorGeneric) }
+                if (rose != null || now.selectedPrice == null || !(now.isFree || (now.balance != null && !now.insufficient))) {
+                    setState { it.copy(running = false, alert = rose ?: L.aiAssist.errorGeneric.takeIf { now.selectedPrice == null }, alertTitle = TITLE.takeIf { read && rose != null }) }
                     return@launch
                 }
             }
-            // this run may use up the free one, whatever becomes of its answer: the prices are read again before the next
-            pricesAtMillis = 0
+            price.expire()
             val outcome = f.ask(
                 payload = { buildJsonObject { put("action", action); put("text", text) } },
                 onPending = { setState { it.copy(notice = PaidCopy.PENDING) } },
@@ -543,8 +585,6 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         /** The summary action, never applied to a body (copy only). */
         const val RECAP_ACTION = "summarize"
 
-        /** A price older than this is read again before a new run is sent. */
-        const val PRICE_MAX_AGE_MILLIS = 60_000L
         const val MAX_ASSIST_INPUT = 10_000
 
         /** What one run takes of [text]: up to its last line, or word, that fits (of the last quarter), never half a character. */
@@ -605,6 +645,8 @@ data class AiImageState(
     val unresolved: Boolean = false,
     val notice: String? = null,
     val alert: String? = null,
+    /** As [AiAssistState.alertTitle]. */
+    val alertTitle: String? = null,
     /** The generated image; always an address that passed the upload url check. */
     val resultUrl: String? = null,
     /** RN shows "Insert into post" only when the screen was opened from an editor. */
@@ -663,6 +705,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
     StateModel<AiImageState>(AiImageState(), env.dispatchers) {
     private var flow: PaidFlow<String>? = null
     private var started = false
+    private val price = ShownPrice(env)
 
     fun start() {
         if (started) return
@@ -710,7 +753,8 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
         scope.launch { refresh(owner) }
     }
 
-    private suspend fun refresh(owner: String) {
+    /** Prices and balance of [owner]. True when the prices were read. */
+    private suspend fun refresh(owner: String): Boolean {
         val prices = try {
             env.aiApi.imagePrices(owner)
         } catch (e: CancellationException) {
@@ -719,6 +763,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
             ErrorReports.quiet(e, "ai.imagePrices")
             null
         }?.takeIf { it.prices.isNotEmpty() }
+        if (prices != null) price.wasRead()
         setState { it.copy(loading = false, prices = prices ?: it.prices) }
         val points = try {
             env.aiApi.points(owner)
@@ -735,6 +780,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
             val known = if (balance != null) it.copy(balance = balance) else it
             known.copy(loadFailed = known.prices == null || known.balance == null)
         }
+        return prices != null
     }
 
     private val locked: Boolean get() = current.running || current.unresolved
@@ -756,7 +802,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
         if (!locked && power in current.powerTiers) setState { it.copy(power = power) }
     }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    fun clearAlert() = setState { it.copy(alert = null, alertTitle = null) }
 
     /** The button: a new image (charged as the label says), or "Check again" for the one without an answer. */
     fun generate() {
@@ -764,8 +810,17 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
         val f = flow ?: return
         if (!s.canGenerate) return
         val prompt = Js.trim(s.prompt)
-        setState { it.copy(running = true, alert = null, notice = if (it.unresolved) it.notice else null) }
+        setState { it.copy(running = true, alert = null, alertTitle = null, notice = if (it.unresolved) it.notice else null) }
         scope.launch {
+            if (f.intent == null && price.isOld) {
+                val read = refresh(f.owner)
+                val now = current
+                val rose = ShownPrice.rose(s.cost ?: 0.0, now.cost ?: 0.0, read, unread = L.aiImageGenerator.errorGeneric)
+                if (rose != null || (now.balance ?: 0.0) < (now.cost ?: 0.0)) {
+                    setState { it.copy(running = false, alert = rose, alertTitle = TITLE.takeIf { read && rose != null }) }
+                    return@launch
+                }
+            }
             val outcome = f.ask(
                 payload = { buildJsonObject { put("prompt", prompt); put("aspect_ratio", s.aspectRatio); put("power", s.power) } },
                 onPending = { setState { it.copy(notice = PaidCopy.PENDING) } },

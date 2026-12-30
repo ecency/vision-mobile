@@ -21,7 +21,7 @@ struct OwnerKeySheetHost: View {
         Color.clear.frame(width: 0, height: 0).allowsHitTesting(false)
             // a sheet that closes because it is not its turn any more (the app locks) was not put off: nothing is asked then
             .themedSheet(item: Binding(get: { asked }, set: { if $0 == nil, let id = asked?.id { model.later(id: id) } })) { question in
-                OwnerKeySheet(question: question, state: keys.state, model: model)
+                OwnerKeySheet(question: question, state: keys.state, model: model).holdsSheet()
             }
     }
 }
@@ -41,7 +41,7 @@ private struct OwnerKeySheet: View {
     var body: some View {
         FittedSheetScroll {
             VStack(alignment: .leading, spacing: 14) {
-                Text(copy.TITLE).scaledFont(20, weight: .bold).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
+                Text(copy.title(question: question)).scaledFont(20, weight: .bold).foregroundStyle(theme.text).accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("owner-key-title")
                 Text(copy.body(question: question)).scaledFont(15, relativeTo: .subheadline).foregroundStyle(theme.text)
                     .accessibilityIdentifier("owner-key-body")
@@ -82,7 +82,7 @@ private struct OwnerKeySheet: View {
         .alert(BackupKeysCopy.shared.WARNING, isPresented: .constant(state.copyAsks)) {
             Button(BackupKeysCopy.shared.CANCEL, role: .cancel) { model.cancelCopy() }
             Button(copy.COPY) { if let key = model.confirmCopy() { KeyPasteboard.copy(key.text, sensitive: true) } }
-        } message: { Text(copy.COPY_WARNING) }
+        } message: { Text(copy.warnBeforeCopy(question: question)) }
         .alert(copy.REMOVE_TITLE, isPresented: .constant(state.removeAsks)) {
             Button(BackupKeysCopy.shared.CANCEL, role: .cancel) { model.cancelRemove() }
             Button(copy.REMOVE, role: .destructive) { model.confirmRemove(id: question.id) }
@@ -104,7 +104,7 @@ private struct OwnerKeySheet: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         .background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement()
-        .accessibilityLabel(AuthUiCopy.shared.privateKeyShown(title: BackupKeysCopy.shared.title(role: .owner)))
+        .accessibilityLabel(copy.shownKey(question: question))
         .accessibilityIdentifier("owner-key-value")
         if !ScreenShield.isAvailable { note(L.Native.Ios.Keys.holdHint, theme.secondary) }
         AdaptiveStack(spacing: 20) {

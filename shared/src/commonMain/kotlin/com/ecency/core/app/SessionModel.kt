@@ -138,6 +138,8 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
                     setState { it.copy(isLoading = false, error = AppError.from(e, "session.start")) }
                     continue
                 }
+                val accounts = current.accounts.map { it.username }
+                scope.launch { env.localDrafts.finishClears(accounts) }
                 val user = current.username
                 if (announcing) {
                     // what the failed read before this one had to say is over
@@ -314,6 +316,7 @@ class SessionModel internal constructor(private val env: AppEnvironment) :
 
     /** After a sign-in: the account is stored and current. [previous] is the current account before it. */
     private suspend fun completed(summary: AccountSummary, previous: String?) {
+        env.localDrafts.finishClears(current.accounts.map { it.username })
         // signed in (again): its drafts are kept from here on
         env.localDrafts.returned(summary.username)
         if (previous != summary.username) env.forgetSessionState()

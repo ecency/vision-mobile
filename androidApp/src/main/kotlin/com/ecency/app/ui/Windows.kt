@@ -12,12 +12,22 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.WindowCompat
+import com.ecency.core.app.AppEnvironment
 
 /*
  * The app's windows (dialogs, sheets, menus, popups) follow a live language switch: a separate window composes on its
@@ -26,6 +36,27 @@ import androidx.compose.ui.window.PopupProperties
  * by the plain name (a same package declaration wins over the star imports, and build-logic `UiLiteralLintTest` fails
  * on an explicit import of the Material or window version), so a new window follows the language without extra code.
  */
+
+/** Whom a sheet over the app's screens tells that it is open ([AppEnvironment.sheetOpened]): the app's root. */
+val LocalSheetOwner = staticCompositionLocalOf<AppEnvironment?> { null }
+
+/** Sheets that left the screen and still count as open, until [SettleSheets]. */
+private val leaving = mutableStateListOf<AppEnvironment>()
+
+/**
+ * Drawn with the app's screens: a sheet that left counts until the frames after it, so one that follows it (the post
+ * menu, then its reply) keeps the count above zero in between. The app lock and a recreated activity take a sheet from
+ * the screen and bring it back: then nothing here is drawn, and it counts all the while.
+ */
+@Composable
+fun SettleSheets() {
+    LaunchedEffect(leaving.size) {
+        repeat(2) { withFrameNanos {} }
+        val gone = leaving.toList()
+        leaving.clear()
+        gone.forEach { it.sheetClosed() }
+    }
+}
 
 private fun slot(content: (@Composable () -> Unit)?): (@Composable () -> Unit)? = content?.let { c -> { FollowAppLanguage(c) } }
 
@@ -60,6 +91,11 @@ fun ModalBottomSheet(
     properties: ModalBottomSheetProperties = ModalBottomSheetDefaults.properties,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val owner = LocalSheetOwner.current
+    DisposableEffect(owner) {
+        owner?.sheetOpened()
+        onDispose { if (owner != null) leaving += owner }
+    }
     // A sheet whose content grows while it slides up (a model that loads as it opens: the tip sheet's balances) can
     // have its opening animation snap back to hidden, so it closes again at once with nobody dismissing it (owner
     // report 11-08: the feed's gift). While it was never shown and no dismissal was asked for, it opens again.
@@ -96,6 +132,20 @@ fun blackSheetProperties() = ModalBottomSheetProperties(
     isAppearanceLightStatusBars = !LocalEcencyColors.current.isDark,
     isAppearanceLightNavigationBars = false,
 )
+
+/** For a [Dialog] that is a whole page: the clock and the battery in the theme's colours, as over the app's own window. */
+@Composable
+fun PageBars() {
+    val view = LocalView.current
+    val light = !LocalEcencyColors.current.isDark
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+}
 
 /** How often a sheet whose opening snapped back is opened again ([ModalBottomSheet]). */
 internal const val MAX_SHEET_REOPENS = 3

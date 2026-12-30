@@ -103,6 +103,27 @@ class BackupKeysModelTest {
         assertFalse(model.row(KeyRole.ACTIVE).revealed)
     }
 
+    /** The posting key was changed on Hive: whoever backs up the one stored here holds a key that opens nothing. */
+    @Test
+    fun aStoredKeyThatIsNotTheAccountsKeyAnyMoreSaysSo() = runTest {
+        val older = com.ecency.core.hive.PrivateKey.fromSeed("ecency-native-keys-screen-test-older").toWif()
+        val account = VaultAccount(alice, AuthType.POSTING_KEY, postingKey = older, activeKey = AppTestKeys.wif(alice, KeyRole.ACTIVE))
+        val model = shown(app(account = account))
+        val said = "The private key stored here is an older one: this account has another key for this role on Hive now."
+        fun warnings() = model.current.rows.mapNotNull { row -> row.warning?.let { row.role to it } }
+        assertEquals(listOf(KeyRole.POSTING to said), warnings())
+        model.toggle(KeyRole.POSTING)
+        assertEquals(older, model.row(KeyRole.POSTING).value)
+        assertEquals(listOf(KeyRole.POSTING to said), warnings(), "also while it shows")
+        // the key of today takes its place, whichever row the import was opened from
+        model.toggle(KeyRole.MEMO)
+        model.importKey(AppTestKeys.wif(alice, KeyRole.POSTING))
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), warnings())
+        // without an answer of a node nothing is known of it
+        assertEquals(emptyList(), shown(app(account = account, nodeDown = true)).current.rows.mapNotNull { it.warning })
+    }
+
     @Test
     fun aPrivateKeyNeverPrints() = runTest {
         val app = app()

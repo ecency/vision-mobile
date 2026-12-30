@@ -43,7 +43,7 @@ data class LegacyMigrationReport(
  * last vault write: a run interrupted half way completes on the next launch, a finished run is never
  * repeated (accounts removed later are not resurrected). Only after the mark are the RN secrets deleted
  * ([LegacyCleanup]); if that fails it is retried on the next run. Secrets the vault did not take stay in the RN
- * storage ([mustKeep]), and so does all of it while it cannot be read.
+ * storage ([isHeldBack]), and so does all of it while it cannot be read.
  */
 object LegacyMigration {
 
@@ -157,6 +157,8 @@ object LegacyMigration {
      * Which RN entries must stay: an entry leaves only once the vault holds its keys, read back. An account the
      * vault lacks is written first (with its RN session), and so are keys a vault key account lacks; a key the
      * vault holds with another value is the vault's, and the RN entry then stays. A failed write keeps the entry.
+     * The owner key of an entry that stays comes along all the same once its account is here, so that its user is asked
+     * about it: a sign-out deletes the entry.
      */
     private fun settle(legacy: LegacyImport, vault: KeyVault, only: Set<String>?, removed: Set<String>): Settled {
         val imported = mutableListOf<String>()
@@ -167,11 +169,11 @@ object LegacyMigration {
             // removed by the user: neither imported nor kept, so its RN entry goes
             if (account.username in removed) continue
             val given = account.toVaultAccount()
-            if (given == null || account.mustKeep()) {
-                keep += account.username
+            if (given == null || only != null && account.username !in only) {
+                // settled before: an owner key that no password gives has no other copy, so the next run looks at it
+                if (given == null || account.isHeldBack() || account.ownerKey != null && account.masterPassword == null) keep += account.username
                 continue
             }
-            if (only != null && account.username !in only) continue
             val safe = try {
                 val existing = try {
                     vault.account(given.username)
@@ -180,14 +182,19 @@ object LegacyMigration {
                 }
                 val saved = existing?.savedOwnerKeys.orEmpty()
                 val converted = given.privateKeys.filter { PrivateKey.publicKeyOf(it) in saved }.fold(given, VaultAccount::without)
-                val target = if (existing == null) converted else existing.withKeysOf(converted)
+                val target = when {
+                    existing == null -> converted.takeUnless { account.isHeldBack() }
+                    account.isHeldBack() -> null
+                    else -> existing.withKeysOf(converted)
+                } ?: existing?.keeping(converted.keysToCheck, converted.keptByRn)
                 // also for an account that is in the vault without a session: the RN copy may go below
-                if (existing == null || sessions.session(converted.username) == null) saveSession(vault, account, converted)
+                if (!account.isHeldBack() && (existing == null || sessions.session(converted.username) == null)) saveSession(vault, account, converted)
                 if (target != null && target != existing) vault.save(target)
                 val held = vault.account(converted.username)?.holdsKeysOf(converted) == true
+                val whole = account.unreadable.isEmpty()
                 // also one that lacked nothing: the run that gave it the key may have been cut off before it could tell
-                if (held) (if (existing == null) imported else kept) += converted.username
-                held
+                if (held && (whole || target != existing)) (if (existing == null) imported else kept) += converted.username
+                held && whole
             } catch (e: Exception) {
                 com.ecency.core.app.ErrorReports.quiet(e, "legacy.importAccount")
                 false // the vault did not take it: the RN copy stays for the next run
@@ -195,6 +202,20 @@ object LegacyMigration {
             if (!safe) keep += account.username
         }
         return Settled(imported, kept, keep)
+    }
+
+    /**
+     * [name] was signed in here just now, and an entry of it was kept ([KEPT]): its owner key comes along right away, or a
+     * sign-out before the next start would delete it unseen. The entry itself is left to the next [run].
+     */
+    @Throws(LegacyImportError::class, SecureStoreException::class)
+    internal fun bringOwnerKey(vault: KeyVault, storage: LegacyStorage, pinKey: String, defaultPin: String?, name: String) {
+        if (name !in names(vault, KEPT).orEmpty() || name in (removedNames(vault) ?: return)) return
+        val legacy = LegacyImporter.import(storage::read, pinKey, defaultPin, fromList = setOf(name))
+        val keys = legacy.accounts.filter { it.username == name }.mapNotNull { it.toVaultAccount() }.flatMap { it.keysToCheck }
+        val here = vault.account(name) ?: return
+        val next = here.keeping(keys.filter { PrivateKey.publicKeyOf(it) !in here.savedOwnerKeys }, fromRn = keys.isNotEmpty())
+        if (next != here) vault.save(next)
     }
 
     /**
@@ -216,7 +237,7 @@ object LegacyMigration {
         }
         val signedIn = mine != null && when (field) {
             LegacyCleanup.TOKEN -> mine.hasCredential
-            else -> value in listOf(mine.postingKey, mine.activeKey, mine.memoKey) || opensTo(value, name, mine.savedOwnerKeys) || mine.isCopyOf(given())
+            else -> value in mine.privateKeys || opensTo(value, name, mine.savedOwnerKeys) || mine.isCopyOf(given())
         }
         name in removed || signedIn || entry != null && value in entry.secrets()
     }
@@ -252,7 +273,8 @@ object LegacyMigration {
     /**
      * The user of [account] saved its [VaultAccount.savedOwnerKeys] and removed them here: the RN storage lets go of them too,
      * and of a password that gives one, wherever they open. What does not open stays, and so does everything else of the
-     * account. It throws when the storage refuses it; the next run then goes on ([finishForgetting]).
+     * account: the other keys such a password gives come along to be checked first, as far as they are not here. It throws when
+     * the storage refuses it; the next run then goes on ([finishForgetting]).
      */
     @Throws(LegacyImportError::class, SecureStoreException::class)
     internal fun forgetKeys(vault: KeyVault, storage: LegacyStorage, pinKey: String, defaultPin: String?, account: VaultAccount) {
@@ -264,9 +286,17 @@ object LegacyMigration {
         LegacyCleanup.forget(storage, account.username) { value ->
             known.getOrPut(value) {
                 val plain = pins.firstNotNullOfOrNull { LegacyImporter.decryptStamped(value, it) } ?: value
-                opensTo(plain, account.username, account.savedOwnerKeys)
+                opensTo(plain, account.username, account.savedOwnerKeys).also { goes -> if (goes) bringOtherKeys(vault, account.username, plain) }
             }
         }
+    }
+
+    /** [password] goes with its owner key: the posting, active and memo keys it gives [name] may be nowhere else. */
+    private fun bringOtherKeys(vault: KeyVault, name: String, password: String) {
+        if (PrivateKey.publicKeyOf(password) != null) return // a key, which gives no other
+        val here = vault.account(name) ?: return
+        val next = here.keeping(VaultAccount(name, authType = null).withKeysDerivedFrom(password).keysInUse.filter { PrivateKey.publicKeyOf(it) !in here.savedOwnerKeys })
+        if (next != here) vault.save(next)
     }
 
     /** [forgetKeys] for whoever has an entry left: the app may have ended before it was done, or a field opens only now. */
@@ -360,14 +390,10 @@ object LegacyMigration {
     }
 
     /**
-     * True when the RN entry holds a secret the vault never gets: a field that did not decrypt or validate, an
-     * account with no credential the vault takes (or an invalid name), or an owner key [toVaultAccount] leaves out:
-     * one without the master password it comes from that RN filed for no other role. Deleting it would delete the only copy.
+     * True when the vault cannot take the RN entry whole: a field that did not decrypt or validate, or an account with no
+     * credential it can sign in with (an owner key alone is none). Deleting the entry would delete the only copy.
      */
-    private fun LegacyAccount.mustKeep(): Boolean {
-        val taken = toVaultAccount()
-        return unreadable.isNotEmpty() || taken?.hasCredential != true || (ownerKey != null && masterPassword == null && ownerKey !in taken.keysToCheck)
-    }
+    private fun LegacyAccount.isHeldBack(): Boolean = unreadable.isNotEmpty() || toVaultAccount()?.hasCredential != true
 
     /** Migrates without touching the RN storage; [run] is the normal entry point. */
     @Throws(LegacyImportError::class, SecureStoreException::class)
@@ -460,9 +486,9 @@ object LegacyMigration {
         if (!KeyVault.isValidUsername(username)) return null
         // An RN entry can hold a master password and an owner key. The password does not come along; of the three keys it
         // derives, one the entry lacks is derived here. The owner key it derives comes along out of use (keysToCheck), and
-        // so do another one stored beside it and a key of another role that is that same owner key: their user is asked to
-        // save them before they go (OwnerKeysModel). A key that is the owner key without the entry saying so is found with
-        // the first authorities read after the import.
+        // so do one the entry holds itself (a sign-in with the owner key files it) and a key of another role that is that same
+        // owner key: their user is asked to save them before they go (OwnerKeysModel). A key that is the owner key without
+        // the entry saying so is found with the first authorities read after the import.
         val owner = ownerKey?.let(PrivateKey::publicKeyOf)
         fun isOwner(wif: String) = owner != null && PrivateKey.publicKeyOf(wif) == owner
         return VaultAccount(
@@ -476,8 +502,7 @@ object LegacyMigration {
             hiveAuthToken = hiveAuthToken,
             hiveAuthExpiry = hiveAuthExpiry,
         ).withKeysDerivedFrom(masterPassword).keeping(
-            listOfNotNull(postingKey, activeKey, memoKey).filter(::isOwner) +
-                if (masterPassword == null) emptyList() else listOfNotNull(ownerKeyOf(username, masterPassword), ownerKey),
+            listOfNotNull(masterPassword?.let { ownerKeyOf(username, it) }, ownerKey),
             fromRn = true,
         )
     }

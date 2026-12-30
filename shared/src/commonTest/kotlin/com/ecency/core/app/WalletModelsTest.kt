@@ -343,6 +343,33 @@ class WalletModelsTest {
         assertEquals(1, claims.size, "one claim for one reward")
     }
 
+    @Test
+    fun aClaimStoppedByALogoutIsOverAfterTheNextLogin() = runTest {
+        val w = world(this)
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.gates["condenser_api.broadcast_transaction"] = held
+        w.env.wallet.claim("HP")
+        testScheduler.runCurrent()
+        w.env.session.logout(w.user)
+        testScheduler.runCurrent()
+        w.gates.clear()
+        held.complete(Unit)
+        KeyVault(w.app.store).run {
+            save(VaultAccount(w.user, AuthType.POSTING_KEY, postingKey = AppTestKeys.wif(w.user, KeyRole.POSTING)))
+            setCurrentUsername(w.user)
+        }
+        w.env.session.switchTo(w.user)
+        testScheduler.advanceUntilIdle()
+        val row = w.env.wallet.current.rows.first { it.symbol == "HP" }
+        assertFalse(row.claiming, "the button turns for a claim nobody makes any more")
+        assertNotNull(row.pendingText)
+        w.env.wallet.claim("HP")
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.app.broadcasts().any { "claim_reward_balance" in it.params.toString() })
+    }
+
     /**
      * Tester report: after a claim the balances stayed as they were until a manual refresh. The portfolio can still
      * answer the old balance a few seconds after the claim, so it is read again until it shows the claim, with no

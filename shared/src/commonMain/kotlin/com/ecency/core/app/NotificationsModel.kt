@@ -100,6 +100,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
 
     /** When the rows on screen began to be read ([Freshness.stamp]). */
     private var readAt = Long.MIN_VALUE
+    private val nextPage = NextPage(scope, ::loadMore)
 
     /** Call once at app start (with [SessionModel.start] and [AppLockModel.start]); safe to call again. */
     fun start() {
@@ -242,7 +243,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     fun loadMore() {
         sync()
         val s = current
-        if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.moreError != null || s.items.isEmpty()) return
+        if (!active || !s.loaded || s.items.isEmpty() || nextPage.mustWait(listJob, reload = !s.isLoadingMore) || s.endReached || s.moreError != null) return
         // with the Unread chip the end of the list may be on screen all the time: nothing more is asked once every
         // unread row is shown (a count of 0 beside unread rows was not read), nor after a window of pages without one
         if (s.unreadOnly && (s.unread in 1..s.shown.size || pagesWithoutUnread >= WINDOW_PAGES)) return

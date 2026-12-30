@@ -269,7 +269,7 @@ struct JournalNoticeView: View {
             if entry.outcome == nil { ProgressView().accessibilityIdentifier("journal-spinner") }
             Text(entry.message).font(.footnote).foregroundStyle(theme.text)
             Spacer()
-            if entry.outcome != nil { Button(UiCopy.shared.OK, action: onDismiss).buttonStyle(.borderless).accessibilityIdentifier("journal-dismiss") }
+            if entry.outcome != nil { Button(action: onDismiss) { Text(UiCopy.shared.OK).foregroundStyle(theme.accentText) }.buttonStyle(.borderless).accessibilityIdentifier("journal-dismiss") }
         }
         .padding(12)
         .background(theme.lightBackground, in: RoundedRectangle(cornerRadius: 10))
@@ -406,8 +406,9 @@ struct AssetDetailsView: View {
                 }
                 .listRowSeparator(.hidden).themedRow().accessibilityIdentifier("points-earn")
             }
-            if !s.pending.isEmpty {
+            if !s.pending.isEmpty || s.requestsUnread {
                 Section(copy.PENDING_REQUESTS) {
+                    if s.requestsUnread { ReadFailedRow(text: copy.REQUESTS_UNREAD, id: "requests-unread") { model.retryRequests() } }
                     ForEach(s.pending, id: \.key) { row in ActivityRowView(row: row, pending: true, expanded: s.expanded.contains(row.key), busy: s.busyKey == "order:\(row.trxIndex ?? 0)", model: model, decrypted: s.decryptedMemos[row.key]) }
                 }
                 .themedRow().paneRowInsets()
@@ -648,12 +649,14 @@ struct HistoryFilterSheet: View {
     let onApply: ([String]?) -> Void
     @State private var picked: Set<String>
     private let all: [String]
+    private let saved: Set<String>
 
     init(symbol: String, selected: [String]?, onApply: @escaping ([String]?) -> Void) {
         self.symbol = symbol
         self.onApply = onApply
         all = WalletHistory.shared.opsFor(symbol: symbol)
-        _picked = State(initialValue: Set(selected ?? all))
+        saved = Set(selected ?? all)
+        _picked = State(initialValue: saved)
     }
 
     var body: some View {
@@ -672,6 +675,7 @@ struct HistoryFilterSheet: View {
             .navigationTitle(copy.FILTER_TITLE).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(copy.FILTER_APPLY) { onApply(all.filter { picked.contains($0) }) }.disabled(picked.isEmpty).accessibilityIdentifier("filter-apply") }
         }
+        .holdsSheet(picked != saved)
     }
 }
 
@@ -725,33 +729,37 @@ struct DelegationsSheet: View {
     var body: some View {
         let s = observed.state
         NavigationStack {
-            List(s.visible, id: \.account) { d in
-                AdaptiveStack {
-                    VStack(alignment: .leading) {
-                        HStack(spacing: 4) {
-                            Text(d.expiring ? copy.EXPIRING : d.account).bold().foregroundStyle(d.expiring ? theme.dangerText : theme.text)
-                            if !d.expiring { ProBadge(username: d.account) }
+            List {
+                if s.expiringUnread && !s.isLoading { ReadFailedRow(text: copy.EXPIRING_UNREAD, id: "expiring-unread") { model.refresh() }.themedCardRow() }
+                ForEach(s.visible, id: \.account) { d in
+                    AdaptiveStack {
+                        VStack(alignment: .leading) {
+                            HStack(spacing: 4) {
+                                Text(d.expiring ? copy.EXPIRING : d.account).bold().foregroundStyle(d.expiring ? theme.dangerText : theme.text)
+                                if !d.expiring { ProBadge(username: d.account) }
+                            }
+                            if let t = d.timeLeft ?? d.date.map({ String($0.prefix(10)) }) { Text(t).font(.caption).foregroundStyle(theme.secondary) }
                         }
-                        if let t = d.timeLeft ?? d.date.map({ String($0.prefix(10)) }) { Text(t).font(.caption).foregroundStyle(theme.secondary) }
-                    }
-                    FormRowGap()
-                    Button { if d.updatable { onUpdate(d.account) } } label: {
-                        VStack(alignment: .trailing) {
-                            Text(d.hp).foregroundStyle(d.expiring ? theme.dangerText : theme.text)
-                            if d.updatable { Text(copy.TAP_UPDATE).font(.caption2).foregroundStyle(theme.accentText) }
+                        FormRowGap()
+                        Button { if d.updatable { onUpdate(d.account) } } label: {
+                            VStack(alignment: .trailing) {
+                                Text(d.hp).foregroundStyle(d.expiring ? theme.dangerText : theme.text)
+                                if d.updatable { Text(copy.TAP_UPDATE).font(.caption2).foregroundStyle(theme.accentText) }
+                            }
                         }
+                        .buttonStyle(.borderless).disabled(!d.updatable)
                     }
-                    .buttonStyle(.borderless).disabled(!d.updatable)
+                    .themedCardRow()
+                    .accessibilityIdentifier("delegation-\(d.account)")
                 }
-                .themedCardRow()
-                .accessibilityIdentifier("delegation-\(d.account)")
             }
             .themedList()
             .overlay { if s.isLoading { ProgressView() } }
-            .searchable(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
+            .nameSearch(text: Binding(get: { s.query }, set: { model.setQuery(q: $0) }), prompt: copy.SEARCH)
             .navigationTitle(s.title).navigationBarTitleDisplayMode(.inline)
         }
         .onAppear { model.start() }
+        .holdsSheet(!s.query.isEmpty)
         .accessibilityIdentifier("delegations-sheet")
     }
 }

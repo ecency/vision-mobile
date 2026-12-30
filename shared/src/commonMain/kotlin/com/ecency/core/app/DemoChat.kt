@@ -439,6 +439,16 @@ class DemoChat(private val nowMillis: () -> Long) {
         emit("posted", channelId, buildJsonObject { put("post", postJson(p).toString()) })
     }
 
+    /** [who] joined [channelId] (tests): the notice about it. */
+    fun joinNotice(channelId: String, who: String) {
+        posts += Post("p${++seq}", channelId, who, "", nowMillis(), "system_join_channel", props = buildJsonObject { put("username", who) })
+    }
+
+    /** From now on no page of messages can be read (Swift debug runs: `-demoChat unreadable`). */
+    fun refusePages() {
+        refuse["/posts"] = 502 to "{}"
+    }
+
     /**
      * A long history in [channelId] (demo runs and tests): [read] messages older than everything seeded, the read
      * [LONG_MESSAGE] and a [LONG_REPLY] quoting it just before the viewer's last visit, and [unread] more after it, so

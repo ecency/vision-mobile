@@ -60,8 +60,6 @@ object CommunityCopy {
     val USERNAME_PLACEHOLDER: String get() = L.community.usernamePlaceholder
     val INVALID_USERNAME: String get() = L.community.invalidUsername
     val NO_MEMBERS: String get() = L.chats.noMembers
-    val MEMBERS_INCOMPLETE: String get() = L.community.membersIncomplete
-    val MEMBERS_LOAD_FAILED: String get() = L.community.membersLoadFailed
     val NO_ACTIVITIES: String get() = L.community.noActivities
     val CANCEL: String get() = L.alert.cancel
     val FAIL: String get() = L.alert.fail
@@ -335,7 +333,10 @@ data class CommunityMembersState(
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val endReached: Boolean = false,
+    /** The team or the first subscribers did not load. */
     val error: AppError? = null,
+    /** The next page did not load; the rows before it stay. */
+    val moreError: AppError? = null,
     /** A role change in flight, by account. */
     val saving: Set<String> = emptySet(),
     /** RN Alert "Fail!" with the error's message, until [CommunityMembersModel.dismissAlert]. */
@@ -344,14 +345,10 @@ data class CommunityMembersState(
     val headerTitle: String get() = CommunityCopy.membersTitle(title.ifEmpty { name })
 
     /** RN: an empty roster says "no members" only when nothing failed. */
-    val emptyText: String? get() = when {
-        loading || members.isNotEmpty() -> null
-        error != null -> CommunityCopy.MEMBERS_LOAD_FAILED
-        else -> CommunityCopy.NO_MEMBERS
-    }
+    val emptyText: String? get() = CommunityCopy.NO_MEMBERS.takeIf { !loading && members.isEmpty() && failed == null }
 
-    /** RN footer: a partially loaded roster must not read as complete. */
-    val footerNote: String? get() = if (error != null && members.isNotEmpty()) CommunityCopy.MEMBERS_INCOMPLETE else null
+    /** Shown with Retry ([CommunityMembersModel.retry]) in place of the rows, or under them: a partially loaded roster must not read as complete. */
+    val failed: AppError? get() = error ?: moreError
 }
 
 /**
@@ -364,8 +361,14 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
     private var team: List<com.ecency.core.api.community.TeamMember> = emptyList()
     private var subscribers: List<Subscriber> = emptyList()
     private var cursor: String? = null
-    private var patched: Map<String, String> = emptyMap()
+
+    /** A role given here, and when: [patched] holds it over the roster until a read shows it, or for a minute. */
+    private class GivenRole(val role: String, val at: Long)
+
+    private var given: Map<String, GivenRole> = emptyMap()
+    private val patched: Map<String, String> get() = given.mapValues { it.value.role }
     private var job: Job? = null
+    private val nextPage = NextPage(scope) { if (current.error == null) loadMore() }
 
     fun start() {
         if (job != null) return
@@ -374,22 +377,33 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
 
     fun refresh() = load(refresh = true)
 
+    /** What failed, once more: the list from its start, or only its next page. */
+    fun retry() {
+        if (current.moreError == null || current.error != null) return load(refresh = current.members.isNotEmpty())
+        setState { it.copy(moreError = null) }
+        loadMore()
+    }
+
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || cursor == null) return
+        if (nextPage.mustWait(job, reload = !s.loadingMore && s.members.isNotEmpty()) || s.endReached || cursor == null || s.moreError != null) return
         setState { it.copy(loadingMore = true) }
         job = scope.launch {
             try {
-                val page = env.communityApi.subscribers(name, cursor)
-                subscribers = subscribers + page.items
-                cursor = page.next
-                setState { it.copy(loadingMore = false, endReached = page.next == null) }
+                // past the pages whose accounts are all on the team, which has its rows already
+                for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
+                    val page = env.communityApi.subscribers(name, cursor)
+                    subscribers = subscribers + page.items
+                    cursor = page.next
+                    rebuild()
+                    if (page.next == null || current.members.size > s.members.size) break
+                }
+                setState { it.copy(loadingMore = false, endReached = cursor == null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(loadingMore = false, error = AppError.from(e, "communityMembers.loadMore")) }
+                setState { it.copy(loadingMore = false, moreError = AppError.from(e, "communityMembers.loadMore")) }
             }
-            rebuild()
         }
     }
 
@@ -418,7 +432,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
                     return@finish
                 }
                 env.communities.setRole(name, account, role.value, asUser = me)
-                patched = patched + (account to role.value)
+                given = given + (account to GivenRole(role.value, env.security.monotonicMillis()))
                 tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = it.saving - account) }
                 rebuild()
@@ -435,7 +449,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
 
     private fun load(refresh: Boolean) {
         job?.cancel()
-        setState { it.copy(loading = !refresh && it.members.isEmpty(), refreshing = refresh, error = null) }
+        setState { it.copy(loading = !refresh && it.members.isEmpty(), refreshing = refresh, loadingMore = false, error = null, moreError = null) }
         job = scope.launch {
             var failure: AppError? = null
             try {
@@ -457,10 +471,20 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
             } catch (e: Exception) {
                 failure = failure ?: AppError.from(e, "communityMembers.load")
             }
-            if (refresh) patched = emptyMap()
+            if (failure == null) forgetShown()
             setState { it.copy(loading = false, refreshing = false, error = failure) }
             rebuild()
         }
+    }
+
+    /**
+     * The roster was read: a role given here that it shows counts no longer over the next one (somebody else's change), nor
+     * one it still does not show after a minute. A roster that could not be read says nothing about them.
+     */
+    private fun forgetShown() {
+        val read = subscribers.associate { it.account to it.role } + team.associate { it.account to it.role }
+        val now = env.security.monotonicMillis()
+        given = given.filter { (account, it) -> read[account]?.ifEmpty { "guest" } != it.role && now - it.at <= RecentPostChanges.KEPT_MILLIS }
     }
 
     private fun rebuild() {
@@ -673,6 +697,7 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
     StateModel<CommunityActivitiesState>(CommunityActivitiesState(name, title), env.dispatchers) {
     private var cursor: String? = null
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
 
     fun start() {
         if (job != null) return
@@ -682,7 +707,8 @@ class CommunityActivitiesModel(private val env: AppEnvironment, val name: String
     fun refresh() = load(reset = true, refreshing = true)
 
     fun loadMore() {
-        if (job?.isActive == true || current.endReached || cursor == null || current.error != null) return
+        val s = current
+        if (nextPage.mustWait(job, reload = !s.loadingMore && s.items.isNotEmpty()) || s.endReached || cursor == null || s.error != null) return
         load(reset = false, refreshing = false)
     }
 

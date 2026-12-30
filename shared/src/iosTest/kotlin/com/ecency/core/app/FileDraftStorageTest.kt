@@ -1,10 +1,13 @@
 package com.ecency.core.app
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.Foundation.NSFileImmutable
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSISOLatin1StringEncoding
 import platform.Foundation.NSString
+import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
+import platform.Foundation.stringWithContentsOfFile
 import platform.Foundation.writeToFile
 import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSUUID
@@ -40,6 +43,29 @@ class FileDraftStorageTest {
         files.removeItemAtPath(path, error = null)
         files.createDirectoryAtPath(path, withIntermediateDirectories = false, attributes = null, error = null)
         assertFailsWith<IllegalStateException> { storage.read("alice", "reply:bob/post") }
+    }
+
+    /** What the device refuses to delete is no success: it is deleted at a later start ([LocalDrafts.finishClears]). */
+    @Test
+    fun aDeleteThatTheDeviceRefusesFails() {
+        for (who in listOf("alice", "bob", "carol")) storage.write(who, "new", who)
+        val files = NSFileManager.defaultManager
+        val file = "$directory/" + files.subpathsAtPath(directory)!!.map { it as String }
+            .single { it.endsWith(".json") && NSString.stringWithContentsOfFile("$directory/$it", encoding = NSUTF8StringEncoding, error = null) == "alice" }
+        fun locked(on: Boolean) = files.setAttributes(mapOf<Any?, Any?>(NSFileImmutable to on), ofItemAtPath = file, error = null)
+        locked(true)
+        assertFailsWith<IllegalStateException> { storage.clear("alice") }
+        assertFailsWith<IllegalStateException> { storage.clearAll(setOf("bob")) }
+        assertNull(storage.read("carol", "new"), "the others go all the same")
+        locked(false)
+        storage.clearAll(setOf("bob"))
+        assertNull(storage.read("alice", "new"))
+        assertEquals("bob", storage.read("bob", "new"))
+        storage.clearAll(emptySet())
+        assertNull(storage.read("bob", "new"))
+        // nothing there is nothing left
+        storage.clear("alice")
+        storage.clearAll(emptySet())
     }
 
     @Test

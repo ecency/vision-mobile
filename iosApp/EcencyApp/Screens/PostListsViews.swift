@@ -72,7 +72,7 @@ struct VotersView: View {
         }
         .listStyle(.plain)
         .themedList()
-        .searchable(text: $query)
+        .nameSearch(text: $query)
         .onChange(of: query) { _, q in voters.search(query: q) }
         .refreshable { voters.refresh() }
         .screenTitle(s.title)
@@ -118,7 +118,7 @@ struct ReblogsView: View {
         }
         .listStyle(.plain)
         .themedList()
-        .searchable(text: $query)
+        .nameSearch(text: $query)
         .onChange(of: query) { _, q in reblogs.search(query: q) }
         .refreshable { reblogs.refresh() }
         .safeAreaInset(edge: .bottom) {

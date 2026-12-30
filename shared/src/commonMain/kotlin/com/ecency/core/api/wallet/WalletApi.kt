@@ -282,7 +282,8 @@ class WalletApi(
     /** `database_api.find_vesting_delegation_expirations {account}`: undelegated VESTS in their cooldown. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun expiringDelegations(account: String): List<Delegation> = guarded {
-        client.call("database_api.find_vesting_delegation_expirations", buildJsonObject { put("account", account) }).obj()
+        // an answer without the list is not "none"
+        client.call("database_api.find_vesting_delegation_expirations", buildJsonObject { put("account", account) }, validate = { it.obj()?.get("delegations") is JsonArray }).obj()
             ?.get("delegations").arr().orEmpty().mapNotNull { e ->
                 val o = e.obj() ?: return@mapNotNull null
                 val v = o["vesting_shares"].obj()
@@ -425,7 +426,8 @@ class WalletApi(
     @Throws(Exception::class)
     suspend fun boostedUntil(username: String, account: String): String? {
         val result = privateApi.post("boosted-plus-account", username, buildJsonObject { put("account", account) })
-        if (result.status !in 200..299) return null
+        // without a boost the server answers {}: anything else says nothing about one
+        if (result.status !in 200..299) throw result.failure()
         return SafeJson.parseOrNull(result.body).obj()?.str("expires")
     }
 

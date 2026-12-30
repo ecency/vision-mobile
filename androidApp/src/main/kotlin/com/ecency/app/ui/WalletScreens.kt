@@ -359,8 +359,9 @@ fun AssetDetailsScreen(env: AppEnvironment, host: AppHost, model: AssetDetailsMo
                         }
                     }
                 }
-                if (state.pending.isNotEmpty()) {
+                if (state.pending.isNotEmpty() || state.requestsUnread) {
                     item(key = "pendingTitle") { SectionTitle(WalletCopy.PENDING_REQUESTS) }
+                    if (state.requestsUnread) item(key = "requestsUnread") { Box(Modifier.padding(horizontal = 16.dp)) { ReadFailedRow(WalletCopy.REQUESTS_UNREAD, "requestsUnread", model::retryRequests) } }
                     items(state.pending, key = { "p:" + it.key + it.textKey }) { row -> ActivityRow(env, host, row, state.expanded, model, pending = true, busy = state.busyKey == "order:${row.trxIndex}", push = push, decrypted = state.decryptedMemos[row.key]) }
                 }
                 if (state.activitiesEnabled) {
@@ -564,6 +565,7 @@ private fun DelegationsSheet(model: DelegationsModel, onUser: (String) -> Unit, 
             OutlinedTextField(value = state.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("delegationsSearch"))
             if (state.isLoading) LoadingBlock()
             state.error?.let { ErrorBlock(it, onRetry = model::refresh) }
+            if (state.expiringUnread && !state.isLoading) ReadFailedRow(WalletCopy.EXPIRING_UNREAD, "expiringUnread", model::refresh)
             LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
                 items(state.visible, key = { it.account }) { d ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("delegation:${d.account}"), verticalAlignment = Alignment.CenterVertically) {

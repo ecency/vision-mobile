@@ -304,8 +304,8 @@ class Navigator(
     }
 
     /** [open] for what comes from outside the app (a notification, a link, a widget): it shows in front ([RootSheets.giveWay]). */
-    fun openArrived(entry: NavEntry, loggedIn: Boolean) {
-        sheets.giveWay()
+    fun openArrived(entry: NavEntry, loggedIn: Boolean, chosen: Boolean = false) {
+        sheets.giveWay(chosen)
         open(entry, loggedIn)
     }
 

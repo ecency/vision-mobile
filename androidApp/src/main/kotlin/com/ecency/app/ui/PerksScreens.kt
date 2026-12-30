@@ -302,7 +302,7 @@ fun SpinGameScreen(env: com.ecency.core.app.AppEnvironment, model: SpinGameModel
                 if (s.showCounters) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(com.ecency.core.l10n.LocaleFormat.integer(s.gameRight.toLong()), fontSize = 40.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.testTag("spinCount"))
-                        Text(SpinCopy.SPIN_LEFT, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(top = 5.dp))
+                        Text(SpinCopy.spinsLeft(s.gameRight), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.darkGray, modifier = Modifier.padding(top = 5.dp))
                     }
                 }
             }

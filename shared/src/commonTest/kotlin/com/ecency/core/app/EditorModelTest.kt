@@ -52,7 +52,7 @@ class EditorModelTest {
     private val other = "spike-other"
 
     /** A scripted world: posts on chain, drafts on the server, and switches for failures. */
-    private inner class World(scope: TestScope) {
+    private inner class World(scope: TestScope, val storage: InMemoryDraftStorage = InMemoryDraftStorage()) {
         val posts = mutableMapOf<String, String>()
         val drafts = mutableListOf<JsonObject>()
         val schedules = mutableListOf<JsonObject>()
@@ -133,11 +133,13 @@ class EditorModelTest {
             ).toString()
         }
         var stripped = false
-        val storage = InMemoryDraftStorage()
 
         /** While true the lists answer 20 rows from the offset asked for, as the server pages them. */
         var paged = false
         val images = mutableListOf<JsonObject>()
+
+        /** While set, the read of a post (`bridge.get_post`) waits for it. */
+        var postGate: CompletableDeferred<Unit>? = null
 
         /** Holds the editor's RC read (the last part of its load) until completed. */
         var rcGate: CompletableDeferred<Unit>? = null
@@ -152,6 +154,7 @@ class EditorModelTest {
                 "condenser_api.broadcast_transaction" -> broadcastAnswer(req)
                 "bridge.get_discussion" -> if (readsDown) HttpResult(503, "") else FakeTransport.result(req, threadAnswer?.invoke() ?: "null")
                 "bridge.get_post" -> if (readsDown) HttpResult(503, "") else {
+                    postGate?.await()
                     val p = req.params.jsonObject
                     val k = "${p["author"]!!.jsonPrimitive.content}/${p["permlink"]!!.jsonPrimitive.content}"
                     posts[k]?.takeIf { k !in hivemindLags }?.let { FakeTransport.result(req, it) } ?: FakeTransport.result(req, "null")
@@ -291,6 +294,8 @@ class EditorModelTest {
         return entry(user, "my-first-post", "My first post", body)
             .replace("\"json_metadata\":{\"tags\":[\"ecency\",\"old\"],\"app\":\"peakd/1\",\"format\":\"markdown\"}", "\"json_metadata\":${Json.encodeToString(change(sent).toString())}")
     }
+
+    private val longText = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
 
     private fun opNames(ops: JsonArray) = ops.map { it.jsonArray[0].jsonPrimitive.content }
 
@@ -1649,11 +1654,11 @@ class EditorModelTest {
         m.retryLoad()
         testScheduler.advanceUntilIdle()
         assertEquals("a week of news", m.current.body)
-        // the list of such posts cannot be read or written: the text is kept all the same
+        // the list such posts are found by cannot be read or written: the text is kept all the same, and the editor says so
         refusing(w, "ownSlots") { true }
         m.setBody("a week of news, and more", TextSelection(24))
         testScheduler.advanceUntilIdle()
-        assertFalse(m.current.localSaveFailed)
+        assertTrue(m.current.localSaveFailed)
         assertEquals("a week of news, and more", w.app.env.localDrafts.load(user, slot)?.body)
     }
 
@@ -1997,6 +2002,179 @@ class EditorModelTest {
             assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done, "$case: ${w.app.env.ui.current.toast?.text}")
             assertEquals(sent, w.app.broadcasts().size, "$case: nothing is sent a second time")
         }
+    }
+
+    /**
+     * The answer to an edit was lost and its author corrects a word: whichever text the chain holds by now, the
+     * corrected one goes whole. A patch is made for one text, and on the other it can leave a paragraph in twice.
+     */
+    @Test
+    fun anEditCorrectedAfterItsAnswerWasLostIsSentWhole() = runTest {
+        for (wentIn in listOf(false, true)) {
+            val w = World(this)
+            val old = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
+            val key = "$user/my-first-post"
+            w.posts[key] = entry(user, "my-first-post", "My first post", old)
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+            val first = "$old One more sentense."
+            m.setBody(first, TextSelection(0))
+            w.broadcastAnswer = { req ->
+                if (wentIn) {
+                    w.land(req)
+                    w.posts[key] = JsonObject(Json.parseToJsonElement(w.posts.getValue(key)).jsonObject + ("body" to kotlinx.serialization.json.JsonPrimitive(first))).toString()
+                }
+                throw IllegalStateException("connection reset by peer")
+            }
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.done)
+            assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+            w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+            val corrected = "$old One more sentence."
+            m.setBody(corrected, TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(corrected, field(w.ops().last(), 0, "body"), "went in: $wentIn")
+            assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done, "went in: $wentIn")
+        }
+    }
+
+    private val sentense = "One more sentense. https://ecency.com/@alice/theirs"
+
+    /** An edit of a long post, with [sentense] at its end, whose update got no answer. */
+    private fun TestScope.triedEdit(w: World): EditorModel {
+        w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+        m.setBody("$longText $sentense", TextSelection(0))
+        w.broadcastAnswer = { throw IllegalStateException("connection reset by peer") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done)
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        w.app.env.ui.clear()
+        return m
+    }
+
+    /** The same edit again is the same transaction, though the title of a post it links to can only be read now: the chain takes it once. */
+    @Test
+    fun anEditSentAgainAfterALostAnswerIsTheSameTransaction() = runTest {
+        val w = World(this)
+        val m = triedEdit(w)
+        val first = w.app.broadcasts().last().params
+        assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+        w.posts["alice/theirs"] = entry("alice", "theirs", "Theirs", "body")
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(first, w.app.broadcasts().last().params)
+        assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "my-first-post")), m.current.done)
+    }
+
+    /** The post service is behind and shows the text from before: what another device wrote meanwhile stays. */
+    @Test
+    fun anEditIsNotSentOverATextWrittenElsewhereAfterItsAnswerWasLost() = runTest {
+        for (corrected in listOf(false, true)) {
+            val w = World(this)
+            val m = triedEdit(w)
+            val sent = w.app.broadcasts().size
+            w.contentAnswer = { TestApp.comments(it, entry(user, "my-first-post", "My first post", "$longText Written elsewhere.")) }
+            if (corrected) m.setBody("$longText One more sentence.", TextSelection(0))
+            val text = m.current.body
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, w.app.broadcasts().size, "corrected: $corrected")
+            assertTrue(w.toasts().single().contains("changed elsewhere"))
+            assertNull(m.current.done)
+            assertEquals(text, m.current.body)
+        }
+    }
+
+    @Test
+    fun anEditWaitsWhileNobodyCanSayWhatBecameOfTheOneBefore() = runTest {
+        val changed = entry(user, "my-first-post", "My first post", "$longText Written elsewhere.").replace("\"updated\":\"2026-10-01T00:00:00\"", "\"updated\":\"2026-10-09T00:00:00\"")
+        val unsure = listOf<(World) -> Unit>(
+            { w -> w.contentAnswer = { HttpResult(503, "") } },
+            { w -> w.readsDown = true },
+            // the post service knows of a change that the server asked for the text has not seen yet
+            { w -> w.contentAnswer = { TestApp.comments(it, entry(user, "my-first-post", "My first post", longText)) }; w.posts["$user/my-first-post"] = changed },
+            // the same after the lost edit went in
+            { w ->
+                val op = w.ops().last()[0].jsonArray[1].jsonObject
+                val mine = JsonObject(op + ("body" to kotlinx.serialization.json.JsonPrimitive("$longText $sentense"))).toString()
+                w.contentAnswer = { TestApp.comments(it, mine) }
+                w.posts["$user/my-first-post"] = changed
+            },
+        )
+        for ((i, way) in unsure.withIndex()) {
+            val w = World(this)
+            val m = triedEdit(w)
+            val sent = w.app.broadcasts().size
+            way(w)
+            m.setBody("$longText One more sentence.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, w.app.broadcasts().size, "case $i")
+            assertEquals(listOf(L.native.editor.couldNotCheckWhether), w.toasts(), "case $i")
+            assertNull(m.current.done, "case $i")
+            assertEquals("$longText One more sentence.", m.current.body)
+            // everything answers again
+            w.contentAnswer = null
+            w.readsDown = false
+            w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals("$longText One more sentence.", field(w.ops().last(), 0, "body"), "case $i")
+            assertNotNull(m.current.done, "case $i")
+        }
+    }
+
+    /** A signing window its writer closed sent nothing; only HiveSigner's own page may have sent the edit before it was closed. */
+    @Test
+    fun anEditAfterAClosedSigningWindowIsAPatchUnlessItMayHaveGoneOut() = runTest {
+        for (page in listOf(false, true)) for (corrected in listOf(false, true)) {
+            val w = World(this)
+            w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", longText)
+            // no token to post with
+            w.app.authBackend.refuse = true
+            val vault = KeyVault(w.app.store)
+            vault.save(if (page) VaultAccount(user, AuthType.HIVE_SIGNER) else VaultAccount(user, AuthType.ACTIVE_KEY, activeKey = GoldenVectors.WIF))
+            val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+            m.setBody("$longText One more sentense.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            val case = "page: $page, corrected: $corrected"
+            assertEquals(page, w.app.env.signing.current.prompt is SigningPrompt.HiveSignerHot, case)
+            assertNotNull(w.app.env.signing.current.prompt, case)
+            w.app.env.signing.cancel()
+            testScheduler.advanceUntilIdle()
+            assertNull(m.current.done, case)
+            assertFalse(m.current.isSending, case)
+            vault.save(VaultAccount(user, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$user"))
+            if (corrected) m.setBody("$longText One more sentence.", TextSelection(0))
+            m.submit()
+            testScheduler.advanceUntilIdle()
+            assertEquals(!page, field(w.ops().last(), 0, "body").startsWith("@@ -"), case)
+            assertNotNull(m.current.done, case)
+        }
+    }
+
+    /** Refused, the edit is not on chain: the next one is a patch again, which costs less. */
+    @Test
+    fun anEditCorrectedAfterARefusalIsStillAPatch() = runTest {
+        val w = World(this)
+        val old = "The quick brown fox jumps over the lazy dog. ".repeat(20).trim()
+        w.posts["$user/my-first-post"] = entry(user, "my-first-post", "My first post", old)
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+        m.setBody("$old One more sentense.", TextSelection(0))
+        w.broadcastAnswer = { FakeTransport.error(it, -32000, "Assert Exception: body is too odd") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(m.current.done)
+        w.broadcastAnswer = { FakeTransport.result(it, "{}") }
+        m.setBody("$old One more sentence.", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertTrue(field(w.ops().last(), 0, "body").startsWith("@@ -"))
+        assertNotNull(m.current.done)
     }
 
     @Test
@@ -2496,7 +2674,7 @@ class EditorModelTest {
             inner.write(account, slot, value)
         }
         override fun clear(account: String) = inner.clear(account)
-        override fun clearAll() = inner.clearAll()
+        override fun clearAll(except: Set<String>) = inner.clearAll(except)
     }
 
     /** Greptile and CodeRabbit on #3759: a read that fails when the editor shows again is no deleted draft: nothing is cleared. */
@@ -2555,6 +2733,27 @@ class EditorModelTest {
         editor.close()
         testScheduler.advanceUntilIdle()
         assertEquals("only in memory", w.app.env.localDrafts.load(user, LocalDrafts.reply("alice", "root"))?.body)
+    }
+
+    /** The app goes to the background while the device refuses the text: the editor says so on return and writes it next time. */
+    @Test
+    fun textTheDeviceRefusedInTheBackgroundIsSaidAndWrittenNextTime() = runTest {
+        val w = World(this)
+        val drafts = RefusingDrafts()
+        w.app.env.draftStorage = drafts
+        w.posts["alice/root"] = entry("alice", "root", "Root", "root body")
+        testScheduler.advanceUntilIdle()
+        val editor = w.newPost(this, EditorArgs(EditorKind.REPLY, "alice", "root"))
+        drafts.refuse = true
+        editor.setBody("only in memory", TextSelection(14))
+        editor.flush()
+        testScheduler.advanceUntilIdle()
+        assertTrue(editor.current.localSaveFailed)
+        drafts.refuse = false
+        editor.flush()
+        testScheduler.advanceUntilIdle()
+        assertEquals("only in memory", w.app.env.localDrafts.load(user, LocalDrafts.reply("alice", "root"))?.body)
+        assertFalse(editor.current.localSaveFailed)
     }
 
     /** Greptile on #3756: the editor's send whose answer was lost is asked about from the sheet, never sent again. */
@@ -2963,7 +3162,7 @@ class EditorModelTest {
         m.submit()
         testScheduler.advanceUntilIdle()
         val done = m.current.done as EditorDone.Published
-        assertEquals(true, w.app.env.recentReblogs.of(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
+        assertEquals(true, w.app.env.recentPostChanges.isReblogged(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
     }
 
     /** The trash button leaves an editor as a new one opens: no co-author, poll, planned time or reward of the old post. */
@@ -3917,7 +4116,7 @@ class EditorModelTest {
     fun aNewerLocalCopyWinsOverTheServerDraftAndDeadPlaceholdersAreSwept() = runTest {
         val w = World(this)
         w.drafts += Json.parseToJsonElement("""{"_id":"d7","title":"Server","body":"server body","tags":"a b","modified":"2026-10-06T11:00:00.000Z","meta":{}}""").jsonObject
-        LocalDrafts(w.storage, w.app.env.dispatchers).save(
+        LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }.save(
             user, LocalDrafts.draft("d7"),
             LocalDraft(title = "Local", body = "typed offline\n![](Uploading... a.jpg)\nmore", tags = listOf("a"), updated = TestApp.NOW, caret = 5),
         )
@@ -3951,7 +4150,7 @@ class EditorModelTest {
         w.drafts += Json.parseToJsonElement("""{"_id":"t1","title":"Template","body":"scaffold","tags":"","modified":"2026-10-06T11:30:00.000Z","meta":{"postTemplate":true,"templateName":"Weekly"}}""").jsonObject
         w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Draft one","body":"b","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
         w.schedules += Json.parseToJsonElement("""{"_id":"s1","title":"Later","body":"b","permlink":"later","tags_arr":["a"],"schedule":"2026-11-01T10:00:00+00:00","status":1}""").jsonObject
-        LocalDrafts(w.storage, w.app.env.dispatchers).save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Unsynced", updated = TestApp.NOW))
+        LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "Unsynced", updated = TestApp.NOW))
         val m = w.app.env.draftsModel(0)
         m.start()
         testScheduler.advanceUntilIdle()
@@ -4556,6 +4755,41 @@ class EditorModelTest {
 
     /** A picture taken in the app is nowhere else: a failed upload keeps it until it is sent again or given up. */
     @Test
+    fun aPostWaitsForAPictureThatIsStillBeingRead() = runTest {
+        val w = World(this)
+        w.app.env.imageTransport = FakeImageHost()
+        w.app.env.imageHost = "https://images.example"
+        val m = w.newPost(this)
+        w.fill(m, this)
+        assertTrue(m.current.canSubmit)
+        val uploads = w.app.env.uploadsModel(m)
+        val read = CompletableDeferred<Unit>()
+        uploads.launch {
+            read.await()
+            uploads.upload(listOf(image("photo.jpg")), insert = true)
+        }
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.canSubmit, "it would go out without the picture")
+        assertNotNull(m.leavingQuestion(uploads, w.app.env.videoUploadModel(m)))
+        read.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(m.current.canSubmit)
+        // one that cannot be read keeps nothing waiting
+        uploads.launch { }
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.canSubmit)
+        // the iPhone reads its pictures itself, two at a time here
+        val readings = List(2) { uploads.reading() }
+        assertFalse(m.current.canSubmit)
+        readings[0].close()
+        readings[0].close()
+        assertFalse(m.current.canSubmit, "the other one is not there yet")
+        readings[1].close()
+        assertTrue(m.current.canSubmit)
+    }
+
+    @Test
     fun aPictureWhoseUploadFailedCanBeSentAgain() = runTest {
         val w = World(this)
         val host = FakeImageHost()
@@ -4591,6 +4825,220 @@ class EditorModelTest {
         uploads.clearAlert()
         assertFalse(uploads.current.canRetry)
         assertNull(m.leavingQuestion(uploads, video))
+    }
+
+    /** A new start of the app over what [before] left on the device. */
+    private fun startedAgain(before: World, scope: TestScope, host: FakeImageHost = FakeImageHost()): World = World(scope, before.storage).also {
+        it.drafts += before.drafts
+        it.app.env.imageTransport = host
+        it.app.env.imageHost = "https://images.example"
+        it.app.env.uploadRetryDelay = { 1 }
+    }
+
+    /** A photo taken in the app is in no library: until its address is in the text, the next start offers it again. */
+    @Test
+    fun aPhotoTakenHereWhoseUploadEndedWithTheAppIsOfferedAgain() = runTest {
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val first = startedAgain(World(this), this, host)
+        val m = first.newPost(this)
+        first.fill(m, this, body = "text")
+        val running = first.app.env.uploadsModel(m)
+        running.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        assertEquals(1, host.requests.size)
+        m.close()
+        running.close()
+
+        val second = startedAgain(first, this)
+        val again = second.newPost(this)
+        val uploads = second.app.env.uploadsModel(again)
+        testScheduler.advanceUntilIdle()
+        assertEquals("text", again.current.body.trim())
+        assertNotNull(uploads.current.alert)
+        assertTrue(uploads.current.canRetry)
+        assertNotNull(again.leavingQuestion(uploads, second.app.env.videoUploadModel(again)))
+        uploads.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in again.current.body)
+
+        // in the text, and the text is on the device: it is not offered any more
+        val third = startedAgain(second, this)
+        val last = third.newPost(this)
+        val none = third.app.env.uploadsModel(last)
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in last.current.body)
+        assertNull(none.current.alert)
+        assertFalse(none.current.canRetry)
+    }
+
+    @Test
+    fun aPhotoItsWriterGaveUpIsNotOfferedAgain() = runTest {
+        val giveUp: List<(EditorModel, UploadsModel) -> Unit> = listOf(
+            { _, uploads -> uploads.clearAlert() },
+            { m, _ -> m.leave() },
+        )
+        for (way in giveUp) {
+            val host = FakeImageHost()
+            val first = startedAgain(World(this), this, host)
+            val m = first.newPost(this)
+            first.fill(m, this, body = "text")
+            val uploads = first.app.env.uploadsModel(m)
+            host.answers.add { HttpResult(500, "") }
+            uploads.uploadTaken(listOf(image("photo.jpg")))
+            testScheduler.advanceUntilIdle()
+            assertTrue(uploads.current.canRetry)
+            // the message still stands: the next start asks too
+            val asked = startedAgain(first, this)
+            val offered = asked.app.env.uploadsModel(asked.newPost(this))
+            testScheduler.advanceUntilIdle()
+            assertTrue(offered.current.canRetry)
+            way(m, uploads)
+            testScheduler.advanceUntilIdle()
+            assertTrue(first.storage.values.keys.none { "photo" in it }, first.storage.values.keys.toString())
+        }
+        // stopped while it uploads
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val w = startedAgain(World(this), this, host)
+        val uploads = w.app.env.uploadsModel(w.newPost(this))
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        uploads.cancelUploads()
+        testScheduler.runCurrent()
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
+    }
+
+    /** The system may end the app behind the camera: the photo is back before the text it was taken for is read. */
+    @Test
+    fun aPhotoThatComesBeforeItsTextIsInItOnceTheTextIsThere() = runTest {
+        for (kind in listOf(EditorKind.NEW_POST, EditorKind.EDIT_POST, EditorKind.REPLY)) {
+            val w = startedAgain(World(this), this)
+            w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"the text so far","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+            w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", "the text so far")
+            w.posts["alice/theirs"] = entry("alice", "theirs", "Theirs", "body")
+            val gate = CompletableDeferred<Unit>()
+            w.postGate = gate
+            w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts")) gate.await() }
+            val m = w.app.env.editorModel(
+                when (kind) {
+                    EditorKind.NEW_POST -> EditorArgs(kind, draftId = "d1")
+                    EditorKind.EDIT_POST -> EditorArgs(kind, user, "golden-post")
+                    else -> EditorArgs(kind, "alice", "theirs")
+                },
+            )
+            if (kind == EditorKind.REPLY) w.app.env.localDrafts.save(user, LocalDrafts.reply("alice", "theirs"), LocalDraft(body = "the text so far", updated = 1))
+            m.start()
+            val uploads = w.app.env.uploadsModel(m)
+            uploads.uploadTaken(listOf(image("photo.jpg")))
+            testScheduler.runCurrent()
+            assertTrue(m.current.loading, "$kind")
+            assertTrue(m.current.uploading > 0, "$kind: the post waits for it")
+            assertTrue(w.storage.values.keys.any { "photo" in it }, "$kind: on the device before anything is read")
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertTrue("the text so far" in m.current.body, "$kind: ${m.current.body}")
+            assertTrue("(https://images.example/photo.jpg)" in m.current.body, "$kind: ${m.current.body}")
+            assertEquals(0, m.current.uploading, "$kind")
+            assertTrue(w.storage.values.keys.none { "photo" in it }, "$kind: ${w.storage.values.keys}")
+        }
+    }
+
+    /** Its place in the text was gone by the time it got through: the photo is still there, and offered. */
+    @Test
+    fun aPhotoWhoseAddressDidNotGetIntoTheTextIsStillOffered() = runTest {
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val w = startedAgain(World(this), this, host)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        val uploads = w.app.env.uploadsModel(m)
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        m.setBody("another text", TextSelection(0))
+        host.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("another text", m.current.body)
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        assertTrue(uploads.current.canRetry)
+        uploads.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(w.storage.values.keys.none { "photo" in it })
+    }
+
+    /** Published without the photo that waited: it is nowhere else, so the next new post offers it, as a recording. */
+    @Test
+    fun aPhotoLeftOutOfAPublishedPostIsOfferedByTheNextNewPost() = runTest {
+        val host = FakeImageHost()
+        val w = startedAgain(World(this), this, host)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        val uploads = w.app.env.uploadsModel(m)
+        host.answers.add { HttpResult(500, "") }
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        m.close()
+        testScheduler.advanceUntilIdle()
+        val next = w.app.env.uploadsModel(w.newPost(this))
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.current.canRetry)
+        next.clearAlert()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
+    }
+
+    @Test
+    fun aPhotoGoesWithThePostThatIsSavedAsADraft() = runTest {
+        val host = FakeImageHost()
+        val first = startedAgain(World(this), this, host)
+        val m = first.newPost(this)
+        first.fill(m, this, body = "text")
+        val uploads = first.app.env.uploadsModel(m)
+        host.answers.add { HttpResult(500, "") }
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
+        val id = assertNotNull(m.current.draftId)
+
+        val second = startedAgain(first, this)
+        val new = second.app.env.uploadsModel(second.newPost(this))
+        val draft = second.app.env.uploadsModel(second.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = id)))
+        testScheduler.advanceUntilIdle()
+        assertFalse(new.current.canRetry)
+        assertTrue(draft.current.canRetry)
+    }
+
+    /** The address is only in memory while the device refuses the text: the photo stays until the text is kept. */
+    @Test
+    fun aPhotoStaysOnTheDeviceWhileTheTextWithItsAddressIsNot() = runTest {
+        val w = startedAgain(World(this), this)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        var refused = true
+        w.app.env.draftStorage = object : DraftStorage by w.storage {
+            override fun write(account: String, slot: String, value: String?) {
+                if (refused && slot == LocalDrafts.NEW_POST) throw IllegalStateException("disk full")
+                w.storage.write(account, slot, value)
+            }
+        }
+        val uploads = w.app.env.uploadsModel(m)
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(m.current.localSaveFailed)
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        // published with its address: nothing is left to offer
+        refused = false
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
     }
 
     /** Leaving asks while something uploads, and no saved draft ever holds the placeholder. */
@@ -4819,7 +5267,7 @@ class EditorModelTest {
     fun aRecoveryCopyFromAnOlderVersionOfThePostIsOfferedNotApplied() = runTest {
         val w = World(this)
         w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", "version two, edited elsewhere").replace("\"updated\":\"2026-10-01T00:00:00\"", "\"updated\":\"2026-10-03T00:00:00\"")
-        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers)
+        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }
         drafts.save(user, LocalDrafts.edit(user, "golden-post"), LocalDraft(title = "Title", body = "version one plus my unsaved words", updated = 1, baseUpdated = "2026-10-01T00:00:00"))
         val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
         assertEquals("version two, edited elsewhere", m.current.body, "the live post, not the stale copy")
@@ -4883,7 +5331,7 @@ class EditorModelTest {
     @Test
     fun logoutAndWipeRemoveLocalDrafts() = runTest {
         val w = World(this)
-        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers)
+        val drafts = LocalDrafts(w.storage, w.app.env.dispatchers) { w.app.env.prefs }
         drafts.save(user, LocalDrafts.NEW_POST, LocalDraft(title = "mine", updated = 1))
         drafts.save(user, LocalDrafts.reply("alice", "root"), LocalDraft(body = "reply", updated = 1))
         drafts.save(user, LocalDrafts.edit(user, "p"), LocalDraft(body = "recovery", updated = 1))

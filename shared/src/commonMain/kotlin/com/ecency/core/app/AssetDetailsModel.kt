@@ -59,6 +59,8 @@ data class AssetDetailsState(
     val aprText: String? = null,
     val actions: List<AssetAction> = emptyList(),
     val pending: List<CoinActivity> = emptyList(),
+    /** Open requests or schedules that no read has answered yet: [pending] and [recurrent] may lack some. */
+    val requestsUnread: Boolean = false,
     val activities: List<CoinActivity> = emptyList(),
     val activitiesEnabled: Boolean = true,
     val isLoading: Boolean = false,
@@ -121,6 +123,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     StateModel<AssetDetailsState>(AssetDetailsState(symbol), env.dispatchers) {
     /** The history's read: one at a time. */
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
 
     /** The open requests' and schedules' read, beside the history: paging does not wait for it. */
     private var requests: Job? = null
@@ -128,6 +131,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private var enginePage = 0
     private var raw = emptyList<CoinActivity>()
     private var started = false
+
+    /** The schedules answered once: a later failed read keeps what that one had. */
+    private var schedulesRead = false
 
     /**
      * The schedules ended and the orders cancelled here, by their chain id, and until when: a node a block behind lists them
@@ -138,6 +144,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     /** The open requests by kind, each as its last good read had them: a failed read is not "none". */
     private val open = mutableMapOf<String, List<CoinActivity>>()
+
+    /** The kinds of open requests, and the schedules, whose first good read is still to come after a failed one. */
+    private val unread = mutableSetOf<String>()
 
     /** When the history on screen began to be read ([Freshness.stamp]). */
     private var readAt = Long.MIN_VALUE
@@ -162,7 +171,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         }
         scope.launch {
             env.events.collect { e ->
-                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
+                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); unread.clear(); schedulesRead = false; ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
                 if (e is AppEvent.WalletSent && e.username == current.account) readAfterSend()
             }
         }
@@ -174,9 +183,16 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         load(refresh = true)
     }
 
+    fun retryRequests() {
+        val user = current.account ?: return
+        unread.clear()
+        setState { it.copy(requestsUnread = false) }
+        loadRequests(user)
+    }
+
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || !s.activitiesEnabled || s.isLoading) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.activities.isNotEmpty()) || s.endReached || !s.activitiesEnabled || s.isLoading) return
         job = scope.launch { page(first = false) }
     }
 
@@ -324,7 +340,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private fun loadRequests(user: String) {
         requests?.cancel()
         requests = scope.launch {
-            launch { loadPending(user) }
+            // none of them is in Hive Power
+            if (symbol != "HP") launch { loadPending(user) }
             if (symbol == "HIVE") launch { loadRecurrent(user) }
         }
     }
@@ -441,13 +458,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         val api = env.walletApi
         val asked = env.nowMillis()
         suspend fun read(kind: String, rows: suspend () -> List<CoinActivity>) {
-            open[kind] = try {
-                rows()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return ErrorReports.quiet(e, "assetDetails.requests")
-            }
+            open[kind] = request(kind, known = kind in open, rows) ?: return
         }
         kotlinx.coroutines.coroutineScope {
             launch {
@@ -486,6 +497,21 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         showPending()
     }
 
+    /** One read of [kind], null when it failed. That is said unless an earlier one is [known]: its rows stay then. */
+    private suspend fun <T : Any> request(kind: String, known: Boolean, read: suspend () -> T): T? {
+        val answer = try {
+            read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "assetDetails.requests")
+            null
+        }
+        if (answer != null || known) unread -= kind else unread += kind
+        setState { it.copy(requestsUnread = unread.isNotEmpty()) }
+        return answer
+    }
+
     private fun showPending() = setState {
         val rows = open.values.flatten().filterNot { r -> r.cancelable && r.trxIndex in cancelled }
         it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
@@ -495,8 +521,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     private suspend fun loadRecurrent(user: String) {
         val asked = env.nowMillis()
-        val list = runCatching { env.walletApi.recurrentTransfers(user) }.getOrNull() ?: return
+        val list = request(SCHEDULES, known = schedulesRead) { env.walletApi.recurrentTransfers(user) } ?: return
         if (current.account != user) return
+        schedulesRead = true
         ended.values.removeAll { it < asked }
         // RN: the HIVE summary counts HIVE schedules only
         showRecurrent(list.filter { r -> Vests.symbol(r.amount) == "HIVE" })
@@ -543,6 +570,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     }
 
     companion object {
+        private const val SCHEDULES = "schedules"
+
         /** RN ACTIVITIES_FETCH_LIMIT. */
         const val PAGE = 100
 
@@ -566,7 +595,7 @@ object RecurrentCopy {
 
     /** The question before a schedule ends. Names the amount too, as one person can have several schedules. */
     fun unsubscribe(username: String, amount: String) =
-        "${L.recurrent.unsubscribeConfirmation(username = username)}\n${TransferCopy.AMOUNT}: ${Bidi.inUi(amount)}"
+        "${L.native.recurrent.unsubscribeConfirmation(username = username)}\n${TransferCopy.AMOUNT}: ${Bidi.inUi(amount)}"
 
     fun deleteFailed(error: String) = L.recurrent.deleteFailed(error = error)
 
@@ -578,6 +607,8 @@ object RecurrentCopy {
 data class DelegationsState(
     val sheet: DetailsSheet,
     val rows: List<DelegationRow> = emptyList(),
+    /** The last read of the delegations on their way back failed: [rows] have none of them, or those of an earlier read. */
+    val expiringUnread: Boolean = false,
     val query: String = "",
     val isLoading: Boolean = false,
     val error: AppError? = null,
@@ -593,9 +624,22 @@ data class DelegationRow(val account: String, val hp: String, val date: String?,
 /** RN delegationsModal: outgoing (with the ones in their cooldown) or incoming delegations, searchable. */
 class DelegationsModel internal constructor(private val env: AppEnvironment, private val account: String, sheet: DetailsSheet) :
     StateModel<DelegationsState>(DelegationsState(sheet), env.dispatchers) {
+    /** As the last good read had them. */
+    private var expiring = emptyList<Delegation>()
+
     fun start() = refresh()
 
     fun setQuery(q: String) = setState { it.copy(query = q) }
+
+    private suspend fun readExpiring(): Boolean = try {
+        expiring = env.walletApi.expiringDelegations(account)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "delegations.expiring")
+        false
+    }
 
     fun refresh() {
         setState { it.copy(isLoading = true, error = null) }
@@ -603,7 +647,10 @@ class DelegationsModel internal constructor(private val env: AppEnvironment, pri
             try {
                 val rate = env.wallet.current.hivePerMVests.takeIf { it > 0 } ?: env.walletApi.hivePerMVests()
                 val list: List<Delegation> = if (current.sheet == DetailsSheet.OUTGOING_DELEGATIONS) {
-                    env.walletApi.outgoingDelegations(account) + runCatching { env.walletApi.expiringDelegations(account) }.getOrDefault(emptyList())
+                    val outgoing = env.walletApi.outgoingDelegations(account)
+                    val read = readExpiring()
+                    setState { it.copy(expiringUnread = !read) }
+                    outgoing + expiring
                 } else {
                     env.walletApi.incomingDelegations(account)
                 }

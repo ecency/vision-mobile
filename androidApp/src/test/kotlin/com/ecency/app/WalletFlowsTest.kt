@@ -108,7 +108,7 @@ class WalletFlowsTest {
         node.auth.rest = { r ->
             when {
                 r.url.endsWith("/wallet-api/portfolio-v2") -> HttpResult(200, portfolio)
-                r.url.contains("watchmen") -> HttpResult(200, "")
+                r.url.contains("watchmen") -> HttpResult(200, "spike-scam\n")
                 r.url.contains("/post-tips/") -> HttpResult(200, """{"meta":{"count":0,"totals":{}},"list":[]}""")
                 else -> null
             }
@@ -950,7 +950,7 @@ class WalletFlowsTest {
         until { exists("deleteSchedule") }
         compose.onNodeWithTag("deleteSchedule").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         until { exists("deleteScheduleConfirm") }
-        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("Stop the recurring transfer to spike-bob?\nAmount: 1.500 HIVE")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(node.broadcasts().isEmpty())
     }
 
@@ -974,7 +974,7 @@ class WalletFlowsTest {
         until { exists("recurrentDelete:spike-bob") && exists("recurrentDelete:spike-bob:7") }
         compose.onNodeWithTag("recurrentDelete:spike-bob:7").performClick()
         until { exists("detailsConfirm") }
-        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 2.000 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("Stop the recurring transfer to spike-bob?\nAmount: 2.000 HIVE")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(node.broadcasts().isEmpty())
         compose.onNodeWithTag("detailsConfirm").performClick()
         until { node.broadcasts().isNotEmpty() }
@@ -994,6 +994,42 @@ class WalletFlowsTest {
         until { exists("stakeConfirm") }
         assertEquals("Amount: 10.000 HP", text("continueSummary"))
         assertTrue(node.broadcasts().isEmpty())
+    }
+
+    @Test
+    fun whatAFormCouldNotReadIsSaidWithRetry() {
+        val answers = mutableMapOf<String, String>()
+        node.extra.let { base ->
+            node.extra = { m, r -> if (m == "condenser_api.get_withdraw_routes" || m == "condenser_api.find_recurrent_transfers") answers[m] else answers[m] ?: base?.invoke(m, r) }
+        }
+        val rest = node.auth.rest
+        var scams = 500
+        node.auth.rest = { r -> if (r.url.contains("watchmen")) HttpResult(scams, "spike-scam\n") else rest?.invoke(r) }
+        val navigator = Navigator(NavState().push(AppScreen.Transfer("withdraw_vesting", "HP", "hive")))
+        launch(navigator)
+        until { exists("routesUnread") }
+        answers["condenser_api.get_withdraw_routes"] = """[{"id":1,"from_account":"tester","to_account":"spike-bob","percent":2500,"auto_vest":false}]"""
+        compose.onNodeWithTag("routesUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("route:spike-bob") }
+        assertFalse(exists("routesUnread"))
+        answers["condenser_api.lookup_accounts"] = "{}"
+        compose.runOnUiThread { navigator.push(AppScreen.Transfer("delegate_vesting_shares", "HP", "hive", "spike-bob")) }
+        until { exists("recipientUnread") }
+        compose.runOnUiThread { navigator.pop() }
+        until { !exists("recipientUnread") }
+        compose.runOnUiThread { navigator.push(AppScreen.Transfer("transfer", "HIVE", "hive", "spike-bob")) }
+        until { exists("scamListUnread") && exists("recipientUnread") }
+        answers.remove("condenser_api.lookup_accounts")
+        compose.onNodeWithTag("recipientUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { !exists("recipientUnread") }
+        scams = 200
+        compose.onNodeWithTag("scamListUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { !exists("scamListUnread") }
+        compose.onNodeWithTag("schedule:DAILY").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("schedulesUnread") }
+        answers["condenser_api.find_recurrent_transfers"] = "[]"
+        compose.onNodeWithTag("schedulesUnread:retry").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { !exists("schedulesUnread") && !exists("schedulesLoading") }
     }
 
     @Test

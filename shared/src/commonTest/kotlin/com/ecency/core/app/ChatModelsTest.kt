@@ -34,6 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import com.ecency.core.l10n.L
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -81,7 +82,7 @@ class ChatFixture(
         users.forEach { vault.save(VaultAccount(it, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-$it")) }
         users.firstOrNull()?.let { vault.setCurrentUsername(it) }
         if (pin != null) PinLock(vault, 16).setPin(pin)
-        app.authBackend.rest = { request -> before?.invoke(request) ?: chat.http(request) ?: HttpResult(503, "{}") }
+        app.authBackend.rest = { request -> before?.invoke(request) ?: chat.http(request)?.let { it.copy(headers = it.headers + ("date" to serverDate())) } ?: HttpResult(503, "{}") }
         app.relay.chat = HasSocketFactory { chat.socket() }
         chat.moderates += moderates
         app.clock = { TestApp.NOW + scope.testScheduler.currentTime }
@@ -112,6 +113,19 @@ class ChatFixture(
         val previous = before
         before = { r -> snapshot?.takeIf { it.first === r }?.second?.also { snapshot = null } ?: previous?.invoke(r) }
         return release
+    }
+
+    /** The server's clock as its answers carry it ("06 Oct 2026 07:28:00 GMT"). */
+    private fun serverDate(): String {
+        val (day, time) = kotlin.time.Instant.fromEpochMilliseconds((app.clock() + serverAhead) / 1000 * 1000).toString().removeSuffix("Z").split("T")
+        val (year, month, date) = day.split("-")
+        val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        return "$date ${names[month.toInt() - 1]} $year $time GMT"
+    }
+
+    /** What the app said since the last look, oldest first. */
+    fun toasts(): List<String> = buildList {
+        while (true) { val t = env.ui.current.toast ?: break; add(t.text); env.ui.dismiss(t.id) }
     }
 
     fun idle() = scope.testScheduler.advanceUntilIdle()
@@ -570,6 +584,169 @@ class ChatsListTest {
     }
 
     @Test
+    fun whoMayWriteIsNotGuessedWhenItCannotBeRead() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.privacy = "none"
+        f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(502, "") else null }
+        val p = f.env.chat.privacyModel()
+        p.start()
+        assertFalse(p.current.loaded || p.current.failed, "not while it is read")
+        f.idle()
+        assertFalse(p.current.loaded)
+        assertTrue(p.current.failed)
+        f.before = null
+        p.start()
+        assertFalse(p.current.failed, "asked again")
+        f.idle()
+        assertTrue(p.current.loaded)
+        assertEquals(DmPrivacy.NONE, p.current.value)
+        // read again on a return: what was read stays when that fails
+        f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(502, "") else null }
+        p.start()
+        f.idle()
+        assertTrue(p.current.loaded)
+        assertFalse(p.current.failed)
+        assertEquals(DmPrivacy.NONE, p.current.value)
+        p.close()
+    }
+
+    /** An answer that names no choice the app knows is a choice that was not read. */
+    @Test
+    fun anUnknownAnswerAboutWhoMayWriteIsNotEveryone() = runTest {
+        for (answer in listOf("""{"privacy":"x"}""", "{}", "", "<html></html>")) {
+            val f = ChatFixture(this)
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/me/dm-privacy")) HttpResult(200, answer) else null }
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            assertTrue(p.current.failed && !p.current.loaded, "$answer: ${p.current}")
+            f.before = null
+            p.start()
+            f.idle()
+            assertTrue(p.current.loaded && !p.current.failed, answer)
+            p.close()
+        }
+    }
+
+    /** Before the choice was read there is nothing to choose from: the row has no value yet. */
+    @Test
+    fun whoMayWriteIsNotChosenBeforeItWasRead() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val read = f.holdNext { it.method == "GET" && it.url.endsWith("/me/dm-privacy") }
+        val p = f.env.chat.privacyModel()
+        p.start()
+        f.run(1)
+        p.select(DmPrivacy.NONE)
+        assertFalse(p.current.saving)
+        read.complete(Unit)
+        f.idle()
+        assertTrue(f.chatRequests().none { it.method == "PUT" })
+        assertEquals(DmPrivacy.ALL, p.current.value)
+        assertTrue(p.current.loaded)
+        p.close()
+    }
+
+    /** Settings closed and opened again while the choice is on its way: it shows that choice, or what is there when it did not go through. */
+    @Test
+    fun settingsOpenedDuringTheSaveShowTheChoice() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this)
+            f.start()
+            val first = f.env.chat.privacyModel()
+            first.start()
+            f.idle()
+            val answer = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { r -> if (r.method == "PUT") answer.await() }
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            first.select(DmPrivacy.NONE)
+            first.close()
+            f.run(1)
+            val again = f.env.chat.privacyModel()
+            again.start()
+            f.run(1)
+            assertEquals(DmPrivacy.NONE to true, again.current.value to again.current.loaded, "$fails: while it is saved")
+            assertTrue(again.current.saving)
+            again.select(DmPrivacy.FOLLOWERS)
+            answer.complete(Unit)
+            f.idle()
+            assertEquals(1, f.app.authBackend.sent.count { it.method == "PUT" }, "$fails: one at a time")
+            assertEquals(if (fails) DmPrivacy.ALL else DmPrivacy.NONE, again.current.value)
+            assertTrue(again.current.loaded && !again.current.saving && !again.current.failed, "$fails: ${again.current}")
+            assertEquals(listOf(if (fails) ChatPrivacyModel.FAILED else ChatPrivacyModel.UPDATED), f.toasts())
+            again.close()
+        }
+    }
+
+    /** What came of one account's choice is not said to the next one. */
+    @Test
+    fun aChoiceOfWhoMayWriteIsNotSaidToAnotherAccount() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
+            f.start()
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            val answer = CompletableDeferred<Unit>()
+            f.app.authBackend.gate = { r -> if (r.method == "PUT") answer.await() }
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            p.select(DmPrivacy.NONE)
+            f.run(1)
+            f.env.session.switchTo("spike-yan")
+            f.run(1)
+            f.toasts()
+            answer.complete(Unit)
+            f.run(1_000)
+            assertEquals(emptyList(), f.toasts(), "fails=$fails")
+            assertEquals(if (fails) "all" else "none", f.chat.privacy)
+            p.close()
+        }
+    }
+
+    /** The answer to a read that was on its way says what was there before the choice. */
+    @Test
+    fun aChoiceOfWhoMayWriteStaysWhateverWasReadBefore() = runTest {
+        for (answer in listOf("before the choice is saved", "after it")) {
+            val f = ChatFixture(this)
+            f.start()
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            val read = f.holdNext { it.method == "GET" && it.url.endsWith("/me/dm-privacy") }
+            p.start()
+            f.run(1)
+            p.select(DmPrivacy.NONE)
+            if (answer == "after it") f.run(1)
+            read.complete(Unit)
+            f.idle()
+            assertEquals("none", f.chat.privacy, answer)
+            assertEquals(DmPrivacy.NONE, p.current.value, answer)
+            assertFalse(p.current.saving, answer)
+            p.close()
+        }
+    }
+
+    /** Settings closed right after the choice: it is saved and said all the same. */
+    @Test
+    fun aChoiceOfWhoMayWriteIsSavedAfterSettingsClosed() = runTest {
+        for (fails in listOf(false, true)) {
+            val f = ChatFixture(this)
+            f.start()
+            if (fails) f.before = { r -> if (r.method == "PUT") HttpResult(502, "") else null }
+            val p = f.env.chat.privacyModel()
+            p.start()
+            f.idle()
+            p.select(DmPrivacy.NONE)
+            p.close()
+            f.idle()
+            assertEquals(if (fails) "all" else "none", f.chat.privacy)
+            assertEquals(if (fails) ChatPrivacyModel.FAILED else ChatPrivacyModel.UPDATED, f.env.ui.current.toast?.text)
+        }
+    }
+
+    @Test
     fun anAccountChangeDropsTheRowsAndPrivacyFollowsRn() = runTest {
         val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
         f.start()
@@ -660,6 +837,82 @@ class ChatThreadTest {
             }
         } finally {
             m.close()
+        }
+    }
+
+    /** The reader edits a message, reacts and takes a reaction back on another device: an open conversation follows, as it does for everybody else. */
+    @Test
+    fun whatTheReaderDoesOnAnotherDeviceShowsHere() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = thread(f, "ch-ecency", "O", "Ecency")
+        try {
+            m.setActive(true)
+            f.run(1)
+            m.setText("from this phone")
+            m.send()
+            f.run(1_000)
+            fun shown(text: String) = m.current.items.filterIsInstance<ChatMessageItem>().single { text in it.post.message }
+            val own = shown("from this phone")
+            assertTrue(own.own)
+            f.chat.edit("ch-ecency", own.id, "edited on the website")
+            f.run(1)
+            assertEquals(own.id, shown("edited on the website").id)
+            assertTrue(shown("edited on the website").edited)
+
+            val other = asked(m)
+            fun hearts() = m.current.items.filterIsInstance<ChatMessageItem>().single { it.id == other.id }.reactions.filter { it.emojiName == "heart" }
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER")
+            f.run(1)
+            assertEquals(1, hearts().single().count)
+            assertTrue(hearts().single().reacted)
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER", back = true)
+            f.run(1)
+            assertTrue(hearts().isEmpty())
+            // made here, told by the connection too: once
+            m.react(other, "heart")
+            f.run(1)
+            f.chat.react("ch-ecency", other.id, "heart", who = "VIEWER")
+            f.run(1)
+            assertEquals(1, hearts().single().count)
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
+    /** The card belongs to the link in the text: it never comes over a message box the link has left. */
+    @Test
+    fun theLinkCardDoesNotComeBackAfterTheMessageWasSent() = runTest {
+        val link = "https://ecency.com/@spike-alice/fake-post-1"
+        for (how in listOf("sent at once", "sent while the post is read", "read while it is sent", "taken out")) {
+            val f = ChatFixture(this)
+            f.start()
+            val m = thread(f, "ch-ecency", "O", "Ecency")
+            val post = CompletableDeferred<Unit>()
+            f.holdPosts = post
+            m.setText("see $link")
+            if (how != "sent at once") f.run(1_000)
+            when (how) {
+                "taken out" -> m.setText("see")
+                "read while it is sent" -> {
+                    val sent = f.holdNext { it.method == "POST" && it.url.endsWith("/posts") }
+                    m.send()
+                    f.run(1)
+                    post.complete(Unit)
+                    f.run(1)
+                    sent.complete(Unit)
+                }
+                else -> m.send()
+            }
+            f.run(1_000)
+            post.complete(Unit)
+            f.run(1_000)
+            assertNull(m.current.preview, how)
+            assertFalse(m.current.fetchingPreview, how)
+            assertEquals(if (how == "taken out") "see" else "", m.current.text, how)
+            m.close()
+            f.run(1)
         }
     }
 
@@ -1187,6 +1440,146 @@ class ChatThreadTest {
         }
     }
 
+    /** Nothing older is there to ask for in an empty conversation: its Retry reads it from the start, read before or not. */
+    @Test
+    fun theRetryOfAnEmptyConversationReadsItAgain() = runTest {
+        for (readBefore in listOf(true, false)) {
+            val f = ChatFixture(this)
+            f.start()
+            val posts = { r: com.ecency.core.auth.AuthHttpRequest -> r.method == "GET" && "/ch-ecency/posts" in r.url }
+            val none = { r: com.ecency.core.auth.AuthHttpRequest -> if (posts(r)) HttpResult(200, """{"posts":[]}""") else null }
+            val down = { r: com.ecency.core.auth.AuthHttpRequest -> if (posts(r)) HttpResult(502, "") else null }
+            f.before = if (readBefore) none else down
+            val m = openedByLink(f, "ch-ecency")
+            try {
+                assertEquals(emptyList(), m.current.items)
+                f.before = down
+                if (readBefore) {
+                    assertNull(m.current.error)
+                    m.refresh()
+                    f.run(1)
+                }
+                assertTrue(m.current.error.orEmpty().startsWith("Request failed (502)"), "${m.current.error}")
+                m.retryOlder()
+                assertTrue(m.current.isLoading, "a spinner in its place")
+                f.run(1)
+                assertNotNull(m.current.error, "read before $readBefore")
+                f.before = null
+                m.retryOlder()
+                f.run(1)
+                assertNull(m.current.error, "read before $readBefore")
+                assertTrue(m.current.items.isNotEmpty(), "read before $readBefore")
+            } finally {
+                f.before = null
+                m.close()
+                f.run(1)
+            }
+        }
+    }
+
+    /** The messages stay, so a line above them says that they are not what the chat has now. */
+    @Test
+    fun aRefreshThatFailedIsSaidOverTheMessages() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            val shown = texts(m)
+            assertNull(m.current.refreshError)
+            f.before = { r -> if (r.method == "GET" && "/ch-ecency/posts" in r.url) HttpResult(502, "") else null }
+            m.refresh()
+            assertNull(m.current.refreshError, "not while it is read")
+            f.run(1)
+            assertEquals(shown, texts(m))
+            assertTrue(m.current.refreshError.orEmpty().startsWith("Request failed (502)"), "${m.current.refreshError}")
+            assertNull(m.current.olderError)
+            // the chat signs the reader in no more: its own words
+            f.before = { r ->
+                when {
+                    r.url.endsWith("/bootstrap") -> HttpResult(403, """{"error":"This name is reserved."}""")
+                    "/api/mattermost/" in r.url -> HttpResult(401, """{"error":"unauthorized"}""")
+                    else -> null
+                }
+            }
+            m.refresh()
+            f.run(1)
+            assertEquals("This name is reserved.", m.current.refreshError)
+            f.before = null
+            m.refresh()
+            f.run(1)
+            assertNull(m.current.refreshError)
+        } finally {
+            f.before = null
+            m.close()
+            f.run(1)
+        }
+    }
+
+    /** The end of the messages loaded so far says why it is the end, and is asked for again only by its Retry. */
+    @Test
+    fun aPageBeforeThatFailedHasItsOwnRetry() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.pageSize = 16
+        repeat(40) { f.chat.incoming("ch-ecency", "said $it"); f.run(1_000) }
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            val shown = texts(m)
+            var asked = 0
+            var down = true
+            f.before = { r -> if ("posts?before=" in r.url) { asked++; if (down) HttpResult(502, "") else null } else null }
+            m.loadMore()
+            f.run(1)
+            assertEquals(1, asked)
+            assertTrue(m.current.olderError.orEmpty().startsWith("Request failed (502)"), "${m.current.olderError}")
+            assertNull(m.current.refreshError, "the newest messages are as they were read")
+            assertEquals(shown, texts(m))
+            repeat(3) { m.loadMore(); f.run(1) }
+            assertEquals(1, asked, "the end of the list in view asks for nothing by itself now")
+            down = false
+            m.retryOlder()
+            f.run(1)
+            assertEquals(2, asked)
+            assertNull(m.current.olderError)
+            assertTrue(texts(m).size > shown.size)
+            // a refresh starts over: the page before can be asked for again
+            down = true
+            m.loadMore()
+            f.run(1)
+            assertNotNull(m.current.olderError)
+            m.refresh()
+            f.run(1)
+            assertNull(m.current.olderError)
+        } finally {
+            f.before = null
+            m.close()
+            f.run(1)
+        }
+    }
+
+    /** Older "joined" notices go into the row that is there already: nothing new comes into view, so nothing would ask for the page before. */
+    @Test
+    fun noticesThatAddNoRowDoNotEndTheHistory() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        f.chat.pageSize = 16
+        repeat(40) { f.chat.joinNotice("ch-ecency", "spike-dave"); f.run(1_000) }
+        repeat(20) { f.chat.incoming("ch-ecency", "said $it"); f.run(1_000) }
+        val m = openedByLink(f, "ch-ecency")
+        try {
+            // the oldest rows: four messages and the first notices
+            m.loadMore()
+            f.run(1)
+            assertIs<ChatJoinGroupItem>(m.current.items.last())
+            m.loadMore()
+            f.run(1)
+            assertTrue(texts(m).any { "Another" in it }, "${texts(m)}")
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** A 403 or 404 without a word of the chat comes from something on the way: a failure like any other, it says nothing about who is in the channel. */
     @Test
     fun aRefusalWithoutAWordOfTheChatIsAFailure() = runTest {
@@ -1248,7 +1641,7 @@ class ChatThreadTest {
                 assertNull(m.current.join, what)
                 assertEquals(shown, texts(m), what)
                 // a return reads quietly, as after any failure
-                assertEquals(said.takeIf { how != "a return" }, m.current.error, what)
+                assertEquals(said.takeIf { how != "a return" }, if (how == "a page before") m.current.olderError else m.current.refreshError, what)
                 assertFalse(m.current.isLoading || m.current.isRefreshing, what)
                 assertEquals(emptyList(), changes(f, "ch-ecency").filter { it.endsWith("/join") }, what)
             } finally {
@@ -1490,6 +1883,41 @@ class ChatThreadTest {
         }
     }
 
+    /** Only the channel says that nobody can join it: a refused sign-in, or a refusal without a word of the chat, can be tried again. */
+    @Test
+    fun aRefusedSignInDoesNotTakeTheJoinButtonAway() = runTest {
+        val f = ChatFixture(this)
+        f.start()
+        val m = openedByLink(f)
+        try {
+            for (status in listOf(400, 403, 404)) {
+                f.before = { r ->
+                    when {
+                        r.url.endsWith("/join") -> HttpResult(401, """{"error":"session expired"}""")
+                        r.url.endsWith("/bootstrap") -> HttpResult(status, """{"error":"sign in again"}""")
+                        else -> null
+                    }
+                }
+                m.join()
+                f.run(1)
+                assertEquals(ChatJoin.ASK, m.current.join, "sign-in refused with $status")
+                assertEquals("sign in again", m.current.error, "sign-in refused with $status")
+                f.before = { r -> if (r.url.endsWith("/join")) HttpResult(status, "<html>Forbidden</html>") else null }
+                m.join()
+                f.run(1)
+                assertEquals(ChatJoin.ASK, m.current.join, "no word of the chat, $status")
+                assertNotNull(m.current.error, "no word of the chat, $status")
+            }
+            f.before = null
+            m.join()
+            f.run(1)
+            assertNull(m.current.join)
+        } finally {
+            m.close()
+            f.run(1)
+        }
+    }
+
     /** A refused session is no question to join, and neither is a server that fails. */
     @Test
     fun onlyAChannelThatRefusesTheReaderAsksThemToJoin() = runTest {
@@ -1652,6 +2080,88 @@ class ChatThreadTest {
         f.run(1)
         assertTrue(list.current.rows.any { it.title == "Hive Devs" })
         list.close()
+    }
+
+    /** What was read counts as read, also when the chat did not hear of it while the conversation was open. */
+    @Test
+    fun aConversationReadWhileTheChatDidNotAnswerIsMarkedAsReadLater() = runTest {
+        for (how in listOf("refused", "left before the answer", "joined and left")) {
+            val id = if (how == "joined and left") "ch-public" else "ch-ecency"
+            val f = ChatFixture(this)
+            f.start()
+            val unread = f.env.badges.current.chats
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val answer = CompletableDeferred<Unit>()
+            if (how == "left before the answer") f.app.authBackend.gate = { r -> if (r.url.endsWith("/$id/view")) answer.await() }
+            if (how == "joined and left") f.app.authBackend.gate = { r -> if (r.url.endsWith("/$id/join")) answer.await() }
+            val m = openedByLink(f, id)
+            if (how == "joined and left") m.join()
+            f.run(1)
+            m.close()
+            f.run(1)
+            answer.complete(Unit)
+            f.run(1_000)
+            f.app.authBackend.gate = null
+            if (how != "joined and left") assertEquals(unread, f.env.badges.current.chats, how)
+            f.before = null
+            val asked = changes(f, id).size
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(listOf("POST channels/$id/view"), changes(f, id).drop(asked), how)
+            if (how != "joined and left") assertTrue(f.env.badges.current.chats < unread, "$how: ${f.env.badges.current.chats} of $unread")
+            // once
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(asked + 1, changes(f, id).size, how)
+        }
+    }
+
+    /** Until when a channel was read is the chat's time: a phone whose clock is ahead or behind counts nothing else as read. */
+    @Test
+    fun whatCameAfterAJoinStaysUnreadWhateverThePhonesClock() = runTest {
+        for (serverAhead in listOf(-3_600_000L, 0L, 3_600_000L)) for (newer in listOf(false, true)) {
+            val what = "ahead by $serverAhead, newer message: $newer"
+            val f = ChatFixture(this)
+            f.serverAhead = serverAhead
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val m = openedByLink(f)
+            m.join()
+            m.close()
+            f.run(5_000)
+            assertEquals("POST channels/ch-public/join", changes(f).first(), what)
+            if (newer) f.chat.incoming("ch-public", "nobody has seen this")
+            f.before = null
+            val asked = changes(f).size
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(if (newer) emptyList() else listOf("POST channels/ch-public/view"), changes(f).drop(asked), what)
+        }
+    }
+
+    /** To mark a conversation as read counts for all of it: with a message nobody has seen yet it stays unread. */
+    @Test
+    fun aConversationWithNewerMessagesIsNotMarkedAsReadLater() = runTest {
+        for (how in listOf("a newer message", "the account left")) {
+            val f = ChatFixture(this, users = listOf(ChatFixture.USER, "spike-yan"))
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val m = openedByLink(f, "ch-ecency")
+            m.close()
+            f.run(1_000)
+            if (how == "a newer message") f.chat.incoming("ch-ecency", "nobody has seen this") else {
+                f.env.session.logout(ChatFixture.USER)
+                f.run(1)
+            }
+            f.before = null
+            val asked = changes(f, "ch-ecency").size
+            repeat(2) {
+                f.env.chat.onForeground()
+                f.run(1_000)
+            }
+            assertEquals(asked, changes(f, "ch-ecency").size, how)
+            if (how == "a newer message") assertTrue(f.env.badges.current.chats > 0)
+        }
     }
 
     @Test
@@ -2349,9 +2859,7 @@ class ChatThreadTest {
     private fun writes(f: ChatFixture) = f.chatRequests().filter { it.method != "GET" && "/posts" in it.url }
 
     /** Every toast shown so far, oldest first; they are gone then. */
-    private fun toasts(f: ChatFixture): List<String> = buildList {
-        while (true) { val t = f.env.ui.current.toast ?: break; add(t.text); f.env.ui.dismiss(t.id) }
-    }
+    private fun toasts(f: ChatFixture): List<String> = f.toasts()
 
     /** What can be done to a message, by name: each on a conversation just opened. */
     private val messageWrites: List<Pair<String, (ChatThreadModel) -> Unit>> = listOf(
@@ -2721,7 +3229,7 @@ class ChatThreadTest {
             f.before = { r -> if (r.url.contains("/posts") && r.url.contains("before=")) HttpResult(502, "") else null }
             m.openQuote(older)
             f.idle()
-            assertNotNull(m.current.error, "the older page failed")
+            assertNotNull(m.current.olderError, "the older page failed")
             f.before = null
             m.openQuote(older)
             f.idle()

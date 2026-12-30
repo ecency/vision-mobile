@@ -3,6 +3,7 @@ package com.ecency.core.app
 import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.broadcast.JsJson
 import com.ecency.core.api.rpc.HttpResult
+import com.ecency.core.api.wallet.AssetLayer
 import com.ecency.core.hive.KeyRole
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
@@ -44,6 +45,9 @@ class ManageAssetsTest {
     }
 
     private fun WalletWorld.chainTokens(tokens: String) = row("""{"profile":{"name":"Spike","tokens":[$tokens]}}""")
+
+    /** A tap on the row of [symbol]. */
+    private fun ManageAssetsModel.toggle(symbol: String) = toggle((current.selected + current.available).first { it.symbol == symbol })
 
     private fun WalletWorld.opened(scope: TestScope): ManageAssetsModel = env.manageAssetsModel().also {
         it.start()
@@ -177,6 +181,43 @@ class ManageAssetsTest {
         assertEquals(listOf(bnb, leo), w2.writtenTokens())
     }
 
+    @Test
+    fun aTokenSwitchedOffAndOnHereIsWrittenThoughItWasRemovedElsewhere() = runTest {
+        val w = world(this)
+        val m = w.opened(this)
+        m.toggle("LEO")
+        m.toggle("LEO")
+        w.chainTokens(bnb)
+        m.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb, leo), w.writtenTokens())
+    }
+
+    /** A coin and a side chain token can have one name: each is its own row, and a tap switches the one it is on. */
+    @Test
+    fun aCoinAndATokenOfOneNameAreSwitchedApart() = runTest {
+        val token = bnb.replace("CHAIN", "ENGINE").replace(""","address":"0xabc"""", "")
+        val w = world(this, "[$bnb,$token]")
+        val m = w.opened(this)
+        val (coin, side) = m.current.selected
+        assertEquals(listOf(AssetLayer.CHAIN, AssetLayer.ENGINE), listOf(coin.layer, side.layer))
+        assertTrue(coin.key != side.key)
+        m.toggle(side)
+        assertEquals(listOf(coin), m.current.selected)
+        m.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb), w.writtenTokens())
+        // a coin that is not shown is offered beside the token of its name, and picked as itself
+        val hidden = bnb.replace("true", "false")
+        val w2 = world(this, "[$hidden,$token]")
+        val m2 = w2.opened(this)
+        m2.toggle(m2.current.available.single { it.symbol == "BNB" })
+        assertEquals(listOf(AssetLayer.ENGINE, AssetLayer.CHAIN), m2.current.selected.map { it.layer })
+        m2.confirm()
+        advanceUntilIdle()
+        assertEquals(listOf(bnb, token), w2.writtenTokens())
+    }
+
     /** The balances list a Hive Engine token of the same symbol: the external wallet stays the one that is shown. */
     @Test
     fun anExternalWalletStaysOneWhenATokenHasItsSymbol() = runTest {
@@ -197,10 +238,24 @@ class ManageAssetsTest {
         val picked = m.current.selected.single()
         assertEquals("BNB", picked.name)
         assertEquals(null, picked.iconUrl)
-        assertEquals(listOf("BEE", "LEO"), m.current.available.map { it.symbol }.sorted())
-        // nor when the portfolio cannot be read
+        // the account's own coin of that name is a row of its own
+        assertEquals(listOf("CHAIN:BNB", "ENGINE:BEE", "ENGINE:LEO"), m.current.available.map { "${it.layer}:${it.symbol}" }.sorted())
+    }
+
+    /** The tokens to add come from the balances: without them the list would be short without a word. */
+    @Test
+    fun balancesThatCannotBeReadAreAnErrorWithARetry() = runTest {
+        val w = world(this, "[$bnb]")
+        val portfolio = w.http.getValue("/wallet-api/portfolio-v2")
         w.http["/wallet-api/portfolio-v2"] = { HttpResult(500, "") }
-        assertEquals(listOf("BEE"), w.opened(this).current.available.map { it.symbol })
+        val m = w.opened(this)
+        assertNothingToSave(w, m, this)
+        w.chainTokens(bnb)
+        w.http["/wallet-api/portfolio-v2"] = portfolio
+        m.retry()
+        advanceUntilIdle()
+        assertNull(m.current.loadError)
+        assertEquals(listOf("LEO"), m.current.available.map { it.symbol })
     }
 
     /** A profile only in the old json_metadata moves along: hivemind reads nothing of it once a posting one exists. */

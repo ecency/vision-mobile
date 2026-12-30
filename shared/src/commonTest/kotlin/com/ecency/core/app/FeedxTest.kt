@@ -1,6 +1,8 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.FakeTransport
+import com.ecency.core.api.model.ModerationReason
+import com.ecency.core.api.AccountPostsSort
 import com.ecency.core.api.Fixtures.entry
 import com.ecency.core.api.RankedSort
 import com.ecency.core.api.Sent
@@ -552,7 +554,11 @@ class FeedxTest {
     /** Follow in the author sheet and swiped away at once: the follow is sent and said all the same. */
     @Test
     fun aQuickProfileFollowGoesThroughWhenTheSheetIsClosedAtOnce() = runTest {
-        val app = TestApp(this, handler = reads())
+        val base = reads()
+        // the mute was taken back elsewhere: the chain has none, the app's list still does
+        val app = TestApp(this, handler = { req ->
+            if (req.method == "bridge.get_relationship_between_accounts") FakeTransport.result(req, """{"follows":false,"ignores":false}""") else base(req)
+        })
         app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(200, "{}") else null }
         signedIn(app)
         app.env.setAuthorMuted("alice", true)
@@ -598,6 +604,128 @@ class FeedxTest {
         assertFalse(quick.current.actionRunning)
         assertNull(app.env.ui.current.toast)
         quick.close()
+    }
+
+    /** What a moderator does to a post in a list shows on its card at once, and its menu offers the way back. */
+    @Test
+    fun aPostAModeratorMutesOrPinsShowsItInTheList() = runTest {
+        val app = TestApp(this, handler = reads(team = """[["${TestApp.USER}","mod",""]]"""))
+        signedIn(app)
+        val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive-100001"))
+        feed.start()
+        testScheduler.advanceUntilIdle()
+        fun card() = feed.current.items.single { it.author == "bob" }
+        fun held() = feed.post(card())!!
+        suspend fun offered() = app.env.postActions.menu(held(), PostMenuContext())
+        assertFalse(card().isMuted || card().isPinned)
+
+        app.env.postActions.confirm(PostMenuItem.MUTE_POST, held(), TestApp.USER, "off topic")
+        testScheduler.advanceUntilIdle()
+        assertTrue(card().isMuted)
+        assertEquals(ModerationReason.MOD_MUTED, held().moderationReason)
+        assertNotNull(card().mutedText)
+        assertTrue(PostMenuItem.UNMUTE_POST in offered() && PostMenuItem.MUTE_POST !in offered())
+        app.env.postActions.confirm(PostMenuItem.UNMUTE_POST, held(), TestApp.USER, "fine")
+        testScheduler.advanceUntilIdle()
+        assertFalse(card().isMuted)
+        assertNull(card().mutedText)
+
+        app.env.postActions.select(PostMenuItem.PIN_COMMUNITY, held())
+        testScheduler.advanceUntilIdle()
+        assertTrue(card().isPinned)
+        assertTrue(PostMenuItem.UNPIN_COMMUNITY in offered() && PostMenuItem.PIN_COMMUNITY !in offered())
+        app.env.postActions.select(PostMenuItem.UNPIN_COMMUNITY, held())
+        testScheduler.advanceUntilIdle()
+        assertFalse(card().isPinned)
+        assertEquals(listOf("one", "two"), feed.current.items.map { it.key.permlink }, "nothing else changed")
+        feed.close()
+    }
+
+    /** A page asked for before a moderator's change, or answered by a node behind it, does not take it back; later the node says how it is. */
+    @Test
+    fun whatAModeratorDidStaysOverAPageFromBeforeIt() = runTest {
+        for (how in listOf("a refresh", "a quiet refresh")) {
+            val base = reads(team = """[["${TestApp.USER}","mod",""]]""")
+            var held: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+            val app = TestApp(this, handler = { req ->
+                if (req.method == "bridge.get_ranked_posts") held?.await()
+                base(req)
+            })
+            signedIn(app)
+            val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive-100001"))
+            feed.start()
+            testScheduler.advanceUntilIdle()
+            fun card() = feed.current.items.single { it.author == "bob" }
+            suspend fun offered() = app.env.postActions.menu(feed.post(card())!!, PostMenuContext())
+            // not until idle: the held read would run into its time limit
+            fun aMoment() {
+                testScheduler.advanceTimeBy(500)
+                testScheduler.runCurrent()
+            }
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            held = gate
+            if (how == "a refresh") feed.refresh() else {
+                app.env.freshness.onBackground()
+                app.monotonic += 60 * 60_000L
+                app.env.freshness.onForeground()
+                feed.start()
+            }
+            aMoment()
+            app.env.postActions.confirm(PostMenuItem.MUTE_POST, feed.post(card())!!, TestApp.USER, "off topic")
+            aMoment()
+            app.env.postActions.select(PostMenuItem.PIN_COMMUNITY, feed.post(card())!!)
+            aMoment()
+            assertTrue(card().isMuted && card().isPinned, how)
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertTrue(card().isMuted, "$how asked for before it: muted")
+            assertTrue(card().isPinned, "$how asked for before it: pinned")
+            assertNotNull(card().mutedText)
+            app.monotonic += 30_000
+            feed.refresh()
+            testScheduler.advanceUntilIdle()
+            assertTrue(card().isMuted && card().isPinned, "$how: a node behind it")
+            assertTrue(offered().containsAll(listOf(PostMenuItem.UNMUTE_POST, PostMenuItem.UNPIN_COMMUNITY)), how)
+            // the post itself, as a node behind it shows it
+            val read = app.env.postActions.menu(post(entry("bob", "two")), PostMenuContext())
+            assertTrue(read.containsAll(listOf(PostMenuItem.UNMUTE_POST, PostMenuItem.UNPIN_COMMUNITY)), how)
+            // by then it is what somebody did elsewhere since
+            app.monotonic += 31_000
+            feed.refresh()
+            testScheduler.advanceUntilIdle()
+            assertFalse(card().isMuted || card().isPinned, "$how: a minute later")
+            assertTrue(offered().containsAll(listOf(PostMenuItem.MUTE_POST, PostMenuItem.PIN_COMMUNITY)), how)
+            feed.close()
+        }
+    }
+
+    /** A reblog taken back leaves the reader's own blog at once, also while a node still lists it; nobody else's list. */
+    @Test
+    fun aReblogTakenBackLeavesTheOwnBlog() = runTest {
+        val base = reads(reblogged = listOf(TestApp.USER))
+        val app = TestApp(this, handler = { req ->
+            if (req.method == "bridge.get_account_posts") FakeTransport.result(req, "[${entry(TestApp.USER, "one")},${entry("bob", "two")}]") else base(req)
+        })
+        signedIn(app)
+        val own = app.env.feedModel(FeedSource.Account(TestApp.USER, AccountPostsSort.BLOG))
+        val other = app.env.feedModel(FeedSource.Account("carol", AccountPostsSort.BLOG))
+        for (f in listOf(own, other)) f.start()
+        testScheduler.advanceUntilIdle()
+        fun FeedModel.rows() = current.items.map { it.key.permlink }
+        assertEquals(listOf("one", "two"), own.rows())
+        app.env.postActions.select(PostMenuItem.UNDO_REBLOG, own.post(own.current.items.last())!!)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one"), own.rows())
+        own.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one"), own.rows(), "a node that still lists it")
+        assertEquals(listOf("one", "two"), other.rows())
+        // reblogged again: it is back with the next read
+        app.env.recentPostChanges.reblogged(TestApp.USER, PostKey("bob", "two"), reblogged = true)
+        own.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("one", "two"), own.rows())
+        for (f in listOf(own, other)) f.close()
     }
 
     @Test
@@ -1458,6 +1586,54 @@ class FeedxTest {
         assertTrue(model.current.visible && model.current.following)
         val sent = app.authBackend.sent.single { it.url.contains("favorite-tags") }
         assertEquals(json("""{"tag":"photography","code":"token-${TestApp.USER}"}"""), json(sent.body!!))
+        model.close()
+    }
+
+    /** Tapped and left at once: the tag is followed, and the user reads it. */
+    @Test
+    fun aTagIsFollowedWhenItsScreenIsLeftAtOnce() = runTest {
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/favorite-tags-check") -> HttpResult(200, "false")
+                r.url.endsWith("/private-api/favorite-tags-add") -> HttpResult(200, "{}")
+                else -> null
+            }
+        }
+        signedIn(app)
+        val model = app.env.tagFollowModel("photography")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.authBackend.sent.count { it.url.endsWith("/private-api/favorite-tags-add") }, "asked for")
+        assertEquals(com.ecency.core.l10n.L.favoriteTags.added, app.env.ui.current.toast?.text)
+    }
+
+    /** The tag's screen shows again and asks again: what was followed a moment ago does not look unfollowed when that fails. */
+    @Test
+    fun aFollowedTagStaysFollowedWhenItCannotBeAskedAgain() = runTest {
+        var down = false
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/favorite-tags-check") -> if (down) HttpResult(502, "") else HttpResult(200, "false")
+                r.url.endsWith("/private-api/favorite-tags-add") -> HttpResult(200, "{}")
+                else -> null
+            }
+        }
+        signedIn(app)
+        val model = app.env.tagFollowModel("photography")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.following)
+        down = true
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.following && !model.current.busy, "${model.current}")
         model.close()
     }
 

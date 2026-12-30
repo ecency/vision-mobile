@@ -79,6 +79,7 @@ struct BackupKeysSheet: View {
         .onAppear { model.start() }
         .onChange(of: state.phase) { _, phase in if phase == .closed { dismiss() } }
         .interactiveDismissDisabled(state.isImporting)
+        .holdsSheet(state.isImporting || state.importOpen || state.copyAsks != nil || state.phase == .needsPin)
         // RN settings.keys_warning: Cancel leaves, Set PIN opens the new PIN pad
         .alert(copy.WARNING, isPresented: .constant(state.phase == .needsPin)) {
             Button(copy.CANCEL, role: .cancel) { model.dismiss() }
@@ -170,6 +171,9 @@ private struct KeyBoxView: View {
             // the row is as tall as the value box; the copy button fills that height and no more
             .fixedSize(horizontal: false, vertical: true)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            if let warning = row.warning {
+                Text(warning).font(.caption).foregroundStyle(theme.dangerText).accessibilityIdentifier("key-warning-\(row.role.name)")
+            }
         }
     }
 }

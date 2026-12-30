@@ -442,6 +442,8 @@ struct CustomiseTabsSheet<T: Hashable>: View {
     var onApplied: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var selected: [T] = []
+    /// As the sheet opened.
+    @State private var saved: [T] = []
     @State private var refusal: String?
 
     var body: some View {
@@ -480,7 +482,11 @@ struct CustomiseTabsSheet<T: Hashable>: View {
                 Button(UiCopy.shared.OK, role: .cancel) {}
             }
         }
-        .onAppear { selected = initial() }
+        .onAppear {
+            saved = initial()
+            selected = saved
+        }
+        .holdsSheet(selected != saved)
     }
 
     private func row(_ f: T, on: Bool) -> some View {

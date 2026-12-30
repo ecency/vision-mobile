@@ -69,6 +69,7 @@ class ReferModel internal constructor(private val env: AppEnvironment) : StateMo
     private var job: Job? = null
     private var nextMaxId: Long? = null
     private var started = false
+    private val nextPage = NextPage(scope) { if (current.error == null) loadMore() }
 
     fun start() {
         if (started) return
@@ -97,8 +98,8 @@ class ReferModel internal constructor(private val env: AppEnvironment) : StateMo
     fun loadMore() {
         val s = current
         val user = s.account ?: return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.rows.isNotEmpty()) || !s.loaded || !s.hasMore) return
         val maxId = nextMaxId ?: return
-        if (job?.isActive == true || !s.loaded || !s.hasMore) return
         setState { it.copy(isLoadingMore = true, error = null) }
         job = scope.launch {
             try {
@@ -121,7 +122,7 @@ class ReferModel internal constructor(private val env: AppEnvironment) : StateMo
 
     private fun load(refresh: Boolean) {
         job?.cancel()
-        setState { it.copy(isLoading = !refresh, isRefreshing = refresh, error = null) }
+        setState { it.copy(isLoading = !refresh, isRefreshing = refresh, isLoadingMore = false, error = null) }
         job = scope.launch {
             var user: String? = null
             try {

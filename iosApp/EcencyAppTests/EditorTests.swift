@@ -129,7 +129,7 @@ final class EditorTests: XCTestCase {
         XCTAssertNil(storage.read(account: "spike-alice", slot: slot))
         XCTAssertNil(storage.read(account: "spike-alice", slot: "reply:a/b"))
         XCTAssertEqual(storage.read(account: "spike-bob", slot: slot), "bob", "another account keeps its drafts")
-        storage.clearAll()
+        storage.clearAll(except: [])
         XCTAssertNil(storage.read(account: "spike-bob", slot: slot))
         // a folder recreated after a wipe is excluded again
         storage.write(account: "spike-bob", slot: slot, value: "again")

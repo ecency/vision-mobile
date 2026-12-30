@@ -110,8 +110,8 @@ final class WalletTests: XCTestCase {
         XCTAssertNil(WalletHistory.shared.categoryOf(symbol: "HBD", filter: ["interest", "transfer"]))
         XCTAssertEqual(WalletCopy.shared.pointTypeLabel(type: 0), "All")
         XCTAssertEqual(WalletHistory.shared.POINT_TYPES.count, 12)
-        let state = AssetDetailsState(symbol: "POINTS", account: nil, asset: nil, summary: [], aprText: nil, actions: [], pending: [], activities: [],
-                                      activitiesEnabled: true, isLoading: false, isLoadingMore: false, isRefreshing: false, historyFailed: false,
+        let state = AssetDetailsState(symbol: "POINTS", account: nil, asset: nil, summary: [], aprText: nil, actions: [], pending: [], requestsUnread: false,
+                                      activities: [], activitiesEnabled: true, isLoading: false, isLoadingMore: false, isRefreshing: false, historyFailed: false,
                                       endReached: false, filter: nil, pointType: 0, recurrent: [], busyKey: nil, prompt: nil, decryptedMemos: [:], expanded: [],
                                       filterable: false, analyticsCoin: nil)
         XCTAssertEqual(state.pointTypes.first?.int32Value, 0)

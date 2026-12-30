@@ -78,6 +78,11 @@ final class RetryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["retry"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
+    func testMembersThatDidNotLoadOfferRetry() {
+        let app = launch(["-openScreen", "route:COMMUNITY_MEMBERS:hive-125125"], network: "fail")
+        XCTAssertTrue(app.buttons["retry"].waitForExistence(timeout: 20), app.debugDescription)
+    }
+
     /// Reels fill the screen: the wait for the next ones, and their Retry, is a page after the last one.
     func testTheNextReels() {
         let app = launch(["-startTab", "WAVES"])

@@ -139,22 +139,22 @@ class StoreScreenModel internal constructor(
         val points = kind == StoreScreenKind.POINTS
         when (o) {
             // the spins and the boost come some seconds later (beyond RN)
-            is PurchaseOutcome.Delivered -> env.ui.toast(if (points) PurchaseCopy.POINTS_SUCCESS else PurchaseCopy.DELIVERED)
+            is PurchaseOutcome.Delivered -> env.ui.toastAtTop(if (points) PurchaseCopy.POINTS_SUCCESS else PurchaseCopy.DELIVERED)
             is PurchaseOutcome.Earlier -> setState {
                 it.copy(alert = StoreAlert(PurchaseCopy.WARNING, if (o.pending) PurchaseCopy.earlierPending(o.target) else PurchaseCopy.earlierPurchase(o.target)))
             }
             is PurchaseOutcome.Pending -> setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, PurchaseCopy.PENDING)) }
             is PurchaseOutcome.Held -> setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, PurchaseCopy.held(o.order))) }
-            is PurchaseOutcome.Processing -> env.ui.toast(PurchaseCopy.PROCESSING)
+            is PurchaseOutcome.Processing -> env.ui.toastAtTop(PurchaseCopy.PROCESSING)
             // only the register screen asks for a claim-only buy
             is PurchaseOutcome.NothingToClaim -> Unit
             is PurchaseOutcome.Failed ->
-                if (points) env.ui.toast(PurchaseCopy.pointsFailed(o.message)) else setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, o.message)) }
+                if (points) env.ui.toastAtTop(PurchaseCopy.pointsFailed(o.message)) else setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, o.message)) }
             is PurchaseOutcome.StoreFailed -> when {
                 o.report != IapReport.REPORTED -> Unit
                 o.error.isBillingUnavailable && env.store.platform == PurchaseService.PLAY ->
                     setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, PurchaseCopy.GOOGLE_PLAY_VERSION)) }
-                points -> env.ui.toast(PurchaseCopy.pointsFailed(o.error.message))
+                points -> env.ui.toastAtTop(PurchaseCopy.pointsFailed(o.error.message))
                 else -> setState { it.copy(alert = StoreAlert(PurchaseCopy.WARNING, o.error.message)) }
             }
         }

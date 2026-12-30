@@ -170,6 +170,8 @@ struct MediaFileImporter: ViewModifier {
     @Binding var surface: MediaSurface?
     var onImages: (MediaSurface, [PickedImage]) -> Void
     var onVideo: (URL?, String?) -> Void
+    /// As `PhotoPicker.onReading`.
+    var onReading: (() -> Closeable)?
     /// The surface that opened the importer: the binding is cleared when it closes, before its answer arrives.
     @State private var asking: MediaSurface?
 
@@ -183,7 +185,7 @@ struct MediaFileImporter: ViewModifier {
             ) { result in
                 guard let target = asking else { return }
                 asking = nil
-                Self.finish(target, urls: try? result.get(), onImages: onImages, onVideo: onVideo)
+                Self.finish(target, urls: try? result.get(), onImages: onImages, onVideo: onVideo, onReading: onReading)
             } onCancellation: {
                 // a cancelled importer ends the request it was opened for (the wave attach waits on it, RN #3561)
                 guard let target = asking else { return }
@@ -197,7 +199,7 @@ struct MediaFileImporter: ViewModifier {
     /// and the same message as Android.
     static func finish(
         _ target: MediaSurface, urls: [URL]?, onImages: @escaping (MediaSurface, [PickedImage]) -> Void,
-        onVideo: @escaping (URL?, String?) -> Void
+        onVideo: @escaping (URL?, String?) -> Void, onReading: (() -> Closeable)? = nil
     ) {
         guard let urls, !urls.isEmpty else {
             if target.kind == .video { onVideo(nil, nil) } else { onImages(target, []) }
@@ -205,6 +207,7 @@ struct MediaFileImporter: ViewModifier {
         }
         let (taken, tooMany) = MediaPicking.limited(urls, target)
         if let tooMany { MediaLoading.shared.show(tooMany) }
+        let reading = onReading?()
         Task.detached(priority: .userInitiated) {
             var images: [PickedImage] = []
             var video: URL?
@@ -222,13 +225,18 @@ struct MediaFileImporter: ViewModifier {
                     if video == nil { refused = MediaPicking.loadFailed }
                 } else if let image = EditorImages.prepare(file: url, name: url.lastPathComponent, index: index) {
                     images.append(image)
+                } else {
+                    refused = refused ?? UiCopy.shared.INVALID_IMAGE
                 }
             }
             if let refused { MediaLoading.shared.show(refused) }
             let picked = images
             let kept = video
             let name = taken.first?.lastPathComponent
-            await MainActor.run { if target.kind == .video { onVideo(kept, name) } else { onImages(target, picked) } }
+            await MainActor.run {
+                if target.kind == .video { onVideo(kept, name) } else { onImages(target, picked) }
+                reading?.close()
+            }
         }
     }
 }
@@ -237,8 +245,8 @@ extension View {
     /// The Files importer of the screen; set [surface] to open it for that surface.
     func mediaFileImporter(
         surface: Binding<MediaSurface?>, onImages: @escaping (MediaSurface, [PickedImage]) -> Void = { _, _ in },
-        onVideo: @escaping (URL?, String?) -> Void = { _, _ in }
+        onVideo: @escaping (URL?, String?) -> Void = { _, _ in }, onReading: (() -> Closeable)? = nil
     ) -> some View {
-        modifier(MediaFileImporter(surface: surface, onImages: onImages, onVideo: onVideo))
+        modifier(MediaFileImporter(surface: surface, onImages: onImages, onVideo: onVideo, onReading: onReading))
     }
 }

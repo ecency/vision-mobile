@@ -66,6 +66,8 @@ class KeyRow internal constructor(
     private val privateKey: String?,
     /** For the owner's row: its private key may be stored all the same ([OwnerKeysModel]). */
     private val ownerKey: StoredOwnerKey,
+    /** The account has another key for this role on chain than the private one stored here. */
+    private val isOutdated: Boolean,
 ) {
     val title: String get() = BackupKeysCopy.title(role)
 
@@ -87,6 +89,9 @@ class KeyRow internal constructor(
             else -> BackupKeysCopy.OWNER_NOT_STORED
         }
 
+    /** The private key stored here is another one than the account's. */
+    val warning: String? get() = if (isOutdated) L.native.backupKeys.outdated else null
+
     /**
      * RN `_renderRevealBtn`: import when nothing is stored, else the reveal toggle. Empty for the owner row:
      * RN offers "Import Private" there too, this app does not (see [note]).
@@ -104,7 +109,7 @@ class KeyRow internal constructor(
 
     override fun equals(other: Any?): Boolean =
         other is KeyRow && other.role == role && other.publicKey == publicKey && other.hasPrivate == hasPrivate &&
-            other.revealed == revealed && other.privateKey == privateKey && other.ownerKey == ownerKey
+            other.revealed == revealed && other.privateKey == privateKey && other.ownerKey == ownerKey && other.isOutdated == isOutdated
 
     override fun hashCode(): Int = role.hashCode() * 31 + publicKey.hashCode() + (if (revealed) 7 else 0) + (if (hasPrivate) 3 else 0)
 
@@ -168,6 +173,7 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
     private var owner: String? = null
     private var privateKeys: Map<KeyRole, String> = emptyMap()
     private var publicKeys: Map<KeyRole, String> = emptyMap()
+    private var chain: ChainAuthorities? = null
     private var revealed: Set<KeyRole> = emptySet()
     private var ownerKey = StoredOwnerKey.NONE
     private var gate: Job? = null
@@ -341,6 +347,7 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
                 ?: privateKeys[role]?.let { wif -> runCatching { PrivateKey.fromWif(wif).publicKey().toString() }.getOrNull() }
                 ?: ""
         }
+        this.chain = chain
         revealed = emptySet()
         // one of the owner authority's keys is also an active or posting key: say so, every time the keys show
         val shared = chain?.let { c -> listOf(KeyRole.ACTIVE, KeyRole.POSTING).filter { role -> c.keysFor(role).any { it in c.owner } } }.orEmpty()
@@ -361,9 +368,16 @@ class BackupKeysModel internal constructor(private val env: AppEnvironment) :
         also(s).copy(
             rows = ROW_ORDER.map { role ->
                 val isRevealed = role in revealed && role in privateKeys
-                KeyRow(role, publicKeys[role].orEmpty(), role in privateKeys, isRevealed, privateKeys[role].takeIf { isRevealed }, ownerKey)
+                KeyRow(role, publicKeys[role].orEmpty(), role in privateKeys, isRevealed, privateKeys[role].takeIf { isRevealed }, ownerKey, isOutdated(role))
             },
         )
+    }
+
+    /** An owner key stored for another role is asked about instead ([OwnerKeysModel]). Without the chain's answer nothing is known. */
+    private fun isOutdated(role: KeyRole): Boolean {
+        val public = privateKeys[role]?.let(PrivateKey::publicKeyOf) ?: return false
+        val onChain = chain?.keysFor(role).orEmpty()
+        return onChain.isNotEmpty() && public !in onChain && public !in chain?.owner.orEmpty()
     }
 
     /** Ends the screen: the keys leave memory and the state before anything else. */

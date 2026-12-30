@@ -303,11 +303,14 @@ class Once {
 @Composable
 fun rememberOnce(vararg keys: Any?): Once = remember(*keys) { Once() }
 
+/** How wide [horizontalEdgeFade] is; a chosen tab stays clear of it ([rememberTabInView]). */
+internal val EDGE_FADE = 24.dp
+
 /**
  * Fades a sideways scrolling strip out at each edge it can still scroll toward (put it before `horizontalScroll`
  * with the same [state]). Right to left, the strip starts on the right, so the fades swap sides.
  */
-fun Modifier.horizontalEdgeFade(state: androidx.compose.foundation.ScrollState, width: Dp = 24.dp): Modifier =
+fun Modifier.horizontalEdgeFade(state: androidx.compose.foundation.ScrollState, width: Dp = EDGE_FADE): Modifier =
     graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()

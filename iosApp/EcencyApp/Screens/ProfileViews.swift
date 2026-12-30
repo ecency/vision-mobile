@@ -797,7 +797,7 @@ struct FollowsScreen: View {
             }
         }
         .background(theme.background)
-        .searchable(text: $query)
+        .nameSearch(text: $query)
         .onChange(of: query) { _, q in model.search(query: q) }
         .screenTitle(state.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -961,7 +961,7 @@ struct ProfileEditScreen: View {
                 }
             }
             if pick.camera {
-                CameraPicker(onPicked: picked).ignoresSafeArea()
+                CameraPicker(onPicked: picked).ignoresSafeArea().holdsSheet()
             } else {
                 PhotoPicker(limit: 1, onPicked: picked).ignoresSafeArea()
             }
@@ -1034,6 +1034,9 @@ struct BookmarksScreen: View {
                     }
                     rows(state, tab)
                     if count(state, tab) > 0 {
+                        // a pull can bring a next page while the end stays on screen under the same rows (a tall window)
+                        Color.clear.frame(height: 1).id("end-\(state.hasMore(tab: tab))")
+                            .onAppear { model.loadMore(tab: tab) }
                         if state.isLoadingMore(tab: tab) {
                             ProgressView().padding(24)
                         } else if let error = state.error(tab: tab) {
@@ -1146,7 +1149,7 @@ struct AccountListScreen: View {
             .padding(.top, 16)
         }
         .background(theme.background)
-        .searchable(text: $query, prompt: "\(header) (\(users.count))")
+        .nameSearch(text: $query, prompt: "\(header) (\(users.count))")
         .screenTitle(header)
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityElement(children: .contain)

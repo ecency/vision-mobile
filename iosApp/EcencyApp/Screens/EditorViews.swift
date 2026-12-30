@@ -542,11 +542,14 @@ struct EditorScreen: View {
         guard (app.nav.stack.last ?? app.nav.pane.last)?.id == item else { return }
         guard !state.loading, model.args.kind == EditorKind.theNewPost, let shared = env.share.takeForEditor(owner: state.owner) else { return }
         if !shared.text.isEmpty { model.insertSnippet(text: shared.text) }
+        guard !shared.images.isEmpty else { return }
+        let reading = uploader.reading()
+        defer { reading.close() }
         var images: [PickedImage] = []
         for (index, handle) in shared.images.enumerated() {
             if let image = await ShareInbox.prepare(handle, index: index) { images.append(image) }
         }
-        if !shared.images.isEmpty { work.upload(images) }
+        work.upload(images)
     }
 
     private func content(_ state: EditorState) -> some View {
@@ -659,7 +662,7 @@ struct EditorScreen: View {
         }
         #endif
         // "Choose from Files": the shared importer (allowed image types only, prepared without metadata)
-        .mediaFileImporter(surface: filesSurface, onImages: onFilesPicked)
+        .mediaFileImporter(surface: filesSurface, onImages: onFilesPicked, onReading: uploader.reading)
     }
 
     /// The Files importer's surface: the editor's while "Choose from Files" is open.
@@ -667,7 +670,7 @@ struct EditorScreen: View {
         Binding(get: { importingFiles ? MediaSurface.editor : nil }, set: { importingFiles = $0 != nil })
     }
 
-    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { work.upload(images) }
+    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { work.uploadFiles(images) }
 
     private func finishPublished() {
         guard let done = draftPrompt else { return }
@@ -1040,17 +1043,18 @@ struct EditorScreen: View {
                 onPaste: {
                     sheet = nil
                     guard let image = UIPasteboard.general.image else { env.ui.toast(text: EditorUiCopy.shared.CLIPBOARD_NO_IMAGE); return }
+                    let reading = uploader.reading()
                     Task.detached(priority: .userInitiated) {
                         let picked = image.jpegData(compressionQuality: 0.95).flatMap { EditorImages.prepare(data: $0, name: nil, index: 0) }
-                        await MainActor.run { work.upload(picked.map { [$0] } ?? []) }
+                        await MainActor.run { work.upload(picked.map { [$0] } ?? []); reading.close() }
                     }
                 },
                 onInsert: { urls in uploader.insert(urls: urls); sheet = nil },
                 onAdd: { sheet = .addPhotos }
             )
-        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
+        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0) }).ignoresSafeArea().holdsSheet()
         // RN uploads gallery "+": the picked images only join the gallery, and the gallery comes back to show them
-        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea()
+        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onReading: uploader.reading, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea().holdsSheet()
         case .translate:
             ComposeTranslateSheet(work.hold { Observed(env.composeTranslateModel(editor: model, appLanguage: app.readerLanguage), ownsModel: true) })
         // the AI hub: the image generator and dictation take its place, each as it opened from the toolbar before
@@ -1059,13 +1063,13 @@ struct EditorScreen: View {
         case .dictation: DictationSheet(work.hold { Observed(env.dictationModel(editor: model), ownsModel: true) })
         case .video: VideoUploadSheet(video: video)
         case .aiImage: AiImageSheet(work.hold { Observed(env.aiImageModel(editor: model), ownsModel: true) })
-        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
+        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea().holdsSheet()
         }
     }
 }
 
 /// RN insertLinkModal.
-private struct LinkForm {
+private struct LinkForm: Equatable {
     var label: String
     var url: String
     var type = 0
@@ -1120,6 +1124,7 @@ private struct LinkSheet: View {
         }
         // a Form cannot be measured (#3728)
         .presentationDetents([.large])
+        .holdsSheet(form.value != form.start)
     }
 }
 
@@ -1198,17 +1203,19 @@ private struct SnippetsSheet: View {
                         }
                     }
                 }
+                .holdsSheet(!form.value.title.isEmpty || !form.value.text.isEmpty)
             }
             .alert(EditorUiCopy.shared.DELETE_SNIPPET, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button(UiCopy.shared.CANCEL, role: .cancel) { deleting = nil }
                 Button(UiCopy.shared.CONFIRM, role: .destructive) { if let id = deleting { model.delete(id: id) }; deleting = nil }
             } message: { Text(EditorUiCopy.shared.DELETE_SNIPPET_CONFIRM) }
         }
+        .holdsSheet(deleting != nil)
     }
 }
 
 /// What the poll sheet holds, from the poll [current] when the post has one.
-struct PollForm {
+struct PollForm: Equatable {
     var title = ""
     var choices = ["", ""]
     var end = Date().addingTimeInterval(Double(PollDraft.companion.DEFAULT_DAYS) * 86400)
@@ -1238,12 +1245,15 @@ struct PollSheet: View {
     private let current: PollDraft?
     private let onAttach: (PollDraft) -> Void
     private let onReset: () -> Void
+    /// Every change of a poll that is not attached yet.
+    private let onTyped: (PollDraft) -> Void
     @StateObject private var form: SheetForm<PollForm>
     @Environment(\.dismiss) private var dismiss
     @State private var more = false
 
-    init(current: PollDraft?, form: @autoclosure @escaping () -> SheetForm<PollForm>, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
+    init(current: PollDraft?, form: @autoclosure @escaping () -> SheetForm<PollForm>, onTyped: @escaping (PollDraft) -> Void = { _ in }, onAttach: @escaping (PollDraft) -> Void, onReset: @escaping () -> Void) {
         self.current = current
+        self.onTyped = onTyped
         self.onAttach = onAttach
         self.onReset = onReset
         _form = StateObject(wrappedValue: form())
@@ -1296,9 +1306,11 @@ struct PollSheet: View {
                     .accessibilityIdentifier("poll-reset")
                 }
             }
+            .onChange(of: form.value) { _, _ in onTyped(draft) }
             .navigationTitle(EditorUiCopy.shared.CREATE_A_POLL).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
         }
+        .holdsSheet(form.value != form.start)
     }
 }
 
@@ -1425,6 +1437,7 @@ private struct OptionsSheet: View {
                 Button(UiCopy.shared.SAVE_CAPS) { if !templateName.trimmingCharacters(in: .whitespaces).isEmpty { model.saveAsTemplate(name: templateName) } }
             }
         }
+        .holdsSheet(!account.isEmpty || !percent.isEmpty || templateShown)
     }
 
     private func row(_ account: String, weight: Int32, removable: Bool) -> some View {
@@ -1485,10 +1498,11 @@ private struct CommunitySheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
             .onAppear { model.start() }
         }
+        .holdsSheet(!state.query.isEmpty)
     }
 }
 
-/// "Fail!" for pictures that did not get through, where the user is: over the editor or the sheet that is open.
+/// Says which pictures did not get through, where the user is: over the editor or the sheet that is open.
 struct UploadFailedAlert: ViewModifier {
     @ObservedObject var uploads: Observed<UploadsState>
     var shown = true
@@ -1496,10 +1510,10 @@ struct UploadFailedAlert: ViewModifier {
     private var model: UploadsModel { uploads.model as! UploadsModel }
 
     func body(content: Content) -> some View {
-        content.alert(UiCopy.shared.FAIL, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
+        content.alert(UiCopy.shared.SOMETHING_WRONG, isPresented: Binding(get: { shown && uploads.state.alert != nil }, set: { _ in })) {
             // closing the message gives the pictures up, so only its own buttons do
             if uploads.state.canRetry { Button(UiCopy.shared.TRY_AGAIN) { model.retry() } }
-            Button(uploads.state.canRetry ? UiCopy.shared.CANCEL : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
+            Button(uploads.state.canRetry ? EditorUiCopy.shared.DISCARD : UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(uploads.state.alert ?? "") }
     }
 }
@@ -1588,6 +1602,7 @@ struct UploadsSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { model.clearSelection(); dismiss() } } }
             .onAppear { model.start() }
         }
+        .holdsSheet(!state.selected.isEmpty)
         .accessibilityIdentifier("uploads-sheet")
     }
 }

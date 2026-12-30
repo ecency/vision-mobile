@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import com.ecency.app.ui.AlertDialog
 import com.ecency.app.ui.Button
 import com.ecency.app.ui.DialogChoices
@@ -115,6 +117,41 @@ class ButtonSizeTest {
         assertEquals(Integer.toHexString(EcencyColors.Light.red.toArgb()), Integer.toHexString(fill("delete")))
         assertEquals(Integer.toHexString(EcencyColors.Light.blue.toArgb()), Integer.toHexString(fill("choice")))
         assertTrue("a choice is at least 48 dp tall", heightDp("choice") >= 48f - 0.5f)
+    }
+
+    /** A button that is off still says what it is for. */
+    @Test
+    fun aButtonThatIsOffCanBeRead() = aButtonThatIsOffCanBeRead(EcencyColors.Light)
+
+    @Test
+    fun aButtonThatIsOffCanBeReadAtNight() = aButtonThatIsOffCanBeRead(EcencyColors.Dark)
+
+    private fun aButtonThatIsOffCanBeRead(colors: EcencyColors) {
+        compose.setContent {
+            EcencyTheme(dark = colors.isDark) {
+                androidx.compose.foundation.layout.Column {
+                    Button(
+                        onClick = {}, enabled = false, modifier = Modifier.testTag("accent"),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = Color.White, containerColor = colors.blue),
+                    ) { Text("Continue", color = Color.White) }
+                    Button(onClick = {}, enabled = false, modifier = Modifier.testTag("plain")) { Text("Continue") }
+                }
+                AlertDialog(
+                    onDismissRequest = {},
+                    confirmButton = { TextButton(onClick = {}, enabled = false, modifier = Modifier.testTag("confirm")) { Text("Continue") } },
+                )
+            }
+        }
+        compose.waitForIdle()
+        for (tag in listOf("accent", "plain", "confirm")) {
+            val image = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+            val fill = image.getPixel(image.width / 2, image.height / 6) or (0xFF shl 24)
+            val best = (image.width / 4 until image.width * 3 / 4).maxOf { x ->
+                (image.height / 3 until image.height * 2 / 3).maxOf { y -> ColorUtils.calculateContrast(image.getPixel(x, y) or (0xFF shl 24), fill) }
+            }
+            assertTrue("$tag: the text stands out $best to 1", best >= 3)
+            assertTrue("$tag looks as if it were on", fill != colors.blue.toArgb())
+        }
     }
 
     @Test

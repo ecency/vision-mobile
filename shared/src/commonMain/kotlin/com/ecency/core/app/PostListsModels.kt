@@ -7,6 +7,7 @@ import com.ecency.core.api.HistoryVersion
 import com.ecency.core.api.SubscribedCommunity
 import com.ecency.core.api.entryVotes
 import com.ecency.core.api.broadcast.PostActionOps
+import com.ecency.core.api.model.Moderation
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.rebloggedBy
@@ -171,34 +172,65 @@ data class ReblogsState(
 }
 
 /**
- * What this device reblogged and undid moments ago, over node answers from before it (RN reblogScreen writes the change
- * into its list; a node lists it seconds later, another one later still). Main thread only.
+ * What this device did to posts moments ago, over node answers from before it: reblogs and their undoing (RN reblogScreen
+ * writes the change into its list), and what a moderator muted or pinned in its community. A node shows it seconds later,
+ * another one later still. Main thread only.
  */
-internal class RecentReblogs(private val nowMillis: () -> Long) {
-    private class Change(val key: PostKey, val user: String, val reblogged: Boolean, val at: Long)
+internal class RecentPostChanges(private val nowMillis: () -> Long) {
+    private enum class Kind { REBLOGGED, MUTED, PINNED }
+
+    /** [user]: who reblogged; null for what a moderator set, which is so for every reader. */
+    private class Change(val key: PostKey, val kind: Kind, val user: String?, val on: Boolean, val at: Long)
 
     private var changes: List<Change> = emptyList()
 
     private fun recent() = changes.filter { nowMillis() - it.at <= KEPT_MILLIS }
 
-    fun changed(user: String, key: PostKey, reblogged: Boolean) {
-        changes = recent().filter { it.key != key || it.user != user } + Change(key, user, reblogged, nowMillis())
+    private fun remember(key: PostKey, kind: Kind, user: String?, on: Boolean) {
+        changes = recent().filter { it.key != key || it.kind != kind || it.user != user } + Change(key, kind, user, on, nowMillis())
     }
 
+    private fun of(key: PostKey, kind: Kind, user: String?): Boolean? = recent().firstOrNull { it.key == key && it.kind == kind && it.user == user }?.on
+
+    fun reblogged(user: String, key: PostKey, reblogged: Boolean) = remember(key, Kind.REBLOGGED, user, reblogged)
+
+    fun muted(key: PostKey, muted: Boolean) = remember(key, Kind.MUTED, null, muted)
+
+    fun pinned(key: PostKey, pinned: Boolean) = remember(key, Kind.PINNED, null, pinned)
+
     /** Whether [user] reblogged [key], where this device knows better than a node; else null. */
-    fun of(user: String, key: PostKey): Boolean? = recent().firstOrNull { it.key == key && it.user == user }?.reblogged
+    fun isReblogged(user: String, key: PostKey): Boolean? = of(key, Kind.REBLOGGED, user)
 
     /** The [accounts] a node lists for [key] with the changes made here; a new one first, as RN. */
-    fun over(key: PostKey, accounts: List<String>): List<String> = recent().filter { it.key == key }.fold(accounts) { list, change ->
+    fun over(key: PostKey, accounts: List<String>): List<String> = recent().filter { it.key == key && it.kind == Kind.REBLOGGED }.fold(accounts) { list, change ->
+        val user = change.user ?: return@fold list
         when {
-            !change.reblogged -> list - change.user
-            change.user in list -> list
-            else -> listOf(change.user) + list
+            !change.on -> list - user
+            user in list -> list
+            else -> listOf(user) + list
         }
     }
 
+    /** The posts a moderator muted, pinned, or took that back from. */
+    fun moderated(): Set<PostKey> = recent().filter { it.kind != Kind.REBLOGGED }.mapTo(HashSet()) { it.key }
+
+    /** [post], and the one it shares, as a moderator left it here; the same one when a node says so already, or nothing was changed. */
+    fun over(post: Post): Post {
+        val shared = post.crossPostOriginal
+        val original = shared?.let(::alone)
+        return alone(post).let { if (original === shared) it else it.copy(crossPostOriginal = original) }
+    }
+
+    private fun alone(post: Post): Post {
+        val muted = of(post.key, Kind.MUTED, null) ?: post.stats.gray
+        val pinned = of(post.key, Kind.PINNED, null) ?: post.stats.isPinned
+        if (muted == post.stats.gray && pinned == post.stats.isPinned) return post
+        val stats = post.stats.copy(gray = muted, isPinned = pinned)
+        return post.copy(stats = stats, moderationReason = Moderation.reason(stats, post.netRshares, post.authorReputation.toDouble(), post.body))
+    }
+
     companion object {
-        /** Long past what a slow node needs to list a reblog, and short enough that one undone elsewhere shows soon. */
+        /** Long past what a slow node needs to show a change, and short enough that one made elsewhere since shows soon. */
         const val KEPT_MILLIS = 60_000L
     }
 }
@@ -249,7 +281,7 @@ class ReblogsModel internal constructor(private val env: AppEnvironment, val key
     }
 
     private fun show(accounts: List<String>) {
-        all = env.recentReblogs.over(key, accounts)
+        all = env.recentPostChanges.over(key, accounts)
         setState { it.copy(total = all.size, rebloggedByMe = env.session.current.username in all) }
         search(current.query)
     }

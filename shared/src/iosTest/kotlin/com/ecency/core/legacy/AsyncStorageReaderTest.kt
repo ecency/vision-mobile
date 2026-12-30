@@ -149,9 +149,38 @@ class AsyncStorageReaderTest {
         val broken = storageDir(emptyMap()).also { write("$it/manifest.json", "{not json") }
         assertFailsWith<LegacyImportError.StorageUnreadable> { AsyncStorageReader(broken).read("user") }
 
-        // Manifest points at an overflow file that is not there (or not readable yet).
-        val dangling = storageDir(emptyMap()).also { write("$it/manifest.json", "{\"user\":null}") }
-        assertFailsWith<LegacyImportError.StorageUnreadable> { AsyncStorageReader(dangling).read("user") }
+        // the value file is there and does not read (a folder in its place)
+        val closed = storageDir(emptyMap()).also { write("$it/manifest.json", "{\"user\":null}") }
+        dir("$closed/${AsyncStorageReader.md5Hex("user")}")
+        assertFailsWith<LegacyImportError.StorageUnreadable> { AsyncStorageReader(closed).read("user") }
+    }
+
+    /** An entry whose value file is gone is no value, and the rest of the secrets still goes. */
+    @Test
+    fun anEntryWithoutItsFileDoesNotStopTheCleanup() {
+        val dir = storageDir(mapOf("auth" to "{}", "draft" to "keep")).also {
+            write("$it/manifest.json", "{\"user\":null,\"auth\":\"{}\",\"draft\":\"keep\"}")
+        }
+        val storage = AsyncStorageReader(dir)
+        assertNull(storage.read("user"))
+        assertTrue(LegacyCleanup.scrub(storage))
+        val after = AsyncStorageReader(dir)
+        assertEquals(listOf<String?>(null, "keep"), listOf(after.read("auth"), after.read("draft")))
+    }
+
+    /** A value file that the list does not point to goes with the secrets, also when nothing else is left to clean. */
+    @Test
+    fun aValueFileThatNothingPointsToGoesWithTheSecrets() {
+        val dir = storageDir(mapOf("draft" to "d".repeat(5000)))
+        val left = "$dir/${AsyncStorageReader.md5Hex("user")}"
+        write(left, LegacyFixtures.USERS)
+        val storage = AsyncStorageReader(dir)
+        assertNull(storage.read("user"))
+        assertTrue(LegacyCleanup.hasSecrets(storage))
+        assertTrue(LegacyCleanup.scrub(storage))
+        assertFalse(NSFileManager.defaultManager.fileExistsAtPath(left))
+        assertFalse(LegacyCleanup.hasSecrets(storage))
+        assertEquals("d".repeat(5000), AsyncStorageReader(dir).read("draft"))
     }
 
     private fun dir(path: String) = path.also { NSFileManager.defaultManager.createDirectoryAtPath(it, true, null, null) }

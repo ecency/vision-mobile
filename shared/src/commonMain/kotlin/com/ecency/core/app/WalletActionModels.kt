@@ -71,7 +71,7 @@ object TradeCopy {
     val OFFER_UNAVAILABLE: String get() = L.trade.offerUnavailable
     val TOO_MUCH_SLIPPAGE: String get() = L.trade.tooMuchSlippage
     val SUCCESSFUL: String get() = L.trade.swapSuccessful
-    val PENDING: String get() = L.trade.swapPending
+    val PENDING: String get() = L.native.trade.swapPending
     val PENDING_BODY: String get() = L.trade.swapPendingBody
     val NEW_SWAP: String get() = L.trade.newSwap
     val DONE: String get() = L.alert.done
@@ -174,6 +174,12 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
 
+    /**
+     * By how much the chain's time is ahead of [SecurityConfig.monotonicMillis], as a node last told; null until one did. Not
+     * of the phone's time, which may be set between that and the swap.
+     */
+    private var chainAhead: Long? = null
+
     /** The order id of the last swap sent. */
     private var lastOrder = 0L
     private var started = false
@@ -189,6 +195,8 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             user = env.session.current.username
             balance()
             while (isActive) {
+                // each time: the read before may have failed
+                launch { env.api.broadcaster.chainClock()?.let { chainAhead = env.nowMillis() + it - env.security.monotonicMillis() } }
                 loadBook()
                 delay(BOOK_REFRESH_MILLIS)
             }
@@ -287,10 +295,11 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         val now = env.nowMillis()
         val order = orderId(now)
         val op = try {
-            // the amounts the question showed, never the live quote
+            // the amounts the question showed, never the live quote. The end is the chain's time, which refuses one more than
+            // 28 days ahead of it
             WalletOps.limitOrderCreate(
                 owner, prompt.amountToSell, prompt.minToReceive, false,
-                ChainTime.fromEpochSeconds(now / 1000 + EXPIRATION_SECONDS), order,
+                ChainTime.fromEpochSeconds((chainAhead?.let { env.security.monotonicMillis() + it } ?: now) / 1000 + EXPIRATION_SECONDS), order,
             )
         } catch (e: Exception) {
             setState { it.copy(prompt = TradePrompt.Alert(TradeCopy.SWAP_FAILED, AppError.from(e, "trade.swap").text)) }
@@ -416,6 +425,10 @@ data class RedeemState(
     val days: Int = 0,
     val boostedUntil: String? = null,
     val pricesLoading: Boolean = false,
+    /** The prices, or whether a Boost+ runs already, could not be read. */
+    val pricesFailed: Boolean = false,
+    /** The balance could not be read, now or before. */
+    val balanceFailed: Boolean = false,
     val prompt: TradePrompt? = null,
     val actionId: String? = null,
     val phase: SendPhase? = null,
@@ -424,6 +437,9 @@ data class RedeemState(
     val price: Double? get() = prices.firstOrNull { it.duration == days }?.price
 
     val priceText: String get() = price?.let { RedeemCopy.points(LocaleFormat.toFixed(it, 0)) } ?: "--"
+
+    /** Something the form cannot do without is missing: said with a Retry ([RedeemModel.retry]). */
+    val readFailed: Boolean get() = pricesFailed || balanceFailed
 
     val insufficient: Boolean get() = price != null && balance != null && price!! > balance
 
@@ -464,26 +480,9 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
-            setState { it.copy(user = user, pricesLoading = true) }
+            setState { it.copy(user = user) }
             refreshBalance()
-            when (current.kind) {
-                RedeemKind.PROMOTE -> setState { it.copy(prices = RedeemCopy.PROMOTE_PRICES, days = 1, pricesLoading = false) }
-                RedeemKind.BOOST_PLUS -> {
-                    val prices = runCatching { env.walletApi.prices(user, "boost-plus-price") }.getOrDefault(emptyList())
-                    val until = runCatching { env.walletApi.boostedUntil(user, user) }.getOrNull()
-                    val active = until?.let { boostEnd(it) }?.takeIf { it > env.nowMillis() }
-                    setState {
-                        it.copy(
-                            prices = prices, days = prices.firstOrNull { p -> p.duration == 7 }?.duration ?: prices.firstOrNull()?.duration ?: 0,
-                            boostedUntil = active?.let { m -> ChainTime.fromEpochSeconds(m / 1000).substringBefore('T') }, pricesLoading = false,
-                        )
-                    }
-                }
-                RedeemKind.RC_TOPUP -> {
-                    val prices = runCatching { env.walletApi.prices(user, "rc-delegation-price") }.getOrDefault(emptyList())
-                    setState { it.copy(prices = prices, days = prices.firstOrNull { p -> p.duration == 1 }?.duration ?: prices.firstOrNull()?.duration ?: 0, pricesLoading = false) }
-                }
-            }
+            loadPrices(user)
         }
         scope.launch {
             env.walletSends.state.collect { s ->
@@ -496,11 +495,54 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         scope.launch { env.purchases.afterPointsBought(::refreshBalance) }
     }
 
+    /** Reads again what is missing ([RedeemState.readFailed]). */
+    fun retry() {
+        val s = current
+        val user = s.user ?: return
+        if (s.balanceFailed) refreshBalance()
+        if (s.pricesFailed) scope.launch { loadPrices(user) }
+    }
+
+    private suspend fun loadPrices(user: String) {
+        val kind = current.kind
+        if (kind == RedeemKind.PROMOTE) return setState { it.copy(prices = RedeemCopy.PROMOTE_PRICES, days = 1) }
+        val boost = kind == RedeemKind.BOOST_PLUS
+        setState { it.copy(pricesLoading = true, pricesFailed = false) }
+        try {
+            val prices = env.walletApi.prices(user, if (boost) "boost-plus-price" else "rc-delegation-price")
+            // one that runs already refuses another: without that answer the form offers none
+            val until = if (boost) env.walletApi.boostedUntil(user, user) else null
+            val active = until?.let { boostEnd(it) }?.takeIf { it > env.nowMillis() }
+            val usual = if (boost) 7 else 1
+            setState {
+                it.copy(
+                    prices = prices, days = (prices.firstOrNull { p -> p.duration == usual } ?: prices.firstOrNull())?.duration ?: 0,
+                    boostedUntil = active?.let { m -> ChainTime.fromEpochSeconds(m / 1000).substringBefore('T') },
+                    // nothing is sold without a price: an empty list is no answer
+                    pricesLoading = false, pricesFailed = prices.isEmpty(),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "redeem.prices")
+            setState { it.copy(pricesLoading = false, pricesFailed = true) }
+        }
+    }
+
     private fun refreshBalance() {
         val user = current.user ?: return
         balanceJob?.cancel()
+        setState { it.copy(balanceFailed = false) }
         balanceJob = scope.launch {
-            val points = runCatching { env.walletApi.points(user).first }.getOrNull() ?: return@launch
+            val points = try {
+                env.walletApi.points(user).first
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "redeem.balance")
+                return@launch setState { it.copy(balanceFailed = it.balance == null) }
+            }
             setState { it.copy(balance = kotlin.math.round((points.replace(",", "").toDoubleOrNull() ?: 0.0) * 1000) / 1000) }
         }
     }
@@ -789,7 +831,10 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
 
 // ---- manage assets (RN screens/assetsSelect) ----
 
-data class SelectableAsset(val symbol: String, val name: String, val iconUrl: String?, val layer: AssetLayer)
+data class SelectableAsset(val symbol: String, val name: String, val iconUrl: String?, val layer: AssetLayer) {
+    /** A coin of another chain and a Hive Engine token can have one symbol: each is a row of its own. */
+    val key: String get() = "${layer.value}:$symbol"
+}
 
 data class ManageAssetsState(
     val user: String? = null,
@@ -797,7 +842,7 @@ data class ManageAssetsState(
     val available: List<SelectableAsset> = emptyList(),
     val query: String = "",
     val isLoading: Boolean = true,
-    /** The account's tokens could not be read: no lists and nothing to save until a [ManageAssetsModel.retry] reads them. */
+    /** The account's tokens or its balances could not be read: no lists and nothing to save until a [ManageAssetsModel.retry] reads them. */
     val loadError: AppError? = null,
     val saving: Boolean = false,
     val error: String? = null,
@@ -818,6 +863,9 @@ data class ManageAssetsState(
 class ManageAssetsModel internal constructor(private val env: AppEnvironment) : StateModel<ManageAssetsState>(ManageAssetsState(), env.dispatchers) {
     /** The account's tokens as this screen showed them. */
     private var existing: List<ProfileToken> = emptyList()
+
+    /** The rows switched here since the read: their place is this screen's choice, whatever changed elsewhere. */
+    private val touched = mutableSetOf<SelectableAsset>()
     private var started = false
 
     fun start() {
@@ -833,12 +881,14 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
 
     private fun load() {
         setState { it.copy(isLoading = true, loadError = null) }
+        touched.clear()
         scope.launch {
             env.session.awaitLoaded()
             val user = env.session.current.username ?: return@launch
             setState { it.copy(user = user) }
-            existing = try {
-                tokensOf(ProfileWrites.checkedBase(env, user).base.profile)
+            val all = try {
+                existing = tokensOf(ProfileWrites.checkedBase(env, user).base.profile)
+                env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -846,7 +896,6 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
                 setState { it.copy(isLoading = false, loadError = AppError.from(e, "manageAssets.load").copy(retryable = true)) }
                 return@launch
             }
-            val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
             val selectable = all.filter { it.layer != AssetLayer.HIVE && it.layer != AssetLayer.POINTS }.map(::selectable).toMutableList()
             // RN: engine balances the portfolio did not list can still be picked, but none named like a coin
             runCatching { env.walletApi.engineBalances(user) }.getOrNull()?.keys?.forEach { sym ->
@@ -858,7 +907,9 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
                 val known = selectable.firstOrNull { it.symbol == t.symbol && it.layer == layer }
                 SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, layer)
             }
-            setState { it.copy(selected = selected, available = selectable.filter { a -> selected.none { s -> s.symbol == a.symbol } }, isLoading = false) }
+            // the wallet shows the coin when both have one symbol, so no token is offered beside a coin that is shown
+            fun offered(a: SelectableAsset) = selected.none { s -> s.key == a.key || s.symbol == a.symbol && s.layer == AssetLayer.CHAIN }
+            setState { it.copy(selected = selected, available = selectable.filter(::offered), isLoading = false) }
         }
     }
 
@@ -869,12 +920,13 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
 
     fun setQuery(q: String) = setState { it.copy(query = q) }
 
-    fun toggle(symbol: String) = setState { s ->
-        val sel = s.selected.firstOrNull { it.symbol == symbol }
+    fun toggle(asset: SelectableAsset) = setState { s ->
+        val sel = s.selected.firstOrNull { it.key == asset.key }
         if (sel != null) {
+            touched += sel
             s.copy(selected = s.selected - sel, available = listOf(sel) + s.available)
         } else {
-            val a = s.available.firstOrNull { it.symbol == symbol } ?: return@setState s
+            val a = s.available.firstOrNull { it.key == asset.key } ?: return@setState s
             s.copy(selected = s.selected + a, available = s.available - a)
         }
     }
@@ -891,13 +943,13 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
     /**
      * The tokens to write over [fresh], the account's as just read: the external wallets with their own data (address), shown
      * or not as picked here, then the picked Hive Engine tokens in their order. What this screen did not show, because it was
-     * added elsewhere since it opened, stays as it is; what was removed elsewhere is not written back.
+     * added elsewhere since it opened, stays as it is; what was removed elsewhere is not written back, unless it was switched here.
      */
     private fun toWrite(fresh: List<ProfileToken>, selected: List<SelectableAsset>): JsValue.Arr {
         fun picked(t: ProfileToken, layer: AssetLayer) = selected.any { it.symbol == t.symbol && it.layer == layer }
         fun added(t: ProfileToken) = existing.none { it.symbol == t.symbol && it.type == t.type }
         fun removed(a: SelectableAsset) =
-            existing.any { it.type == "ENGINE" && it.symbol == a.symbol && it.show } && fresh.none { it.type == "ENGINE" && it.symbol == a.symbol }
+            a !in touched && existing.any { it.type == "ENGINE" && it.symbol == a.symbol && it.show } && fresh.none { it.type == "ENGINE" && it.symbol == a.symbol }
         fun raw(t: ProfileToken) = t.raw?.let { JsValue.from(it) as? JsValue.Obj }?.copy() ?: engineEntry(t.symbol)
         val chain = fresh.filter { it.type == "CHAIN" }.map { t ->
             if (added(t)) return@map raw(t)

@@ -469,15 +469,19 @@ struct CommunityMembersScreen: View {
                     if state.saving.contains(member.account) {
                         ProgressView()
                     } else {
-                        Button { pick = RolePick(account: member.account, current: member.role) } label: {
-                            Text(member.roleLabel).scaledFont(12, weight: .bold)
-                                .foregroundStyle(member.editable ? theme.accentText : theme.secondary)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(theme.lightBackground))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(member.editable ? theme.accent : Color.clear))
+                        let role = Text(member.roleLabel).scaledFont(12, weight: .bold)
+                            .foregroundStyle(member.editable ? theme.accentText : theme.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(theme.lightBackground))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(member.editable ? theme.accent : Color.clear))
+                        Group {
+                            // text where nobody here can change it: a button that is off fades
+                            if member.editable {
+                                Button { pick = RolePick(account: member.account, current: member.role) } label: { role }.buttonStyle(.plain)
+                            } else {
+                                role
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!member.editable)
                         .accessibilityIdentifier("role-\(member.account)")
                     }
                 }
@@ -487,8 +491,15 @@ struct CommunityMembersScreen: View {
                 .accessibilityIdentifier("member-\(member.account)")
                 .onAppear { if index >= state.members.count - 3 { members.loadMore() } }
             }
-            if state.loadingMore { ListLoadingRow(topPadding: 0) }
-            if let note = state.footerNote { Text(note).scaledFont(13).foregroundStyle(theme.secondary).listStateRow() }
+            if state.loadingMore {
+                ListLoadingRow(topPadding: 0)
+            } else if let failed = state.failed {
+                if state.members.isEmpty {
+                    ErrorStateView(error: failed, sticky: true) { members.retry() }
+                } else {
+                    InlineErrorRow(error: failed) { members.retry() }.listRowInsets(EdgeInsets()).listStateRow()
+                }
+            }
         }
         .listStyle(.plain)
         .themedList()
@@ -579,6 +590,7 @@ struct RoleSheet: View {
                 .accessibilityIdentifier("role-option-\(role.value)")
             }
         }
+        .holdsSheet(!state.input.isEmpty)
     }
 }
 

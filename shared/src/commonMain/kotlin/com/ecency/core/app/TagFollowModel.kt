@@ -56,7 +56,8 @@ class TagFollowModel internal constructor(private val env: AppEnvironment, rawTa
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "tagFollow.load")
-                false
+                // what the row says stays: "not followed" before the first answer, else what was read or done here
+                current.following
             }
             setState { it.copy(following = followed, busy = false) }
         }

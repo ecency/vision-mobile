@@ -110,6 +110,24 @@ final class EditorExtrasTests: XCTestCase {
         XCTAssertFalse(audio.active)
     }
 
+    /// Music of another app goes on over the silent preview of a chosen video; the app's own audio keeps its session.
+    func testAPlayerWithoutSoundMixesAndTakesTheSessionFromNobody() throws {
+        let audio = fakeAudio()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .ambient)
+        XCTAssertFalse(audio.active)
+        PlaybackAudioSession.acquire()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .playback, "Listen plays on, also with the screen off")
+        PlaybackAudioSession.release()
+        try PlaybackAudioSession.startRecording()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .playAndRecord, "a recording records on")
+        PlaybackAudioSession.stopRecording()
+        PlaybackAudioSession.mixesWithOthers()
+        XCTAssertEqual(audio.category, .ambient)
+    }
+
     func testAfterARecordingAPlayerThatPlaysGoesOnAndOtherAppsGetTheAudioOtherwise() throws {
         let audio = fakeAudio()
         try PlaybackAudioSession.startRecording()
@@ -176,6 +194,16 @@ final class EditorExtrasTests: XCTestCase {
         try Data().write(to: empty)
         let described = await EditorVideos.describe(empty, name: nil)
         XCTAssertNil(described)
+    }
+
+    /// The file of a recording has a name only the app needs.
+    func testARecordingIsNotCalledByTheNameOfItsFile() async throws {
+        let lent = try temp().appendingPathComponent("trim.6F1B.MOV")
+        try Data(repeating: 7, count: 2000).write(to: lent)
+        let kept = try XCTUnwrap(EditorVideos.keep(lent, suggestedName: nil))
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
+        let recorded = await EditorVideos.describe(kept, name: nil, recorded: true)
+        XCTAssertEqual(try XCTUnwrap(recorded).source.name, "recording.mov")
     }
 
     func testThePreviewIsMutedPausesAndIsReleased() throws {

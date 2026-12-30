@@ -109,7 +109,7 @@ class RecapVoice(val owner: Boolean) {
     val introText: String get() = if (owner) r.introText else r.introTextVisitor
     val writingTitle: String get() = if (owner) r.writingTitle else r.writingTitleVisitor
     val topPost: String get() = if (owner) r.topPost else r.topPostVisitor
-    /** Without a weekday, the month alone (the sentence with an empty weekday read "landed on s."). */
+    /** Without a weekday, the month alone. */
     fun busiest(month: String, weekday: String?) = when {
         weekday == null -> r.communityBusiest(month)
         owner -> r.busiest(month, weekday)

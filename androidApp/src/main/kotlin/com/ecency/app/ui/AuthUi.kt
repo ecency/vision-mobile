@@ -134,6 +134,10 @@ fun AccountSwitcherSheet(
     val scope = rememberCoroutineScope()
     var confirmLogout by remember { mutableStateOf<String?>(null) }
     var confirmAll by remember { mutableStateOf(false) }
+    // called off: the owner key question comes back in place of this sheet, over which it would wait
+    fun askAgain(names: List<String>) {
+        if (env.ownerKeys.askAgain(names)) onDismiss()
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         // scrolls: many accounts, or a short window, would push Add, Create and Log out all below the screen
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp).testTag("accountSwitcher")) {
@@ -162,7 +166,7 @@ fun AccountSwitcherSheet(
                 confirmLogout = null
                 scope.launch { runCatching { env.session.logout(name) }.onFailure { e -> loginMessage(e)?.let(env.ui::toast) } }
             },
-            onDismiss = { confirmLogout = null; env.ownerKeys.askAgain(listOf(name)) },
+            onDismiss = { confirmLogout = null; askAgain(listOf(name)) },
         )
     }
     if (confirmAll) {
@@ -172,7 +176,7 @@ fun AccountSwitcherSheet(
                 confirmAll = false
                 scope.launch { runCatching { env.session.logoutAll() }.onSuccess { onDismiss() }.onFailure { e -> loginMessage(e)?.let(env.ui::toast) } }
             },
-            onDismiss = { confirmAll = false; env.ownerKeys.askAgain(state.accounts.map { it.username }) },
+            onDismiss = { confirmAll = false; askAgain(state.accounts.map { it.username }) },
         )
     }
 }

@@ -8,6 +8,7 @@ import com.ecency.core.api.chat.ChatUser
 import com.ecency.core.api.chat.DmPrivacy
 import com.ecency.core.auth.AuthException
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -72,6 +73,7 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     val viewed: SharedFlow<ChatViewed> = viewedEvents.asSharedFlow()
 
     internal fun markedViewed(channelId: String, owner: String) {
+        owedReads.remove(owner to channelId)
         viewedEvents.tryEmit(ChatViewed(channelId, owner, env.nowMillis()))
     }
 
@@ -186,12 +188,14 @@ class ChatService internal constructor(private val env: AppEnvironment) {
             cache.clear()
             inFlight.clear()
             typed.clear()
+            owedReads.clear()
         } else {
             for (u in usernames) {
                 accountEpochs[u] = (accountEpochs[u] ?: 0) + 1
                 cache.remove(u)
                 inFlight.remove(u)
                 typed.keys.removeAll { it.first == u }
+                owedReads.keys.removeAll { it.first == u }
             }
         }
         // channel titles, DM partners, renames and closed notices are kept by channel id: whatever a departed account
@@ -220,6 +224,47 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     internal fun keepTyped(username: String, visit: Any?, channelId: String, what: ChatTyped?) {
         if (visit != key(username)) return
         if (what == null) typed.remove(username to channelId) else typed[username to channelId] = what
+    }
+
+    // ---- read ----
+
+    /** What was read and could not be marked as read, by account and channel, with the time of the newest message read: in memory only. */
+    private val owedReads = mutableMapOf<Pair<String, String>, Long>()
+
+    /** [channelId] was read up to the message of [until] and the chat did not take it: told again with the next list of channels. Not for an account that left since [visit]. */
+    internal fun oweRead(username: String, visit: Any?, channelId: String, until: Long) {
+        if (visit != key(username)) return
+        val owed = username to channelId
+        owedReads[owed] = maxOf(until, owedReads[owed] ?: 0)
+    }
+
+    /**
+     * The chat answers [username] again, with its [channels]: what is owed is marked as read now. A mark counts for the
+     * whole conversation, so one with a message newer than those read stays unread.
+     */
+    private fun sendOwedReads(username: String, channels: List<ChatChannel>) {
+        val owed = owedReads.filterKeys { it.first == username }
+        if (owed.isEmpty()) return
+        owedReads -= owed.keys
+        val visit = key(username)
+        env.background.launch {
+            var taken = false
+            for ((where, until) in owed) {
+                val channel = channels.firstOrNull { it.id == where.second } ?: continue
+                if (channel.lastPostAt > until) continue
+                try {
+                    call(username) { api.markViewed(it.token, channel.id) }
+                    markedViewed(channel.id, username)
+                    taken = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ErrorReports.quiet(e, "chats.markRead")
+                    oweRead(username, visit, channel.id, until)
+                }
+            }
+            if (taken) refreshUnread()
+        }
     }
 
     // ---- badge ----
@@ -290,6 +335,7 @@ class ChatService internal constructor(private val env: AppEnvironment) {
         return withContext(env.dispatchers.main) {
             val list = withNewerRenames(answer, started)
             if (env.session.current.username == username && badgeAccount == username) env.badges.setChats(badgeCount(list))
+            sendOwedReads(username, list)
             ChatChannelsFetched(username, list, started).also { fetchedEvents.tryEmit(it) }
         }
     }
@@ -351,6 +397,14 @@ class ChatService internal constructor(private val env: AppEnvironment) {
     /** The chat list (Chats tab); the tab owns it. */
     fun chatsModel(): ChatsModel = ChatsModel(env)
 
+    /** The choice of who may write that is being saved, by account: Settings closed and opened again meanwhile shows it. */
+    internal val privacySaves = mutableMapOf<String, PrivacySave>()
+
+    /** [value] on its way to the chat; [saved] is what the chat has after it, null when it did not go through. */
+    internal class PrivacySave(val value: DmPrivacy) {
+        val saved = CompletableDeferred<DmPrivacy?>()
+    }
+
     /** RN chatNewGroupSheet. */
     fun newGroupModel(): ChatNewGroupModel = ChatNewGroupModel(env)
 
@@ -372,23 +426,30 @@ class ChatService internal constructor(private val env: AppEnvironment) {
 data class ChatPrivacyState(
     val account: String? = null,
     val value: DmPrivacy = DmPrivacy.ALL,
+    /** [value] is the account's choice; before that it is only what the chat takes without one, and is not shown. */
     val loaded: Boolean = false,
+    /** The choice could not be read: Retry ([ChatPrivacyModel.start]). */
+    val failed: Boolean = false,
     val saving: Boolean = false,
 )
 
 /**
  * RN settings "Chat Privacy" (`settings.dm-privacy`): who may send the signed-in account direct messages. Read when
- * the settings screen shows; a change is sent at once with RN's toasts. Signed out it shows nothing.
+ * the settings screen shows; a change is sent at once with RN's toasts. Signed out it shows nothing. What could not be
+ * read is not guessed (RN shows "Everyone" then): the row has no value until it was.
  */
 class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : StateModel<ChatPrivacyState>(ChatPrivacyState(), env.dispatchers) {
     private var job: Job? = null
 
-    /** The screen shows: the account's setting (RN getMattermostDmPrivacy; best effort, the default stays on failure). */
+    /** The screen shows, or Retry: the account's setting (RN getMattermostDmPrivacy). One read before stays when it cannot be read again. */
     fun start() {
         val user = env.session.current.username
         if (user != current.account) setState { ChatPrivacyState(account = user) }
-        user ?: return
+        if (user == null || current.saving) return
         job?.cancel()
+        val save = env.chat.privacySaves[user]
+        if (save != null) return follow(user, save)
+        setState { it.copy(failed = false) }
         job = scope.launch {
             try {
                 val value = env.chat.call(user) { env.chat.api.dmPrivacy(it.token) }
@@ -397,27 +458,49 @@ class ChatPrivacyModel internal constructor(private val env: AppEnvironment) : S
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatPrivacy.load")
-                // RN keeps the default
+                if (current.account == user) setState { it.copy(failed = !it.loaded) }
             }
+        }
+    }
+
+    /** The account's choice is being saved since these settings were open before: it shows, then what came of it. */
+    private fun follow(user: String, save: ChatService.PrivacySave) {
+        setState { it.copy(value = save.value, loaded = true, failed = false, saving = true) }
+        job = scope.launch {
+            val saved = save.saved.await()
+            if (current.account != user) return@launch
+            setState { it.copy(value = saved ?: it.value, loaded = saved != null, saving = false) }
+            // it did not go through: what was there before is read
+            if (saved == null) start()
         }
     }
 
     /** RN DM_PRIVACY: `PUT /me/dm-privacy`, "DM privacy settings updated successfully" or "Failed to update DM privacy settings". */
     fun select(privacy: DmPrivacy) {
         val user = current.account ?: return
-        if (current.saving) return
-        setState { it.copy(saving = true) }
-        scope.launch {
+        // nothing to choose before it was read; one save at a time
+        if (!current.loaded || current.saving) return
+        // a read on its way says what was there before this choice
+        job?.cancel()
+        env.chat.privacySaves[user]?.let { return follow(user, it) }
+        setState { it.copy(saving = true, failed = false) }
+        val save = ChatService.PrivacySave(privacy)
+        env.chat.privacySaves[user] = save
+        finish(env) {
             try {
                 val saved = env.chat.call(user) { env.chat.api.setDmPrivacy(it.token, privacy) }
+                save.saved.complete(saved)
                 if (current.account == user) setState { it.copy(value = saved, saving = false, loaded = true) }
-                env.ui.toast(UPDATED)
+                if (env.session.current.username == user) env.ui.toast(UPDATED)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "chatPrivacy.save")
-                setState { it.copy(saving = false) }
-                env.ui.toast(FAILED)
+                if (current.account == user) setState { it.copy(saving = false) }
+                if (env.session.current.username == user) env.ui.toast(FAILED)
+            } finally {
+                env.chat.privacySaves -= user
+                save.saved.complete(null)
             }
         }
     }

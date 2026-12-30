@@ -58,7 +58,7 @@ data class JournalEntry(
         get() = when (outcome) {
             JournalOutcome.WENT_THROUGH -> L.native.sendJournal.yourFromWentThrough(label = label, account = account)
             JournalOutcome.NOT_SENT -> L.native.sendJournal.notSent(label = label, account = account)
-            JournalOutcome.UNCONFIRMED -> "Could not confirm whether your $label from @$account went through. Please check your wallet or history; start it again only if it is not there."
+            JournalOutcome.UNCONFIRMED -> L.native.sendJournal.unconfirmed(label = label, account = account)
             null -> L.native.sendJournal.checkingWhetherYourFrom(label = label, account = account)
         }
 }
@@ -77,11 +77,15 @@ data class SendJournalState(
     val checking: Boolean = false,
     /** Actions whose first transaction is on its way ([SendJournal.sending]): nothing is in doubt, so no notice. This run only. */
     internal val sending: Set<String> = emptySet(),
+    /** Actions the chain said nothing about for as long as it was asked. This run only: the next start asks again. */
+    internal val unanswered: Set<String> = emptySet(),
 ) {
-    /** What [account] should see: its entries, undecided first. */
+    /** What [account] should see: its entries, undecided first. An unanswered one can be closed, so no spinner stays for good. */
     fun forAccount(account: String?): List<JournalEntry> =
         if (account == null) emptyList()
-        else entries.filter { it.account == account && it.actionId !in sending && (it.inDoubt || it.outcome != null) }.sortedBy { it.outcome != null }
+        else entries.filter { it.account == account && it.actionId !in sending && (it.inDoubt || it.outcome != null) }
+            .map { if (it.outcome == null && it.actionId in unanswered) it.copy(outcome = JournalOutcome.UNCONFIRMED) else it }
+            .sortedBy { it.outcome != null }
 }
 
 /**
@@ -138,14 +142,15 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
                 return@launch
             }
             startAgain = false
-            resolve()
+            recheck()
         }
     }
 
     /** Asks the chain again about the entries still undecided (the Wallet tab's pull to refresh). */
     fun recheck() {
         if (resolver?.isActive == true) return
-        scope.launch { resolve() }
+        // taken here: another ask in the same step finds it
+        resolver = scope.launch { resolve() }
     }
 
     /** The user read [entry]'s notice. Only decided entries can be dismissed. */
@@ -235,34 +240,34 @@ class SendJournal internal constructor(private val env: AppEnvironment) : StateM
     private fun open() = current.entries.filter { it.outcome == null && !env.walletSends.isRunning(it.actionId) }
 
     private suspend fun resolve() {
-        val job = scope.launch {
-            setState { it.copy(checking = true) }
-            try {
-                var round = 0
-                val asked = mutableSetOf<String>()
-                while (true) {
-                    val open = open()
-                    // one that came in meanwhile, also in the last pause, has all the rounds
-                    if (asked.addAll(open.map { it.txId })) round = 0
-                    if (open.isEmpty() || round >= MAX_ROUNDS) break
-                    for (e in open) {
-                        val outcome = decide(e) ?: continue
-                        // the user heard already that one a node took is sent: only that it never got in is news
-                        val news = e.copy(outcome = outcome).takeIf { !e.taken || outcome == JournalOutcome.NOT_SENT }
-                        update { list -> list.mapNotNull { if (it.account == e.account && it.actionId == e.actionId && it.txId == e.txId) news else it } }
-                        if (e.taken && news != null && news in current.entries) env.ui.toast(news.message, UiMessage.ERROR_TOAST_MILLIS)
-                    }
-                    if (open().isEmpty()) break
-                    // 5, 10, 20 s, then every 30 s, as WalletSends looks up an undecided send
-                    delay(WalletSends.lookupDelay(round))
-                    round++
+        setState { it.copy(checking = true) }
+        try {
+            var round = 0
+            val asked = mutableSetOf<String>()
+            while (true) {
+                val open = open()
+                // one that came in meanwhile, also in the last pause, has all the rounds
+                if (asked.addAll(open.map { it.txId })) round = 0
+                if (open.isEmpty()) break
+                if (round >= MAX_ROUNDS) {
+                    setState { it.copy(unanswered = open.map { e -> e.actionId }.toSet()) }
+                    break
                 }
-            } finally {
-                setState { it.copy(checking = false) }
+                for (e in open) {
+                    val outcome = decide(e) ?: continue
+                    // the user heard already that one a node took is sent: only that it never got in is news
+                    val news = e.copy(outcome = outcome).takeIf { !e.taken || outcome == JournalOutcome.NOT_SENT }
+                    update { list -> list.mapNotNull { if (it.account == e.account && it.actionId == e.actionId && it.txId == e.txId) news else it } }
+                    if (e.taken && news != null && news in current.entries) env.ui.toast(news.message, UiMessage.ERROR_TOAST_MILLIS)
+                }
+                if (open().isEmpty()) break
+                // 5, 10, 20 s, then every 30 s, as WalletSends looks up an undecided send
+                delay(WalletSends.lookupDelay(round))
+                round++
             }
+        } finally {
+            setState { it.copy(checking = false) }
         }
-        resolver = job
-        job.join()
     }
 
     /** The chain's answer for [e], or null while it cannot tell yet (or cannot be reached). */

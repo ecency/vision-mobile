@@ -49,6 +49,8 @@ data class VideoUploadState(
     val sizeBytes: Long = 0,
     /** RN isGeneratingThumbs: the platform is still cutting frames; the upload waits for them. */
     val generatingThumbs: Boolean = false,
+    /** Android: a picked video is being copied before it can be used, which takes a while for a large one. */
+    val copying: Boolean = false,
     val thumbCount: Int = 0,
     /** The chosen frame; null is RN's default, the middle one. */
     val selectedThumb: Int? = null,
@@ -230,6 +232,23 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
         scope.launch { block() }
     }
 
+    private var copyJob: Job? = null
+    private var copies = 0
+
+    /** The same for a picked video that is copied first ([VideoUploadState.copying]): closing the sheet stops it. */
+    fun launchCopy(block: suspend () -> Unit) {
+        copyJob?.cancel()
+        val mine = ++copies
+        setState { it.copy(copying = true, error = null) }
+        copyJob = scope.launch {
+            try {
+                block()
+            } finally {
+                if (mine == copies) setState { it.copy(copying = false) }
+            }
+        }
+    }
+
     /** The picked or recorded video could not be read at all, or [why] it did not even arrive (a download that failed). */
     fun pickFailed(why: String? = null) {
         if (!current.uploading) setState { it.copy(error = why ?: GENERIC) }
@@ -256,7 +275,8 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
     fun setCustomThumb(image: PickedImage) {
         if (current.uploading || !current.hasVideo || current.done) return
         customThumb = image
-        setState { it.copy(customThumb = true) }
+        // a picture that could not be read before this one; a failed upload's reason stays with its "Continue upload"
+        setState { it.copy(customThumb = true, error = if (it.canResume) it.error else null) }
     }
 
     /** The frame at [index], for the strip. */
@@ -373,7 +393,9 @@ class VideoUploadModel internal constructor(private val env: AppEnvironment, pri
      */
     fun dismissed() {
         val s = current
-        if (s.uploading || s.canResume || s.done || s.recorded || !s.hasVideo || env.appLock.current.hidesContent) return
+        if (env.appLock.current.hidesContent) return
+        copyJob?.cancel()
+        if (s.uploading || s.canResume || s.done || s.recorded || !s.hasVideo) return
         video?.letGo()
         video = null
         thumbs = emptyList()

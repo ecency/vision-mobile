@@ -22,7 +22,7 @@ object RootPromptRule {
      * - [blocked] (the app is locked, the welcome screen's terms are not accepted yet, a PIN pad or the keys screen
      *   is up, see [RootPromptsModel]): nothing shows;
      * - the prompt on screen ([showing]) stays until it is answered: a later one never replaces it, whatever its rank;
-     * - nothing opens over an open sheet ([AppEnvironment.sheetOpened]), which it would close with what was typed in it;
+     * - nothing opens over an open sheet ([AppEnvironment.sheetOpened]): it waits until that one is gone;
      * - otherwise the first of [pending] in [RootPrompt]'s order.
      */
     fun pick(showing: RootPrompt?, blocked: Boolean, sheetOpen: Boolean, pending: Set<RootPrompt>): RootPrompt? = when {

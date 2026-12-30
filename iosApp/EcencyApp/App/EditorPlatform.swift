@@ -98,9 +98,11 @@ struct PhotoPicker: UIViewControllerRepresentable {
     var limit: Int = Int(ImageUploader.companion.MAX_IMAGES_PER_PICK)
     /// Called at once when the picker finishes, with the number of picked items (0: cancelled), before they are read.
     var onResults: ((Int) -> Void)?
+    /// Called when the picked items start being read; closed once they were handed over (`UploadsModel.reading`).
+    var onReading: (() -> Closeable)?
     let onPicked: ([PickedImage]) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked, onResults: onResults) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked, onResults: onResults, onReading: onReading) }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
@@ -118,9 +120,11 @@ struct PhotoPicker: UIViewControllerRepresentable {
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
         let onPicked: ([PickedImage]) -> Void
         let onResults: ((Int) -> Void)?
-        init(onPicked: @escaping ([PickedImage]) -> Void, onResults: ((Int) -> Void)? = nil) {
+        let onReading: (() -> Closeable)?
+        init(onPicked: @escaping ([PickedImage]) -> Void, onResults: ((Int) -> Void)?, onReading: (() -> Closeable)?) {
             self.onPicked = onPicked
             self.onResults = onResults
+            self.onReading = onReading
         }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
@@ -128,6 +132,7 @@ struct PhotoPicker: UIViewControllerRepresentable {
             picker.dismiss(animated: true)
             guard !results.isEmpty else { return }
             let done = onPicked
+            let reading = onReading?()
             // file data is loaded and resized on background queues
             Task.detached(priority: .userInitiated) {
                 var images: [PickedImage] = []
@@ -142,7 +147,7 @@ struct PhotoPicker: UIViewControllerRepresentable {
                     if let image { images.append(image) }
                 }
                 let picked = images
-                await MainActor.run { done(picked) }
+                await MainActor.run { done(picked); reading?.close() }
             }
         }
     }
@@ -152,12 +157,14 @@ struct PhotoPicker: UIViewControllerRepresentable {
 struct CameraPicker: UIViewControllerRepresentable {
     /// Called at once when the camera closes: 1 with a photo, 0 when cancelled, before the photo is prepared.
     var onResults: ((Int) -> Void)?
+    /// Called when the picked items start being read; closed once they were handed over (`UploadsModel.reading`).
+    var onReading: (() -> Closeable)?
     let onPicked: ([PickedImage]) -> Void
     @Environment(\.dismiss) private var dismiss
 
     static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked, onResults: onResults) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked, onResults: onResults, onReading: onReading) }
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
@@ -171,9 +178,11 @@ struct CameraPicker: UIViewControllerRepresentable {
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let onPicked: ([PickedImage]) -> Void
         let onResults: ((Int) -> Void)?
-        init(onPicked: @escaping ([PickedImage]) -> Void, onResults: ((Int) -> Void)? = nil) {
+        let onReading: (() -> Closeable)?
+        init(onPicked: @escaping ([PickedImage]) -> Void, onResults: ((Int) -> Void)?, onReading: (() -> Closeable)?) {
             self.onPicked = onPicked
             self.onResults = onResults
+            self.onReading = onReading
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
@@ -187,10 +196,11 @@ struct CameraPicker: UIViewControllerRepresentable {
             picker.dismiss(animated: true)
             guard let image = photo else { return }
             let done = onPicked
+            let reading = onReading?()
             Task.detached(priority: .userInitiated) {
                 // encode once, then the same path as a picked file (resize to 1920 px)
                 let picked = image.jpegData(compressionQuality: 0.95).flatMap { EditorImages.prepare(data: $0, name: nil, index: 0) }
-                await MainActor.run { done(picked.map { [$0] } ?? []) }
+                await MainActor.run { done(picked.map { [$0] } ?? []); reading?.close() }
             }
         }
     }

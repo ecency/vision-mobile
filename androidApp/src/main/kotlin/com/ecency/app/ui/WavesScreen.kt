@@ -181,7 +181,8 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
                 ?.takeIf { com.ecency.app.ShareIntents.acceptable(context, it) }
                 ?.let { uri ->
                     val appContext = context.applicationContext
-                    scope.launch {
+                    // not this screen's: the app lock or another tab may take it away meanwhile
+                    c.launch {
                         val image = com.ecency.app.EditorImages.prepare(appContext, uri, 0)
                         if (image == null) env.ui.toast(com.ecency.core.app.ShareCopy.INVALID_IMAGE) else c.attachPrepared(image)
                     }
@@ -298,18 +299,19 @@ private fun WavesTabBar(tabs: WavesTabsState, onTab: (String) -> Unit, onAdd: ()
     Row(Modifier.fillMaxWidth().background(colors.barBackground).padding(vertical = 8.dp).testTag("filterStrip"), verticalAlignment = Alignment.CenterVertically) {
         // the strip fades where it scrolls on, so a pill cut off at the "+" reads as more to scroll to
         val scroll = rememberScrollState()
+        val inView = rememberTabInView(scroll, tabs.tabs, tabs.tabs.indexOfFirst { it.key == tabs.selected }, side = 8.dp, fade = EDGE_FADE)
         Row(
             Modifier.weight(1f).horizontalEdgeFade(scroll).horizontalScroll(scroll).padding(horizontal = 8.dp),
             horizontalArrangement = if (tabs.tabs.size <= 2) Arrangement.SpaceEvenly else Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.tabs.forEach { tab ->
+            tabs.tabs.forEachIndexed { index, tab ->
                 val selected = tab.key == tabs.selected
                 Text(
                     tab.title.uppercase(),
                     color = if (selected) Color.White else colors.darkGray,
                     fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    modifier = inView(index).clip(RoundedCornerShape(20.dp))
                         .background(if (selected) colors.blue else Color.Transparent)
                         .clickable(role = Role.Tab) { onTab(tab.key) }
                         .padding(horizontal = 20.dp, vertical = 4.dp)
@@ -813,7 +815,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
                     onClick = model::send,
                     // off also over an empty composer, and it shows: the grey of iOS's disabled PUBLISH, not a faded blue
                     enabled = state.publishEnabled,
-                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue, disabledContainerColor = colors.icon),
+                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                     modifier = Modifier.testTag("wavePublish"),
                 ) { SendContent(phase, Color.White, 18.dp) { Text(ReadingUiCopy.PUBLISH, color = Color.White, fontWeight = FontWeight.Bold) } }
             }
@@ -844,7 +846,7 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
             confirmButton = {
                 if (state.canRetryImage) TextButton(onClick = model::retryImage, modifier = Modifier.testTag("waveImageRetry")) { Text(UiCopy.TRY_AGAIN) } else TextButton(onClick = model::clearError) { Text(UiCopy.OK) }
             },
-            dismissButton = if (state.canRetryImage) ({ TextButton(onClick = model::clearError) { Text(UiCopy.CANCEL) } }) else null,
+            dismissButton = if (state.canRetryImage) ({ TextButton(onClick = model::clearError, modifier = Modifier.testTag("waveImageGiveUp")) { Text(com.ecency.core.app.EditorUiCopy.DISCARD) } }) else null,
         )
     }
 }

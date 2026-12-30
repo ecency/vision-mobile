@@ -188,14 +188,15 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
     @Throws(CancellationException::class)
     suspend fun menu(shown: Post, context: PostMenuContext): List<PostMenuItem> = coroutineScope {
         val user = me
-        val post = target(shown)
+        // muted or pinned here moments ago: a post read before it, or from a node behind, does not have it
+        val post = env.recentPostChanges.over(target(shown))
         val crossPost = shown.crossPostOriginal != null
         val isComment = post.depth > 0 || !post.parentAuthor.isNullOrEmpty()
         val rebloggedDeferred = async {
             when {
                 user == null -> false
                 // done or undone here moments ago: a list read before it, or a node behind, does not have it
-                else -> env.recentReblogs.of(user, post.key) ?: when {
+                else -> env.recentPostChanges.isReblogged(user, post.key) ?: when {
                     context.ownProfile -> post.author != user
                     user in post.rebloggedBy -> true
                     else -> quiet { env.api.hive.rebloggedBy(post.author, post.permlink) }?.contains(user) == true
@@ -337,8 +338,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             }
             PostMenuItem.PIN_COMMUNITY, PostMenuItem.UNPIN_COMMUNITY -> if (user == null) PostMenuEffect.Login else run(item, post) {
                 val community = post.community ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.postActions.notACommunityPost, false))
-                env.communities.pinPost(community, post.author, post.permlink, item == PostMenuItem.PIN_COMMUNITY, asUser = user)
+                val pin = item == PostMenuItem.PIN_COMMUNITY
+                env.communities.pinPost(community, post.author, post.permlink, pin, asUser = user)
                 env.ui.toast(SUCCESSFUL)
+                env.recentPostChanges.pinned(post.key, pin)
                 changed(post.key)
             }
             PostMenuItem.PIN_REPLY, PostMenuItem.UNPIN_REPLY -> if (user == null) PostMenuEffect.Login else run(item, post) {
@@ -403,8 +406,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 val text = ModNotes.notes(notes.orEmpty()) ?: return
                 run(item, post) {
                     val community = post.community ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.postActions.notACommunityPost, false))
-                    env.communities.mutePost(community, post.author, post.permlink, text, item == PostMenuItem.MUTE_POST, asUser = user)
+                    val mute = item == PostMenuItem.MUTE_POST
+                    env.communities.mutePost(community, post.author, post.permlink, text, mute, asUser = user)
                     env.ui.toast(SUCCESSFUL)
+                    env.recentPostChanges.muted(post.key, mute)
                     changed(post.key)
                 }
             }
@@ -432,7 +437,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             return
         }
         env.ui.toast(if (undo) L.alert.successReblogDeleted else L.alert.successRebloged)
-        env.recentReblogs.changed(user, post.key, reblogged = !undo)
+        env.recentPostChanges.reblogged(user, post.key, reblogged = !undo)
         changed(post.key)
     }
 

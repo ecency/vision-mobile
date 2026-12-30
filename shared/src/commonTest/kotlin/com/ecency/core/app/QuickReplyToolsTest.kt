@@ -120,6 +120,55 @@ class QuickReplyToolsTest {
         assertNotEquals(first, app.sentPermlink())
     }
 
+    /** A photo that waits goes neither with a send that failed nor with the one that got through: only its writer gives it up. */
+    @Test
+    fun aPhotoThatWaitsOutlivesItsReply() = runTest {
+        var offline = true
+        val app = TestApp(this) { req ->
+            if (req.method == "condenser_api.broadcast_transaction" && offline) throw IllegalStateException("offline")
+            handler()(req)
+        }
+        app.signIn()
+        app.env.session.start()
+        app.env.waves.attacher = object : WaveImageAttacher {
+            override suspend fun attach(username: String, source: WaveImageSource): String? = null
+            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                val image = PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8)
+                taken(image)
+                throw ImageNotSent(image, IllegalStateException("offline"))
+            }
+        }
+        testScheduler.advanceUntilIdle()
+        val reply = app.env.replyModel(key, parent)
+        reply.setText("Nice post")
+        reply.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        assertTrue(reply.current.canRetryImage)
+        reply.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(reply.current.error)
+        assertFalse(reply.current.canRetryImage, "the message is the reply's")
+        reply.clearError()
+        testScheduler.advanceUntilIdle()
+        assertTrue(reply.current.canRetryImage)
+        // another picture instead of it
+        reply.pickUploaded(url)
+        testScheduler.advanceUntilIdle()
+        assertEquals(url, reply.current.imageUrl)
+        assertTrue(reply.current.canRetryImage)
+        offline = false
+        reply.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(reply.current.sent)
+        val next = app.env.replyModel(key, parent)
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.current.canRetryImage)
+        next.clearError()
+        testScheduler.advanceUntilIdle()
+        assertFalse(next.current.canRetryImage)
+        assertTrue(app.env.keptPhotos.of(TestApp.USER, LocalDrafts.reply("alice", "root")).isEmpty())
+    }
+
     @Test
     fun anImageGoesThroughTheAppsUploadAndOutWithTheReplyAsRnWritesIt() = runTest {
         val app = signedIn()
@@ -353,6 +402,7 @@ class QuickReplyToolsTest {
         reply.expand { args = it }
         testScheduler.advanceUntilIdle()
         assertNull(args, "the editor does not open while the image is uploading")
+        assertFalse(reply.current.isKept)
         assertEquals("half a thought", reply.current.text)
         upload.complete(url)
         testScheduler.advanceUntilIdle()
@@ -361,6 +411,38 @@ class QuickReplyToolsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(EditorKind.REPLY, args?.kind)
         assertEquals("half a thought\n\n ![]($url)", reply.current.text)
+    }
+
+    /** The text is only in memory then: the sheet says it, and does not hand over to an editor that would read an older one. */
+    @Test
+    fun aReplyTheDeviceDoesNotKeepIsSaidAndStaysInItsSheet() = runTest {
+        val app = signedIn()
+        val disk = InMemoryDraftStorage()
+        var full = false
+        app.env.draftStorage = object : DraftStorage by disk {
+            override fun write(account: String, slot: String, value: String?) = if (full) error("no room") else disk.write(account, slot, value)
+        }
+        val reply = app.env.replyModel(key, parent)
+        reply.setText("kept")
+        testScheduler.advanceUntilIdle()
+        assertFalse(reply.current.notKept)
+        assertTrue(reply.current.isKept)
+        full = true
+        reply.setText("kept, and more")
+        testScheduler.advanceUntilIdle()
+        assertTrue(reply.current.notKept)
+        assertFalse(reply.current.isKept, "a screen chosen elsewhere leaves it in front")
+        var args: EditorArgs? = null
+        reply.expand { args = it }
+        testScheduler.advanceUntilIdle()
+        assertNull(args, "the editor would open with the older text")
+        assertEquals("kept, and more", reply.current.text)
+        full = false
+        reply.expand { args = it }
+        testScheduler.advanceUntilIdle()
+        assertFalse(reply.current.notKept)
+        assertEquals("kept, and more", app.env.localDrafts.load(TestApp.USER, LocalDrafts.reply(key.author, key.permlink))?.body)
+        assertEquals(EditorKind.REPLY, args?.kind)
     }
 
     /** The editor saved the shared slot: a composer uploading an image, or with a change not saved yet, keeps its own. */

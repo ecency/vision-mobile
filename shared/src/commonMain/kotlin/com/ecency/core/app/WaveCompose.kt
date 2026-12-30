@@ -78,6 +78,10 @@ object WaveComposeCopy {
 interface WaveImageAttacher {
     @Throws(Exception::class)
     suspend fun attach(username: String, source: WaveImageSource): String?
+
+    /** As [attach]; a photo the camera just took goes through [taken] before its upload ([KeptPhotos]). */
+    @Throws(Exception::class)
+    suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? = attach(username, source)
 }
 
 /** Width / height of an image, for RN's `image_ratios` metadata; null when it cannot be read. */
@@ -144,7 +148,9 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         waiting?.complete(image?.let { { it } })
     }
 
-    override suspend fun attach(username: String, source: WaveImageSource): String? {
+    override suspend fun attach(username: String, source: WaveImageSource): String? = attach(username, source) {}
+
+    override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
         val offer = offers.lastOrNull() ?: throw AppException(AppError(ErrorKind.INVALID_INPUT, WaveComposeModel.NO_UPLOAD, false))
         // a picker left over from an earlier request counts as cancelled
         waiting?.complete(null)
@@ -160,7 +166,9 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
                 openedBy = null
             }
         }
-        return ImageUploads.uploadOrKeep(env, username, prepare?.invoke() ?: return null)
+        val image = prepare?.invoke() ?: return null
+        if (source == WaveImageSource.CAMERA) taken(image)
+        return ImageUploads.uploadOrKeep(env, username, image)
     }
 
     companion object {
@@ -451,6 +459,9 @@ data class WaveComposeState(
     constructor(text: String, imageUrl: String?, isAttaching: Boolean, isSending: Boolean, error: AppError?, errorTitle: String, sent: PostKey?, username: String?) :
         this(text, imageUrl, isAttaching, isSending, error, errorTitle, sent, username, 0)
 
+    /** As [ReplyState.isKept]: the composer is one for the app and keeps what is in it. */
+    val isKept: Boolean get() = !isAttaching && !isVideoUploading && !isSending && unsentImage == null
+
     /** RN: the video button is off while a video is attached or on its way. */
     val canAddVideo: Boolean get() = videoEmbedUrl == null && !isVideoUploading && !isSending
 
@@ -558,6 +569,35 @@ class WaveComposeModel internal constructor(
         if (mapped == WaveImageSource.CLIPBOARD) pasteClipboardImage() else attach(mapped)
     }
 
+    /** The attached image when it was taken here: kept on the device until the wave is out, as nothing else of it is. */
+    private var attachedPhoto: String? = null
+
+    init {
+        scope.launch { offerKept() }
+    }
+
+    /**
+     * A photo taken for a wave that waits ([KeptPhotos]) is offered while the wave has no picture and nothing else is
+     * said; until then, and after this wave went out, it stays: only its user gives it up.
+     */
+    private suspend fun offerKept() {
+        val waiting = env.keptPhotos.of(owner ?: return, PAID_SCOPE).lastOrNull { it.kept != attachedPhoto } ?: return
+        val s = current
+        if (s.isAttaching || s.isSending || s.imageUrl != null || s.videoEmbedUrl != null || s.error != null || s.authorityPrompt || s.sent != null) return
+        attachFailed(AppError(ErrorKind.NETWORK, UploadsCopy.PHOTO_WAITS, true), waiting)
+    }
+
+    private fun giveUpPhoto(vararg photos: String?) {
+        env.keptPhotos.dropLater(owner ?: return, photos.filterNotNull())
+    }
+
+    /** [url] is the wave's image now, [photo] when it was taken here; the one it takes the place of goes, one that waits does not. */
+    private fun attached(url: String, photo: String?) {
+        giveUpPhoto(attachedPhoto.takeIf { it != photo })
+        attachedPhoto = photo
+        setState { it.copy(isAttaching = false, imageUrl = url) }
+    }
+
     private var draft: CommentDraft? = null
     private var draftBody: String? = null
     private var draftContainer: Post? = null
@@ -640,7 +680,33 @@ class WaveComposeModel internal constructor(
         return true
     }
 
-    fun removeImage() = setState { it.copy(imageUrl = null) }
+    fun removeImage() {
+        giveUpPhoto(attachedPhoto)
+        attachedPhoto = null
+        setState { it.copy(imageUrl = null) }
+        scope.launch { offerKept() }
+    }
+
+    /** The platform's reading of a shared picture ([attachPrepared]): it ends with the composer, not with the screen that opened it. */
+    fun launch(block: suspend () -> Unit) {
+        scope.launch { block() }
+    }
+
+    /**
+     * The poll being written, before it is attached. On iOS the app lock closes the composer and its sheets: the poll
+     * sheet opened next goes on with it (Android keeps the sheet itself).
+     */
+    var pollInWork: com.ecency.core.editor.PollDraft? = null
+        private set
+
+    fun pollTyped(poll: com.ecency.core.editor.PollDraft) {
+        pollInWork = poll
+    }
+
+    /** The poll sheet closed: by its user, unless the app is locked. */
+    fun pollClosed() {
+        if (!env.appLock.current.hidesContent) pollInWork = null
+    }
 
     /**
      * RN's poll button: attach, update (the wizard's result) or remove (null) the wave's poll. Only a valid poll
@@ -652,7 +718,12 @@ class WaveComposeModel internal constructor(
         setState { it.copy(poll = poll, sent = null) }
     }
 
-    fun clearError() = setState { it.copy(error = null, unsentImage = null) }
+    /** The message was read; a picture it was about is given up, and another one that waits is offered. */
+    fun clearError() {
+        giveUpPhoto(current.unsentImage?.kept)
+        setState { it.copy(error = null, unsentImage = null) }
+        scope.launch { offerKept() }
+    }
 
     /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
     fun retryImage() {
@@ -680,15 +751,22 @@ class WaveComposeModel internal constructor(
         val user = owner ?: return
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
+            var photo: String? = null
             try {
-                val url = attacher.attach(user, source)
-                // uploaded for [owner]: an account change meanwhile disposed this model, so nothing lands
-                setState { it.copy(isAttaching = false, imageUrl = url ?: it.imageUrl) }
+                val url = attacher.attach(user, source) { image ->
+                    photo = env.keptPhotos.mark(image)
+                    env.keptPhotos.keep(user, image) { PAID_SCOPE }
+                }
+                // uploaded for [owner]: an account change meanwhile disposed this model, so nothing lands.
+                // Nothing picked: a picture that waits for "Try again" still does
+                if (url != null) attached(url, photo) else setState { it.copy(isAttaching = false, error = s.error, unsentImage = s.unsentImage) }
+                offerKept()
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
+                if (unsent == null) giveUpPhoto(photo)
                 attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attach"), unsent?.image)
             }
         }
@@ -705,7 +783,8 @@ class WaveComposeModel internal constructor(
         if (s.isAttaching || s.isSending) return
         if (refuseOtherAccount()) return
         if (!UploadNames.isClean(url)) return
-        setState { it.copy(imageUrl = url, sent = null, error = null) }
+        attached(url, null)
+        setState { it.copy(sent = null, error = null, unsentImage = null) }
     }
 
     /**
@@ -724,13 +803,15 @@ class WaveComposeModel internal constructor(
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
             try {
+                env.keptPhotos.keep(user, image) { PAID_SCOPE }
                 val url = ImageUploads.uploadOrKeep(env, user, image)
-                setState { it.copy(isAttaching = false, imageUrl = if (replaces) url else it.imageUrl ?: url) }
+                if (replaces || current.imageUrl == null) attached(url, image.kept) else setState { it.copy(isAttaching = false) }
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
+                if (unsent == null) giveUpPhoto(image.kept)
                 attachFailed(AppError.from(unsent?.cause ?: e, "waveCompose.attachPrepared"), unsent?.image)
             }
         }
@@ -801,6 +882,8 @@ class WaveComposeModel internal constructor(
                 draftContainer = null
                 draftPoll = null
                 attempted = false
+                giveUpPhoto(attachedPhoto)
+                attachedPhoto = null
                 setState { WaveComposeState(username = owner, sent = item.key) }
                 env.waves.sent(this@WaveComposeModel)
                 env.ui.toast(SUCCESS)
@@ -818,6 +901,7 @@ class WaveComposeModel internal constructor(
                 // out of RC: the app-wide offer (top up or boost) instead of the error; the draft stays
                 val offered = error.kind != ErrorKind.CANCELLED && env.offerRcIfShort(e)
                 setState { it.copy(isSending = false, error = error.takeIf { err -> err.kind != ErrorKind.CANCELLED && !offered }, errorTitle = SOMETHING_WRONG) }
+                offerKept()
             }
         }
     }
@@ -1047,6 +1131,7 @@ object ShortCaption {
 class ShortsModel internal constructor(private val env: AppEnvironment) : StateModel<ShortsState>(ShortsState(), env.dispatchers) {
     private var pager: WavesPager? = null
     private var job: Job? = null
+    private val nextPage = NextPage(scope, ::loadMore)
     private var pollJob: Job? = null
     private var generation = 0
     private var started = false
@@ -1114,7 +1199,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
 
     fun loadMore() {
         val s = current
-        if (job?.isActive == true || s.endReached || s.error != null || !s.loaded) return
+        if (nextPage.mustWait(job, reload = !s.isLoadingMore && s.items.isNotEmpty()) || s.endReached || s.error != null || !s.loaded) return
         load(reset = false, refreshing = false)
     }
 
@@ -1201,12 +1286,25 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         }
     }
 
+    /**
+     * Reads the newest reels again, until a page holds one of the list (as [WavesFeedModel]'s refetch, and as many pages
+     * at most), so that none posted in between is left out.
+     */
     private suspend fun refetchFirstPage() {
         if (!current.loaded || job?.isActive == true) return
         val user = env.session.current.username
         val startedIn = generation
+        val newest = WavesPager { cursor -> env.waves.api.shorts(WavesFeedParams(observer = user), cursor) }
+        val shown = current.items.map { it.key }.toHashSet()
         val fresh = try {
-            build(visible(env.waves.api.shorts(WavesFeedParams(observer = user)).entries), user)
+            val read = mutableListOf<WaveEntry>()
+            var pages = 0
+            do {
+                val page = newest.loadMore()
+                read += page
+                pages++
+            } while (shown.isNotEmpty() && page.none { it.post.key in shown } && !newest.isEndReached && pages < WavesFeedModel.MAX_REFETCH_PAGES)
+            build(visible(read), user)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

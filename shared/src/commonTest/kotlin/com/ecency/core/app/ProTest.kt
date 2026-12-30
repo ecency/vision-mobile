@@ -518,6 +518,49 @@ class ProTest {
         m.close()
     }
 
+    /** The public list is a copy that may be old: somebody it lacks is offered Pro as new only by their own status, or when that cannot be read. */
+    @Test
+    fun aMemberThePublicListLacksIsNotOfferedProBeforeTheirOwnStatusAnswers() = runTest {
+        for (isMember in listOf(true, false)) for (fails in listOf(true, false)) {
+            roster.clear()
+            if (isMember) roster += alice
+            oldList = emptySet()
+            val r = rig()
+            val own = kotlinx.coroutines.CompletableDeferred<Unit>()
+            r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points")) own.await() }
+            val m = r.env.proModel()
+            m.start()
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.showBuy, "member: $isMember, fails: $fails")
+            assertEquals(ProCopy.CARD_PLAIN, m.current.cardText)
+            assertTrue(m.current.isLoading)
+            statusDown = fails
+            own.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.isLoading)
+            assertFalse(m.current.loadFailed, "the list answered")
+            assertTrue(m.current.showBuy)
+            assertEquals(if (isMember && !fails) "Extend by 12 months for $19.99" else "Get Pro for $19.99 a year", m.current.buyLabel)
+            statusDown = false
+            m.close()
+        }
+    }
+
+    /** Whom the list names is a member at once. */
+    @Test
+    fun aMemberOnThePublicListNeedsNoOtherAnswer() = runTest {
+        roster += alice
+        val r = rig()
+        val own = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points")) own.await() }
+        val m = pro(r)
+        assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+        assertTrue(m.current.showBuy)
+        own.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+    }
+
     /** A payment no membership came of within a day: the app stops saying that it is activating, over a restart too. */
     @Test
     fun aPaymentOlderThanADayIsGivenUp() = runTest {
@@ -655,6 +698,246 @@ class ProTest {
         m.dismiss()
         assertFalse(m.current.open)
         assertFalse(m.current.purchased, "a finished purchase starts over next time")
+        m.close()
+    }
+
+    private fun ends(year: Int) = """{"active":true,"expires":"$year-07-27T00:00:00+00:00"}"""
+    private fun millis(year: Int) = kotlin.time.Instant.parse("$year-07-27T00:00:00Z").toEpochMilliseconds()
+
+    /** Ecency adds the paid year from a queue, some seconds after it took the order. */
+    @Test
+    fun anExtensionShowsItsNewEndDateOnceEcencyAddedIt() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.open()
+        m.buy()
+        testScheduler.runCurrent()
+        assertTrue(m.current.succeeded)
+        testScheduler.advanceTimeBy(6_000)
+        assertEquals(millis(2027), m.current.expiresMillis, "not added yet")
+        // the buyer closes the sheet: the card shows the date as well
+        m.dismiss()
+        testScheduler.runCurrent()
+        assertEquals(millis(2027), m.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        testScheduler.advanceTimeBy(30_000)
+        assertEquals(millis(2028), m.current.expiresMillis)
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice), "nothing more is asked once it moved")
+        m.close()
+    }
+
+    /** The date did not move in any of the looks: the next opening of the sheet looks again, also after a restart. */
+    @Test
+    fun anExtensionThatIsAddedLateShowsWhenTheSheetOpensAgain() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val prefs = InMemoryPrefs()
+        val r = rig(prefs = prefs)
+        val m = pro(r)
+        m.buy()
+        testScheduler.advanceUntilIdle()
+        assertEquals(millis(2027), m.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        m.open()
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        m.close()
+        proStatus[alice] = ends(2027)
+        val again = pro(rig(prefs = prefs))
+        assertEquals(millis(2027), again.current.expiresMillis)
+        proStatus[alice] = ends(2028)
+        again.open()
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), again.current.expiresMillis)
+        again.close()
+    }
+
+    /** The account's own status could not be read: the next opening of the sheet asks again, whatever the public list says. What is on screen stays meanwhile. */
+    @Test
+    fun anEndDateThatCouldNotBeReadIsAskedForWhenTheSheetOpens() = runTest {
+        for (isListed in listOf(true, false)) {
+            roster += alice
+            oldList = if (isListed) null else emptySet()
+            proStatus[alice] = ends(2027)
+            statusDown = true
+            val r = rig()
+            val m = pro(r)
+            val label = m.current.buyLabel
+            assertEquals(isListed, m.current.member)
+            assertTrue(m.current.canBuy)
+            assertNull(m.current.expiryText)
+            // still no answer: asked a few times, and nothing else is said about it
+            var asked = r.statusReads(alice)
+            m.open()
+            testScheduler.runCurrent()
+            assertEquals(asked + 1, r.statusReads(alice), "listed: $isListed, nobody asks again")
+            // the buyer taps meanwhile, and closes the store's sheet again
+            r.store.onSheet = { id -> r.store.storeListener?.onError(StoreError(StoreError.USER_CANCELLED, "cancelled", id, StoreError.PLAY_USER_CANCELED)) }
+            m.buy()
+            testScheduler.runCurrent()
+            assertEquals(1, r.store.sheets.size)
+            assertTrue(m.current.canBuy, "listed: $isListed, the button is gone while it is asked")
+            assertFalse(m.current.isLoading)
+            testScheduler.advanceUntilIdle()
+            assertEquals(asked + ProModel.MEMBERSHIP_TRIES, r.statusReads(alice))
+            assertFalse(m.current.loadFailed, "the membership is known")
+            assertEquals(label, m.current.buyLabel)
+            m.dismiss()
+            statusDown = false
+            m.open()
+            testScheduler.advanceUntilIdle()
+            assertEquals(millis(2027), m.current.expiresMillis)
+            assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+            // known: the sheet asks no more
+            asked = r.statusReads(alice)
+            m.dismiss()
+            m.open()
+            testScheduler.advanceUntilIdle()
+            assertEquals(asked, r.statusReads(alice))
+            m.close()
+        }
+    }
+
+    /** Extended while nobody could say when the membership ended: an end date a year after the payment has the paid year in it, an earlier one has not. */
+    @Test
+    fun anExtensionBoughtWithoutAKnownEndDateIsAskedForUntilThePaidYearShows() = runTest {
+        roster += alice
+        statusDown = true
+        val r = rig()
+        val m = pro(r)
+        m.open()
+        m.buy()
+        testScheduler.runCurrent()
+        fun waits(step: String) {
+            assertEquals(ProCopy.EXTENDING, m.current.successBody, step)
+            assertTrue(m.current.succeeded, step)
+            assertFalse(m.current.showBuy, "$step: a second payment is offered")
+        }
+        waits("no answer")
+        assertNull(m.current.expiryText)
+        statusDown = false
+        proStatus[alice] = ends(2027)
+        testScheduler.advanceTimeBy(20_000)
+        assertEquals(millis(2027), m.current.expiresMillis)
+        waits("the end date without the paid year")
+        proStatus[alice] = ends(2028)
+        testScheduler.advanceTimeBy(30_000)
+        assertEquals(millis(2028), m.current.expiresMillis, "the looks go on until it is there")
+        waits("the paid year is there, and the buyer has not closed the message")
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        r.env.purchases.onForeground()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice), "nothing more is asked once it is there")
+        m.dismiss()
+        assertFalse(m.current.purchased)
+        assertTrue(m.current.canBuy)
+        m.close()
+    }
+
+    /** The same after a restart, before and after the paid year was added. */
+    @Test
+    fun anExtensionBoughtWithoutAKnownEndDateEndsAfterARestartToo() = runTest {
+        roster += alice
+        statusDown = true
+        val prefs = InMemoryPrefs()
+        val first = pro(rig(prefs = prefs))
+        first.buy()
+        testScheduler.advanceUntilIdle()
+        first.close()
+        val r = rig(prefs = prefs)
+        val m = pro(r)
+        assertEquals(ProCopy.EXTENDING, m.current.successBody)
+        assertFalse(m.current.showBuy, "no answer: a second payment is offered")
+        statusDown = false
+        proStatus[alice] = ends(2027)
+        r.env.purchases.onForeground()
+        testScheduler.advanceUntilIdle()
+        assertEquals(millis(2027), m.current.expiresMillis)
+        assertFalse(m.current.showBuy)
+        proStatus[alice] = ends(2028)
+        r.env.purchases.onForeground()
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis, "an end date without the paid year ends nothing")
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        r.env.purchases.onForeground()
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice), "nothing more is asked once it is there")
+        assertTrue(m.current.succeeded)
+        assertFalse(m.current.showBuy)
+        m.close()
+    }
+
+    /** Two reads of one account's status overlap: the later one counts, whichever answers last. */
+    @Test
+    fun anOlderAnswerNeverMovesTheEndDateBack() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var holds = true
+        r.app.authBackend.gate = { req -> if (holds && req.url.endsWith("/private-api/points")) { holds = false; first.await() } }
+        testScheduler.advanceTimeBy(5_001)
+        assertFalse(holds, "the look for the new date is out")
+        proStatus[alice] = ends(2028)
+        r.env.session.switchTo(bob)
+        testScheduler.runCurrent()
+        r.env.session.switchTo(alice)
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        proStatus[alice] = ends(2027)
+        first.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(millis(2028), m.current.expiresMillis)
+        m.close()
+    }
+
+    /** Nobody asks about a new end date any more once the device was wiped. */
+    @Test
+    fun aWipeEndsTheLooksForANewEndDate() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        val r = rig()
+        val m = pro(r)
+        m.buy()
+        testScheduler.runCurrent()
+        r.env.resetAfterWipe()
+        testScheduler.runCurrent()
+        val asked = r.statusReads(alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked, r.statusReads(alice))
+        m.close()
+    }
+
+    /** Neither the list nor the account's own status answered: a member is not sold a second membership by mistake. */
+    @Test
+    fun nothingIsOfferedWhileNobodyKnowsWhetherTheAccountIsAMember() = runTest {
+        roster += alice
+        proStatus[alice] = ends(2027)
+        statusDown = true
+        val r = rig()
+        val served = r.app.authBackend.rest!!
+        r.app.authBackend.rest = { req -> if (req.url.endsWith("/private-api/pro-members")) HttpResult(503, "") else served(req) }
+        val m = pro(r)
+        assertFalse(m.current.member)
+        assertFalse(m.current.showBuy)
+        assertEquals(ProCopy.CARD_PLAIN, m.current.cardText)
+        assertTrue(m.current.loadFailed, "the sheet says so, with a retry")
+        statusDown = false
+        m.open()
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.member)
+        assertFalse(m.current.loadFailed)
+        assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+        assertTrue(m.current.canBuy)
         m.close()
     }
 

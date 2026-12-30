@@ -67,7 +67,7 @@ class LegacyEditorDraftsTest {
     fun aDraftWrittenSinceTheUpdateWins() = runTest {
         val disk = InMemoryDraftStorage()
         val d = StandardTestDispatcher(testScheduler)
-        val drafts = LocalDrafts(disk, AppDispatchers(d, d, d))
+        val drafts = LocalDrafts(disk, AppDispatchers(d, d, d)) { InMemoryPrefs() }
         drafts.save("bob", LocalDrafts.draft("srv-123"), LocalDraft(title = "Native"))
         LegacyEditorDrafts.apply(LegacyEditorDrafts.read(storage(rnDrafts), now), drafts)
         assertEquals("Native", drafts.load("bob", LocalDrafts.draft("srv-123"))?.title)

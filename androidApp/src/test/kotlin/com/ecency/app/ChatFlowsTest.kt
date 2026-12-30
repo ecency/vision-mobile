@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
@@ -626,6 +627,50 @@ class ChatFlowsTest {
         assertEquals(listOf("ECENCY.COM", "Fixture post", "A synthetic post for the demo."), words)
     }
 
+    /** The messages stay when they cannot be read again, or not further back: the screen says so and offers Retry. */
+    @Test
+    fun messagesThatCannotBeReadAgainOrFurtherBackSaySo() {
+        node.chat.seedHistory("ch-ecency", 60)
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("unreadMarker")
+        node.chat.refusePages()
+        waitUntil {
+            compose.onNodeWithTag("messages").performScrollToKey("footer")
+            exists("olderError")
+        }
+        assertTrue(hasTextNode("Request failed (502)"))
+        assertFalse(exists("noMore"))
+        assertFalse("the newest messages are as they were read", exists("refreshError"))
+        // at the oldest end the list goes no further, so the swipe is a pull
+        compose.onNodeWithTag("messages").performTouchInput { swipeDown() }
+        waitFor("refreshError")
+        assertTrue(exists("messages") && exists("composer"))
+        compose.assertAccessible("messages that could not be read again")
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("refreshError:retry").performClick()
+        waitUntil { !exists("refreshError") && !exists("olderError") }
+    }
+
+    /** With no message to stand over, the error has its own Retry. */
+    @Test
+    fun aConversationThatDidNotLoadCanBeAskedForAgain() {
+        node.signIn()
+        launch()
+        waitFor("chatRow:ch-ecency")
+        node.chat.refusePages()
+        compose.onNodeWithTag("chatRow:ch-ecency").performClick()
+        waitFor("threadEmpty:retry")
+        assertTrue(hasTextNode("Request failed (502)"))
+        compose.assertAccessible("a conversation that did not load")
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("threadEmpty:retry").performClick()
+        waitFor("messages")
+        waitUntil { !exists("threadEmpty") }
+    }
+
     /** Opened by its id alone, as a link opens it: the reader is asked, and what they tap decides. */
     @Test
     fun aLinkToAChannelTheReaderIsNotInAsksBeforeItJoins() {
@@ -771,12 +816,30 @@ class ChatFlowsTest {
         waitUntil { !exists("dmWarning") }
         navigator.push(AppScreen.Settings)
         waitFor("settings:dmPrivacy")
-        waitUntil { node.chatCalls().any { it == "GET me/dm-privacy" } }
+        waitUntil { hasTextNode("Everyone") }
         compose.onNodeWithTag("settings:dmPrivacy").performClick()
         waitFor("dmPrivacy:FOLLOWERS")
         tap("dmPrivacy:FOLLOWERS")
         waitUntil { node.chat.privacy == "followers" }
         compose.onNodeWithTag("settings:dmPrivacy:value", useUnmergedTree = true).assertTextContains("Only people I follow")
+    }
+
+    /** Nothing says who may write before the choice was read. */
+    @Test
+    fun whoMayWriteIsShownOnceItWasRead() {
+        node.signIn()
+        node.chat.privacy = "none"
+        node.chat.refuse["me/dm-privacy"] = 502 to "{}"
+        launch()
+        waitFor("chatRow:ch-dm-alice")
+        compose.runOnUiThread { navigator.push(AppScreen.Settings) }
+        waitFor("settings:dmPrivacy:retry")
+        assertFalse(hasTextNode("Everyone"))
+        node.chat.refuse.clear()
+        compose.onNodeWithTag("settings:dmPrivacy:retry").performClick()
+        waitFor("settings:dmPrivacy")
+        waitUntil { hasTextNode("No one") }
+        assertFalse(exists("settings:dmPrivacy:retry"))
     }
 
     @Test

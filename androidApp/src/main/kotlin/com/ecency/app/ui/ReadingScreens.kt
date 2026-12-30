@@ -121,9 +121,12 @@ fun FilterHomeFeeds(
             Modifier.fillMaxWidth().background(colors.barBackground).padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("filterBar"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+            // the strip fades where it scrolls on, as the Waves tabs do
+            val scroll = rememberScrollState()
+            val inView = rememberTabInView(scroll, tabs, selected.intValue, fade = EDGE_FADE)
+            Row(Modifier.weight(1f).horizontalEdgeFade(scroll).horizontalScroll(scroll)) {
                 val tap = rememberTabTap(selected.intValue, { entry.get("list:${tabs[selected.intValue].key}:$username") { LazyListState() } }) { selected.intValue = it }
-                tabs.forEachIndexed { index, filter -> Pill(filter.title, index == selected.intValue, tag = filter.name) { tap(index) } }
+                tabs.forEachIndexed { index, filter -> Pill(filter.title, index == selected.intValue, tag = filter.name, modifier = inView(index)) { tap(index) } }
             }
             // RN WalkthroughMarker: a red dot on "+" until it was first used (signed in only)
             val walkthrough by env.walkthrough.state.collectAsState()
@@ -199,7 +202,7 @@ fun SpotlightCardView(env: AppEnvironment, onTarget: (com.ecency.core.app.Announ
 }
 
 @Composable
-fun Pill(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+fun Pill(label: String, selected: Boolean, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = LocalEcencyColors.current
     // the selection moves with a short colour fade (Motion.kt)
     val motion = LocalMotion.current
@@ -209,7 +212,7 @@ fun Pill(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
         label,
         color = ink,
         fontWeight = FontWeight.Bold, fontSize = 14.sp,
-        modifier = Modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(20.dp))
+        modifier = modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(20.dp))
             .background(fill)
             .clickable(onClick = onClick, role = Role.Tab)
             .semantics { this.selected = selected }
@@ -487,8 +490,7 @@ fun PollCard(model: PollModel, onVoters: (List<String>) -> Unit) {
             if (s.canVote) {
                 Button(
                     onClick = model::vote, enabled = s.selection.isNotEmpty() && !s.isVoting,
-                    // off until an answer is tapped, in the grey of the other buttons that are off: white on Material's own could not be read
-                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue, disabledContainerColor = colors.icon),
+                    colors = ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White, containerColor = colors.blue),
                     modifier = Modifier.testTag("pollVote"),
                 ) { Text(ReadingUiCopy.VOTE, color = Color.White) }
             }

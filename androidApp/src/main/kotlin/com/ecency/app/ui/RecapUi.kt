@@ -368,6 +368,7 @@ private fun PostCard(post: RecapPostRow, ui: RecapUi) {
         Column(Modifier.weight(1f)) {
             Text(post.title, color = RecapColors.CARD_TEXT, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(post.detail, color = RecapColors.CARD_MUTED, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+            post.community?.let { Text(it, color = RecapColors.CARD_MUTED, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp)) }
         }
     }
 }

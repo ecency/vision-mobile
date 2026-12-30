@@ -149,6 +149,8 @@ fun EcencyTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
             surfaceContainerLowest = page, surfaceContainerLow = page, surfaceContainer = colors.lightBackground,
             surfaceContainerHigh = page, surfaceContainerHighest = colors.lightBackground,
             surfaceBright = page, surfaceDim = page, surfaceVariant = colors.lightBackground,
+            // the track of a slider
+            secondaryContainer = colors.lightBackground,
         )
     } else {
         lightColorScheme(
@@ -157,6 +159,8 @@ fun EcencyTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
             surfaceContainerLowest = page, surfaceContainerLow = page, surfaceContainer = page,
             surfaceContainerHigh = page, surfaceContainerHighest = colors.lightBackground,
             surfaceBright = page, surfaceDim = page, surfaceVariant = colors.lightBackground,
+            // the track of a slider: the light background hardly shows on the page
+            secondaryContainer = colors.borderTop,
         )
     }
     MaterialTheme(colorScheme = scheme, typography = ContentDirectedTypography) {

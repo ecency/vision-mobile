@@ -524,7 +524,7 @@ private fun SheetButton(text: String, enabled: Boolean, busy: Boolean, tag: Stri
     val colors = LocalEcencyColors.current
     Box(
         Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
-            .background(if (enabled) colors.blue else colors.blue.copy(alpha = 0.4f)).clickable(enabled = enabled, onClick = onClick, role = Role.Button).testTag(tag),
+            .background(if (enabled) colors.blue else colors.icon).clickable(enabled = enabled, onClick = onClick, role = Role.Button).testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
         if (busy) Spinner(size = 20.dp, color = Color.White)
@@ -637,6 +637,8 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
             onPinned = { pinned = model.pinnedModel() }, onOptions = if (s.isGroup && s.join == null) ({ groupOptions = true }) else null,
         )
         if (s.showDmWarning) DmWarning(onDismiss = model::dismissDmWarning, onSettings = actions.onSettings)
+        // the messages stay, so nothing else on screen tells that they are not what the chat has now
+        s.refreshError?.let { NotLoaded(it, "refreshError", model::refresh) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             PullToRefreshBox(isRefreshing = s.isRefreshing, onRefresh = { scope.launch { model.refreshAndWait() } }, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(Modifier.fillMaxSize().testTag("messages"), state = listState, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
@@ -666,9 +668,11 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                         // place when the first page came in, so the conversation opened at its oldest end and asked at
                         // once for the page before (README "Chats")
                         if (s.items.isNotEmpty()) item(key = "footer") {
+                            val older = s.olderError
                             Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
                                 when {
                                     s.isLoading -> Spinner(size = 24.dp)
+                                    older != null -> NotLoaded(older, "olderError", model::retryOlder)
                                     !s.hasMore -> Text(ChatThreadModel.NO_MORE, color = colors.darkGray, fontSize = 12.sp, modifier = Modifier.testTag("noMore"))
                                 }
                             }
@@ -680,10 +684,14 @@ fun ChatThreadScreen(env: AppEnvironment, host: AppHost, entry: StackEntry, scre
                 Spinner(Modifier.align(Alignment.Center), size = 24.dp)
             }
             if (mine && s.items.isEmpty() && s.loaded && !s.isLoading) {
-                Text(
-                    s.error ?: ChatThreadModel.EMPTY, color = if (s.error != null) colors.redText else colors.darkGray, textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).padding(32.dp).testTag("threadEmpty"),
-                )
+                Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        s.error ?: ChatThreadModel.EMPTY, color = if (s.error != null) colors.redText else colors.darkGray, textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("threadEmpty"),
+                    )
+                    // over a join prompt it is the join that failed
+                    if (s.error != null && s.join == null) TextButton(onClick = model::retryOlder, modifier = Modifier.testTag("threadEmpty:retry")) { Text(UiCopy.RETRY, color = colors.blueText, fontWeight = FontWeight.Bold) }
+                }
             }
             s.joinNotice?.let { JoinPrompt(it, s.join, s.error, onJoin = model::join, Modifier.align(Alignment.Center)) }
         }
@@ -785,6 +793,16 @@ private fun HeaderChip(icon: AppIcon, count: String?, description: String, tag: 
     ) {
         Glyph(icon, colors.icon, 20.dp, description = description)
         count?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.text, modifier = Modifier.padding(start = 4.dp)) }
+    }
+}
+
+/** What of the conversation could not be read, on one line with Retry (iOS `chatNotLoaded`). */
+@Composable
+private fun NotLoaded(error: String, tag: String, onRetry: () -> Unit) {
+    val colors = LocalEcencyColors.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+        Text(error, color = colors.redText, fontSize = 13.sp, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("$tag:retry")) { Text(UiCopy.RETRY, color = colors.blueText, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -1155,9 +1173,9 @@ private fun Composer(env: AppEnvironment, model: ChatThreadModel, s: com.ecency.
                 }
             }
             val enabled = s.canSend
-            // enabled fades in, the arrow turns into progress, then a tick while the next message can already be typed
-            val sendBlue = if (enabled || s.sending) 1f else 0.4f
-            val fill by androidx.compose.animation.animateColorAsState(colors.blue.copy(alpha = sendBlue), LocalMotion.current.fade(), label = "sendFill") // fill
+            // enabled fades in from the grey of a button that is off, the arrow turns into progress, then a tick while the
+            // next message can already be typed
+            val fill by androidx.compose.animation.animateColorAsState(if (enabled || s.sending) colors.blue else colors.icon, LocalMotion.current.fade(), label = "sendFill") // fill
             val phase = rememberSendPhase(s.sending, sent = s.sentVersion)
             Box(
                 Modifier.size(44.dp).clip(CircleShape).background(fill)

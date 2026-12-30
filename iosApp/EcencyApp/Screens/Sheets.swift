@@ -79,6 +79,10 @@ struct ReplyComposer: View {
                 }
                 .foregroundStyle(theme.text)
                 .disabled(state.isSending || state.isAttaching)
+                if state.notKept {
+                    Text(ComposeReplyModel.companion.NOT_KEPT).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText)
+                        .announces(ComposeReplyModel.companion.NOT_KEPT).accessibilityIdentifier("reply-not-kept")
+                }
                 if let error = state.error {
                     AdaptiveStack(verticalAlignment: .top) {
                         HStack(alignment: .top) {
@@ -89,6 +93,7 @@ struct ReplyComposer: View {
                         if state.canRetryImage {
                             // the picture, not the reply without it
                             Button(UiCopy.shared.TRY_AGAIN) { draft.model.retryImage() }.accessibilityIdentifier("reply-image-retry")
+                            Button(EditorUiCopy.shared.DISCARD, role: .destructive) { draft.model.clearError() }.accessibilityIdentifier("reply-image-give-up")
                         } else if error.retryable {
                             Button(UiCopy.shared.RETRY) { draft.model.send() }.accessibilityIdentifier("reply-retry")
                         }
@@ -151,7 +156,7 @@ struct ReplyComposer: View {
                     .environment(\.appTheme, theme)
             }
         }
-        .holdsSheet(state.unsent || !text.isEmpty || aiSheet != nil || pendingSource != nil)
+        .holdsSheet(state.unsent || !text.isEmpty || pendingSource != nil, kept: state.isKept && pendingSource == nil)
         .onAppear {
             focused = true
             checkClipboard()

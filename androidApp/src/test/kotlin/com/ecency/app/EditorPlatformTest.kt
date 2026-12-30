@@ -162,6 +162,30 @@ class EditorPlatformTest {
     }
 
     @Test
+    fun aDeleteThatTheDeviceRefusesFails() {
+        val dir = File(context.filesDir, "drafts-refused")
+        val storage = FileDraftStorage(dir)
+        for (who in listOf("alice", "bob", "carol")) storage.write(who, "new", who)
+        val folder = dir.walkTopDown().single { it.isFile && it.readText() == "alice" }.parentFile!!
+        assertTrue(folder.setWritable(false))
+        try {
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { storage.clear("alice") }
+            org.junit.Assert.assertThrows(IllegalStateException::class.java) { storage.clearAll(setOf("bob")) }
+            assertNull("the others go all the same", storage.read("carol", "new"))
+        } finally {
+            folder.setWritable(true)
+        }
+        storage.clearAll(setOf("bob"))
+        assertNull(storage.read("alice", "new"))
+        assertEquals("bob", storage.read("bob", "new"))
+        storage.clearAll(emptySet())
+        assertNull(storage.read("bob", "new"))
+        // nothing there is nothing left
+        storage.clear("alice")
+        storage.clearAll(emptySet())
+    }
+
+    @Test
     fun draftFilesAreKeptPerAccountHideTheirKeysAndClear() {
         val dir = File(context.filesDir, "drafts-test")
         val camera = File(context.cacheDir, "camera-test").apply { mkdirs() }
@@ -177,7 +201,7 @@ class EditorPlatformTest {
         assertNull(storage.read("spike-alice", "reply:a/b"))
         assertEquals("bob", storage.read("spike-bob", "new"))
         assertTrue("one account's logout leaves the shared camera folder alone (another account may be mid-capture)", File(camera, "capture.jpg").exists())
-        storage.clearAll()
+        storage.clearAll(emptySet())
         assertNull(storage.read("spike-bob", "new"))
         assertFalse("capture temp files go when everything is cleared", File(camera, "capture.jpg").exists())
         // backups: the drafts folder is excluded in both rule files

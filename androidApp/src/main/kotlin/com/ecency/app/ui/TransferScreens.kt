@@ -141,6 +141,15 @@ private fun Warning(text: String, tag: String, red: Boolean = true) {
     Text(text, color = if (red) colors.redText else colors.darkGray, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag))
 }
 
+/** What could not be read, said where it would be, with a Retry. */
+@Composable
+internal fun ReadFailedRow(text: String, tag: String, onRetry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = LocalEcencyColors.current.redText, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("$tag:retry")) { Text(UiCopy.RETRY, color = LocalEcencyColors.current.blueText) }
+    }
+}
+
 @Composable
 private fun PrimaryButton(label: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
     Button(
@@ -211,6 +220,8 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
                 Suggestions(s.suggestions, model::pickSuggestion)
             }
             if (s.badActor) Warning(TransferCopy.BAD_ACTOR, "badActor")
+            if (s.recipientFailed) ReadFailedRow(TransferCopy.RECIPIENT_UNREAD, "recipientUnread") { model.retryRecipient() }
+            if (s.scamUnchecked) ReadFailedRow(TransferCopy.SCAM_LIST_UNREAD, "scamListUnread") { model.retryScamList() }
             if (s.tooManyRecipients) Warning(TransferCopy.ONE_RECIPIENT, "oneRecipient")
             if (s.tokenChoices.isNotEmpty()) {
                 Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,6 +259,8 @@ fun TransferForm(env: AppEnvironment, model: TransferModel, onBack: () -> Unit) 
                 }
                 s.recurrenceHours?.takeIf { h -> Recurrence.entries.none { it.hours == h } }?.let { Text(TransferCopy.customSchedule(it), color = colors.darkGray, fontSize = 12.sp) }
                 if (s.isRecurrent) Field(TransferCopy.EXECUTIONS, s.executions, model::setExecutions, "transferExecutions", enabled = !s.busy, number = true, placeholder = TransferCopy.EXECUTIONS_PLACEHOLDER)
+                if (s.schedulesLoading) Spinner(Modifier.padding(vertical = 6.dp).testTag("schedulesLoading"), size = 20.dp)
+                if (s.schedulesUnread) ReadFailedRow(TransferCopy.SCHEDULES_UNREAD, "schedulesUnread") { model.retrySchedules() }
                 s.existingScheduleDate?.let { d ->
                     Text(TransferCopy.DELETE_RECURRENT + d.take(10), color = colors.redText, fontSize = 13.sp, modifier = Modifier.clickable(role = Role.Button) { model.deleteSchedule() }.padding(vertical = 6.dp).testTag("deleteSchedule"))
                 }
@@ -351,6 +364,9 @@ fun DelegateForm(model: DelegateModel, onBack: () -> Unit) {
             Field(TransferCopy.TO, s.recipient, model::setRecipient, "delegateTo", enabled = !s.busy, placeholder = TransferCopy.TO_PLACEHOLDER, ltr = true)
             Suggestions(s.suggestions, model::pickSuggestion)
             if (s.badActor) Warning(TransferCopy.BAD_ACTOR, "badActor")
+            if (s.recipientFailed) ReadFailedRow(TransferCopy.RECIPIENT_UNREAD, "recipientUnread") { model.retryRecipient() }
+            if (s.scamUnchecked) ReadFailedRow(TransferCopy.SCAM_LIST_UNREAD, "scamListUnread") { model.retryScamList() }
+            s.loadError?.let { ReadFailedRow(it.text, "delegateFailed") { model.retry() } }
             s.existingHp?.let { Text(StakeCopy.alreadyDelegatedTo(s.recipient, it), color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.testTag("alreadyDelegated")) }
             Field(StakeCopy.AMOUNT_HP, s.hp, model::setHp, "delegateHp", enabled = !s.busy, number = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,9 +410,9 @@ fun PowerDownForm(model: PowerDownModel, onBack: () -> Unit) {
                         TextButton(onClick = model::max, enabled = !s.busy) { Text(TransferCopy.MAX, color = colors.blueText) }
                     }
                     Slider(value = ((s.hp.toDoubleOrNull() ?: 0.0) / s.maxHp.coerceAtLeast(0.001)).toFloat().coerceIn(0f, 1f), onValueChange = { model.setFraction(it.toDouble()) }, enabled = !s.busy, modifier = Modifier.edgeSwipeSafe())
-                    if (!s.busy) PrimaryButton(TransferCopy.NEXT, s.amountValid, "powerDownNext", model::next)
+                    if (!s.busy) PrimaryButton(TransferCopy.NEXT, s.nextEnabled, "powerDownNext", model::next)
                 } else {
-                    LoadingBlock()
+                    s.loadError?.let { ReadFailedRow(it.text, "powerDownFailed") { model.retry() } } ?: LoadingBlock()
                 }
                 SendPhasePanel(s.phase, onClose = onBack)
             }
@@ -405,19 +421,20 @@ fun PowerDownForm(model: PowerDownModel, onBack: () -> Unit) {
                 s.routes.forEach { r ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("route:${r.toAccount}"), verticalAlignment = Alignment.CenterVertically) {
                         Text("@${r.toAccount}", color = colors.text, modifier = Modifier.weight(1f))
-                        Text(com.ecency.core.l10n.LocaleFormat.percent(r.percent / 100.0, 1, 1) + if (r.autoVest) " HP" else "", color = colors.darkGray)
+                        Text(StakeCopy.routePercent(r) + if (r.autoVest) " HP" else "", color = colors.darkGray)
                         Box(Modifier.padding(start = 12.dp).clickable(enabled = !s.routeBusy, role = Role.Button) { model.removeRoute(r.toAccount) }.padding(horizontal = 6.dp).testTag("routeRemove:${r.toAccount}")) { Glyph(AppIcon.CLOSE, colors.redText, 18.dp, description = UiCopy.REMOVE) }
                     }
                 }
+                if (s.routesFailed && !s.routesLoading) ReadFailedRow(StakeCopy.ROUTES_UNREAD, "routesUnread") { model.retryRoutes() }
                 Field(TransferCopy.TO, routeName, { routeName = it }, "routeAccount", enabled = !s.routeBusy, placeholder = TransferCopy.TO_PLACEHOLDER, ltr = true)
                 Field(StakeCopy.PERCENT, routePercent, { v -> routePercent = v.filter(Char::isDigit).take(3) }, "routePercent", enabled = !s.routeBusy, number = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = autoVest, onCheckedChange = { autoVest = it }, modifier = Modifier.testTag("routeAutoVest"))
                     Text(StakeCopy.AUTO_VESTS, color = colors.text)
                 }
-                if (s.routeBusy) Spinner(size = 20.dp)
-                else PrimaryButton(UiCopy.SAVE_CAPS, routeName.isNotBlank() && (routePercent.toIntOrNull() ?: 0) in 1..100, "routeSave") {
-                    model.addRoute(routeName, routePercent.toInt(), autoVest); routeName = ""
+                if (s.routeBusy || s.routesLoading) Spinner(size = 20.dp)
+                else PrimaryButton(UiCopy.SAVE_CAPS, s.canAddRoute && routeName.isNotBlank() && StakeCopy.typedPercent(routePercent) > 0, "routeSave") {
+                    model.addRoute(routeName, StakeCopy.typedPercent(routePercent), autoVest); routeName = ""
                 }
             }
         }
@@ -582,6 +599,7 @@ fun RedeemScreen(model: RedeemModel, onBack: () -> Unit, onBuyPoints: () -> Unit
             }
             s.boostedUntil?.let { Warning(RedeemCopy.alreadyBoosted(it), "alreadyBoosted") }
             if (s.pricesLoading) LoadingBlock()
+            else if (s.readFailed) LoadFailedRow(model::retry, "redeem")
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 s.prices.forEach { p ->
                     val selected = p.duration == s.days
@@ -625,14 +643,14 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
             ErrorBlock(error, Modifier.padding(top = 48.dp), com.ecency.core.esie.EsiePlacement.ERROR, model::retry)
             return@Column
         }
-        OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("assetsSearch"))
+        OutlinedTextField(value = s.query, onValueChange = model::setQuery, placeholder = { Text(WalletCopy.SEARCH) }, singleLine = true, keyboardOptions = NameKeyboard, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("assetsSearch"))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             if (s.isLoading) LoadingBlock()
             Text(WalletCopy.SELECTED_ASSETS, color = colors.darkGray, fontWeight = FontWeight.Bold)
             if (s.selected.isEmpty()) Text(WalletCopy.NO_SELECTED_ASSETS, color = colors.darkGray, fontSize = 13.sp)
             s.selected.forEachIndexed { i, a ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("selected:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = true, onCheckedChange = { model.toggle(a.symbol) })
+                    Checkbox(checked = true, onCheckedChange = { model.toggle(a) })
                     AssetIcon(a.iconUrl, 24.dp, "pick:${a.symbol}")
                     Text(a.symbol, color = colors.text, modifier = Modifier.weight(1f).padding(start = 8.dp))
                     IconButton(onClick = { model.move(i, i - 1) }, enabled = i > 0) {
@@ -645,8 +663,8 @@ fun ManageAssetsScreen(model: ManageAssetsModel, onBack: () -> Unit) {
             }
             Text(WalletCopy.AVAILABLE_ASSETS, color = colors.darkGray, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
             s.visibleAvailable.forEach { a ->
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.toggle(a.symbol) }.padding(vertical = 4.dp).testTag("available:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = false, onCheckedChange = { model.toggle(a.symbol) })
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.toggle(a) }.padding(vertical = 4.dp).testTag("available:${a.symbol}"), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = false, onCheckedChange = { model.toggle(a) })
                     AssetIcon(a.iconUrl, 24.dp, "pick:${a.symbol}")
                     Text(a.symbol, color = colors.text, modifier = Modifier.padding(start = 8.dp))
                 }

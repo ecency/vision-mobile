@@ -32,7 +32,7 @@ final class VotePayoutTests: XCTestCase {
             auth: DemoAuthServices.shared.create(nowMillis: { KotlinLong(value: 0) }, waitMillis: 1000)
         )
         env.session.start()
-        waitUntil { self.env.session.current.username == "spike-alice" }
+        try await waitAsleep { self.env.session.current.username == "spike-alice" }
     }
 
     override func tearDown() {

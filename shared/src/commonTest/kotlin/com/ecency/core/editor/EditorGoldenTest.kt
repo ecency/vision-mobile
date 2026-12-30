@@ -63,6 +63,34 @@ class EditorGoldenTest {
         }
     }
 
+    /** What the SDK's pattern finds. */
+    @Test
+    fun aThreeSpeakAddressIsFoundWhateverItsHostLooksLike() {
+        val cases = mapOf(
+            "https://play.3speak.tv/embed?v=a/b" to true,
+            "HTTP://3SPEAK.TV/EMBED/x" to true,
+            "text https://a-b.c.3speak.tv/embed?v=a/b text" to true,
+            "3speak.tv/embed?v=a/b and https://3speak.tv/embed?v=a/b" to true,
+            "3speak.tv/embed?v=a/b" to false,
+            "ftp://3speak.tv/embed?v=a/b" to false,
+            "https:/3speak.tv/embed?v=a/b" to false,
+            "https://not3speak.tv/embed?v=a/b" to false,
+            "https://.3speak.tv/embed?v=a/b" to false,
+            "https://a..3speak.tv/embed?v=a/b" to false,
+            "https://a_b.3speak.tv/embed?v=a/b" to false,
+            "https://3speak.tv/embed" to false,
+            "https://3speak.tv/embedded?v=a/b" to false,
+            "https://3speak.tv/watch?v=a/b" to false,
+            // a long text
+            "${"An ordinary word or two. ".repeat(400)}https://3speak.tv/embed?v=a/b ${"And some more. ".repeat(400)}" to true,
+            "An ordinary word or two. ".repeat(400) to false,
+        )
+        for ((text, has) in cases) {
+            assertEquals(has, EditorMeta.hasThreeSpeakEmbed(text), text.take(60))
+            assertEquals(has, com.ecency.core.api.waves.WavePublish.hasThreeSpeakEmbed(text), text.take(60))
+        }
+    }
+
     private suspend fun linked(author: String, permlink: String): LinkedPost? {
         val k = "$author/$permlink"
         if (!v.posts.containsKey(k)) throw IllegalStateException("fetch failed")

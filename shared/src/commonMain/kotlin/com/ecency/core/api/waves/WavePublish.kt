@@ -7,6 +7,7 @@ import com.ecency.core.api.broadcast.CommentDraft
 import com.ecency.core.api.guarded
 import com.ecency.core.api.model.JsValue
 import com.ecency.core.api.search.PostUrlParser
+import com.ecency.core.editor.EditorMeta
 import com.ecency.core.hive.Asset
 import com.ecency.core.hive.Beneficiary
 import com.ecency.core.hive.Comment
@@ -163,10 +164,8 @@ object WavePublish {
         IMAGE_EXTENSIONS.any { lower.indexOf(it, from) >= 0 }
     }
 
-    /** SDK hasThreeSpeakEmbed: `/https?:\/\/([a-z0-9-]+\.)*3speak\.tv\/embed[?/]/i`. */
-    fun hasThreeSpeakEmbed(body: String): Boolean = THREESPEAK.containsMatchIn(body)
-
-    private val THREESPEAK = Regex("""[hH][tT][tT][pP][sS]?://([a-zA-Z0-9-]+\.)*3[sS][pP][eE][aA][kK]\.[tT][vV]/[eE][mM][bB][eE][dD][?/]""")
+    /** SDK hasThreeSpeakEmbed, as the editor asks it. */
+    fun hasThreeSpeakEmbed(body: String): Boolean = EditorMeta.hasThreeSpeakEmbed(body)
 
     /** SDK measureQuestContentLength: code points left once `https?://\S+` is removed (case-sensitive, untrimmed). */
     fun questContentLength(body: String): Int {
