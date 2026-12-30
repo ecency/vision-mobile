@@ -51,6 +51,7 @@ class LinkRouterTest {
             LinkTarget.External("https://evil.example\nSet-Cookie: x"),
             LinkTarget.External("https://"),
             LinkTarget.External("https://evil.example:80abc/"),
+            LinkTarget.External("https://example.com\\x"),
             LinkTarget.External("hive://sign/op/transfer"),
             LinkTarget.AppUri("javascript://alert(1)"),
             LinkTarget.AppUri("intent://scan"),

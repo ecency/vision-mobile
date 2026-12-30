@@ -52,6 +52,15 @@ class BlockSafetyTest {
     }
 
     @Test
+    fun aBackslashEndsNoHost() {
+        for (bad in listOf("https://example.com\\x", "https://example.com\\", "http://example.com:443\\x")) {
+            assertNull(SafeTarget.httpUrl(bad), bad)
+            assertNull(SafeTarget.external(bad), bad)
+        }
+        assertEquals("https://example.com/a\\b.png", SafeTarget.httpUrl("https://example.com/a\\b.png"), "one in the path is left alone")
+    }
+
+    @Test
     fun invalidTargetsDegradeToText() {
         assertEquals(listOf(p(t("x"))), a("markdown-external-link", "data-href=\"web+evil:x\""))
         assertEquals(listOf(p(t("x"))), a("markdown-external-link", "data-href=\"//evil.com/x\""))

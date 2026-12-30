@@ -70,6 +70,8 @@ object SafeTarget {
         var host = u.substring(start, end)
         // userinfo ("ecency.com@evil.example") reads like one site and opens another: never a tap target
         if ('@' in host) return null
+        // nor does a host end at a backslash
+        if (end < u.length && u[end] == '\\') return null
         if (host.startsWith("[")) {
             val close = host.indexOf(']')
             return u.takeIf { close > 1 && host.substring(1, close).all { it.isLetterOrDigit() || it == ':' || it == '.' } }

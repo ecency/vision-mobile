@@ -40,7 +40,7 @@ final class NavigationDecisionTests: XCTestCase {
         XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://example.com/a?b=1")),
                        .browser(URL(string: "https://example.com/a?b=1")!))
         XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "http://example.com")), .browser(URL(string: "http://example.com")!))
-        for bad in ["javascript:alert(1)", "data:text/html,hi", "//example.com", "file:///etc/passwd", "ftp://example.com"] {
+        for bad in ["javascript:alert(1)", "data:text/html,hi", "//example.com", "file:///etc/passwd", "ftp://example.com", "https://example.com\\x"] {
             guard case .unsupported = NavDecision.from(LinkTargetExternal(url: bad)) else {
                 return XCTFail("\(bad) must not open")
             }
