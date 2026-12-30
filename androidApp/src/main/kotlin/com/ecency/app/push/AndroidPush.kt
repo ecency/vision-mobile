@@ -162,11 +162,12 @@ object PushIntents {
      */
     fun data(intent: Intent?): Map<String, String>? {
         val extras = intent?.extras ?: return null
-        if (extras.getString("google.message_id").isNullOrEmpty() && extras.getString("message_id").isNullOrEmpty()) return null
-        val type = extras.getString("type")?.takeIf { it.isNotEmpty() } ?: return null
+        fun text(key: String) = com.ecency.app.readExtra { extras.getString(key) }
+        if (text("google.message_id").isNullOrEmpty() && text("message_id").isNullOrEmpty()) return null
+        val type = text("type")?.takeIf { it.isNotEmpty() } ?: return null
         return buildMap {
             put("type", type)
-            for (key in KEYS) if (key != "type") extras.getString(key)?.let { put(key, it) }
+            for (key in KEYS) if (key != "type") text(key)?.let { put(key, it) }
         }
     }
 

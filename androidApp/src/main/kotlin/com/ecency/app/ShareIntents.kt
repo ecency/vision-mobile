@@ -4,6 +4,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Parcelable
+
+/**
+ * Lets go of extras that cannot be read here. Before Android 13 they are read all at once, so they go together, and the
+ * rest of the intent (a link's address) still counts; later versions leave out only the one that is asked for ([readExtra]).
+ */
+fun Intent.dropUnreadableExtras() {
+    if (runCatching { extras?.isEmpty }.isFailure) replaceExtras(null as Bundle?)
+}
+
+/** What [read] takes from an intent's extras; null for a value that cannot be read here. */
+internal fun <T> readExtra(read: () -> T?): T? = runCatching(read).getOrNull()
 
 /**
  * RN react-native-receive-sharing-intent on Android: ACTION_SEND with text (EXTRA_TEXT) or an image (EXTRA_STREAM),
@@ -21,10 +34,10 @@ object ShareIntents {
         val action = intent?.action ?: return null
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
         val type = intent.type.orEmpty().lowercase()
-        val texts = listOfNotNull(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() })
+        val texts = listOfNotNull(readExtra { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }?.takeIf { it.isNotBlank() })
         val streams: List<Uri> = when (action) {
-            Intent.ACTION_SEND -> listOfNotNull(stream(intent))
-            else -> streams(intent)
+            Intent.ACTION_SEND -> listOfNotNull(readExtra { stream(intent) })
+            else -> readExtra { streams(intent) }.orEmpty()
         }
         val images = if (type.startsWith("image/") || type == "*/*" || type.isEmpty()) streams.filter { acceptable(context, it) } else emptyList()
         if (texts.isEmpty() && images.isEmpty()) return null
@@ -34,7 +47,8 @@ object ShareIntents {
     /** A shared image may be read: another app's content provider only. */
     fun acceptable(context: Context, uri: Uri): Boolean {
         if (uri.scheme?.lowercase() != "content") return false
-        val authority = uri.authority?.lowercase() ?: return false
+        // the provider as Android looks it up: without the user of the phone it belongs to
+        val authority = uri.authority?.substringAfterLast('@')?.lowercase() ?: return false
         return authority !in ownAuthorities(context)
     }
 
@@ -52,7 +66,11 @@ object ShareIntents {
     private fun stream(intent: Intent): Uri? =
         if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
 
+    /** The pictures of the list, which comes as it was sent. */
     @Suppress("DEPRECATION")
-    private fun streams(intent: Intent): List<Uri> =
-        (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)).orEmpty()
+    private fun streams(intent: Intent): List<Uri> {
+        val sent: List<*>? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableArrayListExtra<Parcelable>(Intent.EXTRA_STREAM)
+        return sent.orEmpty().filterIsInstance<Uri>()
+    }
 }

@@ -468,6 +468,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        intent?.dropUnreadableExtras()
         // the launch screen (README "Launch screen"): the logo on the page colour until the first frame, then a fade
         // like RN's bootsplash. Installed on every create (it swaps in the app theme). Animated out on a fresh start,
         // and on Android 12+ always (the system shows its splash on a restore after process death too); not on API
@@ -857,6 +858,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
+        intent.dropUnreadableExtras()
         super.onNewIntent(intent)
         handleLink(intent)
         handlePush(intent)
