@@ -144,18 +144,23 @@ class FeedModel internal constructor(
         val recent = env.recentPostChanges
         val changed = recent.moderated()
         if (changed.isEmpty()) return
-        fun set(posts: Map<PostKey, Post>) = posts + changed.mapNotNull { posts[it] }.map { it.key to recent.over(it) }
-        fun set(card: PostCard, post: Post?): PostCard = if (post == null) card else card.copy(
-            isPinned = post.stats.isPinned,
-            isMuted = post.isMuted,
-            mutedText = if (post.isMuted) MutedReveals.text(post.moderationReason, post.community) else null,
-        )
+        // a cross-post's row changes with the post it shares too: that one is what its card shows and its menu acts on
+        fun isChanged(post: Post) = post.key in changed || post.crossPostOriginal?.key in changed
+        fun rows(posts: Map<PostKey, Post>) = posts.filterValues(::isChanged)
+        fun set(posts: Map<PostKey, Post>) = posts + rows(posts).mapValues { recent.over(it.value) }
+        fun set(card: PostCard, post: Post?): PostCard = if (post == null) card else post.moderated.let {
+            card.copy(
+                isPinned = post.stats.isPinned,
+                isMuted = it.isMuted,
+                mutedText = if (it.isMuted) MutedReveals.text(it.moderationReason, it.community) else null,
+            )
+        }
         posts = set(posts)
         promotedPosts = set(promotedPosts)
         pinnedPost = pinnedPost?.let(recent::over)
-        base = Cards.replaceChanged(base, changed, { it.rowKey }) { set(it, posts[it.rowKey]) }
-        promotedCards = Cards.replaceChanged(promotedCards, changed, { it.rowKey }) { set(it, promotedPosts[it.rowKey]) }
-        pinnedCard = pinnedCard?.let { if (it.rowKey in changed) set(it, pinnedPost) else it }
+        base = Cards.replaceChanged(base, rows(posts).keys, { it.rowKey }) { set(it, posts[it.rowKey]) }
+        promotedCards = Cards.replaceChanged(promotedCards, rows(promotedPosts).keys, { it.rowKey }) { set(it, promotedPosts[it.rowKey]) }
+        pinnedCard = pinnedCard?.let { card -> if (pinnedPost?.let(::isChanged) == true) set(card, pinnedPost) else card }
     }
 
     /** A reblog this list's account took back here moments ago: it leaves the account's own blog, also when a node still lists it. */

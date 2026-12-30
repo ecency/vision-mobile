@@ -214,8 +214,14 @@ internal class RecentPostChanges(private val nowMillis: () -> Long) {
     /** The posts a moderator muted, pinned, or took that back from. */
     fun moderated(): Set<PostKey> = recent().filter { it.kind != Kind.REBLOGGED }.mapTo(HashSet()) { it.key }
 
-    /** [post] as a moderator left it here; the same one when a node says so already, or nothing was changed. */
+    /** [post], and the one it shares, as a moderator left it here; the same one when a node says so already, or nothing was changed. */
     fun over(post: Post): Post {
+        val shared = post.crossPostOriginal
+        val original = shared?.let(::alone)
+        return alone(post).let { if (original === shared) it else it.copy(crossPostOriginal = original) }
+    }
+
+    private fun alone(post: Post): Post {
         val muted = of(post.key, Kind.MUTED, null) ?: post.stats.gray
         val pinned = of(post.key, Kind.PINNED, null) ?: post.stats.isPinned
         if (muted == post.stats.gray && pinned == post.stats.isPinned) return post

@@ -145,6 +145,9 @@ data class Post(
      */
     val subject: Post get() = crossPostOriginal?.takeUnless { it.isTakenDown } ?: this
 
+    /** The post whose moderation the row's card shows: the original's covers it (RN), one of the cross-post alone still does. */
+    val moderated: Post get() = if (subject.isMuted) subject else this
+
     val isDownvoted: Boolean get() = netRshares < 0
 
     /** SDK entryVoteOf: true when this entry says whether [username] voted ([voteOf] is then an answer, not a guess). */

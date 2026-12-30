@@ -304,8 +304,7 @@ internal object Cards {
         val original = post.crossPostOriginal
         // a taken down original is quoted by its notice on the sharer's own card
         val display = original ?: post
-        // the original's moderation covers the card (RN); one of the cross-post alone still does
-        val covered = if (subject.isMuted) subject else post
+        val covered = post.moderated
         val image = renderer.cardImage(display)
         val nsfw = nsfwWarn && NsfwMode.isNsfw(display)
         return PostCard(
