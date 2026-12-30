@@ -134,6 +134,11 @@ class CommunityApiTest {
         assertEquals(emptyList(), api.lookupAccounts("sebastián.bilbao"))
         assertEquals(emptyList(), api.lookupAccounts(""))
         assertEquals(1, t.sent.size)
+        // what somebody types: names are lowercase, without the @
+        api.lookupAccounts(" @Alice ", 20)
+        assertEquals("""["alice",20]""", t.sent.last().params.toString())
+        assertEquals(emptyList(), api.lookupAccounts(" @ "))
+        assertEquals(2, t.sent.size)
     }
 
     @Test
