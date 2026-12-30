@@ -642,7 +642,7 @@ final class AppContainer: ObservableObject {
             }
             #endif
         case "customise": sheet = .customiseFilters
-        case "tag": nav = nav.push(screen: AppScreenFeed(source: FeedSourceRanked(sort: .trending, tag: "photography"), title: "#photography"))
+        case "tag": nav = nav.push(screen: AppScreenTagResult(tag: "photography", filter: ""))
         case "menu": openMenu(key: PostKey(author: "spike-alice", permlink: "fake-post-1"))
         case "hiveauth":
             sheet = .login

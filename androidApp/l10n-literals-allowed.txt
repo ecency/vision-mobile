@@ -11,9 +11,6 @@ SystemLanguageSurfaces.kt	unknown channel {}	exception for a programming error
 PostBody.kt	GIF	image format badge, a format name
 IconGallery.kt	Icons ({})	debug icon gallery
 RegisterScreen.kt	Demo run: the verification step is skipped.	demo and fake data runs only
-ReadingScreens.kt	TOP	test id of the tag feed sort (label: ReadingUiCopy.TOP_CAPS)
-ReadingScreens.kt	HOT	test id of the tag feed sort (label: UiCopy.HOT)
-ReadingScreens.kt	NEW	test id of the tag feed sort (label: UiCopy.NEW)
 Sheets.kt	Referer	HTTP header name
 Sheets.kt	&amp;	HTML escape in the video file page, markup
 Sheets.kt	&quot;	HTML escape in the video file page, markup

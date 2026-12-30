@@ -141,13 +141,15 @@ data class ListenPlayerState(
     val speed: Double = 1.0,
     /** The slider is being dragged: shown instead of [time]. */
     val seeking: Double? = null,
-    /** Where to go once the next source loads (a renewed URL, a switched track). */
+    /** Where to go once the next source loads (a renewed URL, a switched track, a place picked before it was there). */
     val resume: Double? = null,
     /** URL renewals since playback last proved one worked. */
     val refreshes: Int = 0,
     val failedAt: Double = 0.0,
     /** The URL could not be renewed: "The audio could not be loaded." with "Try again". */
     val failed: Boolean = false,
+    /** A source is loaded and can seek ([loading] is true while it buffers too). */
+    val sourceReady: Boolean = false,
 ) {
     val showSpinner: Boolean get() = loading && !paused
     val shownTime: Double get() = seeking ?: time
@@ -166,13 +168,14 @@ data class ListenPlayerState(
     /** Paused from outside: another player started, the screen closed. */
     fun stopped(): ListenPlayerState = copy(paused = true)
 
-    fun loadStarted(): ListenPlayerState = copy(loading = true)
+    /** A source loads, from its start: it goes to [resume] once it is there, else to where the player stands. */
+    fun loadStarted(): ListenPlayerState = copy(loading = true, sourceReady = false, resume = resume ?: time.takeIf { it > 0 })
 
     fun buffering(isBuffering: Boolean): ListenPlayerState = copy(loading = isBuffering)
 
     /** The source loaded: the failure is over, the real length is known, and a pending [resume] is applied. */
     fun loaded(streamDuration: Double): Step = Step(
-        copy(loading = false, failed = false, duration = if (streamDuration.isFinite() && streamDuration > 0) streamDuration else duration, resume = null),
+        copy(loading = false, failed = false, sourceReady = true, duration = if (streamDuration.isFinite() && streamDuration > 0) streamDuration else duration, resume = null),
         seekTo = resume,
     )
 
@@ -197,8 +200,8 @@ data class ListenPlayerState(
 
     /** Most likely the signed URL expired: renew it and pick up here, a few times at most. */
     fun error(): Pair<ListenPlayerState, Boolean> =
-        if (refreshes >= MAX_URL_REFRESHES) copy(paused = true, failed = true) to false
-        else copy(refreshes = refreshes + 1, failedAt = time, resume = time) to true
+        if (refreshes >= MAX_URL_REFRESHES) copy(paused = true, failed = true, sourceReady = false) to false
+        else copy(refreshes = refreshes + 1, failedAt = time, resume = time, sourceReady = false) to true
 
     /** "Try again": the count starts over. The caller renews. */
     fun retry(): ListenPlayerState = copy(failed = false, refreshes = 0, resume = time)
@@ -208,14 +211,14 @@ data class ListenPlayerState(
 
     /** Another language: from its start. Null when it is the one playing. */
     fun switchTrack(next: String, current: ListenTrack?): ListenPlayerState? =
-        if (next == current?.lang) null else copy(lang = next, resume = 0.0, time = 0.0)
+        if (next == current?.lang) null else copy(lang = next, resume = 0.0, time = 0.0, sourceReady = false)
 
     fun nextSpeed(): ListenPlayerState = copy(speed = Listen.nextSpeed(speed))
 
     fun drag(value: Double): ListenPlayerState = copy(seeking = value)
 
-    /** The slider was let go: the player seeks there. */
-    fun dragEnded(value: Double): Step = Step(copy(seeking = null, time = value), seekTo = value)
+    /** The slider was let go: the player seeks there, or its source does once it has loaded (before the first play too). */
+    fun dragEnded(value: Double): Step = Step(copy(seeking = null, time = value, resume = if (sourceReady) null else value), seekTo = value)
 
     data class Step(val state: ListenPlayerState, val seekTo: Double?)
 

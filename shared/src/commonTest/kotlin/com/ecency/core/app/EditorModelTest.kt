@@ -59,6 +59,12 @@ class EditorModelTest {
         val api = mutableListOf<Pair<String, JsonObject>>()
         var broadcastAnswer: suspend (Sent) -> HttpResult = { FakeTransport.result(it, "{}") }
 
+        /** What `bridge.get_discussion` answers. */
+        var threadAnswer: (() -> String)? = null
+
+        /** While true no post and no discussion can be read. */
+        var readsDown = false
+
         /** Overrides every `database_api.find_comments` answer (null: the post from [posts], else no post). */
         var contentAnswer: (suspend (Sent) -> HttpResult)? = null
         var supportPercent = 0
@@ -144,7 +150,8 @@ class EditorModelTest {
                 }
                 "rc_api.get_rc_stats" -> if (rcGate != null) FakeTransport.result(req, """{"rc_stats":{}}""") else HttpResult(500, "")
                 "condenser_api.broadcast_transaction" -> broadcastAnswer(req)
-                "bridge.get_post" -> {
+                "bridge.get_discussion" -> if (readsDown) HttpResult(503, "") else FakeTransport.result(req, threadAnswer?.invoke() ?: "null")
+                "bridge.get_post" -> if (readsDown) HttpResult(503, "") else {
                     val p = req.params.jsonObject
                     val k = "${p["author"]!!.jsonPrimitive.content}/${p["permlink"]!!.jsonPrimitive.content}"
                     posts[k]?.takeIf { k !in hivemindLags }?.let { FakeTransport.result(req, it) } ?: FakeTransport.result(req, "null")
@@ -2015,6 +2022,154 @@ class EditorModelTest {
         assertTrue(w.activities().isEmpty(), "a reply edit earns nothing")
     }
 
+    @Test
+    fun aThreadShowsAnEditedReplyBeforeTheNodesHaveTheEdit() = runTest {
+        val w = World(this)
+        val root = entry("alice", "theirs", "Theirs", "body")
+        val before = entry(user, "re-alice-1", "", "my reply", ""","parent_author":"alice"""").replace("\"depth\":0", "\"depth\":1").replace("\"parent_permlink\":\"ecency\"", "\"parent_permlink\":\"theirs\"")
+        w.posts["alice/theirs"] = root
+        w.posts["$user/re-alice-1"] = before
+        var answer = before
+        w.threadAnswer = { """{"alice/theirs":$root,"$user/re-alice-1":$answer}""" }
+        suspend fun shown() = w.app.env.api.posts.getDiscussion("alice", "theirs", user, refresh = true).entries.values.associate { it.permlink to it.body }
+
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "re-alice-1"))
+        m.setBody("my reply, edited", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        assertEquals(mapOf("theirs" to "body", "re-alice-1" to "my reply, edited"), shown(), "the node still answers the old text")
+
+        // a node that has the edit, or a later one from another device, is taken at its word
+        answer = before.replace("my reply", "edited elsewhere").replace(Regex("\"updated\":\"[^\"]*\""), "\"updated\":\"2099-01-01T00:00:00\"")
+        assertEquals("edited elsewhere", shown()["re-alice-1"])
+    }
+
+    /** What the chain holds after the edit sent last, in a block of [updated]. */
+    private fun landEdit(w: World, body: String, updated: String) {
+        val op = w.ops().last()[0].jsonArray[1].jsonObject
+        val key = "$user/${op["permlink"]!!.jsonPrimitive.content}"
+        val text = { value: String -> kotlinx.serialization.json.JsonPrimitive(value) }
+        w.posts[key] = JsonObject(
+            Json.parseToJsonElement(w.posts.getValue(key)).jsonObject +
+                mapOf("title" to op.getValue("title"), "body" to text(body), "json_metadata" to op.getValue("json_metadata"), "updated" to text(updated)),
+        ).toString()
+    }
+
+    /** RN caches the edited post for its screen (postCachePrimer): the nodes have it seconds later. */
+    @Test
+    fun thePostsOwnScreenShowsAnEditBeforeTheNodesHaveIt() = runTest {
+        val w = World(this)
+        val key = "$user/golden-post"
+        w.posts[key] = entry(user, "golden-post", "Old title", "the old text")
+        w.threadAnswer = { "{\"$key\":${w.posts[key]}}" }
+        val screen = w.app.env.postModel(user, "golden-post")
+        screen.start()
+        testScheduler.advanceUntilIdle()
+        fun shown() = listOf(screen.current.post?.title, screen.current.post?.body, screen.current.card?.title)
+        assertEquals("Old title", screen.current.card?.title)
+
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+        m.setTitle("New title")
+        m.setBody("written anew", TextSelection(0))
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        val edited = listOf("New title", "written anew", "New title")
+        assertEquals(edited, shown(), "the nodes still answer the old text")
+        assertTrue("written anew" in screen.current.body.toString(), "drawn again")
+        screen.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(edited, shown(), "after a pull")
+        val again = w.app.env.postModel(user, "golden-post")
+        again.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("written anew", again.current.post?.body, "the screen opened again")
+        again.close()
+
+        // a node that has the edit, or a later one from another device, is taken at its word
+        landEdit(w, "edited elsewhere since", "2026-10-06T12:30:00")
+        screen.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals("edited elsewhere since", screen.current.post?.body)
+        screen.close()
+    }
+
+    /** The screen of a comment shows its edit at once, also when nothing can be read then. */
+    @Test
+    fun aCommentsOwnScreenShowsItsEditWhileTheNodesCannotBeRead() = runTest {
+        val w = World(this)
+        val key = "$user/re-alice-1"
+        w.posts["alice/theirs"] = entry("alice", "theirs", "Theirs", "body")
+        w.posts[key] = entry(user, "re-alice-1", "", "my reply", ""","parent_author":"alice"""").replace("\"depth\":0", "\"depth\":1").replace("\"parent_permlink\":\"ecency\"", "\"parent_permlink\":\"theirs\"")
+        w.threadAnswer = { "{\"$key\":${w.posts[key]}}" }
+        val screen = w.app.env.postModel(user, "re-alice-1")
+        screen.start()
+        testScheduler.advanceUntilIdle()
+        val m = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "re-alice-1"))
+        m.setBody("my reply, edited", TextSelection(0))
+        w.broadcastAnswer = { req -> w.readsDown = true; FakeTransport.result(req, "{}") }
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(m.current.done)
+        assertEquals("my reply, edited", screen.current.post?.body)
+        screen.close()
+    }
+
+    /** The next edit starts from the last one, never from the older text a node still answers: a patch of that would undo it. */
+    @Test
+    fun aSecondEditStartsFromTheFirstAndIsNotRefused() = runTest {
+        val w = World(this)
+        val old = "The quick brown fox jumps over the lazy dog. ".repeat(20)
+        w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", old)
+        val first = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+        first.setBody(old + "One more sentence.\n", TextSelection(0))
+        first.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(first.current.done)
+
+        val second = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+        assertEquals(old + "One more sentence.", second.current.body, "as the chain has it")
+        second.setBody(second.current.body + " And another.", TextSelection(0))
+        // meanwhile the node has the first one, with its block's time
+        landEdit(w, old + "One more sentence.", "2026-10-06T12:00:03")
+        w.app.env.ui.clear()
+        second.submit()
+        testScheduler.advanceUntilIdle()
+        assertEquals(EditorDone.Edited(com.ecency.core.api.model.PostKey(user, "golden-post")), second.current.done, w.app.env.ui.current.toast?.text)
+        // the node's copy of the first edit is not the post any more
+        val shown = w.app.env.api.posts.getPost(user, "golden-post", user, refresh = true)
+        assertEquals(old + "One more sentence. And another.", shown?.body)
+        // and one changed elsewhere is still refused
+        val third = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "golden-post"))
+        third.setBody(third.current.body + " Mine.", TextSelection(0))
+        landEdit(w, "changed elsewhere", "2026-10-06T12:10:00")
+        w.app.env.ui.clear()
+        third.submit()
+        testScheduler.advanceUntilIdle()
+        assertNull(third.current.done)
+        assertEquals(L.native.editor.thisPostWasChanged, w.app.env.ui.current.toast?.text)
+    }
+
+    /** A new post opened from this device's copy and edited: hivemind indexes the first text only afterwards. */
+    @Test
+    fun anEditOfANewPostStaysWhenHivemindListsItsFirstText() = runTest {
+        val w = World(this)
+        w.hivemindLags += "$user/my-first-post"
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        w.posts["$user/my-first-post"] = chainCopy(w, "Hello world").replace("\"updated\":\"2026-10-01T00:00:00\"", "\"updated\":\"2099-01-01T00:00:00\"")
+        val edit = w.newPost(this, EditorArgs(EditorKind.EDIT_POST, user, "my-first-post"))
+        edit.setBody("Hello world, fixed", TextSelection(0))
+        edit.submit()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(edit.current.done)
+        w.hivemindLags -= "$user/my-first-post"
+        assertEquals("Hello world, fixed", w.app.env.api.posts.getPost(user, "my-first-post", user, refresh = true)?.body)
+    }
+
     // ---- replies ----
 
     @Test
@@ -2795,6 +2950,20 @@ class EditorModelTest {
             val draft = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "t1"))
             assertEquals(end, draft.current.poll?.endTime)
         }
+    }
+
+    /** Published with "Reblog" on: the post counts as reblogged at once, before a node lists it. */
+    @Test
+    fun aPostRebloggedWithItsPublishingCountsAsReblogged() = runTest {
+        val w = World(this)
+        val m = w.newPost(this)
+        w.fill(m, this)
+        m.selectCommunity(EditorCommunity("hive-100001", "Test Community"))
+        m.setReblog(true)
+        m.submit()
+        testScheduler.advanceUntilIdle()
+        val done = m.current.done as EditorDone.Published
+        assertEquals(true, w.app.env.recentReblogs.of(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
     }
 
     /** The trash button leaves an editor as a new one opens: no co-author, poll, planned time or reward of the old post. */

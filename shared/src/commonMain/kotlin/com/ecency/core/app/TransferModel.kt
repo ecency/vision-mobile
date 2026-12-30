@@ -753,12 +753,12 @@ class TransferModel internal constructor(
             when {
                 kind == TransferKind.POINTS -> Amounts.fixed(env.walletApi.points(user).first.replace(",", ""), 3)
                 kind.isEngine -> {
-                    val (liquid, stake) = env.walletApi.engineBalances(user)[current.fund] ?: ("0" to "0")
+                    val held = env.walletApi.engineBalances(user)[current.fund]
                     when (kind) {
-                        TransferKind.ENGINE_UNSTAKE, TransferKind.ENGINE_DELEGATE -> stake
-                        TransferKind.ENGINE_UNDELEGATE -> env.wallet.current.item(current.fund)?.extra("delegations_out")?.value?.replace(",", "") ?: "0"
-                        else -> liquid
-                    }.let { Amounts.tokenQuantity(it) }
+                        TransferKind.ENGINE_UNSTAKE, TransferKind.ENGINE_DELEGATE -> held?.stake
+                        TransferKind.ENGINE_UNDELEGATE -> held?.delegationsOut
+                        else -> held?.liquid
+                    }.let { Amounts.tokenQuantity(it ?: "0") }
                 }
                 else -> {
                     val a = env.walletApi.account(user) ?: throw IllegalStateException("account not found")

@@ -685,7 +685,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         draft.tags.firstOrNull()?.takeIf(EditorTags::isCommunity)?.let { loadCommunity(it, owner) }
     }
 
-    /** The post being edited came from this device's copy of a just-published post ([loadEdit]). */
+    /** The post being edited came from this device's copy of a just-published or just-edited post ([loadEdit]). */
     private var openedFromLocal = false
 
     private suspend fun loadEdit(owner: String) {
@@ -693,9 +693,9 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.editor.fetchFailed, true))
         if (p.author != owner) throw AppException(AppError(ErrorKind.AUTH, L.native.editor.youCanOnlyEdit, false))
         // the notice that stands for its text would be saved over it
-        if (p.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
+        if (p.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.reading.postTakenDown, false))
         post = p
-        openedFromLocal = env.api.posts.localPost(p.key)?.let { it.updated == p.updated } == true
+        openedFromLocal = env.api.posts.localPost(p.key)?.let { it.updated == p.updated } == true || env.api.posts.isEditedCopy(p)
         if (p.depth > 0) setState { it.copy(kind = EditorKind.EDIT_REPLY) }
         originalTitle = p.title
         originalBody = p.body
@@ -2040,7 +2040,10 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             env.background.launch {
                 try {
                     val signed = env.signing.broadcast(owner, com.ecency.core.api.broadcast.PostActionOps.reblog(owner, owner, permlink, false))
-                    withContext(dispatchers.main) { env.pointActivities.recordBroadcast(owner, PointActivity.REBLOG, signed) }
+                    withContext(dispatchers.main) {
+                        env.recentReblogs.changed(owner, PostKey(owner, permlink), reblogged = true)
+                        env.pointActivities.recordBroadcast(owner, PointActivity.REBLOG, signed)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -2103,6 +2106,8 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val title = if (s.kind == EditorKind.EDIT_REPLY) "" else s.title
         val parentPermlink = p.parentPermlink.orEmpty().ifEmpty { p.category }
         val jsonText = EditorMeta.stringify(json)
+        // the text as the chain keeps it: the next edit's patch starts from it
+        val text: String
         // the patch is made against the version loaded here: if the post changed on chain since, it would revert that
         if (changedSinceOpened(owner, p)) {
             // unless it changed into this very edit: an earlier send whose answer was lost went in, and nothing is left to send
@@ -2112,14 +2117,18 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             if (chain == null || !chain.isAsSetBy(edit) && !chain.isAsSetBy(edit.copy(body = Js.trim(s.body)))) {
                 throw AppException(AppError(ErrorKind.INVALID_INPUT, L.native.editor.thisPostWasChanged, false))
             }
+            text = chain.body
         } else {
-            broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, EditorMeta.editBody(p.body, s.body), jsonText))
+            val sent = EditorMeta.editBody(p.body, s.body)
+            broadcast(owner, EditorMeta.editOperations(owner, p.permlink, p.parentAuthor.orEmpty(), parentPermlink, title, sent, jsonText))
+            text = if (sent == s.body) s.body else Js.trim(s.body)
         }
-        // a post still shown from its local copy (hivemind has not listed it yet) shows the edit, not what was published
-        if (s.kind != EditorKind.EDIT_REPLY) {
-            val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
-            env.api.posts.updateLocalPost(p.copy(title = title, body = s.body, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now))
-        }
+        val now = ChainTime.fromEpochSeconds(env.nowMillis() / 1000)
+        val edited = p.copy(title = title, body = text, metadata = PostMetadata.parse(Json.parseToJsonElement(jsonText)), updated = now)
+        // hivemind has the edit a moment later: until then its own screen, the thread and the next editor show it all the
+        // same, and so does a post still shown from its local copy (hivemind has not listed it yet)
+        env.api.posts.edited(edited, was = p)
+        if (s.kind != EditorKind.EDIT_REPLY) env.api.posts.updateLocalPost(edited)
         env.emit(AppEvent.PostChanged(p.key))
         return EditorDone.Edited(p.key)
     }

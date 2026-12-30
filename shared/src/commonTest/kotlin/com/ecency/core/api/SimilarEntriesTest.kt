@@ -33,6 +33,15 @@ class SimilarEntriesTest {
         assertEquals(listOf("erin/one", "frank/art"), found.map { "${it.author}/${it.permlink}" })
     }
 
+    /** SDK toMltExcerpt: the wording of the start of the post, without markup and addresses, cut at 3,000 characters. */
+    @Test
+    fun theExcerptIsTheWordingOfTheStart() {
+        fun strip(body: String) = com.ecency.core.app.SimilarEntriesModel.strip(body)
+        assertEquals("See the hills today", strip("See ![a](https://x.example/a.png) the [hills](https://x.example) <b>today</b>\n\nhttps://x.example/b"))
+        assertEquals("a".repeat(2_999), strip("a".repeat(2_999) + " " + "b".repeat(10)), "no space where it is cut")
+        assertEquals("start", strip("start" + " ".repeat(30_000) + "end"), "only the start is read")
+    }
+
     /** The pictures the model gives two entries with these `img_url` values (JSON). */
     private fun TestScope.pictures(first: String, second: String, server: String = TestApp.PROXY): List<String?> {
         val app = TestApp(this) { req -> TestApp.chain(req) ?: HttpResult(500, "") }

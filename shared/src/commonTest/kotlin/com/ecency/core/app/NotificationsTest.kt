@@ -949,9 +949,90 @@ class NotificationsTest {
         // the two unread rows of the count are on screen: nothing more is asked by itself
         f.idle()
         assertEquals(3, f.backend.of("notifications").size)
-        // scrolling on asks for one page; one without unread rows goes no further: every unread row is shown
+        // nor when the end of the list is on screen, as it always is with so few rows
+        f.model.loadMore(); f.idle()
+        assertEquals(3, f.backend.of("notifications").size)
+        // a count of nothing beside unread rows says nothing about them: the list goes on
+        f.backend.unread[alice] = 0
+        f.model.refreshUnread(); f.idle()
         f.model.loadMore(); f.idle()
         assertEquals(listOf("", "r3", "r6", "r7"), f.backend.of("notifications").map { it.text("since") })
+    }
+
+    /** A few unread rows leave the end of the list on screen, where every page that arrives asks for the next one. */
+    @Test
+    fun unreadRowsStayWhenTheEndOfTheUnreadViewIsAlwaysOnScreen() = runTest {
+        val f = NotificationFixture(this)
+        val read = { from: Int, to: Int -> (from..to).map { FakeNotificationsBackend.vote("r$it", read = 1) } }
+        // the count names more unread rows than there are (it counts every kind, the menu may show one)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("u1"), FakeNotificationsBackend.vote("u2")) + read(1, 27) +
+            listOf(FakeNotificationsBackend.vote("u3")) + read(28, 80)
+        f.backend.unread[alice] = 9
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        repeat(40) { f.model.loadMore(); f.idle() }
+        assertEquals(listOf("u1", "u2", "u3"), f.model.current.shown.map { it.id })
+        // u3 is on the tenth page, and ten more are looked at
+        assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES, "${f.backend.of("notifications").size} pages")
+    }
+
+    /** An unread row may stand far below the others: every page between them is read, and the view goes on to it. */
+    @Test
+    fun anUnreadRowBelowTenPagesOfReadOnesIsReached() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = listOf(FakeNotificationsBackend.vote("u1")) + (1..29).map { FakeNotificationsBackend.vote("r$it", read = 1) } +
+            listOf(FakeNotificationsBackend.vote("u2")) + (30..200).map { FakeNotificationsBackend.vote("r$it", read = 1) }
+        f.backend.unread[alice] = 9
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        // the only row on screen asks once, when it appears: the pages after that follow by themselves
+        f.model.loadMore(); f.idle()
+        assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
+        repeat(60) { f.model.loadMore(); f.idle() }
+        assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
+        assertTrue(f.backend.of("notifications").size <= 2 * NotificationsModel.WINDOW_PAGES + 1, "${f.backend.of("notifications").size} pages")
+    }
+
+    /** Back after a long trip away the first ten pages are read again: a row found below them is looked for again too. */
+    @Test
+    fun anUnreadRowFoundBelowTenPagesIsStillThereAfterALongTripAway() = runTest {
+        for (firstIsRead in listOf(true, false)) {
+            val f = NotificationFixture(this)
+            val rows = { read: Int -> listOf(FakeNotificationsBackend.vote("u1", read = read)) + (1..29).map { FakeNotificationsBackend.vote("r$it", read = 1) } +
+                listOf(FakeNotificationsBackend.vote("u2")) + (30..200).map { FakeNotificationsBackend.vote("r$it", read = 1) } }
+            f.backend.rows[alice] = rows(0)
+            f.backend.unread[alice] = 2
+            f.start()
+            f.model.show(); f.idle()
+            f.model.toggleUnreadOnly(); f.idle()
+            f.model.loadMore(); f.idle()
+            assertEquals(listOf("u1", "u2"), f.model.current.shown.map { it.id })
+            if (firstIsRead) {
+                f.backend.rows[alice] = rows(1)
+                f.backend.unread[alice] = 1
+                f.model.markRead("u1"); f.idle()
+            }
+            f.env.freshness.onBackground()
+            f.app.monotonic += Freshness.STALE_AFTER_MILLIS
+            f.env.freshness.onForeground()
+            f.model.onForeground(); f.idle()
+            assertEquals(if (firstIsRead) listOf("u2") else listOf("u1", "u2"), f.model.current.shown.map { it.id })
+        }
+    }
+
+    @Test
+    fun aLongUnreadViewGoesOnAsItIsScrolled() = runTest {
+        val f = NotificationFixture(this)
+        f.backend.rows[alice] = (1..45).map { FakeNotificationsBackend.vote("u$it") } + (1..30).map { FakeNotificationsBackend.vote("r$it", read = 1) }
+        f.backend.unread[alice] = 45
+        f.start()
+        f.model.show(); f.idle()
+        f.model.toggleUnreadOnly(); f.idle()
+        repeat(40) { f.model.loadMore(); f.idle() }
+        assertEquals((1..45).map { "u$it" }, f.model.current.shown.map { it.id })
+        assertEquals(15, f.backend.of("notifications").size)
     }
 
     @Test

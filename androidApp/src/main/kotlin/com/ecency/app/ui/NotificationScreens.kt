@@ -121,7 +121,7 @@ fun NotificationsTab(
         }
         if (page.intValue == 0) {
             if (username == null) LoginPrompt(ReadingUiCopy.LOGIN_TO_SEE, onLogin)
-            else NotificationList(env, username, listState, now, onOpen, onProfile)
+            else NotificationList(env, username, listState, entry.get("notifications:filter") { mutableStateOf(env.notifications.current.filter) }, now, onOpen, onProfile)
         } else {
             Guarded({ entry.get("leaderboard") { env.leaderboardModel() } }) { model -> Leaderboard(model, env, onProfile) }
         }
@@ -180,6 +180,8 @@ private fun NotificationList(
     env: AppEnvironment,
     username: String,
     listState: LazyListState,
+    /** The filter [listState] belongs to, kept with it. */
+    listFilter: androidx.compose.runtime.MutableState<NotificationFilter>,
     now: Long,
     onOpen: (NavEntry) -> Unit,
     onProfile: (String) -> Unit,
@@ -199,7 +201,12 @@ private fun NotificationList(
         derivedStateOf { tail.isNotEmpty() && listState.layoutInfo.visibleItemsInfo.any { it.key in tail } }
     }
     LaunchedEffect(nearEnd, state.pages) { if (nearEnd) model.loadMore() }
-    LaunchedEffect(state.filter) { listState.scrollToItem(0) }
+    // another filter starts at the top; coming back to the same one keeps its place
+    LaunchedEffect(state.filter) {
+        if (state.filter == listFilter.value) return@LaunchedEffect
+        listFilter.value = state.filter
+        listState.scrollToItem(0)
+    }
 
     Column(Modifier.fillMaxSize()) {
         FilterBar(

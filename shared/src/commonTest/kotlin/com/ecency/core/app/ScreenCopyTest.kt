@@ -285,7 +285,6 @@ class ScreenCopyTest {
         "ReadingUiCopy.THE_AUDIO_COULD_NOT" to { ReadingUiCopy.THE_AUDIO_COULD_NOT },
         "ReadingUiCopy.THIS_POST_DOES_NOT" to { ReadingUiCopy.THIS_POST_DOES_NOT },
         "ReadingUiCopy.TOP" to { ReadingUiCopy.TOP },
-        "ReadingUiCopy.TOP_CAPS" to { ReadingUiCopy.TOP_CAPS },
         "ReadingUiCopy.TOP_USERS" to { ReadingUiCopy.TOP_USERS },
         "ReadingUiCopy.TRENDING_TAGS" to { ReadingUiCopy.TRENDING_TAGS },
         "ReadingUiCopy.UNMUTE" to { ReadingUiCopy.UNMUTE },

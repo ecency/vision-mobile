@@ -316,6 +316,28 @@ class WalletFlowsTest {
         assertTrue("touch area from $touchLeft reaches into the amount ending at ${amount.right}", touchLeft >= amount.right)
     }
 
+    /** A balance that could not be read is no zero: the card and the page say so, and a tap asks again. */
+    @Test
+    fun aBalanceThatCouldNotBeReadSaysSoAndATapAsksAgain() {
+        val base = node.auth.rest
+        val unread = portfolio.replace("\"balance\":5,", "\"balance\":0,\"error\":\"timeout\",")
+        var answer = unread
+        node.auth.rest = { r -> if (r.url.endsWith("/wallet-api/portfolio-v2")) HttpResult(200, answer) else base?.invoke(r) }
+        launch(Navigator(NavState().selectTab(AppTab.WALLET)))
+        until { exists("asset:POINTS") }
+        assertEquals("--.--", text("walletTotal"))
+        compose.scrollListTo("walletList", hasTestTag("asset:HBD"))
+        assertEquals("--.--", text("assetBalance:HBD"))
+        assertFalse(exists("assetFiat:HBD"))
+        compose.onNodeWithTag("asset:HBD").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("detailsFailed") }
+        assertFalse(exists("assetActions"))
+        answer = portfolio
+        compose.onNodeWithTag("detailsFailed").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { exists("assetActions") }
+        assertFalse(exists("detailsFailed"))
+    }
+
     @Test
     fun theWalletTabListsTheAssetsAndOpensTheirDetailsWithSortedHistory() {
         val navigator = Navigator(NavState().selectTab(AppTab.WALLET))

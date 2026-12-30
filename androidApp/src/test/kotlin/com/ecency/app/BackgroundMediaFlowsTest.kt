@@ -7,13 +7,25 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import com.ecency.app.widgets.AndroidWidgetStore
+import com.ecency.app.widgets.ComposeWidget
 import com.ecency.app.widgets.ComposeWidgetReceiver
+import com.ecency.app.widgets.NotificationsWidget
 import com.ecency.app.widgets.NotificationsWidgetReceiver
+import com.ecency.app.widgets.StreakWidget
 import com.ecency.app.widgets.StreakWidgetReceiver
 import com.ecency.app.widgets.WidgetPrefs
 import com.ecency.app.widgets.streakLines
 import com.ecency.app.widgets.unreadLines
 import com.ecency.core.app.WidgetSnapshot
+import com.ecency.core.l10n.L
+import com.ecency.core.l10n.L10n
+import androidx.compose.ui.unit.dp
+import androidx.glance.appwidget.runComposition
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -158,6 +170,53 @@ class BackgroundMediaFlowsTest {
         assertNull(WidgetPrefs.read(context).unread)
         val stored = context.getSharedPreferences("ecency.widgets", Context.MODE_PRIVATE).all
         assertEquals(setOf(WidgetSnapshot.KEY), stored.keys)
+    }
+
+    /** Every text [views] draws. */
+    private fun texts(views: android.widget.RemoteViews): List<String> {
+        fun of(view: android.view.View): List<String> = when (view) {
+            is android.widget.TextView -> listOf(view.text.toString())
+            is android.view.ViewGroup -> (0 until view.childCount).flatMap { of(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return of(views.apply(context, android.widget.FrameLayout(context)))
+    }
+
+    /** What the widget on the home screen says after each step, drawn by one and the same running widget. */
+    @OptIn(androidx.glance.ExperimentalGlanceApi::class)
+    private fun drawnAfter(widget: androidx.glance.appwidget.GlanceAppWidget, vararg steps: () -> Unit): List<List<String>> = runBlocking {
+        val drawn = MutableStateFlow<List<String>>(emptyList())
+        val running = launch {
+            widget.runComposition(context, sizes = listOf(androidx.compose.ui.unit.DpSize(160.dp, 110.dp))).collect { drawn.value = texts(it) }
+        }
+        val seen = steps.map { step ->
+            val before = drawn.value
+            step()
+            withTimeoutOrNull(5_000) { drawn.first { it != before } } ?: drawn.value
+        }
+        running.cancel()
+        seen
+    }
+
+    @Test
+    fun aWidgetThatIsBeingDrawnFollowsWhatTheAppWritesAndTheAppLanguage() {
+        val store = AndroidWidgetStore(context)
+        val open = WidgetSnapshot(signedIn = true, locked = false, unread = 5, streak = 7)
+        try {
+            val unread = drawnAfter(
+                NotificationsWidget(), { }, { store.write(open.encode()) }, { store.write(open.copy(unread = 6).encode()) }, { L10n.setLanguage("de-DE") },
+                { store.write(WidgetSnapshot.EMPTY.encode()) },
+            )
+            assertEquals(listOf(null, "5", "6", "6", null), unread.map { it.getOrNull(2)?.let { _ -> it[1] } })
+            assertEquals(listOf("Ecency", L.native.widgets.signedOutText), unread.last())
+            assertEquals(2, unread.first().size)
+            assertTrue("$unread", unread[2] != unread[3])
+            L10n.setLanguage(L10n.SOURCE)
+            assertEquals("7", drawnAfter(StreakWidget(), { }, { store.write(open.encode()) }).last()[1])
+            assertEquals(listOf("Schreiben"), drawnAfter(ComposeWidget(), { }, { L10n.setLanguage("de-DE") }).last().take(1))
+        } finally {
+            L10n.setLanguage(L10n.SOURCE)
+        }
     }
 
     /** The widgets' scheduler starts from `EcencyApplication`, with a configuration that only reports a failed start. */

@@ -15,8 +15,12 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 import kotlin.math.round
 
-/** Everything a feed card shows, precomputed off the main thread. */
+/**
+ * Everything a feed card shows, precomputed off the main thread. A cross-post's card is its original's ([Post.subject]):
+ * whatever is done with [key], [author] or the payout goes there; [rowKey] is the cross-post itself.
+ */
 data class PostCard(
+    /** The post the card stands for: votes, tips, replies, the voters, the reblogs and a tap take it. */
     val key: PostKey,
     val author: String,
     /** Proxy avatar URL ("small"), empty for an invalid account name. */
@@ -45,7 +49,7 @@ data class PostCard(
     val isPinned: Boolean,
     val isMuted: Boolean,
     val rebloggedBy: List<String>,
-    /** Cross-post: the original's author, else null. */
+    /** Cross-post: who shared it (RN `crosspostMeta.author`), else null. */
     val crossPostAuthor: String?,
     /** RN "PROMOTED" (promoted-entries injected into the feed). */
     val isPromoted: Boolean = false,
@@ -72,6 +76,8 @@ data class PostCard(
      * same way, at most [MAX_IMAGES]. Two or more show as a carousel; empty without [image].
      */
     val images: List<String> = emptyList(),
+    /** The row's identity in its list (duplicates, removal, what the list holds for it): a cross-post's own key, [key] for the rest. */
+    val rowKey: PostKey = key,
 ) {
     /** Without the reading fields (Swift sees no default arguments; keeps older callers and tests compiling). */
     constructor(
@@ -82,7 +88,7 @@ data class PostCard(
     ) : this(
         key, author, avatarUrl, reputation, title, summary, image, created, createdEpochMillis, category, community, communityTitle,
         payout, payoutText, isPayoutDeclined, votes, comments, votedByMe, downvotedByMe, isPinned, isMuted, rebloggedBy, crossPostAuthor,
-        false, false, false, null, 0, false, null, false, false, false, false, emptyList(),
+        false, false, false, null, 0, false, null, false, false, false, false, emptyList(), key,
     )
 
     /** RN `_featuredText`: "PROMOTED", "POLL" or both joined with " | ". */
@@ -197,7 +203,8 @@ class LocalVotes(
         val now = monotonicMillis()
         votes.update { map ->
             var out = map
-            for (post in posts) {
+            // a cross-post's read brings its original's too
+            for (post in posts.flatMap { listOfNotNull(it, it.crossPostOriginal) }) {
                 val local = map[post.key] ?: continue
                 var next = local
                 // a read that does not know the account's vote confirms nothing
@@ -284,54 +291,61 @@ internal object Cards {
         post: Post,
         renderer: PostBodyRenderer,
         username: String?,
+        /** The vote made here on [post]'s [Post.subject]. */
         local: LocalVote?,
         proxyBase: String,
         promoted: Boolean = false,
         nsfwWarn: Boolean = false,
     ): PostCard {
-        val vote = LocalVotes.view(post, username, local)
-        val shown = shownPayout(post, vote.payout)
+        // RN parsePost: a cross-post's card is the original's; the cross-post keeps the row, its label, its time and its pin
+        val subject = post.subject
+        val vote = LocalVotes.view(subject, username, local)
+        val shown = shownPayout(subject, vote.payout)
         val original = post.crossPostOriginal
+        // a taken down original is quoted by its notice on the sharer's own card
         val display = original ?: post
+        // the original's moderation covers the card (RN); one of the cross-post alone still does
+        val covered = if (subject.isMuted) subject else post
         val image = renderer.cardImage(display)
         val nsfw = nsfwWarn && NsfwMode.isNsfw(display)
         return PostCard(
-            key = post.key,
-            author = post.author,
-            avatarUrl = PostCard.avatarUrl(post.author, proxyBase),
-            reputation = post.authorReputation,
+            key = subject.key,
+            author = subject.author,
+            avatarUrl = PostCard.avatarUrl(subject.author, proxyBase),
+            reputation = subject.authorReputation,
             title = display.title,
             summary = renderer.summary(display),
             image = image,
             created = post.created,
             createdEpochMillis = PostCard.epochMillis(post.created),
-            category = post.category,
-            community = post.community,
-            communityTitle = post.communityTitle,
+            category = subject.category,
+            community = subject.community,
+            communityTitle = subject.communityTitle,
             payout = shown,
             payoutText = PostCard.formatPayout(shown),
-            isPayoutDeclined = post.isDeclinedPayout,
+            isPayoutDeclined = subject.isDeclinedPayout,
             votes = vote.votes,
-            comments = post.children,
+            comments = subject.children,
             votedByMe = vote.votedByMe,
             downvotedByMe = vote.downvotedByMe,
             isPinned = post.stats.isPinned,
-            isMuted = post.isMuted,
+            isMuted = covered.isMuted,
             rebloggedBy = post.rebloggedBy,
-            crossPostAuthor = original?.author,
+            crossPostAuthor = if (original != null) post.author else null,
             isPromoted = promoted,
             hasPoll = com.ecency.core.api.PostPoll.fromMetadata(display.metadata.rawJson) != null,
             isNsfw = nsfw,
             // an NSFW card shows the NSFW image alone, never a carousel
             images = if (nsfw) listOfNotNull(image) else renderer.cardImages(display, image),
-            mutedText = if (post.isMuted) MutedReveals.text(post.moderationReason, post.community) else null,
-            reblogs = post.reblogs,
+            mutedText = if (covered.isMuted) MutedReveals.text(covered.moderationReason, covered.community) else null,
+            reblogs = subject.reblogs,
             isPinnedBlog = post.stats.isPinnedBlog == true,
             crossPostLabel = if (original != null) L.post.crossPost(username = post.author, community = post.communityTitle ?: post.community ?: post.category) else null,
-            isFromEcency = PostBadges.headerFromEcency(post.metadata.app),
-            aiDisclosed = post.metadata.aiDisclosed,
-            isComment = post.depth > 0 || !post.parentAuthor.isNullOrEmpty(),
-            isWave = com.ecency.core.api.waves.Waves.isWavesHost(post.parentAuthor),
+            isFromEcency = PostBadges.headerFromEcency(subject.metadata.app),
+            aiDisclosed = subject.metadata.aiDisclosed,
+            isComment = subject.depth > 0 || !subject.parentAuthor.isNullOrEmpty(),
+            isWave = com.ecency.core.api.waves.Waves.isWavesHost(subject.parentAuthor),
+            rowKey = post.key,
         )
     }
 
@@ -362,10 +376,10 @@ internal object Cards {
         return out ?: items
     }
 
-    /** Re-applies votes to an existing card without re-rendering its summary. */
+    /** Re-applies votes to an existing card of [post] without re-rendering its summary; [local]: the vote on its [Post.subject]. */
     fun withVote(card: PostCard, post: Post, username: String?, local: LocalVote?): PostCard {
-        val vote = LocalVotes.view(post, username, local)
-        val shown = shownPayout(post, vote.payout)
+        val vote = LocalVotes.view(post.subject, username, local)
+        val shown = shownPayout(post.subject, vote.payout)
         return card.copy(
             votes = vote.votes, votedByMe = vote.votedByMe, downvotedByMe = vote.downvotedByMe,
             payout = shown, payoutText = PostCard.formatPayout(shown),

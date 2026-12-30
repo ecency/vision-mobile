@@ -341,8 +341,8 @@ class WavesFeedModel internal constructor(
     }
 
     /**
-     * RN `refetchInterval: 60000`: while the list is on screen ([active]) the first page is read again every
-     * minute; new waves go on top and the waves already shown take the fresh counts.
+     * RN `refetchInterval: 60000`: while the list is on screen ([active]) the newest waves are read again every
+     * minute; new ones go on top and the waves already shown take the fresh counts.
      */
     fun setActive(active: Boolean) {
         if (!active) {
@@ -365,14 +365,30 @@ class WavesFeedModel internal constructor(
         refetchJob = scope.launch { refetchFirstPage() }
     }
 
+    /**
+     * Reads the newest waves again and puts them on top. It reads on until a page holds a wave of the list, so none
+     * posted in between is left out; after [MAX_REFETCH_PAGES] pages without one the list starts over from these and pages
+     * on after them.
+     */
     private suspend fun refetchFirstPage() {
         if (!current.loaded || job?.isActive == true) return
         val user = env.session.current.username
         val params = kind.params(user) ?: return
         val startedIn = generation
         val stamp = env.freshness.stamp()
+        val newest = WavesPager { cursor -> env.waves.api.feed(params, cursor) }
+        val shown = organic.map { it.key }.toHashSet()
+        val read = mutableListOf<WaveEntry>()
+        var pages = 0
+        var meets = false
         val fresh = try {
-            build(visible(env.waves.api.feed(params).entries), user, promoted = false)
+            do {
+                val page = newest.loadMore()
+                read += page
+                pages++
+                meets = page.any { it.post.key in shown }
+            } while (!meets && !newest.isEndReached && pages < MAX_REFETCH_PAGES)
+            build(visible(read), user, promoted = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -381,10 +397,17 @@ class WavesFeedModel internal constructor(
         }
         if (startedIn != generation || job?.isActive == true) return
         readAt = stamp
-        val byKey = fresh.associateBy { it.key }
-        val known = organic.map { it.key }.toHashSet()
-        organic = fresh.filter { it.key !in known } + organic.map { old -> byKey[old.key]?.let { keepNewerBody(old, it) } ?: old }
-        redisplay()
+        if (meets || read.isEmpty()) {
+            val byKey = fresh.associateBy { it.key }
+            val known = organic.map { it.key }.toHashSet()
+            organic = fresh.filter { it.key !in known } + organic.map { old -> byKey[old.key]?.let { keepNewerBody(old, it) } ?: old }
+            redisplay()
+        } else {
+            pager = newest
+            organic = fresh
+            env.waves.forgetIndexed(organic.map { it.key })
+            setState { it.copy(items = display(), endReached = newest.isEndReached, error = null, pages = pages) }
+        }
         env.localVotes.retireConfirmed(fresh.map { it.post }, user)
     }
 
@@ -487,6 +510,9 @@ class WavesFeedModel internal constructor(
 
     companion object {
         const val REFETCH_MILLIS = 60_000L
+
+        /** Pages the minute's refetch reads at most to meet the waves already shown (as [FeedModel.MAX_QUIET_PAGES]). */
+        const val MAX_REFETCH_PAGES = 3
 
         /** How long an edited wave's read waits before each try (at once, 3 s, 6 s): the API catches up with the block. */
         internal val RELOAD_WAITS = listOf(0L, 3_000L, 3_000L)

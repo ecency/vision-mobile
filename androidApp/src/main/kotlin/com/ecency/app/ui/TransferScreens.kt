@@ -462,7 +462,7 @@ fun TradeScreen(model: TradeModel, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Field("${TransferCopy.FROM} (${com.ecency.core.l10n.Bidi.inUi(s.from)})", s.fromAmount, model::setAmount, "tradeFrom", enabled = !s.busy, number = true)
-            Text(com.ecency.core.app.UiCopy.balance("${com.ecency.core.l10n.LocaleFormat.toFixed(s.balance, 3)} ${s.from}"), color = colors.blueText, fontSize = 13.sp, modifier = Modifier.clickable(role = Role.Button) { model.useBalance() }.testTag("tradeBalance"))
+            Text(com.ecency.core.app.UiCopy.balance("${s.balanceText} ${s.from}"), color = colors.blueText, fontSize = 13.sp, modifier = Modifier.clickable(role = Role.Button) { model.useBalance() }.testTag("tradeBalance"))
             TextButton(onClick = model::flip, enabled = !s.busy, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("tradeFlip")) { Glyph(AppIcon.SORT, colors.blueText, 24.dp, description = WalletUiCopy.SWAP) }
             Text("${TransferCopy.TO} (${com.ecency.core.l10n.Bidi.inUi(s.to)}): ${com.ecency.core.l10n.Bidi.inUi(com.ecency.core.l10n.LocaleFormat.toFixed(s.toAmount, 3))}", color = colors.text, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("tradeTo"))
             s.rateText?.let { Text(it, color = colors.darkGray, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("tradeRate")) }

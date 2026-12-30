@@ -66,6 +66,14 @@ class CommunityNavigationTest {
     }
 
     @Test
+    fun aTagsFeedIsTheTagScreenAndOtherFeedsAreNot() {
+        fun ranked(tag: String) = AppScreen.Feed(FeedSource.Ranked(RankedSort.HOT, tag), "title").tagScreen
+        assertEquals(AppScreen.TagResult("photography", "hot"), ranked("photography"))
+        for (other in listOf("", "my", "hive-125125")) assertEquals(null, ranked(other), other)
+        assertEquals(null, AppScreen.Feed(FeedSource.Account("alice", com.ecency.core.api.AccountPostsSort.BLOG), "Blog").tagScreen)
+    }
+
+    @Test
     fun sideMenuOpensCommunitiesAndExplore() {
         assertEquals(MenuAction.Open(AppScreen.Communities), SideMenu.action(SideMenuItem.COMMUNITIES, "alice", false))
         assertEquals(MenuAction.Open(AppScreen.Explore), SideMenu.action(SideMenuItem.EXPLORE, "alice", false))

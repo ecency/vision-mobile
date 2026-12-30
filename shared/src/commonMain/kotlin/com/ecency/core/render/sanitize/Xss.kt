@@ -16,6 +16,8 @@ internal class Xss(
     private val stripIgnoreTagBody: List<String>,
     /** xss `onTag`, told the raw source of every tag before its attributes are walked (2.5.45 render boundary). */
     private val onTagSeen: ((rawTag: String) -> Unit)? = null,
+    /** What is read in place of an opening tag of the white list, or null for the tag itself (2.6.6). */
+    private val shortened: ((tag: String, rawTag: String) -> String?)? = null,
     private val onTagAttr: (tag: String, name: String, value: String, isWhiteAttr: Boolean) -> String?,
 ) {
     private val whiteList: Map<String, List<String>> =
@@ -32,8 +34,9 @@ internal class Xss(
     }
 
     private fun onTag(tag: String, html: String, isClosing: Boolean, position: Int, strip: StripTagBody): String {
-        onTagSeen?.invoke(html)
         val attrList = whiteList[tag]
+        if (attrList != null && !isClosing) shortened?.invoke(tag, html)?.let { return process(it) }
+        onTagSeen?.invoke(html)
         if (attrList == null) {
             // onIgnoreTag: stripIgnoreTagBody wrapping onIgnoreTagStripAll.
             return strip.onIgnoreTag(tag, isClosing, position) ?: ""

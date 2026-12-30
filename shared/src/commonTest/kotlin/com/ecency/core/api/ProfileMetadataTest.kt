@@ -18,11 +18,7 @@ class ProfileMetadataTest {
     fun matchesTheSdkForEveryFixture() {
         ProfileMetadataFixtures.cases.forEach { c ->
             val partial = assertNotNull(JsValue.parse(c.partial) as? JsValue.Obj, c.name)
-            if (c.error != null) {
-                assertFailsWith<InvalidInputException>(c.name) { ProfileMetadata.buildPostingJsonMetadata(c.existing, partial) }
-            } else {
-                assertEquals(c.expected, ProfileMetadata.buildPostingJsonMetadata(c.existing, partial), c.name)
-            }
+            assertEquals(c.expected, ProfileMetadata.buildPostingJsonMetadata(c.existing, partial), c.name)
         }
     }
 

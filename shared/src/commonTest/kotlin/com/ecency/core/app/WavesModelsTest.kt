@@ -597,6 +597,65 @@ class WavesModelsTest {
         }
     }
 
+    /** Back after a while: the waves posted meanwhile are all in the list, however many they are. */
+    @Test
+    fun noWaveIsLeftOutBetweenTheNewestAndTheOnesReadBefore() = runTest {
+        val backend = Backend()
+        var newest = 100
+        var fails: (String) -> Boolean = { false }
+        backend.feed = { url ->
+            if (fails(url)) error("no connection")
+            val from = Regex("cursor=c-w(\\d+)").find(url)?.let { it.groupValues[1].toInt() - 1 } ?: newest
+            (from downTo maxOf(1, from - 19)).joinToString(",", "[", "]") { row("a", "w$it") }
+        }
+        val app = app(backend)
+        val feed = WavesFeedModel(app.env, WavesFeedKind.ForYou)
+        fun back(waves: Int) {
+            newest += waves
+            app.env.appLock.onBackground()
+            app.monotonic += Freshness.STALE_AFTER_MILLIS
+            app.env.appLock.onForeground()
+            testScheduler.runCurrent()
+        }
+        fun shows(first: Int, last: Int) = assertEquals((first downTo last).map { "w$it" }, feed.permlinks())
+        try {
+            feed.start()
+            feed.setActive(true)
+            testScheduler.runCurrent()
+            feed.loadMore()
+            testScheduler.runCurrent()
+            shows(100, 61)
+            back(waves = 3)
+            shows(103, 61)
+            assertEquals(3, backend.feedCalls().size, "one page is enough")
+            back(waves = 25)
+            shows(128, 61)
+            assertEquals(5, backend.feedCalls().size, "read on until they meet")
+
+            // half of it did not arrive: the list stays, and the next read brings all of it
+            fails = { "cursor=" in it }
+            back(waves = 22)
+            shows(128, 61)
+            fails = { false }
+            testScheduler.advanceTimeBy(WavesFeedModel.REFETCH_MILLIS)
+            testScheduler.runCurrent()
+            shows(150, 61)
+
+            // far apart: the list starts over from the newest and goes on from there
+            val calls = backend.feedCalls().size
+            back(waves = 200)
+            shows(350, 291)
+            assertEquals(calls + 3, backend.feedCalls().size)
+            while (!feed.current.endReached) {
+                feed.loadMore()
+                testScheduler.runCurrent()
+            }
+            shows(350, 1)
+        } finally {
+            feed.close()
+        }
+    }
+
     @Test
     fun theListRefetchesEveryMinuteOnlyWhileActive() = runTest {
         val backend = Backend()

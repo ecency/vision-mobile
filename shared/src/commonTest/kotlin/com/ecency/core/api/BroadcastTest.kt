@@ -1044,6 +1044,130 @@ class BroadcastTest {
         assertEquals(0, transport.broadcasts().size)
     }
 
+    /** The chain's head as each node of [NODES] tells it (null: no answer). */
+    private fun chainWithHeads(vararg times: String?, onBroadcast: suspend FakeTransport.(Sent) -> HttpResult = { FakeTransport.result(it, "null") }) =
+        chain(onBroadcast).let { all ->
+            FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else times[NODES.indexOf(req.node)]?.let { FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$it"}""") } ?: HttpResult(503, "")
+            }
+        }
+
+    private fun FakeTransport.expirations() = broadcasts().map { it.params.jsonArray.single().jsonObject.getValue("expiration").jsonPrimitive.content }
+
+    /** The chain's clock decides whether a transaction has expired, so a device whose clock is wrong writes its time. */
+    @Test
+    fun aDeviceWithAWrongClockSignsByTheChainsClock() = runTest {
+        for (wrong in listOf(-3 * 60_000L, -5 * 3_600_000L, 2 * 3_600_000L)) {
+            clock = now + wrong
+            var lost = true
+            val transport = chainWithHeads("2026-10-06T11:59:00", "2026-10-06T11:58:57", "2026-10-06T11:59:00") {
+                if (lost) HttpResult(502, "").also { lost = false } else FakeTransport.result(it, "null")
+            }
+            broadcaster(transport).vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations(), "$wrong: the next node gets it as well")
+        }
+    }
+
+    /** One node says nothing about the clock: it may have stopped. */
+    @Test
+    fun aNodeThatStoppedDoesNotChangeTheClock() = runTest {
+        for (others in listOf("2026-10-06T11:59:00", null)) {
+            val transport = chainWithHeads("2026-10-06T09:00:00", others, others)
+            broadcaster(transport).vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            assertEquals("2026-10-06T12:00:00", transport.expirations().single(), "$others")
+        }
+    }
+
+    /** What one send learned of the clock is its own: another read of the head meanwhile, from a node that lags, does not change it. */
+    @Test
+    fun aSendKeepsTheClockItReadWhileAnotherReadsTheHead() = runTest {
+        clock = now - 3 * 60_000L
+        var head = "2026-10-06T11:59:00"
+        var other: (suspend () -> Unit)? = null
+        val all = chain()
+        val transport = FakeTransport { req ->
+            when (req.method) {
+                "condenser_api.get_dynamic_global_properties" ->
+                    FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$head"}""")
+                "condenser_api.get_block_header" -> {
+                    val run = other
+                    other = null
+                    run?.invoke()
+                    all.post(req.node, req.body)
+                }
+                else -> all.post(req.node, req.body)
+            }
+        }
+        val b = broadcaster(transport)
+        other = {
+            head = "2026-10-06T11:56:00"
+            b.reference()
+        }
+        b.vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+        assertEquals("2026-10-06T12:00:00", transport.expirations().single())
+    }
+
+    /** How long a send may be sent again follows its own transaction, whatever another read of the head says of the clock meanwhile. */
+    @Test
+    fun aSendIsRetriedForAsLongAsItsOwnTransactionHolds() = runTest {
+        val ends = listOf(false, true).map { another ->
+            clock = now - 3 * 60_000L
+            var head = "2026-10-06T11:59:00"
+            val all = chain()
+            val b = broadcaster(FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$head"}""")
+            })
+            val pending = b.prepare(listOf(com.ecency.core.hive.Vote("spike-voter", "ecency", "native-golden-vote", 10000)), key)
+            pending.send()
+            if (another) {
+                head = "2026-10-06T11:56:00"
+                b.reference()
+            }
+            pending.resendDeadline
+        }
+        assertEquals(ends[0], ends[1])
+        assertTrue(ends[0]!! < clock + HiveBroadcaster.EXPIRATION_MILLIS, "by the device's clock")
+    }
+
+    /** A head without a time that can be read still names its block, and says nothing about the clock. */
+    @Test
+    fun aHeadWithoutAReadableTimeStillServes() = runTest {
+        for (time in listOf("soon", "")) {
+            clock = now - 3 * 60_000L
+            var head = "2026-10-06T11:59:00"
+            val all = chain()
+            val transport = FakeTransport { req ->
+                if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+                else FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"$head"}""")
+            }
+            val b = broadcaster(transport)
+            b.vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+            head = time
+            b.vote("spike-voter", "ecency", "native-golden-vote", 5000, key)
+            assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations(), time)
+        }
+    }
+
+    /** A clock found to be fast stays so while only one node answers: that one alone says neither that it is, nor that it is not. */
+    @Test
+    fun aFastClockIsNotForgottenWhileOneNodeAnswersAlone() = runTest {
+        clock = now + 2 * 3_600_000L
+        var alone = false
+        val all = chain()
+        val transport = FakeTransport { req ->
+            if (req.method != "condenser_api.get_dynamic_global_properties") all.post(req.node, req.body)
+            else if (alone && NODES.indexOf(req.node) > 0) HttpResult(503, "")
+            else FakeTransport.result(req, """{"head_block_number":$headNumber,"head_block_id":"$headId","time":"2026-10-06T11:59:00"}""")
+        }
+        val b = broadcaster(transport)
+        b.vote("spike-voter", "ecency", "native-golden-vote", 10000, key)
+        alone = true
+        b.vote("spike-voter", "ecency", "native-golden-vote", 5000, key)
+        assertEquals(listOf("2026-10-06T12:00:00", "2026-10-06T12:00:00"), transport.expirations())
+    }
+
     @Test
     fun chainHeadFailuresAreBroadcastErrors() = runTest {
         val down = FakeTransport { HttpResult(503, "") }

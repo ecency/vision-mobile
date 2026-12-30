@@ -149,15 +149,15 @@ class CommunityService internal constructor(private val env: AppEnvironment) :
 
     // ---- moderation (owner, admin and mod; hivemind decides) ----
 
-    /** RN useSetCommunityRoleMutation. */
+    /** RN useSetCommunityRoleMutation; [asUser] as for [pinPost]. */
     @Throws(AppException::class, CancellationException::class)
-    suspend fun setRole(community: String, account: String, role: String) =
-        send { user -> CommunityOps.setRole(user, community, account, role) }
+    suspend fun setRole(community: String, account: String, role: String, asUser: String? = null) =
+        send(asUser) { user -> CommunityOps.setRole(user, community, account, role) }
 
-    /** RN useUpdateCommunityMutation (owner and admin). */
+    /** RN useUpdateCommunityMutation (owner and admin); [asUser] as for [pinPost]. */
     @Throws(AppException::class, CancellationException::class)
-    suspend fun updateProps(community: String, props: CommunityProps) =
-        send { user -> CommunityOps.updateProps(user, community, props) }
+    suspend fun updateProps(community: String, props: CommunityProps, asUser: String? = null) =
+        send(asUser) { user -> CommunityOps.updateProps(user, community, props) }
 
     /**
      * RN usePinPostMutation: pin, or unpin when [pin] is false. [asUser] (here and below) is the account the

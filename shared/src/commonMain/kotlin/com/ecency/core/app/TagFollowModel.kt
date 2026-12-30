@@ -1,6 +1,8 @@
 package com.ecency.core.app
 
 import com.ecency.core.l10n.L
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -15,20 +17,39 @@ data class TagFollowState(
     val buttonLabel: String get() = if (following) L.waves.following else L.user.follow
 }
 
-/** RN FollowTagButton on the tag screen: Ecency's followed tags (`favorite-tags`). */
+/**
+ * RN FollowTagButton on the tag screen: Ecency's followed tags (`favorite-tags`). The row belongs to the account that
+ * reads: it comes once the stored session is known, and an account change asks again.
+ */
 class TagFollowModel internal constructor(private val env: AppEnvironment, rawTag: String) :
     StateModel<TagFollowState>(TagFollowState(), env.dispatchers) {
     val tag: String? = normalize(rawTag)
+    private var check: Job? = null
+    private var write: Job? = null
 
-    fun start() {
-        val user = env.session.current.username
-        val t = tag
-        if (user == null || t == null) {
-            setState { TagFollowState() }
-            return
-        }
-        setState { it.copy(visible = true, busy = true) }
+    init {
         scope.launch {
+            env.events.collect { event ->
+                if (event !is AppEvent.SessionChanged) return@collect
+                setState { TagFollowState() }
+                load()
+            }
+        }
+    }
+
+    /** Asks whether the tag is followed, each time the screen shows; not while a tap is on its way, whose outcome says it. */
+    fun start() {
+        if (write?.isActive != true) load()
+    }
+
+    private fun load() {
+        val t = tag ?: return
+        check?.cancel()
+        // undispatched: a known reader's row is there with the screen's first frame
+        check = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            env.session.awaitLoaded()
+            val user = env.session.current.username ?: return@launch setState { TagFollowState() }
+            setState { it.copy(visible = true, busy = true) }
             val followed = try {
                 env.accountApi.isFavoriteTag(user, t)
             } catch (e: CancellationException) {
@@ -41,6 +62,7 @@ class TagFollowModel internal constructor(private val env: AppEnvironment, rawTa
         }
     }
 
+    /** Follows or unfollows; it goes through and is said also when the screen is left meanwhile ([finish]). */
     fun toggle() {
         val user = env.session.current.username ?: return
         val t = tag ?: return
@@ -48,18 +70,20 @@ class TagFollowModel internal constructor(private val env: AppEnvironment, rawTa
         if (s.busy || !s.visible) return
         val follow = !s.following
         setState { it.copy(busy = true, following = follow) }
-        scope.launch {
-            try {
+        write = finish(env) {
+            val done = try {
                 if (follow) env.accountApi.addFavoriteTag(user, t) else env.accountApi.deleteFavoriteTag(user, t)
-                setState { it.copy(busy = false) }
-                env.ui.toast(if (follow) L.favoriteTags.added else L.favoriteTags.removed)
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "tagFollow.toggle")
-                setState { it.copy(busy = false, following = !follow) }
-                env.ui.toast(PostActionsModel.FAIL)
+                false
             }
+            // the row shows another account by now: this outcome is not its own
+            if (env.session.current.username != user) return@finish
+            setState { it.copy(busy = false, following = if (done) follow else !follow) }
+            env.ui.toast(if (!done) PostActionsModel.FAIL else if (follow) L.favoriteTags.added else L.favoriteTags.removed)
         }
     }
 

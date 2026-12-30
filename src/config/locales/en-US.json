@@ -2684,6 +2684,7 @@
       "translated_from_text": "Translated from {source}",
       "select_text": "Select text",
       "quote": "Quote",
+      "post_taken_down": "This post is not available.",
       "flagged_account_warning": "This account is flagged for spam or phishing links. Never enter your keys on a site it links to."
     },
     "community": {

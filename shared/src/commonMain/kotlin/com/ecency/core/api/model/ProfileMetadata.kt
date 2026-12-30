@@ -1,7 +1,5 @@
 package com.ecency.core.api.model
 
-import com.ecency.core.api.InvalidInputException
-
 /**
  * The `posting_json_metadata` a profile edit writes, ported from @ecency/sdk `profile-metadata.ts`
  * (`buildPostingJsonMetadata`, `buildProfileMetadata`, `parseProfileMetadata`). The output must equal the
@@ -12,7 +10,10 @@ import com.ecency.core.api.InvalidInputException
 object ProfileMetadata {
     private val DENIED_KEYS = setOf("__proto__", "constructor", "prototype")
 
-    /** SDK parseProfileMetadata: the `profile` object of [postingJsonMetadata], or an empty object. */
+    /**
+     * SDK parseProfileMetadata: the `profile` object of [postingJsonMetadata], or an empty object. A text field that holds
+     * something else stays (the SDK drops it): an edit starts from this and keeps it, and what is shown reads text only.
+     */
     fun parseProfile(postingJsonMetadata: String?): JsValue.Obj {
         if (postingJsonMetadata.isNullOrEmpty()) return JsValue.Obj()
         val parsed = JsValue.parse(postingJsonMetadata) ?: return JsValue.Obj()
@@ -34,10 +35,7 @@ object ProfileMetadata {
     /**
      * SDK buildPostingJsonMetadata with `tokens` undefined (the app's profile edit): [profile] is merged over
      * the existing profile of [existingPostingJsonMetadata], every other top-level key is kept.
-     *
-     * @throws InvalidInputException where the SDK throws (a `null` entry in `tokens`).
      */
-    @Throws(InvalidInputException::class)
     fun buildPostingJsonMetadata(existingPostingJsonMetadata: String?, profile: JsValue.Obj): String {
         val root = parseRoot(existingPostingJsonMetadata)
         val existing = root["profile"] as? JsValue.Obj ?: JsValue.Obj()
@@ -47,7 +45,6 @@ object ProfileMetadata {
     }
 
     /** SDK buildProfileMetadata(existingProfile, profile, tokens = undefined). */
-    @Throws(InvalidInputException::class)
     fun buildProfile(existing: JsValue.Obj, profile: JsValue.Obj): JsValue.Obj {
         // const { tokens: profileTokens, version, ...profileRest } = profile
         val profileTokens = profile["tokens"] ?: JsValue.Undefined
@@ -76,11 +73,14 @@ object ProfileMetadata {
         return result
     }
 
-    /** SDK sanitizeTokens: drops `privateKey` and `username` from each token's `meta`; anything but an array is undefined. */
+    /**
+     * SDK sanitizeTokens: drops `privateKey` and `username` from each token's `meta`; anything but an array is undefined. The
+     * account's owner can write anything there: an entry that is none (null, a number, a text) is left out.
+     */
     private fun sanitizeTokens(tokens: JsValue): JsValue {
         if (tokens !is JsValue.Arr) return JsValue.Undefined
         return JsValue.Arr(
-            tokens.items.map { token ->
+            tokens.items.filter { it is JsValue.Obj || it is JsValue.Arr }.map { token ->
                 // ({ meta, ...rest }) => ... destructures the element
                 val (meta, rest) = destructure(token, "meta")
                 if (meta == null || !meta.truthy || (meta !is JsValue.Obj && meta !is JsValue.Arr)) {
@@ -94,18 +94,11 @@ object ProfileMetadata {
     }
 
     /**
-     * `const { a, b, ...rest } = value` for a JSON value: the first picked property and the rest as a new
-     * object. Primitives destructure like their wrapper objects (a string's characters become index keys),
-     * `null` throws as in JS.
+     * `const { a, b, ...rest } = value` for a JSON object or array (its elements become index keys): the first picked
+     * property and the rest as a new object.
      */
     private fun destructure(value: JsValue, vararg picked: String): Pair<JsValue?, JsValue.Obj> {
-        val source: JsValue.Obj = when (value) {
-            is JsValue.Obj -> value
-            is JsValue.Arr -> arrayAsObject(value)
-            is JsValue.Str -> JsValue.Obj().also { o -> value.value.forEachIndexed { i, c -> o[i.toString()] = JsValue.Str(c.toString()) } }
-            is JsValue.Num, is JsValue.Bool -> JsValue.Obj()
-            JsValue.Null, JsValue.Undefined -> throw InvalidInputException("Cannot destructure a null token")
-        }
+        val source = value as? JsValue.Obj ?: arrayAsObject(value as JsValue.Arr)
         val rest = JsValue.Obj()
         for (k in source.keys) if (k !in picked) rest[k] = source[k]!!
         return source[picked.first()] to rest

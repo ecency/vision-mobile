@@ -521,6 +521,57 @@ class FeedxTest {
         assertNull(app.env.ui.current.toast)
     }
 
+    /** The answer to a favourite belongs to the account that tapped: the next one sees neither its star nor its message. */
+    @Test
+    fun aFavouriteAnsweredAfterASwitchSaysNothingToTheNextAccount() = runTest {
+        for (status in listOf(200, 500)) {
+            val app = TestApp(this, handler = reads())
+            val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+            app.authBackend.gate = { r -> if ("/favorites-add" in r.url) held.await() }
+            app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(status, "{}") else null }
+            KeyVault(app.store).save(VaultAccount("bob", AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-bob"))
+            signedIn(app)
+            val sheet = app.env.quickProfileModel("alice")
+            sheet.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            sheet.toggleFavorite()
+            testScheduler.runCurrent()
+            app.env.session.switchTo("bob")
+            testScheduler.runCurrent()
+            app.env.ui.clear()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(sheet.current.isFavorite)
+            assertFalse(sheet.current.actionRunning)
+            assertNull(app.env.ui.current.toast, "$status")
+            sheet.close()
+        }
+    }
+
+    /** Follow in the author sheet and swiped away at once: the follow is sent and said all the same. */
+    @Test
+    fun aQuickProfileFollowGoesThroughWhenTheSheetIsClosedAtOnce() = runTest {
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r -> if ("/favorites-" in r.url) HttpResult(200, "{}") else null }
+        signedIn(app)
+        app.env.setAuthorMuted("alice", true)
+        fun TestScope.leave(action: (QuickProfileModel) -> Unit): String? {
+            val sheet = app.env.quickProfileModel("alice")
+            sheet.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            action(sheet)
+            sheet.close()
+            testScheduler.advanceUntilIdle()
+            return app.env.ui.current.toast?.text
+        }
+        assertEquals("Follow success!", leave { it.follow() })
+        assertEquals(1, app.broadcasts().size)
+        assertFalse("alice" in app.env.mutedAuthors, "a follow replaces the mute")
+        assertEquals(PostActionsModel.SUCCESS, leave { it.toggleFavorite() })
+    }
+
     @Test
     fun aQuickProfileFollowThatLandsAfterAnAccountSwitchChangesNothing() = runTest {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -1410,6 +1461,31 @@ class FeedxTest {
         model.close()
     }
 
+    /** The row belongs to the account that reads: it comes once the session is known and asks again for the next account. */
+    @Test
+    fun theTagFollowRowKeepsToTheAccountThatReads() = runTest {
+        val app = TestApp(this, handler = reads())
+        // the first account follows the tag, the second one does not
+        app.authBackend.rest = { r ->
+            if (r.url.endsWith("/private-api/favorite-tags-check")) HttpResult(200, ("token-${TestApp.USER}" in r.body.orEmpty()).toString()) else null
+        }
+        addOther(app)
+        KeyVault(app.store).run {
+            save(VaultAccount(TestApp.USER, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "token-${TestApp.USER}"))
+            setCurrentUsername(TestApp.USER)
+        }
+        val model = app.env.tagFollowModel("photography")
+        // a tag link that started the app: the stored session is still being read
+        model.start()
+        app.env.session.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.visible && model.current.following, "${model.current}")
+        switchToOther(app)
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.visible && !model.current.following && !model.current.busy, "${model.current}")
+        model.close()
+    }
+
     @Test
     fun aPollVoteFinishesAfterItsRowCloses() = runTest {
         // a wave or reply row owns its poll: scrolling it away mid-vote must not drop the vote
@@ -1615,6 +1691,109 @@ class FeedxTest {
         assertEquals("Undo Reblog", model.current.buttonLabel)
         model.search("Y")
         assertEquals(listOf("y"), model.current.accounts)
+        model.close()
+    }
+
+    /** RN reblogScreen writes the change into its list at once: the nodes list it seconds later, some later still. */
+    /** A tap while the list is still read waits for it: a post reblogged before is not reblogged again, nor is it undone. */
+    @Test
+    fun aTapBeforeTheReblogsAreReadWaitsForThem() = runTest {
+        for ((before, sent) in listOf(listOf("x", TestApp.USER) to 0, listOf("x") to 1)) {
+            val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val app = TestApp(this) { req ->
+                if (req.method == "condenser_api.get_reblogged_by") { held.await(); FakeTransport.result(req, Json.encodeToString(before)) } else reads()(req)
+            }
+            signedIn(app)
+            val model = app.env.reblogsModel("alice", "one")
+            model.start()
+            testScheduler.runCurrent()
+            model.toggle()
+            testScheduler.runCurrent()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(sent, app.broadcasts().size, "$before")
+            assertEquals("Undo Reblog", model.current.buttonLabel)
+            model.close()
+        }
+    }
+
+    /** The tap that waits belongs to the account that made it: the one that comes in meanwhile reblogs nothing. */
+    @Test
+    fun aReblogThatWaitsIsNotSentByAnotherAccount() = runTest {
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val app = TestApp(this) { req ->
+            if (req.method == "condenser_api.get_reblogged_by") { held.await(); FakeTransport.result(req, """["x"]""") } else reads()(req)
+        }
+        KeyVault(app.store).save(VaultAccount("bob", AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF))
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        model.start()
+        testScheduler.runCurrent()
+        model.toggle()
+        testScheduler.runCurrent()
+        app.env.session.switchTo("bob")
+        testScheduler.runCurrent()
+        held.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("bob", app.env.session.current.username)
+        assertEquals(0, app.broadcasts().size)
+        assertEquals("Reblog Post", model.current.buttonLabel)
+        model.close()
+    }
+
+    @Test
+    fun aReblogAndItsUndoShowOnTheReblogsScreenAtOnce() = runTest {
+        var answer = listOf("x", "y")
+        val app = TestApp(this) { req -> if (req.method == "condenser_api.get_reblogged_by") FakeTransport.result(req, Json.encodeToString(answer)) else reads()(req) }
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        val shown = { listOf(model.current.title, model.current.buttonLabel, model.current.accounts.joinToString(",")) }
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (2)", "Reblog Post", "x,y"), shown())
+
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size)
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "${TestApp.USER},x,y"), shown(), "the node does not list it yet")
+        // a pull, the menu and the screen opened again say the same
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "${TestApp.USER},x,y"), shown())
+        assertTrue(PostMenuItem.UNDO_REBLOG in app.env.postActions.menu(post(entry("alice", "one")), PostMenuContext()))
+        val again = app.env.reblogsModel("alice", "one")
+        again.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(again.current.rebloggedByMe)
+        again.close()
+
+        // undone while the nodes have the reblog by now
+        answer = listOf("x", "y", TestApp.USER)
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals("delete", app.broadcasts().last().params.toString().substringAfterLast("delete\\\":\\\"").substringBefore("\\\""))
+        assertEquals(listOf("Reblog Info (2)", "Reblog Post", "x,y"), shown())
+        assertTrue(PostMenuItem.REBLOG in app.env.postActions.menu(post(entry("alice", "one")).copy(rebloggedBy = listOf(TestApp.USER)), PostMenuContext()))
+
+        // only for a short time: later the node's word counts again (reblogged from another device)
+        app.monotonic += 10 * 60_000L
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("Reblog Info (3)", "Undo Reblog", "x,y,${TestApp.USER}"), shown())
+        model.close()
+    }
+
+    @Test
+    fun aFailedReblogLeavesTheReblogsListAlone() = runTest {
+        val app = TestApp(this) { req -> if (req.method == "condenser_api.broadcast_transaction") HttpResult(503, "") else reads(reblogged = listOf("x"))(req) }
+        signedIn(app)
+        val model = app.env.reblogsModel("alice", "one")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("x"), model.current.accounts)
+        assertFalse(model.current.rebloggedByMe)
         model.close()
     }
 

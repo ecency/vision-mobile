@@ -282,6 +282,9 @@ class AppEnvironment(
 
     val localVotes = LocalVotes { security.monotonicMillis() }
 
+    /** Reblogs made and undone here that a node may not list yet. */
+    internal val recentReblogs = RecentReblogs { security.monotonicMillis() }
+
     /** Non-secret preferences (feed tabs, content filters). Each platform sets its own store at start. */
     var prefs: Prefs = InMemoryPrefs()
 

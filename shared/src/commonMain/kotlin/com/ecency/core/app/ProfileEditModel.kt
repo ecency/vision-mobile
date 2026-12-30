@@ -173,16 +173,17 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
 
     private var uploadJob: Job? = null
 
-    /** Work that belongs to this form and goes on when the lock takes the screen away (preparing a photo just taken). */
+    /** Preparing a photo just taken or picked: it goes on when the lock takes the screen away, or the user leaves it. */
     fun launch(block: suspend () -> Unit) {
-        scope.launch { block() }
+        finish(env) { block() }
     }
 
     /**
      * RN _uploadImage: [image] (prepared by the platform: the avatar cropped square at 512 px, metadata stripped)
      * goes through the editor's upload for the signed-in account, its URL becomes [field] and the profile is saved
      * at once without closing the screen (RN `_handleOnSubmit({ goBack: false })`). Null: the picker was cancelled.
-     * An image over the upload limit is refused before anything is sent (RN _rejectTooLarge).
+     * An image over the upload limit is refused before anything is sent (RN _rejectTooLarge). Leaving the screen stops
+     * neither the upload nor the save (as RN).
      */
     fun uploadImage(field: ProfileField, image: PickedImage?) {
         require(field == ProfileField.AVATAR || field == ProfileField.COVER) { "not an image field: $field" }
@@ -190,11 +191,12 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
         val user = s.username ?: return
         if (image == null || !s.loaded || s.uploading != null || s.isSaving) return
         if (image.bytes.size > com.ecency.core.api.ecency.ImageUploader.MAX_BYTES) {
-            setState { it.copy(alert = AppError(ErrorKind.INVALID_INPUT, UploadsModel.TOO_LARGE, false)) }
+            val shown = alertOrToast(env, user, AppError(ErrorKind.INVALID_INPUT, UploadsModel.TOO_LARGE, false))
+            setState { it.copy(alert = shown) }
             return
         }
         setState { it.copy(uploading = field, alert = null) }
-        uploadJob = scope.launch {
+        uploadJob = finish(env) {
             val url = try {
                 ImageUploads.upload(env, user, image)
             } catch (e: CancellationException) {
@@ -202,24 +204,28 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "profileEdit.upload")
-                setState { it.copy(uploading = null, alert = AppError(ErrorKind.UNKNOWN, com.ecency.core.api.ecency.ImageUploader.message(e), false)) }
-                return@launch
+                val shown = alertOrToast(env, user, AppError(ErrorKind.UNKNOWN, com.ecency.core.api.ecency.ImageUploader.message(e), false))
+                setState { it.copy(uploading = null, alert = shown) }
+                return@finish
             }
             // uploaded for [user]: another account signed in meanwhile gets nothing of it
-            if (env.session.current.username != user) return@launch setState { it.copy(uploading = null) }
+            if (env.session.current.username != user) return@finish setState { it.copy(uploading = null) }
             setState { it.copy(uploading = null) }
             setValue(field, url)
             save(close = false)
         }
     }
 
-    /** Saves the edit; [close]: the screen goes back afterwards (RN SAVE), false after an image upload. */
+    /**
+     * Saves the edit; [close]: the screen goes back afterwards (RN SAVE), false after an image upload. Left meanwhile, the
+     * edit is saved all the same and the app says so ([finish]); on the screen itself going back is the sign.
+     */
     fun save(close: Boolean = true) {
         val s = current
         val user = s.username ?: return
         if (!s.loaded || s.isSaving || s.uploading != null || job?.isActive == true) return
         setState { it.copy(isSaving = true, alert = null) }
-        job = scope.launch {
+        job = finish(env) {
             try {
                 // SDK onMutate: read the account fresh so a stale copy never overwrites the profile, and never
                 // merge onto a stripped read (ProfileWrites, the path pin to blog takes too)
@@ -229,11 +235,12 @@ class ProfileEditModel internal constructor(private val env: AppEnvironment) :
                 original = current.values
                 setState { it.copy(isSaving = false, saved = close, saveEnabled = false) }
                 env.emit(AppEvent.ProfileUpdated(user))
+                if (isClosed && env.session.current.username == user) env.ui.toast(L.alert.success)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val error = AppError.from(e, "profileEdit.save")
-                setState { it.copy(isSaving = false, alert = if (error.kind == ErrorKind.CANCELLED) null else error) }
+                val shown = alertOrToast(env, user, AppError.from(e, "profileEdit.save"))
+                setState { it.copy(isSaving = false, alert = shown) }
             }
         }
     }

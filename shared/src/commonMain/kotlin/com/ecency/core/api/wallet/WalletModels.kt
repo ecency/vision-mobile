@@ -62,24 +62,43 @@ data class PortfolioItem(
     val apr: Double? = null,
     val actions: List<String> = emptyList(),
     val extraData: List<AssetExtra> = emptyList(),
+    /** The balance could not be read: [balance] and the other figures say nothing then. */
+    val unread: Boolean = false,
 ) {
     fun extra(key: String): AssetExtra? = extraData.firstOrNull { it.dataKey == key }
 
     companion object {
+        /** The assets every account has, in RN's order (DEFAULT_ASSETS). */
+        val OWN = linkedMapOf("POINTS" to AssetLayer.POINTS, "HP" to AssetLayer.HIVE, "HIVE" to AssetLayer.HIVE, "HBD" to AssetLayer.HIVE)
+
+        /**
+         * Another asset than a side chain token has [symbol]: one of the account's own ([OWN]) or one of [items]. The app
+         * finds an asset by its symbol, so a side chain token only counts while nothing else has it (SDK 2.12.7).
+         */
+        fun isTaken(symbol: String, items: List<PortfolioItem>): Boolean =
+            symbol.uppercase() in OWN || items.any { it.layer != AssetLayer.ENGINE && it.symbol.equals(symbol, ignoreCase = true) }
+
+        /** One of the account's own assets that an answer lacks: it was not read. */
+        internal fun unread(symbol: String, layer: AssetLayer, currency: String) =
+            PortfolioItem(symbol, symbol, layer, 0.0, null, currency, 3, AssetIcons.fallback(symbol, layer), unread = true)
+
         /** SDK parseToken: tolerant, null without a symbol. */
         fun fromJson(element: JsonElement?, fallbackCurrency: String): PortfolioItem? {
             val o = element.obj() ?: return null
             val symbol = (o.str("symbol") ?: o.str("ticker"))?.takeIf { it.isNotBlank() } ?: return null
             val layer = AssetLayer.of(o.str("layer")) ?: return null
             fun num(k: String): Double? = o[k].asDouble()?.takeIf { it.isFinite() }
+            val balance = num("balance") ?: num("accountBalance")
+            // a coin of another chain that did not answer comes with a balance of 0 and an `error`
+            val unread = balance == null || o.str("error") != null
             return PortfolioItem(
                 name = o.str("name") ?: symbol,
                 symbol = symbol,
                 layer = layer,
-                balance = num("balance") ?: num("accountBalance") ?: 0.0,
+                balance = if (unread) 0.0 else balance ?: 0.0,
                 // Ecency Points carry no fiat value, whatever rate the server sends (#3804; SDK 2.11.1 parseToken, web
-                // #2261): no fiat text, estimated value or share of the total
-                fiatRate = if (layer == AssetLayer.POINTS && symbol.uppercase() == "POINTS") null else num("fiatRate"),
+                // #2261): no fiat text, estimated value or share of the total. A rate of 0 is the server's "no price known"
+                fiatRate = if (layer == AssetLayer.POINTS && symbol.uppercase() == "POINTS") null else num("fiatRate")?.takeIf { it > 0 },
                 currency = (o.str("currency") ?: fallbackCurrency).uppercase(),
                 precision = o["precision"].asDouble()?.toInt()?.takeIf { it in 0..18 } ?: 3,
                 iconUrl = o.str("iconUrl")?.takeIf { it.startsWith("https://") } ?: AssetIcons.fallback(symbol, layer),
@@ -99,6 +118,7 @@ data class PortfolioItem(
                     val x = e.obj() ?: return@mapNotNull null
                     AssetExtra(x.str("dataKey") ?: return@mapNotNull null, x.str("value").orEmpty(), x.str("subValue"))
                 },
+                unread = unread,
             )
         }
 

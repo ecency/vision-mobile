@@ -308,7 +308,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         }
     }
 
-    private suspend fun refresh(owner: String) {
+    /** Price and balance of [owner]. True when the price was read. */
+    private suspend fun refresh(owner: String): Boolean {
         val price = try {
             env.aiApi.transcribePrice(owner)
         } catch (e: CancellationException) {
@@ -318,7 +319,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             null
         }
         if (price != null) priceAtMillis = env.nowMillis()
-        setState { it.copy(priceLoading = false, price = price ?: it.price, priceFailed = price == null && it.price == null) }
+        // a price that cannot be read again is the last known cost, and never free
+        setState { it.copy(priceLoading = false, price = price ?: it.price?.copy(freeRemaining = 0), priceFailed = price == null && it.price == null) }
         val points = try {
             env.aiApi.points(owner)
         } catch (e: CancellationException) {
@@ -328,6 +330,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             null
         }
         if (points != null) setState { it.copy(balanceText = points) }
+        return price != null
     }
 
     /** RN's "Try again" under "Could not load transcription pricing." */
@@ -457,15 +460,16 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         if (owner != null && current.price?.cost(seconds) == 0.0 && env.nowMillis() - priceAtMillis > PRICE_MAX_AGE_MILLIS) {
             setState { it.copy(phase = DictationPhase.TRANSCRIBING) }
             scope.launch {
-                refresh(owner)
+                val read = refresh(owner)
                 val cost = current.price?.cost(seconds)
                 if (cost == 0.0) {
                     setState { it.copy(phase = DictationPhase.IDLE) }
                     submit()
                 } else {
-                    keep(path, elapsed, HeldReason.COST)
+                    // kept as COST only when it is known not to be free: that text is shown again after a restart
+                    if (read) keep(path, elapsed, HeldReason.COST)
                     waits(HeldReason.COST, elapsed)
-                    if (cost != null) setState { it.copy(alert = L.native.dictation.noLongerFreeCost(cost = PaidCalls.format(cost))) }
+                    if (!read) setState { it.copy(alert = L.dictation.priceError) } else if (cost != null) setState { it.copy(alert = L.native.dictation.noLongerFreeCost(cost = PaidCalls.format(cost))) }
                 }
             }
             return
@@ -508,6 +512,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     return@launch
                 }
             }
+            // it may use up the free units, whatever becomes of its answer: the price is read again before the next one
+            priceAtMillis = 0
             val outcome = f.ask(payload = { request.payload }, onPending = { setState { it.copy(notice = PaidCopy.PENDING) } })
             when (outcome) {
                 is PaidOutcome.Delivered -> if (!f.ownerSignedIn()) {

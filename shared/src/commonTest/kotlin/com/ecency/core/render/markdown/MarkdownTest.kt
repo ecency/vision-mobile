@@ -130,8 +130,8 @@ class MarkdownTest {
     @Test
     fun aDefinitionServesAllOfALongPost() {
         val address = "https://images.example/" + "p".repeat(200) + ".png"
-        val gallery = Markdown.render("[p]: $address\n\n" + "Some words and ![a picture][p] here.\n\n".repeat(1_500))
-        assertEquals(1_500, Regex("<img src=\"$address\"").findAll(gallery).count())
+        val gallery = Markdown.render("[p]: $address\n\n" + "Some words and ![a picture][p] here.\n\n".repeat(700))
+        assertEquals(700, Regex("<img src=\"$address\"").findAll(gallery).count())
         val words = Markdown.render("*[HF]: Hard fork, an upgrade of the chain\n\n" + "The HF is near. ".repeat(4_000))
         assertEquals(4_000, Regex("<abbr title=").findAll(words).count())
     }

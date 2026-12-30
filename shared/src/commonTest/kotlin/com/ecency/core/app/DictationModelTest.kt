@@ -73,6 +73,7 @@ class DictationModelTest {
         val answers = ArrayDeque<() -> HttpResult>()
         var transcript = "Hello from the microphone."
         var freeUnits = 0
+        var priceDown = false
         var keys = 0
         val app = TestApp(scope) { TestApp.chain(it) ?: HttpResult(500, "") }
 
@@ -98,7 +99,7 @@ class DictationModelTest {
         }
 
         private fun answer(r: AuthHttpRequest): HttpResult = when (r.url.substringAfter("/private-api/")) {
-            "ai-transcribe-price" -> HttpResult(200, """{"unit_seconds":30,"unit_cost":15,"free_limit":0,"free_remaining":$freeUnits,"max_seconds":300,"max_bytes":26214400}""")
+            "ai-transcribe-price" -> if (priceDown) HttpResult(500, "") else HttpResult(200, """{"unit_seconds":30,"unit_cost":15,"free_limit":0,"free_remaining":$freeUnits,"max_seconds":300,"max_bytes":26214400}""")
             "points" -> HttpResult(200, """{"points":"500.000"}""")
             "ai-transcribe" -> {
                 assertTrue(r.contentType!!.startsWith("multipart/form-data; boundary="))
@@ -442,6 +443,24 @@ class DictationModelTest {
         assertNull(m.current.retry)
         assertEquals(1, w.uploads.size)
         assertNull(w.app.env.paidIntents.load(user, DictationModel.KIND, "new"))
+    }
+
+    @Test
+    fun aClipStoppedAsFreeWhosePriceCannotBeReadWaitsForAYesToItsCost() = world { w ->
+        w.freeUnits = 2
+        val m = w.sheet(w.editor())
+        w.idle()
+        w.app.now += 5 * 60_000
+        m.main()
+        w.pass(50_000)
+        assertEquals("Stop (Free)", m.current.mainLabel)
+        w.priceDown = true
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty(), "never free on a guess")
+        assertEquals("Could not load transcription pricing.", m.current.alert)
+        assertEquals("Transcribe (30 Points)", m.current.mainLabel)
+        assertEquals(1, w.recorder.files.size)
     }
 
     @Test

@@ -227,6 +227,40 @@ class ModelParsingTest {
         assertTrue(Moderation.hasExternalLink("see https://shop.example/a!?.b"))
     }
 
+    /** The cases of the SDK's content-moderation.spec.ts: what the reader gets as a link counts, and a picture does not. */
+    @Test
+    fun theLinkCheckCountsWhatTheReaderGetsAsALink() {
+        listOf(
+            "Visit https://nailsalon.example.com today", "[promo](//shop.example/page)", "visit https://shop.example.",
+            // no picture for any renderer: an escaped mark, a blank line in the label, a space in the address, a broken tag
+            "\\![deals](https://shop.example)", "<img [deals](https://shop.example) >", "![x](a https://shop.example)", "![a\n\nb](https://shop.example)",
+            "<img-x https://shop.example/ >", "![pic](<https://shop.example)",
+            // a link with wording, whatever its address ends in
+            "[deals](https://shop.example/a.png)", "[deals](HTTPS://shop.example/a.PNG?x)", "[**big** [x]](https://shop.example/a.png)", "[a \\] b](https://shop.example/a.png)",
+            "[deals ](https://shop.example/a.png)", """<a href="https://shop.example/a.png">deals</a>""", """<a href="https://shop.example/a.jpg"><strong>Deals</strong></a>""",
+            // an extension after the path can be put on any page's address
+            "[deals](https://shop.example/landing#a.png)", "https://shop.example/?r=x.jpg", """<a href="https://shop.example/p?x=.gif">x</a>""",
+            "[![pic](https://other.example/s.jpg)](https://shop.example)",
+            "[https://a.example/p.png](https://b.example/p.png)", "[https://a.example/page](https://a.example/page)",
+            """<a href="https://b.example/p.png">https://a.example/p.png</a>""", """<a href="https://a.example/p.png">https://a.example/p.png cheap loans</a>""",
+        ).forEach { assertTrue(Moderation.hasExternalLink(it), it) }
+        listOf(
+            "", "plain text, no links", "a // b and 10//5", "see //peakd.com/@a/b", "see https://ecency.com, and enjoy", "see https://ecency.com\u00a0and enjoy",
+            "see [post](https://ecency.com/@a/b) and https://peakd.com/@a/b", "https://other.example/photo.webp?w=100",
+            // pictures, also without an extension in the path
+            "![pic](https://images.ecency.com/abc.jpg)", "![pic](https://other.example/photo.webp)", "![pic](https://other.example/img?file=a.jpg)",
+            """![a [b]](https://other.example/img?file=1 "title")""", "![photo](https://other.example/a(b).png)", "![pic](https://other.example/photo.png (title))",
+            "![pic](<https://other.example/img?file=1>)", "![a [b [c]] d](https://other.example/img?file=1)", "![two\nlines](https://other.example/img?file=1)",
+            """<img src="https://other.example/img?file=a.jpg">""", "<img alt='' width=5 src='https://other.example/img?file=1' />",
+            // a picture that links to a picture
+            "[![pic](https://other.example/s.jpg)](https://other.example/full.jpg)", """<a href="https://other.example/full.jpg"><img src="https://other.example/s.jpg"/></a>""",
+            """<a href="https://other.example/full.jpg"><b><img src="https://other.example/s.jpg"></b></a>""",
+            // its own address as the wording: shown as the picture
+            "[https://a.example/p.png](https://a.example/p.png)", """<a href="https://a.example/p.png">https://a.example/p.png</a>""",
+            "<a href='https://a.example/p.png'>https://a.example/p.png</a>",
+        ).forEach { assertFalse(Moderation.hasExternalLink(it), it) }
+    }
+
     @Test
     fun numericPayoutFallbackAndDeclinedPayout() {
         fun post(extra: String) = Post.fromJson(Json.parseToJsonElement("""{"author":"alice","permlink":"p",$extra}"""))!!

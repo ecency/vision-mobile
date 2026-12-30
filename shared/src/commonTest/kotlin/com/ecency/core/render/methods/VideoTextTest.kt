@@ -56,8 +56,8 @@ class VideoTextTest {
         val spaces = listOf(" ", " ", "\n", "\t", " \n ", "\u00A0", "\u2028", "\u3000")
         val space = Regex("[\\s\\u00A0\\u2028\\u3000]+")
         // where a picture stands in the page decides how it is loaded, not what it is
-        val thumbnail = Regex("(<img class=\"no-replace video-thumbnail\" src=\"[^\"]*\")[^>]*>")
-        fun page(text: String) = helper.renderPostBody("<div>$text</div>", true).removeSurrounding("<div>", "</div>").replace(thumbnail, "$1>").replace(space, " ")
+        val thumbnail = Regex("(<img class=\"no-replace video-thumbnail\")(?: loading=\"lazy\")?( src=\"[^\"]*\")[^>]*>")
+        fun page(text: String) = helper.renderPostBody("<div>$text</div>", true).removeSurrounding("<div>", "</div>").replace(thumbnail, "$1$2>").replace(space, " ")
         val rnd = Random(3)
         var several = 0
         repeat(3_000) {

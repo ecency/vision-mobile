@@ -8,7 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * @ecency/sdk 2.11.0 getModeratedAuthorsQueryOptions (web #2255): the accounts whose comments start covered for every
+ * @ecency/sdk 2.12.1 getModeratedAuthorsQueryOptions: the accounts whose comments start covered for every
  * reader, from two on-chain lists:
  *
  * - `ecency` muted: accounts reported to Ecency. The bridge drops them for its default observer, but a signed-in
@@ -18,8 +18,7 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * Read again once [STALE_MILLIS] old, on the monotonic clock. A list that fails (the RPC client has already tried the
  * other nodes) or answers something that is not a list leaves the other in force, and that list's names of its last
- * answer stay: an outage is not a delisting. Only its own: SDK 2.11.0 keeps every earlier name, also those the answering
- * list took off (ecency/vision-web#2256), a deliberate difference until that is fixed. When both fail the last names stay and a thread opened [RETRY_MILLIS] later asks
+ * answer stay: an outage is not a delisting. When both fail the last names stay and a thread opened [RETRY_MILLIS] later asks
  * again (web asks on the next thread; every thread would then wait for the failing nodes again). The read runs in
  * [scope], shared by every thread asking meanwhile: a thread that stops waiting or closes does not stop it. Main thread.
  */

@@ -366,13 +366,12 @@ private struct ProfileTabFeed: View {
                     PageLoading()
                 }
             }
-            ForEach(state.items, id: \.key) { card in
+            ForEach(state.items, id: \.rowKey) { card in
                 Group {
                     if tab.isComments {
-                        ProfileCommentRow(card: card, width: width, payoutPost: { model.post(key: card.key) })
+                        ProfileCommentRow(card: card, width: width, post: { model.post(card: card) })
                     } else {
-                        // the payout breakdown, as in a feed (user report: none on a profile)
-                        PostCardView(card: card, width: width, payoutPost: { model.post(key: card.key) })
+                        PostCardView(card: card, width: width, post: { model.post(card: card) })
                         Rectangle().fill(theme.lightBackground).frame(height: 4)
                     }
                 }
@@ -399,8 +398,8 @@ private struct ProfileTabFeed: View {
 private struct ProfileCommentRow: View {
     let card: PostCard
     let width: CGFloat
-    /// The comment's post for the payout popover (the list resolves it).
-    var payoutPost: (() -> Post?)? = nil
+    /// The comment the list holds, for the options menu and the payout popover (as PostCardView).
+    let post: () -> Post?
     @EnvironmentObject private var app: AppContainer
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -420,7 +419,7 @@ private struct ProfileCommentRow: View {
                 Text(card.author).scaledFont(16, weight: .bold).foregroundStyle(theme.text)
                 Text(CardText.age(card)).scaledFont(12, relativeTo: .caption).foregroundStyle(theme.secondary)
                 Spacer(minLength: 0)
-                MenuButton { app.openMenu(key: card.key) }
+                MenuButton { app.openMenu(card: card, post: post()) }
             }
             Group {
                 if hidden {
@@ -443,7 +442,7 @@ private struct ProfileCommentRow: View {
             .padding(.leading, CommentRow.bodyInset)
             FooterRow(spacing: 16, wraps: AccessibleFooter.wraps(typeSize, width: width)) {
                 VoteButton(key: card.key, votedByMe: card.votedByMe, downvotedByMe: card.downvotedByMe,
-                           payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: payoutPost, isComment: card.isComment, isWave: card.isWave)
+                           payoutText: card.payoutText, payoutDeclined: card.isPayoutDeclined, payoutPost: { post()?.subject }, isComment: card.isComment, isWave: card.isWave)
                 VoteCountButton(card: card, identifier: "card-voters")
                 Button { app.openPost(card.key, fromList: !isInPane) } label: { CountLabel(appIcon: .comment, count: card.comments).fillsTouchArea() }
                     .buttonStyle(.plain)

@@ -40,19 +40,6 @@ object Moderation {
     /** Reputation below which an author counts as low-trust. */
     const val LOW_TRUST_REPUTATION_THRESHOLD = 30
 
-    private val INTERNAL_HOSTS = listOf(
-        "ecency.com", "ecency.app", "hive.blog", "hive.io", "hiveblocks.com", "peakd.com", "snapie.io",
-        "hivesuite.app", "leofinance.io", "inleo.io", "3speak.tv", "d.buzz", "waivio.com",
-    )
-    private val IMAGE_HOSTS = listOf(
-        "imgur.com", "images.hive.blog", "files.peakd.com", "i.ecency.com", "images.ecency.com",
-        "steemitimages.com", "cdn.steemitimages.com", "media.giphy.com",
-    )
-    private val IMAGE_EXT = Regex("""\.(jpe?g|png|gif|webp|svg|bmp|avif)(\?|#|$)""", RegexOption.IGNORE_CASE)
-    private val URL = Regex("""(?:https?:)?//[^\s)<>"'\]]+""", RegexOption.IGNORE_CASE)
-    private const val TRAILING_PUNCT = ".,;:!?'\""
-    private val HOST = Regex("""^(?:https?:)?//([^/?#]+)""", RegexOption.IGNORE_CASE)
-
     /**
      * @param rawReputation the entry's author_reputation as sent, null when absent (an unknown
      * reputation is not evidence of anything, so it never makes content low-trust).
@@ -65,15 +52,6 @@ object Moderation {
         else -> null
     }
 
-    /** True if the body links outside the Hive/Ecency ecosystem (images do not count). */
-    fun hasExternalLink(body: String): Boolean = URL.findAll(body).any { isExternalPromoLink(it.value) }
-
-    private fun isExternalPromoLink(raw: String): Boolean {
-        val url = raw.trimEnd { it in TRAILING_PUNCT }
-        if (IMAGE_EXT.containsMatchIn(url)) return false
-        val host = HOST.find(url)?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: return false
-        if ('.' !in host) return false
-        fun matches(h: String) = host == h || host.endsWith(".$h")
-        return INTERNAL_HOSTS.none(::matches) && IMAGE_HOSTS.none(::matches)
-    }
+    /** The body links out of the Hive/Ecency ecosystem (pictures do not count). */
+    fun hasExternalLink(body: String): Boolean = ExternalLinks.has(body)
 }

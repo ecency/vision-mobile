@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 /** What a claim takes down, with made-up names: the website's rules for its lists of posts, accounts and tags (README "Content taken down"). */
 class TakedownsTest {
-    private val notice = "Content is not available"
+    private val notice = "This post is not available."
     private val lists = mutableMapOf(
         "posts" to """{"posts":["@writer/listed","@${TestApp.USER}/mine"]}""",
         "accounts" to """{"accounts":["gone-writer"]}""",
@@ -181,7 +181,7 @@ class TakedownsTest {
         val profile = app.env.profileModel("gone-writer", "").also { it.start() }
         val post = app.env.postModel("gone-writer", "a-post").also { it.start() }
         testScheduler.advanceUntilIdle()
-        assertEquals(notice, profile.current.error?.text)
+        assertEquals("Content is not available", profile.current.error?.text)
         assertNull(profile.current.header)
         assertEquals(notice, post.current.missingText)
         assertTrue(post.current.notFound && post.current.post == null && !post.current.commentsLoading && !post.current.isLoading)

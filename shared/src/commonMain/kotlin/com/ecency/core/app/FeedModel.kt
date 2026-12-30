@@ -72,8 +72,11 @@ class FeedModel internal constructor(
     private var promotedCards: List<PostCard> = emptyList()
     private var promotedPosts: Map<PostKey, Post> = emptyMap()
 
-    /** The post behind a card of this feed (for the options menu). */
-    fun post(key: PostKey): Post? = pinnedPost?.takeIf { it.key == key } ?: posts[key] ?: promotedPosts[key]
+    /** The entry this feed holds for [card] (for the options menu): a cross-post with its original in it. */
+    fun post(card: PostCard): Post? = card.rowKey.let { key -> pinnedPost?.takeIf { it.key == key } ?: posts[key] ?: promotedPosts[key] }
+
+    /** The post whose payout [card] shows, for the breakdown. */
+    fun payoutPost(card: PostCard): Post? = post(card)?.subject
 
     /** An account's pinned post ([pin]): first, marked pinned, its copy in the pages dropped. */
     private var pinnedPermlink: String? = null
@@ -126,7 +129,7 @@ class FeedModel internal constructor(
             val cards = cards(locals, nsfw)
             val gone = localKeys + locals.map { it.key }
             posts = posts.filterKeys { it !in gone } + locals.associateBy { it.key }
-            base = cards + base.filter { it.key !in gone }
+            base = cards + base.filter { it.rowKey !in gone }
             localKeys = locals.mapTo(HashSet()) { it.key }
             redisplay()
         }
@@ -134,13 +137,21 @@ class FeedModel internal constructor(
 
     private fun display(): List<PostCard> {
         // a pin the viewer muted since it loaded is hidden like the author's other cards
-        val pin = pinnedCard?.takeIf { it.author !in env.mutedAuthors }
-        val own = if (pin == null) base else listOf(pin) + base.filter { it.key != pin.key }
+        val pin = pinnedCard?.takeIf { !it.isByMuted() }
+        val own = if (pin == null) base else listOf(pin) + base.filter { it.rowKey != pin.rowKey }
         // deleted here (Sentry ECENCY-MOBILE-3YS): also before this list opened while hivemind still lists it, a promoted
         // entry, and a page whose cards were made before the delete landed
         val gone = deleted + env.api.posts.deletedRecently()
-        return Promoted.inject(own.filter { it.key !in gone }, promotedCards, { it.key }) { it.author in env.mutedAuthors || it.key in gone }
+        // a promoted cross-post is the sharer's card, its row in the list the original's: the same row must not come twice
+        val rows = own.mapTo(HashSet()) { it.rowKey }
+        return Promoted.inject(own.filter { !it.isOneOf(gone) }, promotedCards, { it.key }) { it.isByMuted() || it.isOneOf(gone) || it.rowKey in rows }
     }
+
+    /** The author of the post shown, or who shared it, is on the reader's mute list: a cross-post brings neither back. */
+    private fun PostCard.isByMuted() = author in env.mutedAuthors || crossPostAuthor in env.mutedAuthors
+
+    /** One of [keys] is the card's post or, for a cross-post, the row itself (RN matches a delete on the post shown). */
+    private fun PostCard.isOneOf(keys: Set<PostKey>) = key in keys || rowKey in keys
 
     /**
      * RN feedQueries `pinnedPermlink`: the account's pinned post (profile metadata `pinned`) is fetched on its own
@@ -166,7 +177,8 @@ class FeedModel internal constructor(
         pinJob = scope.launch {
             try {
                 val nsfw = NsfwMode.of(env.prefs)
-                val found = env.api.posts.getPost(account, permlink, env.session.current.username) ?: return@launch
+                val observer = env.session.current.username
+                val found = env.api.feeds.resolved(env.api.posts.getPost(account, permlink, observer) ?: return@launch, observer)
                 val post = found.copy(stats = found.stats.copy(isPinnedBlog = true))
                 if (post.author != account || shown(listOf(post), nsfw).isEmpty()) return@launch
                 if (permlink != pinnedPermlink) return@launch
@@ -202,12 +214,12 @@ class FeedModel internal constructor(
                 previous = local
                 if (changed.isEmpty()) return@collect
                 val user = env.session.current.username
-                base = Cards.replaceChanged(base, changed, { it.key }) { c -> posts[c.key]?.let { Cards.withVote(c, it, user, local[c.key]) } }
+                base = Cards.replaceChanged(base, changed, { it.key }) { c -> posts[c.rowKey]?.let { Cards.withVote(c, it, user, local[c.key]) } }
                 pinnedCard = pinnedCard?.let { c -> if (c.key in changed) pinnedPost?.let { Cards.withVote(c, it, user, local[c.key]) } ?: c else c }
-                promotedCards = Cards.replaceChanged(promotedCards, changed, { it.key }) { c -> promotedPosts[c.key]?.let { Cards.withVote(c, it, user, local[c.key]) } }
+                promotedCards = Cards.replaceChanged(promotedCards, changed, { it.key }) { c -> promotedPosts[c.rowKey]?.let { Cards.withVote(c, it, user, local[c.key]) } }
                 setState { s ->
                     val items = Cards.replaceChanged(s.items, changed, { it.key }) { c ->
-                        (posts[c.key] ?: pinnedPost?.takeIf { it.key == c.key } ?: promotedPosts[c.key])?.let { Cards.withVote(c, it, user, local[c.key]) }
+                        (posts[c.rowKey] ?: pinnedPost?.takeIf { it.key == c.rowKey } ?: promotedPosts[c.rowKey])?.let { Cards.withVote(c, it, user, local[c.key]) }
                     }
                     if (items === s.items) s else s.copy(items = items)
                 }
@@ -236,20 +248,16 @@ class FeedModel internal constructor(
                 }
                 // what this feed holds, not what it shows: display() hides a deleted key at once, so the pin's
                 // redisplay above has already taken the card off the screen
-                if (event is AppEvent.PostDeleted && (event.key in posts || base.any { it.key == event.key } || promotedCards.any { it.key == event.key })) {
-                    base = base.filter { it.key != event.key }
-                    posts = posts - event.key
+                if (event is AppEvent.PostDeleted && (event.key in posts || base.any { it.isOneOf(setOf(event.key)) } || promotedCards.any { it.key == event.key })) {
+                    base = base.filter { !it.isOneOf(setOf(event.key)) }
+                    posts = posts.filterValues { it.key != event.key && it.subject.key != event.key }
                     promotedCards = promotedCards.filter { it.key != event.key }
                     promotedPosts = promotedPosts - event.key
                     redisplay()
                 }
-                // RN drops a muted author's posts from the list at once
-                if (event is AppEvent.MutesLoaded) {
-                    base = base.filter { it.author !in env.mutedAuthors }
-                    redisplay()
-                }
-                if (event is AppEvent.AuthorMuted) {
-                    base = base.filter { it.author != event.author }
+                // RN drops a muted author's posts from the list at once (the author is in the mute list by now)
+                if (event is AppEvent.MutesLoaded || event is AppEvent.AuthorMuted) {
+                    base = base.filter { !it.isByMuted() }
                     redisplay()
                 }
             }
@@ -316,7 +324,7 @@ class FeedModel internal constructor(
             if (user != observer) return@launch
             val local = env.localVotes.state.value
             val cards = dispatchers.rows(list, "feed.card") {
-                Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, promoted = true, nsfwWarn = nsfw == NsfwMode.WARN)
+                Cards.of(it, env.renderer, user, local[it.subject.key], env.proxyBase, promoted = true, nsfwWarn = nsfw == NsfwMode.WARN)
             }
             // the account may have changed while the cards rendered
             if (env.session.current.username != observer) return@launch
@@ -381,7 +389,7 @@ class FeedModel internal constructor(
                 val cards = cards(all, nsfw)
                 posts = (if (reset) emptyMap() else posts) + all.associateBy { it.key }
                 // a later page holding a post shown from its local copy: the page's copy, once
-                base = if (reset) cards else base.filter { c -> fresh.none { it.key == c.key } } + cards
+                base = if (reset) cards else base.filter { c -> fresh.none { it.key == c.rowKey } } + cards
                 if (reset) readAt = stamp
                 if (reset && withPromoted) loadPromoted(nsfw)
                 setState {
@@ -503,8 +511,9 @@ class FeedModel internal constructor(
     private fun shown(posts: List<Post>, nsfw: NsfwMode): List<Post> {
         val deletedHere = env.api.posts.deletedRecently()
         return posts.filter {
-            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) && it.author !in env.mutedAuthors &&
-                it.key !in deleted && it.key !in deletedHere
+            (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(it.crossPostOriginal ?: it)) &&
+                it.author !in env.mutedAuthors && it.subject.author !in env.mutedAuthors &&
+                listOf(it.key, it.subject.key).none { key -> key in deleted || key in deletedHere }
         }
     }
 
@@ -512,7 +521,7 @@ class FeedModel internal constructor(
         val user = env.session.current.username
         val local = env.localVotes.state.value
         return dispatchers.rows(posts, "feed.card") {
-            Cards.of(it, env.renderer, user, local[it.key], env.proxyBase, nsfwWarn = nsfw == NsfwMode.WARN)
+            Cards.of(it, env.renderer, user, local[it.subject.key], env.proxyBase, nsfwWarn = nsfw == NsfwMode.WARN)
         }
     }
 

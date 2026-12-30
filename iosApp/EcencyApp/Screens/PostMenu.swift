@@ -73,12 +73,26 @@ extension AppContainer {
         sheet = .postMenu(MenuRequest(post: post, context: context, root: root))
     }
 
-    /// The menu for a card: the post comes from the feed's cache (the bridge entry the card was built from).
-    func openMenu(key: PostKey, context: PostMenuContext = PostMenuContext(translate: false, openThread: false, ownProfile: false)) {
+    /// The menu of a card: for [post], the entry its list holds, at once, as Android. The node is asked only for a card
+    /// the list let go of while it was still on screen.
+    func openMenu(card: PostCard, post: Post?) {
+        if let post { openMenu(post) } else { openMenu(key: card.key) }
+    }
+
+    /// The menu for a post that has to be read first; a read that fails or finds nothing says so.
+    func openMenu(key: PostKey) {
         Task { @MainActor in
-            guard let post = try? await env.api.posts.getPost(author: key.author, permlink: key.permlink,
-                                                              observer: session.state.username, refresh: false) else { return }
-            openMenu(post, context: context)
+            var failure = UiCopy.shared.SOMETHING_WRONG
+            var post: Post?
+            do {
+                post = try await env.api.posts.getPost(author: key.author, permlink: key.permlink,
+                                                       observer: session.state.username, refresh: false)
+            } catch {
+                failure = ErrorText.message(error, where: "postMenu.read")
+            }
+            // something else opened meanwhile: the menu no longer comes over it
+            guard sheet == nil else { return }
+            if let post { openMenu(post) } else { _ = env.ui.toast(text: failure) }
         }
     }
 

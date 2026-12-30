@@ -164,7 +164,8 @@ struct StreakWidgetView: View {
     }
 }
 
-/// Quick actions: a new wave (circular and inline) or both Write and New wave (rectangular, small). No data.
+/// Quick actions: a new wave (circular and inline) or both Write and New wave (rectangular, small). No data. A tap beside
+/// the two links opens the widget's own URL (Apple, "Linking to specific app scenes from your widget"): a new wave too.
 struct ComposeWidgetView: View {
     let family: WidgetFamily
     var l10n = WidgetL10n.current
@@ -193,11 +194,13 @@ struct ComposeWidgetView: View {
             }
             .font(.headline)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(WidgetLinks.newWave)
         default:
             VStack(spacing: 10) {
                 Link(destination: WidgetLinks.newWave) { ComposeButton(icon: nil, label: l10n.newWave) }
                 Link(destination: WidgetLinks.write) { ComposeButton(icon: .compose, label: l10n.write) }
             }
+            .widgetURL(WidgetLinks.newWave)
         }
     }
 }

@@ -397,14 +397,15 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
      * Sets [account]'s role; on success the row updates in place (hivemind lags behind the broadcast). Hivemind
      * drops a setRole it does not accept without telling the sender, so the same checks run here first and a
      * refusal shows its reason instead of a broadcast: the target's current role comes from the roster, or from
-     * `get_community_context` for an account that is not on it (typed in the assign sheet).
+     * `get_community_context` for an account that is not on it (typed in the assign sheet). It goes through and is
+     * said also when the moderator leaves the screen meanwhile ([finish]), and only the account it was asked of signs it.
      */
     fun setRole(account: String, role: CommunityRole) {
         if (account in current.saving) return
+        val me = env.session.current.username
         setState { it.copy(saving = it.saving + account) }
-        scope.launch {
+        finish(env) {
             try {
-                val me = env.session.current.username
                 val actor = team.firstOrNull { it.account == me }?.let { CommunityRole.of(patched[it.account] ?: it.role) }
                 val known = patched[account] ?: team.firstOrNull { it.account == account }?.role ?: subscribers.firstOrNull { it.account == account }?.role
                 val currentRole = CommunityRole.of((known ?: env.communityApi.role(account, name)).ifEmpty { "guest" }) ?: CommunityRole.GUEST
@@ -412,19 +413,20 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
                 val otherModerators = team.count { it.account != account && (CommunityRole.of(patched[it.account] ?: it.role)?.rank ?: 0) >= CommunityRole.MOD.rank } +
                     patched.count { (who, r) -> who != account && team.none { it.account == who } && (CommunityRole.of(r)?.rank ?: 0) >= CommunityRole.MOD.rank }
                 CommunityRole.setRoleRefusal(actor, currentRole, role, self = account == me, otherModerators = otherModerators)?.let { reason ->
-                    setState { it.copy(saving = it.saving - account, alert = reason) }
-                    return@launch
+                    val shown = alertOrToast(env, me, AppError(ErrorKind.REJECTED, reason, false))
+                    setState { it.copy(saving = it.saving - account, alert = shown?.text) }
+                    return@finish
                 }
-                env.communities.setRole(name, account, role.value)
+                env.communities.setRole(name, account, role.value, asUser = me)
                 patched = patched + (account to role.value)
-                env.ui.toast(CommunityCopy.SUCCESSFUL)
+                tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = it.saving - account) }
                 rebuild()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val error = AppError.from(e, "communityMembers.setRole")
-                setState { it.copy(saving = it.saving - account, alert = if (error.kind == ErrorKind.CANCELLED) null else error.text) }
+                val shown = alertOrToast(env, me, AppError.from(e, "communityMembers.setRole"))
+                setState { it.copy(saving = it.saving - account, alert = shown?.text) }
             }
         }
     }
@@ -598,20 +600,22 @@ class CommunitySettingsModel(private val env: AppEnvironment, val name: String) 
         setState { it.copy(form = form) }
     }
 
+    /** Saves the form; it goes through and is said also when the screen is left meanwhile ([finish]). */
     fun save() {
         val s = current
         if (!s.canEdit || s.saving || !s.form.isValid) return
+        val me = env.session.current.username
         setState { it.copy(saving = true) }
-        scope.launch {
+        finish(env) {
             try {
-                env.communities.updateProps(name, s.form.props())
-                env.ui.toast(CommunityCopy.SUCCESSFUL)
+                env.communities.updateProps(name, s.form.props(), asUser = me)
+                tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = false, saved = true) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val error = AppError.from(e, "communitySettings.save")
-                setState { it.copy(saving = false, alert = if (error.kind == ErrorKind.CANCELLED) null else error.text) }
+                val shown = alertOrToast(env, me, AppError.from(e, "communitySettings.save"))
+                setState { it.copy(saving = false, alert = shown?.text) }
             }
         }
     }

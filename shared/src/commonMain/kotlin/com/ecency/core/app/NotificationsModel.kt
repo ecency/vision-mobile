@@ -92,6 +92,9 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /** Row counts of the pages in memory, oldest-loaded first (the window RN's `maxPages` keeps). */
     private val pageSizes = ArrayDeque<Int>()
 
+    /** How many pages in a row, up to the last one loaded, brought no unread row. */
+    private var pagesWithoutUnread = 0
+
     /** Every id loaded since the last reload, rows that left the window included: a server that starts over cannot page forever. */
     private val seenIds = mutableSetOf<String>()
 
@@ -204,13 +207,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
     /**
      * With the Unread chip, a page that brought no unread row (or an empty view) is followed by the next page by
      * itself, since nothing on screen would ask for it. It stops at the end, once the unread rows shown reach the
-     * server's unread count, and at [WINDOW_PAGES] pages (so no unread row leaves memory for it); scrolling goes on
-     * from there as usual.
+     * server's unread count, and after [WINDOW_PAGES] pages in a row without an unread row.
      */
     private fun fillUnread() {
         val s = current
         if (!s.unreadOnly || !active || listJob?.isActive == true || !s.loaded || s.error != null || s.moreError != null || s.endReached || s.items.isEmpty()) return
-        if (s.pages >= WINDOW_PAGES || s.shown.size >= s.unread) return
+        if (pagesWithoutUnread >= WINDOW_PAGES || s.shown.size >= s.unread) return
         load(reset = false)
     }
 
@@ -241,6 +243,9 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         sync()
         val s = current
         if (!active || listJob?.isActive == true || !s.loaded || s.endReached || s.moreError != null || s.items.isEmpty()) return
+        // with the Unread chip the end of the list may be on screen all the time: nothing more is asked once every
+        // unread row is shown (a count of 0 beside unread rows was not read), nor after a window of pages without one
+        if (s.unreadOnly && (s.unread in 1..s.shown.size || pagesWithoutUnread >= WINDOW_PAGES)) return
         load(reset = false)
     }
 
@@ -274,12 +279,16 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 }
                 val fresh = rows.distinctBy { it.id }.filter { seenIds.add(it.id) }
                 if (fresh.isNotEmpty()) pageSizes.addLast(fresh.size)
+                pagesWithoutUnread = if (fresh.any { !it.read }) 0 else if (reset) 1 else pagesWithoutUnread + 1
                 var dropCount = 0
                 // RN `maxPages`: older pages keep coming, the page loaded first leaves memory
                 while (pageSizes.size > WINDOW_PAGES) dropCount += pageSizes.removeFirst()
+                // with the Unread chip only its read rows leave: an unread one would be gone from the view
+                val staying = if (current.unreadOnly) current.items.take(dropCount).filter { !it.read } else emptyList()
+                if (staying.isNotEmpty()) pageSizes[0] += staying.size
                 setState { s ->
                     s.copy(
-                        items = if (reset) fresh else (s.items + fresh).drop(dropCount),
+                        items = if (reset) fresh else staying + (s.items + fresh).drop(dropCount),
                         isLoading = false, isRefreshing = false, isLoadingMore = false, loaded = true, error = null, moreError = null,
                         // only an empty page, or one of rows already seen, is the end (RN asks for the first page again there)
                         endReached = fresh.isEmpty(),
@@ -370,6 +379,8 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
         val gen = generation
         val filter = current.filter
         val wanted = current.pages.coerceIn(1, WINDOW_PAGES)
+        // the Unread view had read on below them: it looks there again
+        val further = current.pages > WINDOW_PAGES
         val stamp = env.freshness.stamp()
         markedMeanwhile.clear()
         listJob = scope.launch {
@@ -378,6 +389,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 val seen = mutableSetOf<String>()
                 val rows = mutableListOf<NotificationRow>()
                 var pages = 0
+                var withoutUnread = 0
                 var end = false
                 while (pages < wanted) {
                     val page = env.notificationsApi.notifications(user, filter.apiValue, rows.lastOrNull()?.id.orEmpty())
@@ -390,10 +402,12 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                         break
                     }
                     sizes.addLast(fresh.size)
+                    withoutUnread = if (fresh.any { !it.read }) 0 else withoutUnread + 1
                     rows += fresh
                 }
                 pageSizes.clear()
                 pageSizes.addAll(sizes)
+                pagesWithoutUnread = if (further) 0 else withoutUnread
                 seenIds.clear()
                 seenIds.addAll(seen)
                 readAt = stamp
@@ -401,7 +415,7 @@ class NotificationsModel internal constructor(private val env: AppEnvironment) :
                 val marked = rows.map(::asMarked)
                 setState { it.copy(items = marked, endReached = end, pages = pages, loaded = true, error = null, moreError = null) }
                 // the Unread chip: no unread row left in the pages read again, so the next ones follow (once this job ended)
-                if (current.unreadOnly && current.shown.isEmpty()) scope.launch { if (gen == generation) fillUnread() }
+                if (current.unreadOnly && (further || current.shown.isEmpty())) scope.launch { if (gen == generation) fillUnread() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

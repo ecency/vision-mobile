@@ -203,7 +203,5 @@ class TransformGoldenTest {
 
 /** Cases that differ from render-helper only through a deliberate deviation (README "Deliberate deviations from the oracle"). */
 internal object TransformDeviations {
-    private const val VIDEO = "a video address in a text ends at the next space, the text after it stays"
-    private const val START = "a video address in a text starts where it says, also with words around it"
-    val reasons: Map<String, String> = mapOf("random_24" to VIDEO, "random_85" to VIDEO, "random_168" to START, "random_343" to START)
+    val reasons: Map<String, String> = emptyMap()
 }

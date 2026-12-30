@@ -1,6 +1,7 @@
 package com.ecency.app.widgets
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -8,6 +9,9 @@ import android.graphics.Path
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +59,10 @@ import com.ecency.core.l10n.LocaleFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /**
@@ -64,7 +72,7 @@ import kotlinx.coroutines.launch
  * behind the app lock, login gated). Android has no lock screen widgets on phones (only on some tablets and in hub
  * mode on recent releases, through `keyguard` in the provider info), so these are home screen widgets.
  *
- * Their text is the app's catalog in the app language (README "Localization"): read when a widget is drawn, and every
+ * Their text is the app's catalog in the app language (README "Localization"): read when a widget is drawn ([live]), and every
  * widget is drawn again when the language changes ([com.ecency.app.SystemLanguageSurfaces]). The picker labels and
  * descriptions are generated resources (`widget_*_label`, `widget_*_description`).
  */
@@ -77,6 +85,27 @@ object WidgetPrefs {
     fun write(context: Context, snapshot: String) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(WidgetSnapshot.KEY, snapshot).apply()
     }
+
+    /** The snapshot, and every one the app writes from then on. */
+    fun changes(context: Context): Flow<WidgetSnapshot> = callbackFlow {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(read(context)) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(read(context))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate()
+}
+
+/**
+ * [read] of what the app wrote last, in the app language of now. Glance keeps a widget running for a while after it was
+ * drawn, and a redraw asked for meanwhile only composes it again: what it shows has to be read inside its content.
+ */
+@Composable
+private fun <T> live(context: Context, read: (WidgetSnapshot) -> T): T {
+    val changes = remember { WidgetPrefs.changes(context) }
+    val snapshot by changes.collectAsState(initial = remember { WidgetPrefs.read(context) })
+    val language by L10n.language.collectAsState()
+    return remember(snapshot, language) { read(snapshot) }
 }
 
 /**
@@ -198,9 +227,8 @@ private fun ValueWidget(context: Context, icon: AppIcon, tint: androidx.glance.u
 class NotificationsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         WidgetLanguage.ensure(context)
-        val lines = unreadLines(WidgetPrefs.read(context))
         // the brand is the title in every language
-        provideContent { ValueWidget(context, AppIcon.NOTIFICATIONS, WidgetLook.accent, "Ecency", lines, AppShortcuts.NOTIFICATIONS) }
+        provideContent { ValueWidget(context, AppIcon.NOTIFICATIONS, WidgetLook.accent, "Ecency", live(context, ::unreadLines), AppShortcuts.NOTIFICATIONS) }
     }
 }
 
@@ -208,9 +236,10 @@ class NotificationsWidget : GlanceAppWidget() {
 class StreakWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         WidgetLanguage.ensure(context)
-        val lines = streakLines(WidgetPrefs.read(context))
-        val title = L.native.widget.streakTitle
-        provideContent { ValueWidget(context, AppIcon.BOOST, WidgetLook.flame, title, lines, AppShortcuts.PERKS) }
+        provideContent {
+            val (title, lines) = live(context) { L.native.widget.streakTitle to streakLines(it) }
+            ValueWidget(context, AppIcon.BOOST, WidgetLook.flame, title, lines, AppShortcuts.PERKS)
+        }
     }
 }
 
@@ -218,8 +247,8 @@ class StreakWidget : GlanceAppWidget() {
 class ComposeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         WidgetLanguage.ensure(context)
-        val (write, newWave) = composeLabels()
         provideContent {
+            val (write, newWave) = live(context) { composeLabels() }
             Row(
                 modifier = GlanceModifier.fillMaxSize().background(WidgetLook.background).cornerRadius(20.dp).padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,

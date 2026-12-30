@@ -60,6 +60,7 @@ class WalletGoldenVectorTest {
         same("transfer_hbd_unicode_memo", listOf(WalletOps.transfer(u, "ecency", "0.001 HBD", "Привет 🐝 memo")))
         same("recurrent_transfer_daily", listOf(WalletOps.recurrentTransfer(u, "ecency", "2.000 HIVE", "monthly", 24, 12)))
         same("recurrent_transfer_delete", listOf(WalletOps.recurrentTransfer(u, "ecency", "0.000 HBD", "", 731, 2)))
+        same("recurrent_transfer_pair_id", listOf(WalletOps.recurrentTransfer(u, "ecency", "0.000 HBD", "", 731, 2, pairId = 3)))
         same("transfer_to_savings", listOf(WalletOps.transferToSavings(u, u, "10.500 HBD", "")))
         same("transfer_from_savings", listOf(WalletOps.transferFromSavings(u, u, "3.000 HIVE", "out", 1791288000L)))
         same("cancel_transfer_from_savings", listOf(WalletOps.cancelTransferFromSavings(u, 4294967295L)))
@@ -119,18 +120,16 @@ class WalletGoldenVectorTest {
         sdkOps(vector("recurrent_transfer_delete")).single().toString().replace("\"extensions\":[]", "\"extensions\":$extensions"),
     ) as JsonArray
 
-    /**
-     * A recurrent transfer's pair id: which of several schedules to one person. The SDK vectors have none, so these
-     * bytes and this id are what @ecency/sdk and @hiveio/wax (hived's own code) both give for that vector with pair id 3.
-     */
+    /** A recurrent transfer's pair id: which of several schedules to one person. */
     @Test
     fun aRecurrentTransfersPairIdSerializesLikeTheSdkAndHived() {
+        val expected = vector("recurrent_transfer_pair_id")
         val sent = recurrent("""[{"type":1,"value":{"pair_id":3}}]""")
         // hived tells it in two more forms (find the app's own transaction again), and a link may use them
         listOf(sent, recurrent("""[[1,{"pair_id":3}]]"""), recurrent("""[{"type":"recurrent_transfer_pair_id","value":{"pair_id":3}}]""")).forEach { json ->
             val t = runCatching { tx(listOf(OperationJson.decode(json))) }.getOrNull()
-            assertEquals("3930d368b7c8c0e2c46a01310b7370696b652d766f746572066563656e63790000000000000000035342440000000000db02020001010300", t?.serialize()?.toHex(), "$json")
-            assertEquals("0eb601d3b42b01cfe672824af917ba814a55f550", t?.id(), "$json")
+            assertEquals(expected.serialized, t?.serialize()?.toHex(), "$json")
+            assertEquals(expected.txId, t?.id(), "$json")
             // broadcast as {type, value}: hived reads this extension in no other JSON form
             assertEquals(sent, t?.operations?.single()?.let(OperationJson::encode), "$json")
         }

@@ -366,6 +366,70 @@ class CommunityModelsTest {
         model.close()
     }
 
+    /** Going back right after the tap: the change is still made and said, wherever the moderator is by then. */
+    @Test
+    fun aRoleChangeGoesThroughWhenTheMembersAreLeftAtOnce() = runTest {
+        val node = CommunityNode()
+        val app = TestApp(this, handler = node.handler())
+        signedIn(app)
+        val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.setRole("spike-alice", CommunityRole.MUTED)
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size, "the member is muted")
+        assertEquals("""["setRole",{"community":"hive-100001","account":"spike-alice","role":"muted"}]""", app.communityOp().toString())
+        assertEquals(CommunityCopy.SUCCESSFUL, app.env.ui.current.toast?.text)
+    }
+
+    /** No screen is left to alert on: what went wrong, or why the change is not possible, is the app's own message. */
+    @Test
+    fun aRoleChangeThatFailsAfterTheMembersWereLeftSaysSo() = runTest {
+        val node = CommunityNode().apply { broadcastFails = true }
+        val app = TestApp(this, handler = node.handler())
+        signedIn(app)
+        suspend fun leave(account: String, role: CommunityRole): String? {
+            val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+            model.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            model.setRole(account, role)
+            model.close()
+            testScheduler.advanceUntilIdle()
+            return app.env.ui.current.toast?.text
+        }
+        val failed = leave("spike-bob", CommunityRole.MOD)
+        assertTrue(failed.orEmpty().startsWith("Fail!") && "community does not exist" in failed.orEmpty(), "$failed")
+        assertEquals("Fail! cant modify owner role", leave("spike-owner", CommunityRole.MEMBER))
+    }
+
+    /** The role is read first for an account that is not on the roster; the account that comes in meanwhile signs nothing. */
+    @Test
+    fun aRoleChangeOfOneAccountIsNotSignedByAnother() = runTest {
+        val node = CommunityNode()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val answers = node.handler()
+        val app = TestApp(this, handler = { req -> if (req.method == "bridge.get_community_context") gate.await(); answers(req) })
+        val vault = com.ecency.core.secure.KeyVault(app.store)
+        vault.save(com.ecency.core.secure.VaultAccount("spike-admin", com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF))
+        signedIn(app)
+        val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.setRole("spike-new", CommunityRole.MEMBER)
+        repeat(20) { testScheduler.runCurrent() }
+        val switching = launch { app.env.session.switchTo("spike-admin") }
+        repeat(20) { testScheduler.runCurrent() }
+        assertTrue(switching.isCompleted, "switched")
+        app.env.ui.clear()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), app.broadcasts().map { it.body }, "asked by the first account")
+        assertNull(app.env.ui.current.toast)
+        model.close()
+    }
+
     @Test
     fun nonModeratorsSeeAReadOnlyRoster() = runTest {
         val node = CommunityNode().apply { community = CommunityNode.community(role = "member") }
@@ -605,6 +669,68 @@ class CommunityModelsTest {
         assertTrue(model.current.saved)
         assertEquals(CommunityCopy.SUCCESSFUL, app.env.ui.current.toast?.text)
         model.close()
+    }
+
+    @Test
+    fun settingsAreSavedWhenTheScreenIsLeftAtOnce() = runTest {
+        val node = CommunityNode()
+        val app = TestApp(this, handler = node.handler())
+        signedIn(app)
+        fun TestScope.leave(title: String) {
+            val model = CommunitySettingsModel(app.env, "hive-100001")
+            model.start()
+            testScheduler.advanceUntilIdle()
+            model.update(model.current.form.copy(title = title))
+            app.env.ui.clear()
+            model.save()
+            model.close()
+            testScheduler.advanceUntilIdle()
+        }
+        leave("New Title")
+        assertEquals(1, app.broadcasts().size, "saved")
+        assertTrue(""""title":"New Title"""" in app.communityOp().toString())
+        assertEquals(CommunityCopy.SUCCESSFUL, app.env.ui.current.toast?.text)
+        node.broadcastFails = true
+        leave("Another Title")
+        assertTrue(app.env.ui.current.toast?.text.orEmpty().startsWith("Fail!"), "${app.env.ui.current.toast?.text}")
+    }
+
+    /** A change that went through after a switch to another account is not that one's: it hears nothing of it. */
+    @Test
+    fun aChangeOfOneAccountIsNotToldToAnother() = runTest {
+        val changes = listOf<suspend (TestApp) -> Unit>(
+            { app ->
+                val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+                model.start()
+                testScheduler.advanceUntilIdle()
+                model.setRole("spike-alice", CommunityRole.MUTED)
+            },
+            { app ->
+                val model = CommunitySettingsModel(app.env, "hive-100001")
+                model.start()
+                testScheduler.advanceUntilIdle()
+                model.update(model.current.form.copy(title = "New Title"))
+                model.save()
+            },
+        )
+        for ((i, change) in changes.withIndex()) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val answers = CommunityNode().handler()
+            val app = TestApp(this, handler = { req -> if (req.method == "condenser_api.broadcast_transaction") gate.await(); answers(req) })
+            com.ecency.core.secure.KeyVault(app.store)
+                .save(com.ecency.core.secure.VaultAccount("spike-admin", com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF))
+            signedIn(app)
+            change(app)
+            repeat(20) { testScheduler.runCurrent() }
+            val switching = launch { app.env.session.switchTo("spike-admin") }
+            repeat(20) { testScheduler.runCurrent() }
+            assertTrue(switching.isCompleted, "switched")
+            app.env.ui.clear()
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, app.broadcasts().size, "sent by the account that asked ($i)")
+            assertNull(app.env.ui.current.toast, "$i")
+        }
     }
 
     @Test

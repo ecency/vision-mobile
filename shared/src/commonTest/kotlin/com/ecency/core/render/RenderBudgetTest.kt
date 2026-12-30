@@ -96,20 +96,62 @@ class RenderBudgetTest {
         assertEquals(listOf(null, "c"), listOf(10L, 1_000L).map { AbbrMatcher(labels, Env(0, it)).exec("a b c", 0)?.label })
     }
 
+    private val marks = mapOf(
+        "*a*" to "em_open", "**a**" to "strong_open", "~~a~~" to "del_open", "++a++" to "ins_open", "==a==" to "mark_open", "^[a]" to "footnote_ref",
+        "`a`" to "code", "[a](/b)" to "link_open", "![a](/b)" to "image", "[^1]" to "footnote_ref", "<b>" to "htmltag",
+    )
+
+    private fun noted(env: Env = Env(0)) = env.also { it.footnotesStarted = true; it.footnoteRefs = hashMapOf("1" to -1) }
+
     /** As in render-helper: the marks that stay open share a budget. */
     @Test
     fun openMarksShareABudget() {
-        val marks = mapOf("*a*" to "em_open", "**a**" to "strong_open", "~~a~~" to "del_open", "++a++" to "ins_open", "==a==" to "mark_open", "^[a]" to "footnote_ref")
-        fun read(wasted: Int) = marks.filter { (text, kind) -> kind in kinds(text, Env(0).also { it.wastedSteps = wasted }) }.values
-        assertEquals(listOf(marks.values.toList(), emptyList()), listOf(2_000_000, 2_000_001).map { read(it).toList() })
-        val open = Env(0).also { kinds("*a b", it) }
-        assertTrue(open.wastedSteps > 0 && open.wastedSteps == open.steps, "${open.wastedSteps} of ${open.steps}")
+        fun read(wasted: Double) = marks.filter { (text, kind) -> kind in kinds(text, noted().also { it.wastedSteps = wasted }) }.keys
+        // a few steps are for the rules that look at a note's mark before its own
+        assertEquals(listOf(marks.keys, emptySet()), listOf(1_999_990.0, 2_000_001.0).map(::read))
+    }
+
+    /** The counts of render-helper's own `boundedMarks`: a step, or 16 characters read on from a mark that is none. */
+    @Test
+    fun aMarkThatIsNoneCountsWhatItsRuleRead() {
+        val counts = mapOf(
+            "*a b" to 1.0, "`a b" to 0.1875, "[^a b" to 2.625, "<a b" to 0.25, "<a \"b" to 0.3125, "<!a b" to 0.3125, "</a b" to 0.0,
+            "[a b" to 1.25, "[a](b" to 1.3125, "[a](<b" to 2.625, "![a](b" to 2.6875, "a b" to 0.0,
+        )
+        assertEquals(counts, counts.mapValues { (text, _) -> noted().also { kinds(text, it) }.wastedSteps })
+    }
+
+    /** A definition copied into the page costs its characters eight times, and a picture made of it 1,000 steps more. */
+    @Test
+    fun aDefinitionCopiedIntoThePageCounts() {
+        fun wasted(text: String) = Env(0).also { it.references["A"] = "/1234567" to "89"; kinds(text, it) }.wastedSteps
+        assertEquals(listOf(7 * 8.0, 6 * 8.0 + 1_000, 0.0), listOf("[a]", "![a]", "[a](/12345678)").map(::wasted))
+        val line = Token.inline("", 0).also { it.children.add(Token("text", 0, "HF")) }
+        fun abbreviated(wasted: Double) = Env(0).also { it.abbreviations = linkedMapOf("HF" to "Hard fork"); it.wastedSteps = wasted; CoreRules.abbr2(listOf(line), it) }
+        assertEquals(listOf(72.0, 2_000_001.0), listOf(0.0, 2_000_001.0).map { abbreviated(it).wastedSteps })
     }
 
     @Test
     fun aRenderHasALimitedNumberOfInlineNotes() {
         assertEquals(listOf(listOf("footnote_ref"), listOf("text")), listOf(999, 1_000).map { notes -> kinds("^[a]", Env(0).also { it.inlineNotes = notes }) })
         assertEquals(1, Env(0).also { kinds("*^[a]*", it) }.inlineNotes, "a note inside a mark counts once")
+    }
+
+    @Test
+    fun aRenderHasALimitedNumberOfUsesOfNotes() {
+        assertEquals(listOf(listOf("footnote_ref"), listOf("text")), listOf(1_999, 2_000).map { uses -> kinds("[^1]", noted().also { it.noteUses = uses }) })
+        assertEquals(1, noted().also { kinds("*[^1]*", it) }.noteUses, "a use inside a mark counts once")
+    }
+
+    /** 20 levels of links and notes hold no more marks, as in render-helper. */
+    @Test
+    fun noMarkStandsDeeperThanTheNestingLimit() {
+        fun read(level: Int) = marks.filter { (text, kind) ->
+            val tokens = ArrayList<Token>()
+            parser.tokenize(StateInline(text, parser, noted(), tokens).also { it.linkLevel = level })
+            tokens.any { it.type == kind }
+        }.keys
+        assertEquals(listOf(marks.keys, emptySet()), listOf(19, 20).map(::read))
     }
 
     @Test
@@ -126,11 +168,12 @@ class RenderBudgetTest {
         assertEquals("page too long", assertFailsWith<IllegalStateException> { page(2_000_000) }.message)
     }
 
-    /** A `<` that starts no tag is text: what was read for one is paid for. */
+    /** The `<` of a tag without an end is text, up to so many of them; one that starts no name is always. */
     @Test
-    fun theHtmlParserHasABudgetForWhatIsNoTag() {
-        assertEquals("1 < 2", XmlDomParser.parse("<p>1 < 2</p>", 1).documentElement!!.textContent)
-        assertFailsWith<DomParseException> { XmlDomParser.parse("<p>1 < 2</p>", 0) }
+    fun theHtmlParserTakesALimitedNumberOfTagsWithoutAnEnd() {
+        fun read(tags: Double) = XmlDomParser.parse("<p>1 < 2 <a =3 <b =4</p>", tags).documentElement!!.textContent
+        assertEquals("1 < 2 <a =3 <b =4", read(2.0))
+        assertFailsWith<DomParseException> { read(1.9) }
     }
 
     @Test

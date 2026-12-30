@@ -160,6 +160,23 @@ class PostRepository(
     @Volatile
     private var deletedHere: Map<PostKey, Long> = emptyMap()
 
+    /**
+     * [post] as an edit from this device left it, the [Post.updated] the chain gave it [before], and the texts the edits
+     * made here took out of it ([replaced]).
+     */
+    private class Edit(val post: Post, val before: String, val replaced: Set<Text>, val editedAt: Long)
+
+    private data class Text(val title: String, val body: String)
+
+    private fun textOf(post: Post) = Text(post.title, post.body.trim())
+
+    /**
+     * Posts and comments edited here ([edited]), for the local copies' time. Replaced whole under [localMutex], so any
+     * thread reads it ([withEdit]).
+     */
+    @Volatile
+    private var edits: Map<PostKey, Edit> = emptyMap()
+
     /** What was deleted from this device in the local copies' time ([localCommentTtlMillis]): lists leave it out. */
     fun deletedRecently(): Set<PostKey> {
         val now = nowMillis()
@@ -185,7 +202,7 @@ class PostRepository(
         if (key in deletedRecently()) return@guarded null
         val cacheKey = CacheKey(key, observer.orEmpty())
         // a delete may land while the cache is read
-        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else api.shown(it) }
+        if (!refresh) posts.get(cacheKey)?.let { return@guarded if (key in deletedRecently()) null else withEdit(api.shown(it)) }
         // hivemind lags a post published here a moment ago: its local copy stands in meanwhile
         val post = if (!verify) api.post(author, permlink, observer) else try {
             api.postVerified(author, permlink, observer)
@@ -198,7 +215,7 @@ class PostRepository(
         // deleted while this read was out: its answer is from before the delete
         if (key in deletedRecently()) return@guarded null
         posts.put(cacheKey, post)
-        post
+        withEdit(post)
     }
 
     /** `bridge.get_discussion`, shaped for display. An unknown post gives an empty discussion. */
@@ -276,6 +293,36 @@ class PostRepository(
     }
 
     /**
+     * [was] became [post] with an edit from this device (RN postCachePrimer): the post, wherever it is read, and the
+     * discussions show the edit while hivemind answers with a version from before it ([withEdit]).
+     */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun edited(post: Post, was: Post): Unit = guarded {
+        localMutex.withLock {
+            val recent = edits.filterValues { nowMillis() - it.editedAt <= localCommentTtlMillis }
+            // the edit of an edit hivemind may not have either: what the chain called it before the first one still counts
+            val earlier = recent[post.key]?.takeIf { it.post.updated == was.updated }
+            val replaced = earlier?.replaced.orEmpty() + textOf(was) - textOf(post)
+            edits = recent + (post.key to Edit(post, earlier?.before ?: was.updated, replaced, nowMillis()))
+        }
+    }
+
+    /**
+     * [post] as the edit made here left it, while the answer it comes from does not have that edit (SDK withRecentChanges):
+     * it is no newer than the version edited, or it shows a text an edit here replaced (this device's own clock stamped
+     * the version when it was a local copy). Votes and counts stay the answer's.
+     */
+    fun withEdit(post: Post): Post {
+        val edit = edits[post.key] ?: return post
+        if (post.isTakenDown || nowMillis() - edit.editedAt > localCommentTtlMillis) return post
+        if (post.updated > edit.before && textOf(post) !in edit.replaced) return post
+        return post.copy(title = edit.post.title, body = edit.post.body, metadata = edit.post.metadata, updated = edit.post.updated)
+    }
+
+    /** [post] is this device's copy of an edit ([withEdit]), stamped with its own clock. */
+    internal fun isEditedCopy(post: Post): Boolean = edits[post.key]?.post?.updated == post.updated
+
+    /**
      * [key] was deleted from this device: its local copies (a post or a comment) are dropped, and discussions leave it
      * out for the local copies' time ([localCommentTtlMillis]), while a cached discussion or hivemind still holds it.
      */
@@ -323,6 +370,7 @@ class PostRepository(
         localMutex.withLock {
             local.clear()
             localPosts.clear()
+            edits = emptyMap()
         }
     }
 
@@ -338,15 +386,15 @@ class PostRepository(
      */
     private suspend fun mergeLocal(root: PostKey, all: List<Post>): Triple<List<Post>, Set<PostKey>, Set<PostKey>> {
         val (fetched, kept) = localMutex.withLock {
+            val now = nowMillis()
             val gone = deletedRecently()
             // expired keys go here; reads elsewhere only filter
             if (gone.size != deletedHere.size) deletedHere = deletedHere.filterKeys { it in gone }
-            val fetched = if (gone.isEmpty()) all else all.filter { it.key !in gone }
+            val fetched = (if (gone.isEmpty()) all else all.filter { it.key !in gone }).let { if (edits.isEmpty()) it else it.map(::withEdit) }
             val fetchedKeys = fetched.mapTo(HashSet()) { it.key }
-            val now = nowMillis()
             val kept = local[root].orEmpty().filter { it.post.key !in fetchedKeys && now - it.addedAt <= localCommentTtlMillis }
             if (kept.isEmpty()) local.remove(root) else local[root] = kept
-            fetched to kept
+            fetched to kept.map { LocalComment(withEdit(it.post), it.addedAt, it.onChain) }
         }
         val stillPending = kept.map { it.post }
         val sending = kept.filter { !it.onChain }.mapTo(HashSet()) { it.post.key }

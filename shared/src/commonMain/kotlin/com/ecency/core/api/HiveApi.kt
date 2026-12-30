@@ -18,6 +18,9 @@ import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.rpc.NodeFailureException
 import com.ecency.core.api.rpc.RpcErrorException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -304,9 +307,9 @@ class HiveApi(val client: HiveRpcClient) {
         return (result as JsonArray).map { row -> followListName(row)!! }
     }
 
-    /** A follow list row's `name`: a non-empty string only (a number is a bad answer, not an account). */
+    /** A follow list row's `name` without the spaces around it: a string with something in it only (a number is a bad answer, not an account). */
     private fun followListName(row: JsonElement): String? =
-        ((row as? kotlinx.serialization.json.JsonObject)?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
+        ((row as? kotlinx.serialization.json.JsonObject)?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
     /** `rc_api.find_rc_accounts` for one account; null when the node has none. */
     @Throws(EcencyException::class, CancellationException::class)
@@ -402,14 +405,33 @@ class HiveApi(val client: HiveRpcClient) {
             ?.get("operations") as? JsonArray)
 
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun chainHead(): ChainHead {
-        val props = client.call("condenser_api.get_dynamic_global_properties").obj()
+    suspend fun chainHead(): ChainHead = headOf(client.call(HEAD), client.currentNode)
+
+    /** The heads that the healthiest nodes tell, [VERIFY_NODES] at most, asked at once: one alone may have stopped. */
+    internal suspend fun chainHeads(): List<ChainHead> = coroutineScope {
+        client.health.orderedNodes(client.nodes, "condenser_api", probe = false)
+            .filter { client.health.isNodeHealthy(it, "condenser_api") }.take(VERIFY_NODES)
+            .map { node ->
+                async {
+                    try {
+                        headOf(client.askCounted(node, HEAD, JsonArray(emptyList())), node)
+                    } catch (e: HiveApiException) {
+                        // not reported: the others tell
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+    }
+
+    private fun headOf(answer: JsonElement, node: String): ChainHead {
+        val props = answer.obj()
         val number = props?.long("head_block_number")
         val id = props?.str("head_block_id")?.takeIf { Regex("^[0-9a-f]{40}$").matches(it) }
         if (number == null || id == null) {
-            throw NodeFailureException(client.currentNode, "malformed dynamic global properties")
+            throw NodeFailureException(node, "malformed dynamic global properties")
         }
-        return ChainHead(number, id, props.str("time") ?: "")
+        // a time that cannot be read says nothing about the clock; the block serves all the same
+        return ChainHead(number, id, props.str("time")?.takeIf { runCatching { com.ecency.core.hive.ChainTime.toEpochSeconds(it) }.isSuccess } ?: "")
     }
 
     /** `previous` of a block header: the id of the block before [blockNumber]. */
@@ -444,6 +466,8 @@ class HiveApi(val client: HiveRpcClient) {
     companion object {
         /** The most other nodes [postVerified] asks after a "not found". */
         const val VERIFY_NODES = 3
+
+        private const val HEAD = "condenser_api.get_dynamic_global_properties"
 
         /** The chain's "no such thing"; a broken node's error that reads the same ("Method not found", a missing table) is not. */
         internal fun isNotFound(e: RpcErrorException): Boolean =

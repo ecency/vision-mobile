@@ -199,7 +199,8 @@ internal object CoreRules {
         while (true) {
             val m = matcher.exec(text, lastIndex) ?: break
             val title = matcher.titles.getValue(m.label)
-            if (!env.spendCopy(title)) break
+            if (env.isSpent || !env.spendCopy(title)) break
+            env.waste(title.length * Env.STEPS_PER_COPIED_CHARACTER.toDouble())
             lastIndex = m.end
             if (lastIndex > pos) out.add(Token("text", level, Js.slice(text, pos, m.index + m.prefixLength)))
             out.add(Token("abbr_open", level++).also { it.title = title })

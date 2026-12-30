@@ -592,11 +592,10 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // one screen of the stack or the pane (the tabs are drawn by the host below)
                 val drawScreen: @Composable (StackEntry) -> Unit = { entry ->
-                    when (val screen = entry.screen) {
+                    // a tag's feed (from a stack an earlier version saved) is the tag screen
+                    when (val screen = entry.screen.let { (it as? AppScreen.Feed)?.tagScreen ?: it }) {
                         null -> {}
-                        is AppScreen.Feed -> if (screen.route == RouteName.TAG_RESULT && screen.source is FeedSource.Ranked) {
-                            TagFeedScreen(env, entry, (screen.source as FeedSource.Ranked).tag, screen.title, now, feedActions) { navigator.pop() }
-                        } else Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                        is AppScreen.Feed -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
                             TopBar(screen.title, onBack = { navigator.pop() })
                             Guarded({ entry.get("feed") { env.feedModel(screen.source) } }) { feed ->
                                 FeedList(feed, entry.get("list") { LazyListState() }, env.votes.state, now, feedActions, scrollTopModifier = Modifier.navigationBarsPadding())
@@ -628,7 +627,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
                                 env, model, onBack = { navigator.pop() },
                                 onPost = { a, p -> navigator.push(AppScreen.Post(a, p)) },
                                 onUser = { navigator.push(AppScreen.Profile(it)) },
-                                onTag = { navigator.push(AppScreen.Feed(FeedSource.Ranked(RankedSort.TRENDING, it), "#$it")) },
+                                onTag = { navigator.push(AppScreen.TagResult(it)) },
                             )
                         }
                         is AppScreen.AccountList -> AccountListScreen(env, screen.title, screen.users, now, onBack = { navigator.pop() }, onUser = { navigator.push(AppScreen.Profile(it)) })

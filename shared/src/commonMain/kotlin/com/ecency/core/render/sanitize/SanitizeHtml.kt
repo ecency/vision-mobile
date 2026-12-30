@@ -1,6 +1,7 @@
 package com.ecency.core.render.sanitize
 
 import com.ecency.core.render.dom.EntityDecoder
+import com.ecency.core.render.dom.HtmlStringFixes
 import com.ecency.core.render.js.Js
 
 /** render-helper `SanitizeHtmlOptions` plus the image proxy base it reads globally (`setProxyBase`). */
@@ -32,7 +33,7 @@ data class SanitizeOptions(
 }
 
 /**
- * Port of @ecency/render-helper 2.6.2 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
+ * Port of @ecency/render-helper 2.6.6 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
  * xss with the render-helper whitelist and attribute policy, then the `<source>`, media and image
  * dimension post-passes. String in, string out, byte for byte the JS result.
  */
@@ -80,13 +81,46 @@ object HtmlSanitizer {
         val xss = Xss(
             if (preserve) WITH_DIMENSIONS else ALLOWED_ATTRIBUTES,
             listOf("style"),
-            onTagSeen = { raw -> pass.trusted = options.renderNonce != null && raw.indexOf(options.renderNonce) >= 0 && isStrictTag(raw) },
+            onTagSeen = { raw -> pass.trusted = isStamped(raw, options) && isStrictTag(raw) },
+            // the last attributes of a stamped tag are the render's own, a sandbox or a rel: all or none
+            shortened = { tag, raw -> shortenedTag(raw)?.let { if (isStamped(raw, options)) "<$tag>" else it } },
         ) { tag, name, value, isWhiteAttr -> pass.onTagAttr(tag, name, value, isWhiteAttr) }
         val cleaned = xss.process(html)
         val withoutBareSource = replaceTags(cleaned, "source") { tag -> if (hasAvifOrWebpType(tag)) tag else "" }
         val withoutBareIframe = if (beforeTransform) withoutBareSource else dropBareIframes(withoutBareSource)
         val withHeldMedia = if (pass.enforce) holdThirdPartyMedia(withoutBareIframe, pass.proxyBase) else withoutBareIframe
         return if (preserve) enforceImageDimensionPair(withHeldMedia) else withHeldMedia
+    }
+
+    private fun isStamped(raw: String, options: SanitizeOptions) = options.renderNonce != null && raw.indexOf(options.renderNonce) >= 0
+
+    /** Outside quotes: an author's attributes, and room for the ones the render adds behind them. */
+    private const val MAX_WORDS_IN_TAG = 2 * HtmlStringFixes.MAX_ATTRIBUTES
+
+    /**
+     * 2.6.6 `shortenedTag`: the tag without what follows its first [MAX_WORDS_IN_TAG] words, or null when it has no more.
+     * Reads `/=\s*(?:"[^"]*"|'[^']*')|\s+/g` by hand.
+     */
+    private fun shortenedTag(tag: String): String? {
+        if (tag.length < 2 * MAX_WORDS_IN_TAG) return null
+        fun behindSpaces(from: Int): Int {
+            var i = from
+            while (i < tag.length && Js.isSpace(tag[i])) i++
+            return i
+        }
+        var words = 0
+        var i = 0
+        while (i < tag.length) {
+            val value = if (tag[i] == '=') behindSpaces(i + 1) else i
+            if (value > i && value < tag.length && (tag[value] == '"' || tag[value] == '\'')) {
+                i = tag.indexOf(tag[value], value + 1).takeIf { it >= 0 } ?: i
+            } else if (Js.isSpace(tag[i])) {
+                if (++words > MAX_WORDS_IN_TAG) return tag.substring(0, i) + ">"
+                i = behindSpaces(i) - 1
+            }
+            i++
+        }
+        return null
     }
 
     /** One attribute through the rules of a plain `sanitizeHtml` pass (tests drive xss with other whitelists). */

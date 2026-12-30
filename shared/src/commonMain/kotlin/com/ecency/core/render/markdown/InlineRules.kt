@@ -80,9 +80,10 @@ internal object InlineRules {
         return true
     }
 
-    fun backticks(state: StateInline, silent: Boolean): Boolean {
+    fun backticks(state: StateInline, silent: Boolean) = bounded(state, "`") { codeSpan(state, silent) }
+
+    private fun codeSpan(state: StateInline, silent: Boolean): Boolean {
         var pos = state.pos
-        if (Js.cc(state.src, pos) != 0x60) return false
         val start = pos
         pos++
         val max = state.posMax
@@ -104,6 +105,8 @@ internal object InlineRules {
                 return true
             }
         }
+        // without its other half the mark is text: that search is counted too
+        if (Js.cc(state.src, pos) != 0x60) state.env.waste((state.src.length - pos) / CHARS_PER_STEP)
         if (!silent) state.pending.append(state.src, start, pos)
         state.pos += markerLen
         return true
@@ -126,23 +129,26 @@ internal object InlineRules {
         return sb.toString()
     }
 
-    /** render-helper's budgets for one render: the parser's steps on marks that stay open, and inline notes. */
-    private const val MAX_WASTED_STEPS = 2_000_000
+    /** render-helper's budgets for one render: inline notes, uses of notes, and what counts as one of the parser's steps ([Env.waste]). */
     private const val MAX_INLINE_NOTES = 1_000
+    private const val MAX_NOTE_USES = 2_000
+    private const val CHARS_PER_STEP = 16.0
+    private const val STEPS_PER_COPIED_PICTURE = 1_000.0
 
     /**
-     * render-helper 2.6.3 `boundedMarks`: past the budgets marks and notes stay as typed. Counted as there (the counts are
-     * read before [rule] runs), so it is the same mark as on the website that stays first.
+     * render-helper 2.6.6 `boundedMarks`, around each rule that looks for the other half of a mark ([starts]: the characters
+     * it stands at): past the budget, or [MAX_NESTING] deep in links and notes, a mark stays as typed. What a rule without a
+     * result has cost is counted as there: its steps, and the characters it read besides ([charsRead], given where the last
+     * step ended). So it is the same mark as on the website that stays first.
      */
-    private inline fun bounded(state: StateInline, silent: Boolean, note: Boolean = false, rule: () -> Boolean): Boolean {
+    private inline fun bounded(state: StateInline, starts: String, charsRead: (Int) -> Int = { 0 }, rule: () -> Boolean): Boolean {
         val env = state.env
-        val spent = env.wastedSteps
-        val noted = env.inlineNotes
-        if (spent > MAX_WASTED_STEPS || (note && noted >= MAX_INLINE_NOTES)) return false
+        val pos = state.pos
+        if (state.src[pos] !in starts || env.isSpent || state.linkLevel >= MAX_NESTING) return false
         val before = env.steps
+        env.lastStepEnd = if (state.src[pos] == '!') pos + 2 else pos + 1
         val found = rule()
-        if (!found && env.steps != before) env.wastedSteps = spent + env.steps - before
-        if (found && note && !silent) env.inlineNotes = noted + 1
+        if (!found) env.waste(env.steps - before + charsRead(env.lastStepEnd) / CHARS_PER_STEP)
         return found
     }
 
@@ -208,9 +214,9 @@ internal object InlineRules {
     }
 
     // del: `pos > start + 3` is literal; ins and mark: `pos !== start + 2`.
-    fun del(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x7E, "del_open", "del_close", 4) }
-    fun ins(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x2B, "ins_open", "ins_close", 3) }
-    fun mark(state: StateInline, silent: Boolean) = bounded(state, silent) { pair(state, silent, 0x3D, "mark_open", "mark_close", 3) }
+    fun del(state: StateInline, silent: Boolean) = bounded(state, "~") { pair(state, silent, 0x7E, "del_open", "del_close", 4) }
+    fun ins(state: StateInline, silent: Boolean) = bounded(state, "+") { pair(state, silent, 0x2B, "ins_open", "ins_close", 3) }
+    fun mark(state: StateInline, silent: Boolean) = bounded(state, "=") { pair(state, silent, 0x3D, "mark_open", "mark_close", 3) }
 
     private fun isAlphaNum(code: Int) = (code in 0x30..0x39) || (code in 0x41..0x5A) || (code in 0x61..0x7A)
 
@@ -242,7 +248,7 @@ internal object InlineRules {
         return Delims(canOpen, canClose, count)
     }
 
-    fun emphasis(state: StateInline, silent: Boolean) = bounded(state, silent) { emphasised(state, silent) }
+    fun emphasis(state: StateInline, silent: Boolean) = bounded(state, "*_") { emphasised(state, silent) }
 
     private fun emphasised(state: StateInline, silent: Boolean): Boolean {
         val max = state.posMax
@@ -460,6 +466,29 @@ internal object InlineRules {
     }
 
     fun links(state: StateInline, silent: Boolean): Boolean {
+        val pos = state.pos
+        val tokens = state.tokens.size
+        val found = bounded(state, "[!", { labelEnd -> linkCharsRead(state, pos, labelEnd) }) { linkOrImage(state, silent) }
+        if (!found || silent) return found
+        // a definition is copied into the page at each use, and a picture is made of it
+        val link = state.tokens[tokens].let { if (it.type == "text") state.tokens[tokens + 1] else it }
+        val copied = link.href.length + link.src.length + link.title.orEmpty().length - (state.pos - pos)
+        if (copied > 0) state.env.waste(copied * Env.STEPS_PER_COPIED_CHARACTER + if (link.src.isEmpty()) 0.0 else STEPS_PER_COPIED_PICTURE)
+        return true
+    }
+
+    private fun linkCharsRead(state: StateInline, pos: Int, labelEnd: Int): Int {
+        val src = state.src
+        val label = if (src[pos] == '!') pos + 1 else pos
+        return when {
+            state.isInLabel || Js.cc(src, label) != 0x5B -> 0
+            src.startsWith("](<", labelEnd) -> (src.length - pos) * 4
+            src.startsWith("](", labelEnd) -> src.length - pos
+            else -> labelEnd - pos
+        }
+    }
+
+    private fun linkOrImage(state: StateInline, silent: Boolean): Boolean {
         var isImage = false
         val oldPos = state.pos
         val max = state.posMax
@@ -557,7 +586,12 @@ internal object InlineRules {
         return true
     }
 
-    fun footnoteInline(state: StateInline, silent: Boolean) = bounded(state, silent, note = true) { inlineNote(state, silent) }
+    fun footnoteInline(state: StateInline, silent: Boolean): Boolean {
+        val noted = state.env.inlineNotes
+        val found = noted < MAX_INLINE_NOTES && bounded(state, "^") { inlineNote(state, silent) }
+        if (found && !silent) state.env.inlineNotes = noted + 1
+        return found
+    }
 
     private fun inlineNote(state: StateInline, silent: Boolean): Boolean {
         val max = state.posMax
@@ -565,8 +599,7 @@ internal object InlineRules {
         if (start + 2 >= max) return false
         if (Js.cc(state.src, start) != 0x5E) return false
         if (Js.cc(state.src, start + 1) != 0x5B) return false
-        // a note raises linkLevel only: checked too, so notes inside notes end at the level other marks end at
-        if (state.level >= MAX_NESTING || state.linkLevel >= MAX_NESTING) return false
+        if (state.level >= MAX_NESTING) return false
         val labelStart = start + 2
         val labelEnd = state.parser.parseLinkLabel(state, start + 1)
         if (labelEnd < 0) return false
@@ -594,6 +627,14 @@ internal object InlineRules {
     }
 
     fun footnoteRef(state: StateInline, silent: Boolean): Boolean {
+        val pos = state.pos
+        val found = state.env.noteUses < MAX_NOTE_USES &&
+            bounded(state, "[", { if (Js.cc(state.src, pos + 1) == 0x5E) state.src.length - pos else 0 }) { noteUse(state, silent) }
+        if (found && !silent) state.env.noteUses++
+        return found
+    }
+
+    private fun noteUse(state: StateInline, silent: Boolean): Boolean {
         val max = state.posMax
         val start = state.pos
         if (start + 3 > max) return false
@@ -736,6 +777,22 @@ internal object InlineRules {
     }
 
     fun htmltag(state: StateInline, silent: Boolean): Boolean {
+        val pos = state.pos
+        return bounded(state, "<", { tagCharsRead(state.src, pos) }) { tag(state, silent) }
+    }
+
+    private fun tagCharsRead(src: String, pos: Int): Int {
+        val ch = Js.cc(src, pos + 1)
+        if (ch == 0x21 || ch == 0x3F) return src.length - pos
+        if (!isLetter(ch)) return 0
+        // a tag ends before the next one, unless that is within quotes
+        val stop = src.indexOfAny(TAG_STOPS, pos + 1)
+        return if (stop < 0 || src[stop] == '"' || src[stop] == '\'') src.length - pos else stop - pos
+    }
+
+    private val TAG_STOPS = charArrayOf('<', '>', '"', '\'')
+
+    private fun tag(state: StateInline, silent: Boolean): Boolean {
         val pos = state.pos
         val max = state.posMax
         if (Js.cc(state.src, pos) != 0x3C || pos + 2 >= max) return false

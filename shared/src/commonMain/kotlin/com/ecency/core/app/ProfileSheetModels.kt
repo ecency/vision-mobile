@@ -96,13 +96,16 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         }
     }
 
-    /** RN actionPanel follow (the sheet only follows; the button is disabled once following). */
+    /**
+     * RN actionPanel follow (the sheet only follows; the button is disabled once following). It goes through and is said
+     * also when the sheet is closed meanwhile ([finish]).
+     */
     fun follow() {
         val me = env.session.current.username ?: return
         val s = current
         if (s.isOwn || s.isFollowing || s.actionRunning) return
         setState { it.copy(actionRunning = true) }
-        scope.launch {
+        finish(env) {
             try {
                 val json = JsonArray(
                     listOf(
@@ -118,7 +121,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
                 // the account changed while signing: this result belongs to the previous one (no state, no list, no toast)
                 if (env.session.current.username != me) {
                     setState { it.copy(actionRunning = false) }
-                    return@launch
+                    return@finish
                 }
                 setState { it.copy(actionRunning = false, isFollowing = true, isMuted = false, followers = it.followers?.plus(1)) }
                 // following replaces an ignore on chain: the account is no longer in the ignore list (RN)
@@ -129,7 +132,7 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
             } catch (e: Exception) {
                 val error = AppError.fromBroadcast(e, "quickProfile.follow")
                 setState { it.copy(actionRunning = false) }
-                if (error.kind != ErrorKind.CANCELLED && !env.offerRcIfShort(e)) env.ui.toast(L.native.profileSheet.fail(message = error.text), error)
+                if (error.kind != ErrorKind.CANCELLED && env.session.current.username == me && !env.offerRcIfShort(e)) env.ui.toast(L.native.profileSheet.fail(message = error.text), error)
             }
         }
     }
@@ -140,17 +143,19 @@ class QuickProfileModel internal constructor(private val env: AppEnvironment, us
         val s = current
         if (s.isOwn || s.actionRunning) return
         setState { it.copy(actionRunning = true) }
-        scope.launch {
+        finish(env) {
             try {
                 if (!s.isFavorite) env.accountApi.addFavorite(me, s.username) else env.accountApi.deleteFavorite(me, s.username)
-                setState { it.copy(actionRunning = false, isFavorite = !s.isFavorite) }
-                env.ui.toast(PostActionsModel.SUCCESS)
+                // the account changed meanwhile: as with a follow, this result belongs to the previous one
+                val same = env.session.current.username == me
+                setState { it.copy(actionRunning = false, isFavorite = if (same) !s.isFavorite else it.isFavorite) }
+                if (same) env.ui.toast(PostActionsModel.SUCCESS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "profileSheet.favorite")
                 setState { it.copy(actionRunning = false) }
-                env.ui.toast(PostActionsModel.FAIL)
+                if (env.session.current.username == me) env.ui.toast(PostActionsModel.FAIL)
             }
         }
     }
@@ -216,13 +221,18 @@ class SimilarEntriesModel internal constructor(private val env: AppEnvironment) 
     }
 
     companion object {
-        /** SDK similar-entries body: no images, link text kept, no tags or bare URLs, spaces collapsed, 3000 chars. */
-        fun strip(body: String): String = MarkupScan.links(body, "![") { " " }
+        /**
+         * SDK toMltExcerpt: no images, link text kept, no tags or bare URLs, spaces collapsed, 3000 chars. Only the start of
+         * the body is read. The SDK bounds each piece of markup besides, as its regexes would read on from every opener;
+         * [MarkupScan] reads once.
+         */
+        fun strip(body: String): String = MarkupScan.links(body.take(30_000), "![") { " " }
             .let { text -> MarkupScan.links(text) { it } }
             .let { MarkupScan.spans(it, "<", ">", " ") }
             .replace(Regex("https?://\\S+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(3000)
+            .trimEnd()
     }
 }

@@ -580,6 +580,8 @@ class MainActivity : FragmentActivity() {
             com.ecency.core.app.DemoHiveTransport.demoGovernanceInactive = intent.getBooleanExtra("demoGovernance", false)
             // `--ez demoEstablished true`: the demo accounts have 50 posts, so they are not new (the proposal card shows at once)
             com.ecency.core.app.DemoHiveTransport.demoEstablished = intent.getBooleanExtra("demoEstablished", false)
+            // `--ez demoCrossPost true`: the feeds start with a cross-post (README "Feed, posts and reading")
+            com.ecency.core.app.DemoHiveTransport.demoCrossPost = intent.getBooleanExtra("demoCrossPost", false)
             com.ecency.core.app.DemoAuthServices.demoReleaseTag = if (intent.getBooleanExtra("demoUpdate", false)) "99.1.0" else null
             // `--ei demoChatHistory <n>`: n older messages and one long one in the demo channel, DM and group
             val history = intent.getIntExtra("demoChatHistory", 0)

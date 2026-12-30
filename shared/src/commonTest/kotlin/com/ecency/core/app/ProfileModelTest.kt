@@ -681,6 +681,77 @@ class ProfileModelTest {
         model.close()
     }
 
+    /** Leaving the profile right after a tap: what was asked still happens and is said, wherever the user is by then. */
+    @Test
+    fun whatWasAskedOnAProfileIsFinishedWhenTheProfileIsLeftAtOnce() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        fun TestScope.leave(action: (ProfileModel) -> Unit): String? {
+            val model = app.env.profileModel("alice", "")
+            model.start()
+            testScheduler.advanceUntilIdle()
+            app.env.ui.clear()
+            action(model)
+            model.close()
+            testScheduler.advanceUntilIdle()
+            return app.env.ui.current.toast?.text
+        }
+        assertEquals("Mute success!", leave { it.toggleMute() })
+        with(ProfileFixtures) { assertTrue(app.broadcasts().single().ops().contains("""\"what\":[\"ignore\"]""")) }
+        assertTrue("alice" in app.env.mutedAuthors, "open lists drop the author")
+        assertEquals("Unfollow success!", leave { it.toggleFollow() })
+        assertEquals(2, app.broadcasts().size)
+        assertEquals("Success!", leave { it.toggleFavorite() })
+        // a report that went through mutes the account, also behind a closed profile
+        app.env.setAuthorMuted("alice", false)
+        leave { it.report() }
+        assertEquals(1, app.authBackend.sent.count { it.url.endsWith("/private-api/report") })
+        assertEquals(3, app.broadcasts().size)
+        assertTrue("alice" in app.env.mutedAuthors)
+    }
+
+    @Test
+    fun aFollowThatFailsBehindAClosedProfileSaysSo() = runTest {
+        val app = app(rpc = { req ->
+            if (req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000, "Assert Exception:has_bandwidth: rejected: out of bandwidth") else null
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggleFollow()
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.env.ui.current.toast?.text.orEmpty().startsWith("Fail!"), "${app.env.ui.current.toast?.text}")
+    }
+
+    /** The mute of a report belongs to the account that reported: another one signed in by then mutes nobody. */
+    @Test
+    fun aReportOfOneAccountMutesNobodyForAnother() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val other = "spike-other"
+        val app = app()
+        app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/report")) gate.await() }
+        KeyVault(app.store).save(VaultAccount(other, AuthType.POSTING_KEY, postingKey = GoldenVectors.WIF, accessToken = "access-$other"))
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.report()
+        repeat(20) { testScheduler.runCurrent() }
+        val switching = launch { app.env.session.switchTo(other) }
+        repeat(20) { testScheduler.runCurrent() }
+        assertTrue(switching.isCompleted, "switched")
+        app.env.ui.clear()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        val signers = app.broadcasts().map { with(ProfileFixtures) { it.ops() } }
+        assertTrue(signers.none { other in it }, "$signers")
+        assertFalse("alice" in app.env.mutedAuthors, "the second account's list")
+        assertNull(app.env.ui.current.toast)
+        model.close()
+    }
+
     @Test
     fun aRejectedMuteLeavesTheIgnoreListAlone() = runTest {
         val app = app(rpc = { req ->
@@ -934,7 +1005,7 @@ class ProfileModelTest {
         assertEquals(listOf("my-post", "newest"), feed.current.items.map { it.key.permlink })
         assertTrue(pinGets >= 2, "fetched again on refresh")
         // the menu reads the pinned copy (Unpin, not Pin)
-        assertEquals(true, feed.post(feed.current.items.first().key)?.stats?.isPinnedBlog)
+        assertEquals(true, feed.post(feed.current.items.first())?.stats?.isPinnedBlog)
         // another pin: the old one goes at once, the new one leads once it arrived
         feed.pin("newest")
         assertTrue(feed.current.items.none { it.isPinnedBlog && it.key.permlink == "my-post" })
@@ -942,10 +1013,11 @@ class ProfileModelTest {
         assertEquals("newest", feed.current.items.first().key.permlink)
         assertTrue(feed.current.items.first().isPinnedBlog)
         // deleted on this device: gone, pinned copy included
-        app.env.emit(AppEvent.PostDeleted(com.ecency.core.api.model.PostKey("alice", "newest")))
+        val gone = feed.current.items.first()
+        app.env.emit(AppEvent.PostDeleted(gone.key))
         testScheduler.advanceUntilIdle()
         assertTrue(feed.current.items.none { it.key.permlink == "newest" })
-        assertNull(feed.post(com.ecency.core.api.model.PostKey("alice", "newest")))
+        assertNull(feed.post(gone))
         model.close()
     }
 

@@ -208,6 +208,16 @@ class ProfileFlowsTest {
         override fun buildNumber() = "7"
     }
 
+    /**
+     * FileProvider remembers its folders per authority for the life of the JVM, while Robolectric gives every test its
+     * own: without this the camera's file is outside the folders another test left, and the camera does not open.
+     */
+    @Before
+    fun forgetFileProviderRoots() {
+        val cache = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null)
+        synchronized(cache!!) { (cache as MutableMap<*, *>).clear() }
+    }
+
     @Before
     fun setUp() {
         acceptTerms()
@@ -1028,6 +1038,60 @@ class ProfileFlowsTest {
         assertFalse(exists("imageUploading"))
     }
 
+    private fun chooseTheCameraFor(image: String) {
+        compose.onNodeWithTag(image).performClick()
+        waitFor("source:CAMERA")
+        compose.onNodeWithTag("source:CAMERA").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.await("the sheet closed") { idleMain(); !exists("mediaSourceSheet") }
+    }
+
+    /** Asks for a photo of the camera on Edit profile and answers the system's question; the actions started after it. */
+    private fun aProfilePhotoWith(answer: Int): List<String?> {
+        node.signIn()
+        launch(AppScreen.ProfileEdit)
+        waitFor("editAvatar")
+        val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+        chooseTheCameraFor("editAvatar")
+        compose.await("asked for the camera") { idleMain(); activity.lastRequestedPermission != null }
+        val asked = activity.lastRequestedPermission!!
+        assertEquals(listOf(android.Manifest.permission.CAMERA), asked.requestedPermissions.toList())
+        val before = generateSequence { activity.nextStartedActivity }.map { it.action }.toList()
+        assertFalse("the camera waits for the answer: $before", android.provider.MediaStore.ACTION_IMAGE_CAPTURE in before)
+        compose.runOnUiThread { compose.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(answer)) }
+        val started = mutableListOf<String?>()
+        compose.await("the answer was taken") {
+            idleMain()
+            generateSequence { activity.nextStartedActivity }.forEach { started += it.action }
+            started.isNotEmpty() || env.ui.state.value.toast != null
+        }
+        return started
+    }
+
+    /** The app declares the camera for the scanner, so Android opens the camera app for it only once it is allowed. */
+    @Test
+    fun aProfilePhotoAsksForTheCameraAndOpensIt() {
+        val started = aProfilePhotoWith(android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertEquals(listOf<String?>(android.provider.MediaStore.ACTION_IMAGE_CAPTURE), started)
+    }
+
+    @Test
+    fun aRefusedCameraIsSaidOnEditProfile() {
+        assertEquals(emptyList<String?>(), aProfilePhotoWith(android.content.pm.PackageManager.PERMISSION_DENIED))
+        assertEquals(com.ecency.core.app.QrScanModel.PERMISSION_MESSAGE, env.ui.state.value.toast?.text)
+    }
+
+    @Test
+    fun aProfilePhotoWithoutACameraAppSaysSo() {
+        val app = org.robolectric.Shadows.shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>())
+        app.grantPermissions(android.Manifest.permission.CAMERA)
+        app.checkActivities(true)
+        node.signIn()
+        launch(AppScreen.ProfileEdit)
+        waitFor("editAvatar")
+        chooseTheCameraFor("editAvatar")
+        compose.await("the failure is said") { idleMain(); env.ui.state.value.toast?.text == com.ecency.core.app.UiCopy.SOMETHING_WRONG }
+    }
+
     /**
      * The window resizes for the keyboard (adjustResize, no system pan): the last field of the form, focused, and the
      * save button stay above the keyboard.
@@ -1136,6 +1200,15 @@ class ProfileFlowsTest {
         waitFor("user:bob")
     }
 
+    @Test
+    fun aBookmarkedTagOpensTheTagScreen() {
+        node.signIn()
+        launch(AppScreen.Bookmarks(2))
+        waitFor("tag:photography")
+        compose.onNodeWithTag("tag:photography").performClick()
+        compose.await("the tag screen") { idleMain(); navigator.top.screen == AppScreen.TagResult("photography") }
+    }
+
     /** The next page did not load: the rows stay, the error stands below them, and Retry asks for that page once. */
     @Test
     fun theNextPageOfBookmarksCanBeAskedForAgain() {
@@ -1160,6 +1233,22 @@ class ProfileFlowsTest {
             assertFalse(exists("retry"))
             assertEquals(3, node.privateCalls(path).size)
         }
+    }
+
+    @Test
+    fun aPullOnTheBookmarksReadsThemAgain() {
+        node.signIn()
+        launch(AppScreen.Bookmarks(0))
+        waitFor("user:alice")
+        // the first read held a page less: what is there now shows after the pull
+        node.moreSaved = true
+        assertEquals(1, node.privateCalls("bookmarks?").size)
+        compose.onNodeWithTag("blist:BOOKMARKS").performTouchInput { swipeDown() }
+        compose.await("read again") { idleMain(); node.privateCalls("bookmarks?format=wrapped&offset=0&").size == 2 }
+        // its next page follows although the end was on screen before and after
+        waitFor("user:carol")
+        assertTrue(exists("user:alice"))
+        compose.await("the indicator is gone") { idleMain(); !exists("refreshing") }
     }
 
     @Test

@@ -766,6 +766,25 @@ class AiModelsTest {
     }
 
     @Test
+    fun aFreeLabelThatCannotBeCheckedNeverCharges() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor(), "suggest_tags")
+        w.app.now += 5 * 60_000
+        w.pricesDown = true
+        m.submit()
+        w.idle()
+        assertTrue(w.paid.isEmpty(), "never free on a guess")
+        assertEquals("Run AI Assist (2 POINTS)", m.current.submitLabel)
+        assertEquals("Something went wrong. Please try again.", m.current.alert, "nor said to be used up on one")
+        // read again before the next run, and still free: sent
+        w.pricesDown = false
+        m.clearAlert()
+        m.submit()
+        w.idle()
+        assertEquals(1, w.paid.size)
+    }
+
+    @Test
     fun withoutAKnownBalanceNoPaidRunAndNoClaimAboutIt() = runTest {
         val w = World(this)
         w.pointsDown = true

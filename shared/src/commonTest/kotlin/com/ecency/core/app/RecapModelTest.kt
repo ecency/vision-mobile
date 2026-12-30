@@ -307,4 +307,77 @@ class RecapModelTest {
         m.toggleTranslation()
         assertEquals("A short summary.", m.current.shownText)
     }
+
+    /** One summary a day is free: "Free" on a reading bar open for a while may be used up by now, and the run would cost points. */
+    @Test
+    fun aFreeLabelThatWentStaleNeverCharges() = runTest {
+        val w = World(this)
+        w.free = 1
+        val m = w.recap()
+        assertEquals(UiCopy.FREE, m.current.costText)
+        // the free one is used on another device while the post is being read
+        w.free = 0
+        w.app.monotonic += RecapModel.PRICE_MAX_AGE_MILLIS + 1
+        m.summarize()
+        w.idle()
+        assertTrue(w.paid.isEmpty(), "nothing is sent under a label that is no longer true")
+        assertFalse(m.current.running)
+        assertEquals("This run is no longer free today. It costs 3 POINTS.", m.current.alert)
+        assertEquals("3 POINTS", m.current.costText)
+        m.clearAlert()
+        m.summarize()
+        w.idle()
+        assertEquals(1, w.paid.size, "the next tap is made knowing the cost")
+        assertEquals("A short summary.", m.current.summary)
+    }
+
+    @Test
+    fun aFreeLabelThatCannotBeCheckedIsNotSent() = runTest {
+        val w = World(this)
+        w.free = 1
+        val m = w.recap()
+        w.app.monotonic += RecapModel.PRICE_MAX_AGE_MILLIS + 1
+        w.pricesDown = true
+        m.summarize()
+        w.idle()
+        assertTrue(w.paid.isEmpty())
+        assertEquals("3 POINTS", m.current.costText, "never free on a guess")
+        assertEquals(UiCopy.ERROR_GENERIC, m.current.alert)
+        // the price is back, and still free: sent
+        w.pricesDown = false
+        m.summarize()
+        w.idle()
+        assertEquals(1, w.paid.size)
+    }
+
+    @Test
+    fun afterARunItsFreeCountIsNeverShownAgainWithoutARead() = runTest {
+        val w = World(this)
+        w.free = 1
+        val m = w.recap()
+        w.answer = { w.free = 0; w.pricesDown = true; HttpResult(200, """{"action":"summarize","output":"A short summary.","cost":0}""") }
+        m.summarize()
+        w.idle()
+        assertEquals("A short summary.", m.current.summary)
+        m.tryAgain()
+        assertEquals("3 POINTS", m.current.costText)
+        m.summarize()
+        w.idle()
+        assertEquals(2, w.paid.size, "a second one, under its cost")
+    }
+
+    @Test
+    fun aRunGivenUpMayHaveUsedTheFreeOne() = runTest {
+        val w = World(this)
+        w.free = 1
+        val m = w.recap()
+        w.answer = { w.free = 0; throw IllegalStateException("connection reset by peer") }
+        m.summarize()
+        w.idle()
+        assertTrue(m.current.unresolved)
+        m.giveUp()
+        w.idle()
+        assertFalse(m.current.unresolved)
+        assertEquals("3 POINTS", m.current.costText, "read again before the next tap")
+    }
 }

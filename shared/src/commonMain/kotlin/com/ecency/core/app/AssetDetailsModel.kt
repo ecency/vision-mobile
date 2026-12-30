@@ -16,7 +16,6 @@ import com.ecency.core.l10n.Bidi
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -131,10 +130,14 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private var started = false
 
     /**
-     * The schedules ended here, by their chain id, and until when: a node a block behind lists them once more. Past the
-     * end of the transaction a list that has one is right: no block took it.
+     * The schedules ended and the orders cancelled here, by their chain id, and until when: a node a block behind lists them
+     * once more. Past the end of the transaction a list that has one is right: no block took it.
      */
     private val ended = mutableMapOf<Long, Long>()
+    private val cancelled = mutableMapOf<Long, Long>()
+
+    /** The open requests by kind, each as its last good read had them: a failed read is not "none". */
+    private val open = mutableMapOf<String, List<CoinActivity>>()
 
     /** When the history on screen began to be read ([Freshness.stamp]). */
     private var readAt = Long.MIN_VALUE
@@ -159,7 +162,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         }
         scope.launch {
             env.events.collect { e ->
-                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); setState { AssetDetailsState(symbol) } }
+                if (e is AppEvent.SessionChanged && e.username != current.account) { job?.cancel(); requests?.cancel(); open.clear(); ended.clear(); cancelled.clear(); setState { AssetDetailsState(symbol) } }
                 if (e is AppEvent.WalletSent && e.username == current.account) readAfterSend()
             }
         }
@@ -254,7 +257,10 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     fun confirmPrompt() {
         val user = current.account ?: return
         when (val p = current.prompt) {
-            is DetailsPrompt.CancelOrder -> send(user, "order:${p.orderId}", listOf(WalletOps.limitOrderCancel(user, p.orderId)), {}, null)
+            is DetailsPrompt.CancelOrder -> send(user, "order:${p.orderId}", listOf(WalletOps.limitOrderCancel(user, p.orderId)), {
+                cancelled[p.orderId] = env.nowMillis() + HiveBroadcaster.EXPIRATION_MILLIS
+                showPending()
+            }, null)
             is DetailsPrompt.DeleteRecurrent -> {
                 val s = p.schedule
                 val sym = Vests.symbol(s.amount).ifEmpty { "HIVE" }
@@ -283,8 +289,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
                 when (val p = final.phase) {
                     is SendPhase.Done -> {
                         success()
-                        scope.launch { kotlinx.coroutines.delay(1_000); loadPending(user) }
-                        // the balances, the history and the schedules again once the chain had time to take it
+                        // the balances, the history, the requests and the schedules again once the chain had time to take it
                         env.wallet.refreshLater()
                     }
                     is SendPhase.Failed -> env.ui.toast(failure?.invoke(p.error.text) ?: WalletCopy.operationFailed(WalletCopy.label(SigningModel.operationName(json)), p.error.text), p.error)
@@ -434,23 +439,56 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     /** RN usePendingRequestsQuery: savings withdrawals, conversions and open orders that name the symbol, soonest first. */
     private suspend fun loadPending(user: String) {
         val api = env.walletApi
-        val rows = kotlinx.coroutines.coroutineScope {
-            val savings = async { runCatching { api.savingsWithdrawals(user) }.getOrDefault(emptyList()) }
-            val conversions = async { runCatching { api.conversions(user) }.getOrDefault(emptyList()) }
-            val orders = async { runCatching { api.openOrders(user) }.getOrDefault(emptyList()) }
-            savings.await().filter { it.amount.contains(symbol) }.map {
-                CoinActivity("withdraw_savings", AppIcon.SWAP, it.amount, it.complete, it.requestId, details = L.native.walletHistory.fromTo(from = it.from, to = it.to), memo = it.memo.ifEmpty { null })
-            } + conversions.await().filter { it.amount.contains(symbol) }.map {
-                CoinActivity(if (it.collateralized) "collateralized_convert_request" else "convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
-            } + orders.await().filter { it.base.contains(symbol) || it.quote.contains(symbol) }.map {
-                CoinActivity(
-                    "open_order", AppIcon.REORDER, if (it.base.contains(symbol)) it.base else it.quote, it.created, it.orderId,
-                    details = "@ ${it.base} = ${it.quote}", expires = it.expiration, cancelable = true,
-                )
+        val asked = env.nowMillis()
+        suspend fun read(kind: String, rows: suspend () -> List<CoinActivity>) {
+            open[kind] = try {
+                rows()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return ErrorReports.quiet(e, "assetDetails.requests")
             }
         }
-        if (current.account != user) return
-        setState { it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) }) }
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                read("savings") {
+                    api.savingsWithdrawals(user).filter { it.amount.contains(symbol) }.map {
+                        CoinActivity("withdraw_savings", AppIcon.SWAP, it.amount, it.complete, it.requestId, details = L.native.walletHistory.fromTo(from = it.from, to = it.to), memo = it.memo.ifEmpty { null })
+                    }
+                }
+            }
+            launch {
+                read("conversions") {
+                    api.conversions(user).filter { it.amount.contains(symbol) }.map {
+                        CoinActivity("convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
+                    }
+                }
+            }
+            launch {
+                read("collateralizedConversions") {
+                    api.collateralizedConversions(user).filter { it.amount.contains(symbol) }.map {
+                        CoinActivity("collateralized_convert_request", AppIcon.HOURGLASS_FULL, it.amount, it.date, it.requestId)
+                    }
+                }
+            }
+            launch {
+                read("orders") {
+                    api.openOrders(user).filter { it.base.contains(symbol) || it.quote.contains(symbol) }.map {
+                        CoinActivity(
+                            "open_order", AppIcon.REORDER, if (it.base.contains(symbol)) it.base else it.quote, it.created, it.orderId,
+                            details = "@ ${it.base} = ${it.quote}", expires = it.expiration, cancelable = true,
+                        )
+                    }
+                }
+            }
+        }
+        cancelled.values.removeAll { it < asked }
+        showPending()
+    }
+
+    private fun showPending() = setState {
+        val rows = open.values.flatten().filterNot { r -> r.cancelable && r.trxIndex in cancelled }
+        it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
     }
 
     private fun sortTime(t: String): Long = runCatching { ChainTime.toEpochSeconds(t.take(19)) }.getOrDefault(Long.MAX_VALUE)
@@ -470,7 +508,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
     private fun AssetDetailsState.withAsset(item: PortfolioItem?, hivePerMVests: Double): AssetDetailsState {
         item ?: return this
         val currency = env.wallet.current.currency
-        val summary = buildList {
+        // none of an unread balance's figures says anything
+        val summary = if (item.unread) emptyList() else buildList {
             if (item.symbol != "HP") add(SummaryRow(WalletCopy.BALANCE, WalletFormat.amount(item.liquid ?: item.balance)))
             item.staked?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.STAKED, WalletFormat.amount(it))) }
             item.savings?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.SAVINGS, WalletFormat.amount(it))) }
@@ -486,7 +525,7 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
             val total = recurrent.sumOf { Vests.amount(it.amount) }
             if (total > 0) add(SummaryRow(WalletCopy.TOTAL_RECURRENT, LocaleFormat.toFixed(total, 3) + " " + item.symbol, DetailsSheet.RECURRENT_TRANSFERS))
         }
-        val actions = item.actions.filter { it != "recurrent_transfer" }.map { id -> action(item, id) }
+        val actions = item.actions.filter { it != "recurrent_transfer" && (!item.unread || it == "receive") }.map { id -> action(item, id) }
         return copy(
             asset = item, summary = summary, actions = actions, aprText = item.apr?.let(WalletFormat::apr),
             activitiesEnabled = item.layer != AssetLayer.CHAIN, filterable = item.layer == AssetLayer.HIVE,

@@ -122,16 +122,11 @@ internal class InlineParser private constructor(
         val cachedPos = state.cacheGet(pos)
         if (cachedPos > 0) {
             state.pos = cachedPos
-            return
+        } else {
+            if (rules.none { it(state, true) }) state.pos++
+            state.cacheSet(pos, state.pos)
         }
-        for (rule in rules) {
-            if (rule(state, true)) {
-                state.cacheSet(pos, state.pos)
-                return
-            }
-        }
-        state.pos++
-        state.cacheSet(pos, state.pos)
+        state.env.lastStepEnd = state.pos
     }
 
     fun tokenize(state: StateInline) {

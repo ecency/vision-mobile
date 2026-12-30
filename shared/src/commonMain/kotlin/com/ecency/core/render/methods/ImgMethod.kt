@@ -113,17 +113,19 @@ internal object ImgMethod {
 
         val base = Helper.trimTrailingSlash(ctx.proxy.base)
         val classTokens = splitWs(el.getAttribute("class") ?: "")
-        val isAvatar = isAvatarRoute(decodedSrc, base) || "er-author-link-image" in classTokens
-        if (isAvatar) {
+        // an avatar, or the picture of a further video of one text, which text() has told to wait (2.6.6)
+        val isSecondary = isAvatarRoute(decodedSrc, base) || "er-author-link-image" in classTokens ||
+            ("no-replace" in classTokens && el.getAttribute("loading") == "lazy")
+        if (isSecondary) {
             el.setAttribute("loading", "lazy")
             el.setAttribute("decoding", "async")
         }
-        val imageIndex = if (state == null || isAvatar) 3 else (state.imageCount ?: if (state.firstImageFound) 1 else 0)
-        if (state != null && !isAvatar) {
+        val imageIndex = if (state == null || isSecondary) 3 else (state.imageCount ?: if (state.firstImageFound) 1 else 0)
+        if (state != null && !isSecondary) {
             state.imageCount = imageIndex + 1
             state.firstImageFound = true
         }
-        if (!isAvatar) {
+        if (!isSecondary) {
             when (imageIndex) {
                 0 -> {
                     el.setAttribute("loading", "eager")
@@ -139,7 +141,7 @@ internal object ImgMethod {
                 }
             }
         }
-        if (isAvatar || imageIndex != 0) el.removeAttribute("fetchpriority")
+        if (isSecondary || imageIndex != 0) el.removeAttribute("fetchpriority")
 
         val cls = el.getAttribute("class") ?: ""
         val shouldReplace = !cls.contains("no-replace")

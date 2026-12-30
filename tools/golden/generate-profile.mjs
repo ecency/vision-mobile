@@ -4,7 +4,7 @@
 //   node tools/golden/generate-profile.mjs shared/src/commonTest/kotlin/com/ecency/core/api/ProfileMetadataFixtures.kt
 //
 // Inputs are synthetic. Each case is (existing posting_json_metadata, profile partial as JSON) and the SDK's
-// buildPostingJsonMetadata output, or the error it throws.
+// buildPostingJsonMetadata output.
 import { createRequire } from 'node:module'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -36,7 +36,7 @@ const cases = [
   ['tokens_object', '{"profile":{"tokens":{"a":1},"name":"n"}}', edit({ about: 'x', version: 2 })],
   ['tokens_falsy_kept_position', '{"profile":{"tokens":0,"name":"n"}}', edit({ about: 'x', version: 2 })],
   ['tokens_odd_entries', '{"profile":{}}', '{"tokens":["ab",5,true,[1,2],{"meta":"str"},{"meta":null},{"meta":[3,4]},{"x":1}],"version":2}'],
-  ['tokens_null_entry_throws', '{"profile":{}}', '{"tokens":[null],"version":2}'],
+  ['tokens_null_entry', '{"profile":{}}', '{"tokens":[null],"version":2}'],
   ['tokens_partial_empty', '{"profile":{"tokens":[{"symbol":"A"}]}}', '{"tokens":[],"version":2}'],
   ['numbers', '{"profile":{"n1":1.0,"n2":1e21,"n3":0.000001,"n4":1e-7,"n5":123456789012345680000,"n6":-0,"n7":0.1,"n8":2.5e-324,"n9":1.7976931348623157e308,"n10":100,"n11":12.5e3,"n12":-1.5e-10}}', edit({ version: 2 })],
   ['integer_keys_order', '{"profile":{"b":1,"10":2,"2":3,"a":4,"01":5,"4294967295":6,"4294967294":7}}', '{"1":"x","c":"y","version":2}'],
@@ -51,14 +51,8 @@ const cases = [
 
 const kStr = (s) => (s === null ? 'null' : JSON.stringify(s).replace(/\$/g, '\\$'))
 const rows = cases.map(([name, existing, partial]) => {
-  let expected = null
-  let error = null
-  try {
-    expected = buildPostingJsonMetadata({ existingPostingJsonMetadata: existing, profile: JSON.parse(partial) })
-  } catch (e) {
-    error = e.constructor.name
-  }
-  return `        ProfileMetadataCase(${kStr(name)}, ${kStr(existing)}, ${kStr(partial)}, ${kStr(expected)}, ${kStr(error)}),`
+  const expected = buildPostingJsonMetadata({ existingPostingJsonMetadata: existing, profile: JSON.parse(partial) })
+  return `        ProfileMetadataCase(${kStr(name)}, ${kStr(existing)}, ${kStr(partial)}, ${kStr(expected)}),`
 })
 
 // JSON.stringify(JSON.parse(literal)) for number formatting
@@ -75,8 +69,7 @@ data class ProfileMetadataCase(
     val name: String,
     val existing: String?,
     val partial: String,
-    val expected: String?,
-    val error: String?,
+    val expected: String,
 )
 
 object ProfileMetadataFixtures {

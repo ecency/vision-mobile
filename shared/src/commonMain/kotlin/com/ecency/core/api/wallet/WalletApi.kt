@@ -72,6 +72,9 @@ data class OrderBook(val bids: List<BookOrder>, val asks: List<BookOrder>)
 /** A Hive Engine token's contract data (TOKENS table). */
 data class EngineToken(val symbol: String, val name: String, val precision: Int, val stakingEnabled: Boolean, val delegationEnabled: Boolean)
 
+/** What an account holds of a Hive Engine token, each as exact text: free, staked, and lent out of the stake. */
+data class EngineBalance(val liquid: String, val stake: String, val delegationsOut: String)
+
 /** One Ecency Points history row (`/private-api/point-list`). */
 data class PointTransaction(val id: Long, val type: Int, val amount: String, val sender: String?, val receiver: String?, val memo: String?, val created: String)
 
@@ -168,18 +171,18 @@ class WalletApi(
     suspend fun history(account: String, start: Long, limit: Int, operations: List<String>): List<HistoryRow> = guarded {
         val (low, high) = WalletHistory.mask(operations)
         val narrowed = if (start < 0) limit.toLong() else minOf(limit.toLong(), start + 1)
-        client.call(
+        list(
             "condenser_api.get_account_history",
             buildJsonArray {
                 add(JsonPrimitive(account)); add(JsonPrimitive(start)); add(JsonPrimitive(narrowed))
                 add(low?.let { JsonPrimitive(it) } ?: JsonNull); add(high?.let { JsonPrimitive(it) } ?: JsonNull)
             },
-        ).arr().orEmpty().mapNotNull(HistoryRow::fromJson)
+        ).mapNotNull(HistoryRow::fromJson)
     }
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun savingsWithdrawals(account: String): List<SavingsWithdrawal> = guarded {
-        client.call("condenser_api.get_savings_withdraw_from", one(account)).arr().orEmpty().mapNotNull { e ->
+        list("condenser_api.get_savings_withdraw_from", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             SavingsWithdrawal(o["request_id"].asLong() ?: return@mapNotNull null, o.str("from").orEmpty(), o.str("to").orEmpty(), o.str("amount").orEmpty(), o.str("memo").orEmpty(), o.str("complete").orEmpty())
         }.sortedBy { it.requestId }
@@ -187,22 +190,23 @@ class WalletApi(
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun conversions(account: String): List<ConversionRequest> = guarded {
-        val plain = client.call("condenser_api.get_conversion_requests", one(account)).arr().orEmpty().mapNotNull { e ->
+        list("condenser_api.get_conversion_requests", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("amount").orEmpty(), o.str("conversion_date").orEmpty(), false)
-        }
-        val collateral = runCatching {
-            client.call("condenser_api.get_collateralized_conversion_requests", one(account)).arr().orEmpty().mapNotNull { e ->
-                val o = e.obj() ?: return@mapNotNull null
-                ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("collateral_amount").orEmpty(), o.str("conversion_date").orEmpty(), true)
-            }
-        }.getOrElse { if (it is CancellationException) throw it else emptyList() }
-        (plain + collateral).sortedBy { it.requestId }
+        }.sortedBy { it.requestId }
+    }
+
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun collateralizedConversions(account: String): List<ConversionRequest> = guarded {
+        list("condenser_api.get_collateralized_conversion_requests", one(account)).mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            ConversionRequest(o["requestid"].asLong() ?: return@mapNotNull null, o.str("collateral_amount").orEmpty(), o.str("conversion_date").orEmpty(), true)
+        }.sortedBy { it.requestId }
     }
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun openOrders(account: String): List<OpenOrder> = guarded {
-        client.call("condenser_api.get_open_orders", one(account)).arr().orEmpty().mapNotNull { e ->
+        list("condenser_api.get_open_orders", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             val price = o["sell_price"].obj()
             OpenOrder(
@@ -214,7 +218,7 @@ class WalletApi(
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun recurrentTransfers(account: String): List<RecurrentSchedule> = guarded {
-        client.call("condenser_api.find_recurrent_transfers", one(account)).arr().orEmpty().mapNotNull { e ->
+        list("condenser_api.find_recurrent_transfers", one(account)).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             RecurrentSchedule(
                 o["id"].asLong() ?: 0, o.str("to") ?: return@mapNotNull null, o.str("amount").orEmpty(), o.str("memo").orEmpty(),
@@ -225,7 +229,7 @@ class WalletApi(
 
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun withdrawRoutes(account: String): List<WithdrawRoute> = guarded {
-        client.call("condenser_api.get_withdraw_routes", buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive("outgoing")) }).arr().orEmpty().mapNotNull { e ->
+        list("condenser_api.get_withdraw_routes", buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive("outgoing")) }).mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
             WithdrawRoute(o.str("to_account") ?: return@mapNotNull null, o.int("percent") ?: 0, (o["auto_vest"] as? JsonPrimitive)?.content == "true")
         }
@@ -241,12 +245,10 @@ class WalletApi(
         val all = LinkedHashMap<String, Delegation>()
         var from = ""
         for (page in 0 until maxPages) {
-            val rows = client.call(
+            val rows = list(
                 "condenser_api.get_vesting_delegations",
                 buildJsonArray { add(JsonPrimitive(account)); add(JsonPrimitive(from)); add(JsonPrimitive(pageSize)) },
-                // an answer that is no list is a failed read, not "no delegations"
-                validate = { it is JsonArray },
-            ).arr().orEmpty().mapNotNull { e ->
+            ).mapNotNull { e ->
                 val o = e.obj() ?: return@mapNotNull null
                 Delegation(o.str("delegatee") ?: return@mapNotNull null, o.str("vesting_shares").orEmpty(), o.str("min_delegation_time"))
             }
@@ -265,11 +267,10 @@ class WalletApi(
      */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun delegationTo(delegator: String, delegatee: String): Delegation? = guarded {
-        val first = client.call(
+        val first = list(
             "condenser_api.get_vesting_delegations",
             buildJsonArray { add(JsonPrimitive(delegator)); add(JsonPrimitive(delegatee)); add(JsonPrimitive(1)) },
-            validate = { it is JsonArray },
-        ).arr().orEmpty().firstOrNull() ?: return@guarded null
+        ).firstOrNull() ?: return@guarded null
         // a row that cannot be read is no answer: never "none", never a delegation of 0
         val o = first.obj() ?: error("unreadable delegation row")
         val name = o.str("delegatee") ?: error("delegation row without a delegatee")
@@ -353,7 +354,11 @@ class WalletApi(
 
     // ---- Ecency ----
 
-    /** `POST {host}/wallet-api/portfolio-v2 {username, onlyEnabled, currency}` (SDK getPortfolioQueryOptions). */
+    /**
+     * `POST {host}/wallet-api/portfolio-v2 {username, onlyEnabled, currency}` (SDK getPortfolioQueryOptions). A side chain
+     * token named like another asset is left out ([PortfolioItem.isTaken]): the app finds an asset by its symbol. One of the
+     * account's own assets that the answer lacks comes as [PortfolioItem.unread].
+     */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun portfolio(username: String, currency: String, onlyEnabled: Boolean): List<PortfolioItem> {
         val body = rest.post("$host/wallet-api/portfolio-v2", buildJsonObject {
@@ -364,7 +369,8 @@ class WalletApi(
             // RN: SPK support removed
             .filter { it.symbol.uppercase() !in setOf("SPK", "LARYNX", "LP") }
         if (items.isEmpty()) throw EcencyHttpException(200, "Portfolio payload contained no tokens")
-        return items
+        val kept = items.filterNot { it.layer == AssetLayer.ENGINE && PortfolioItem.isTaken(it.symbol, items) }
+        return kept + PortfolioItem.OWN.filterKeys { own -> kept.none { it.symbol == own } }.map { (symbol, layer) -> PortfolioItem.unread(symbol, layer, fiat) }
     }
 
     /** `POST /private-api/points {username}`: balance and unclaimed points. */
@@ -445,12 +451,12 @@ class WalletApi(
         )
     }
 
-    /** Engine balances of [account]: symbol to (balance, stake) as exact text. */
+    /** Engine balances of [account] by symbol. */
     @Throws(EcencyException::class, CancellationException::class)
-    suspend fun engineBalances(account: String): Map<String, Pair<String, String>> = engineFind("tokens", "balances", buildJsonObject { put("account", account) })
+    suspend fun engineBalances(account: String): Map<String, EngineBalance> = engineFind("tokens", "balances", buildJsonObject { put("account", account) })
         .mapNotNull { e ->
             val o = e.obj() ?: return@mapNotNull null
-            (o.str("symbol") ?: return@mapNotNull null) to ((o.str("balance") ?: "0") to (o.str("stake") ?: "0"))
+            (o.str("symbol") ?: return@mapNotNull null) to EngineBalance(o.str("balance") ?: "0", o.str("stake") ?: "0", o.str("delegationsOut") ?: "0")
         }.toMap()
 
     /** `GET /private-api/engine-account-history?account&symbol&limit&offset`. */
@@ -464,7 +470,8 @@ class WalletApi(
             putJsonObject("params") { put("contract", contract); put("table", table); put("query", query) }
             put("id", 1)
         })
-        return body.obj()?.get("result").arr()?.toList() ?: emptyList()
+        // an answer without the list is a failed read, not "none"
+        return body.obj()?.get("result").arr()?.toList() ?: throw EcencyHttpException(200, "Engine payload contained no list")
     }
 
     private suspend fun restGet(path: String): JsonElement? {
@@ -485,6 +492,9 @@ class WalletApi(
     }
 
     private fun one(account: String) = buildJsonArray { add(JsonPrimitive(account)) }
+
+    /** A chain read that answers with a list: anything else is a failed read (another node is asked), never "none". */
+    private suspend fun list(method: String, params: JsonElement): List<JsonElement> = client.call(method, params, validate = { it is JsonArray }).arr().orEmpty()
 
     companion object {
         /** SDK hive-tx REST nodes (callREST). */

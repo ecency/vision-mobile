@@ -70,6 +70,7 @@ for (const [name, entry] of Object.entries(params.resource_params)) {
 const bodies = ['', 'short reply', 'x'.repeat(127), 'x'.repeat(128), 'x'.repeat(16383), 'y'.repeat(16384), 'Ünïcödé 😀 '.repeat(500), 'z'.repeat(46620)]
 const comments = []
 let n = 0
+const RESTED = 10 * 86400 // full after five days
 for (const body of bodies) {
   for (const variant of [0, 1, 2, 3]) {
     const op = {
@@ -80,7 +81,7 @@ for (const body of bodies) {
     const options = variant === 0 ? undefined : variant === 1 ? undefined : variant === 2 ? {} : { beneficiaries: [{ account: 'ecency', weight: 500 }, { account: 'threespeakfund', weight: 1100 }].slice(0, 1 + (n % 2)) }
     const bytes = sdk.estimateCommentTransactionBytes({ op, options })
     const mana = [0, 5e8, 3e9, 2.5e10, 9e12][n % 5]
-    const rcAccount = { max_rc: String(mana * 2), rc_manabar: { current_mana: String(mana), last_update_time: 1791288000 - 3600 * (n % 4) } }
+    const rcAccount = { max_rc: String(mana * 2), rc_manabar: { current_mana: String(mana), last_update_time: 1791288000 - (n % 7 === 6 ? RESTED : 3600 * (n % 4)) } }
     // the SDK reads the clock: pinned to the test apps' "now"
     const realNow = Date.now
     Date.now = () => 1791288000000

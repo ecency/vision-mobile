@@ -9,6 +9,7 @@ import com.ecency.core.hive.GoldenVectors
 import com.ecency.core.hive.Transaction
 import com.ecency.core.hive.PrivateKey
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
@@ -211,6 +212,66 @@ class SocialModelsTest {
         assertTrue(op[1].jsonObject["posting_json_metadata"]!!.jsonPrimitive.content.contains(""""profile_image":"https://images.ecency.com/DQmAvatar/me.jpg""""))
         AvatarCacheStamps.clear()
         edit.close()
+    }
+
+    /** SAVE and back at once: the typed text is saved, and said since no screen shows it any more. */
+    @Test
+    fun aProfileIsSavedWhenTheFormIsLeftAtOnce() = runTest {
+        var refuse = false
+        val app = TestApp(this, handler = ProfileFixtures.chain(
+            accounts = mapOf(TestApp.USER to ProfileFixtures.account(TestApp.USER, posting = chainProfile)),
+            rpc = { req -> if (refuse && req.method == "condenser_api.broadcast_transaction") FakeTransport.error(req, -32000, "Assert Exception:is_valid: account_update2: invalid metadata") else null },
+        ))
+        app.authBackend.privateApi = ProfileFixtures.ecency()
+        with(ProfileFixtures) { signIn(app) }
+        val profile = app.env.profileModel(TestApp.USER, "")
+        profile.start()
+        fun TestScope.leave(name: String) {
+            val edit = app.env.profileEditModel()
+            edit.start()
+            testScheduler.advanceUntilIdle()
+            edit.setValue(ProfileField.NAME, name)
+            app.env.ui.clear()
+            edit.save()
+            edit.close()
+            testScheduler.advanceUntilIdle()
+        }
+        leave("New")
+        assertEquals(1, app.broadcasts().size, "saved")
+        assertEquals("New", profile.current.header!!.displayName, "the profile behind shows it")
+        assertEquals("Success!", app.env.ui.current.toast?.text)
+        refuse = true
+        leave("Newer")
+        assertTrue(app.env.ui.current.toast?.text.orEmpty().startsWith("Fail!"), "${app.env.ui.current.toast?.text}")
+        AvatarCacheStamps.clear()
+        profile.close()
+    }
+
+    /** RN saves a picked picture without SAVE: leaving while it uploads changes nothing about that. */
+    @Test
+    fun aPictureStillUploadingIsSavedWhenTheFormIsLeft() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain(
+            accounts = mapOf(TestApp.USER to ProfileFixtures.account(TestApp.USER, posting = chainProfile)),
+        ))
+        app.authBackend.privateApi = ProfileFixtures.ecency()
+        val upload = CompletableDeferred<Unit>()
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, f, _ ->
+            upload.await()
+            HttpResult(200, """{"url":"https://images.ecency.com/DQmAvatar/${f.name}"}""")
+        }
+        with(ProfileFixtures) { signIn(app) }
+        val edit = app.env.profileEditModel()
+        edit.start()
+        testScheduler.advanceUntilIdle()
+        edit.uploadImage(ProfileField.AVATAR, PickedImage(ByteArray(10), "me.jpg", "image/jpeg", 512, 512))
+        repeat(50) { testScheduler.runCurrent() }
+        edit.close()
+        upload.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.broadcasts().size, "the profile has the picture")
+        assertTrue("DQmAvatar/me.jpg" in app.broadcasts().single().body)
+        assertEquals("Success!", app.env.ui.current.toast?.text)
+        AvatarCacheStamps.clear()
     }
 
     @Test
@@ -558,6 +619,29 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** Removed on another device: the row goes here too, and nothing is called a failure. */
+    @Test
+    fun aBookmarkThatIsGoneAlreadyIsRemoved() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            when {
+                r.url.contains("/private-api/bookmarks?format=wrapped") -> HttpResult(200, """[{"_id":"b1","author":"alice","permlink":"old","timestamp":1}]""")
+                r.url.endsWith("/private-api/bookmarks-delete") -> HttpResult(404, "{}")
+                r.url.contains("?format=wrapped") -> HttpResult(200, "[]")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.removeBookmark(model.current.bookmarks.items.single())
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), model.current.bookmarks.items)
+        assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+        model.close()
+    }
+
     @Test
     fun bookmarksPageWrappedListsAndRemoveWithTheRightFields() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain())
@@ -617,6 +701,35 @@ class SocialModelsTest {
         assertEquals(3, model.current.bookmarks.items.size)
         assertEquals("Fail!", app.env.ui.current.toast?.text)
         model.close()
+    }
+
+    /** What became of a removed favourite is said to the account that removed it, not to the one that came in meanwhile. */
+    @Test
+    fun aRemovedFavouriteIsNotToldToAnotherAccount() = runTest {
+        for (status in listOf(200, 500)) {
+            val app = TestApp(this, handler = ProfileFixtures.chain())
+            val held = CompletableDeferred<Unit>()
+            app.authBackend.gate = { r -> if ("/favorites-delete" in r.url) held.await() }
+            app.authBackend.rest = { r ->
+                if ("/favorites?" in r.url) HttpResult(200, """[{"_id":"f1","account":"dave","timestamp":2}]""")
+                else if ("?format=wrapped" in r.url) HttpResult(200, "[]") else if ("/favorites-delete" in r.url) HttpResult(status, "{}") else null
+            }
+            com.ecency.core.secure.KeyVault(app.store)
+                .save(com.ecency.core.secure.VaultAccount("bob", com.ecency.core.secure.AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF, accessToken = "token-bob"))
+            with(ProfileFixtures) { signIn(app) }
+            val model = app.env.bookmarksModel(1)
+            model.start()
+            testScheduler.advanceUntilIdle()
+            model.removeFavorite(model.current.favorites.items.single())
+            testScheduler.runCurrent()
+            app.env.session.switchTo("bob")
+            testScheduler.runCurrent()
+            app.env.ui.clear()
+            held.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertNull(app.env.ui.current.toast, "$status")
+            model.close()
+        }
     }
 
     /** The bookmarks' placeholder stays for the favourites too (RN): until then neither an error nor "Nothing here" beside it. */

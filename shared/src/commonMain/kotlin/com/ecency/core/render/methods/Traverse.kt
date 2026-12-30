@@ -84,9 +84,9 @@ internal object TextMethod {
     }
 
     /**
-     * Each YouTube address in the text of [node] becomes its player, and the words around it stay where they were (2.5.45).
-     * An address is everything between two spaces, and its video and start time are read from that address alone (README
-     * "Deliberate deviations from the oracle"). False when the text has none.
+     * Each YouTube address in the text of [node] becomes its player, and the words around it stay where they were, also
+     * those written directly against it (2.6.6). Read address by address: the pattern reads across what stands between two
+     * videos. False when the text has none.
      */
     private fun youtubePlayers(node: Text, parent: Node, ctx: RenderContext): Boolean {
         val text = node.data
@@ -94,18 +94,21 @@ internal object TextMethod {
         var done = 0
         var at = Js.indexOfCi(text, "youtu", 0)
         while (at >= 0) {
-            var start = at
-            while (start > done && !Js.isSpace(text[start - 1])) start--
-            var end = at
-            while (end < text.length && !Js.isSpace(text[end])) end++
-            val address = text.substring(start, end)
-            val video = Scanners.youtubeFind(address)
+            // `(?:https?:\/\/)?(?:(?!https?:\/\/)\S)+`: a word, which ends where another address starts
+            var from = at
+            while (from > 0 && !Js.isSpace(text[from - 1]) && Scanners.schemeEnd(text, from) < 0) from--
+            var to = at
+            while (to < text.length && !Js.isSpace(text[to]) && Scanners.schemeEnd(text, to) < 0) to++
+            val word = text.substring(from, to)
+            val video = Scanners.youtubeFind(word)
             if (video != null) {
-                if (start > done) parent.insertBefore(doc.createTextNode(text.substring(done, start)), node)
-                parent.insertBefore(youtubePlayer(video, Helper.extractYtStartTime(address), doc, ctx), node)
-                done = end
+                val start = addressStart(word, video.start)
+                val address = word.substring(start, addressEnd(word, video.end))
+                if (from + start > done) parent.insertBefore(doc.createTextNode(text.substring(done, from + start)), node)
+                parent.insertBefore(youtubePlayer(video, Helper.extractYtStartTime(address), done > 0, doc, ctx), node)
+                done = from + start + address.length
             }
-            at = Js.indexOfCi(text, "youtu", end)
+            at = Js.indexOfCi(text, "youtu", to)
         }
         if (done == 0) return false
         if (done < text.length) parent.insertBefore(doc.createTextNode(text.substring(done)), node)
@@ -113,7 +116,27 @@ internal object TextMethod {
         return true
     }
 
-    private fun youtubePlayer(video: Scanners.YtMatch, startTime: String, doc: Document, ctx: RenderContext): Element {
+    private fun isWordChar(c: Char) = Js.isAsciiAlpha(c) || Js.isDigit(c) || c == '_'
+
+    /** `/(?:https?:\/\/)?[\w.-]{0,60}$/i`: where the address of the video that [word] names at [host] starts. */
+    private fun addressStart(word: String, host: Int): Int {
+        var start = host
+        while (start > 0 && host - start < 60 && (isWordChar(word[start - 1]) || word[start - 1] in ".-")) start--
+        return listOf(8, 7).firstOrNull { start >= it && Scanners.schemeEnd(word, start - it) == start }?.let { start - it } ?: start
+    }
+
+    /** `/^(?:[?&#/][\w\-.~:/?#@$&*+=%]*)?/`, without `/[.:?*~]{1,9}$/`: where the address whose video id ends at [id] ends. */
+    private fun addressEnd(word: String, id: Int): Int {
+        if (id >= word.length || word[id] !in "?&#/") return id
+        var end = id + 1
+        while (end < word.length && (isWordChar(word[end]) || word[end] in "-.~:/?#@$&*+=%")) end++
+        val rest = end
+        while (end > id && rest - end < 9 && word[end - 1] in ".:?*~") end--
+        return end
+    }
+
+    /** The player of [video]; the picture of a [further] one of the same text waits until it is scrolled to. */
+    private fun youtubePlayer(video: Scanners.YtMatch, startTime: String, further: Boolean, doc: Document, ctx: RenderContext): Element {
         val vid = video.id
         val thumbnail = ctx.proxy.proxify("https://img.youtube.com/vi/${vid.substringBefore('?')}/hqdefault.jpg")
         val container = doc.createElement("p")
@@ -124,6 +147,7 @@ internal object TextMethod {
         if (startTime.isNotEmpty()) anchor.setAttribute("data-start-time", startTime)
         val thumbImg = doc.createElement("img")
         thumbImg.setAttribute("class", "no-replace video-thumbnail")
+        if (further) thumbImg.setAttribute("loading", "lazy")
         thumbImg.setAttribute("src", thumbnail)
         anchor.appendChild(thumbImg)
         val play = doc.createElement("span")

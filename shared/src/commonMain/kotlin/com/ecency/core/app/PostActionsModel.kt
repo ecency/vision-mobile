@@ -194,9 +194,12 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         val rebloggedDeferred = async {
             when {
                 user == null -> false
-                context.ownProfile -> post.author != user
-                user in post.rebloggedBy -> true
-                else -> quiet { env.api.hive.rebloggedBy(post.author, post.permlink) }?.contains(user) == true
+                // done or undone here moments ago: a list read before it, or a node behind, does not have it
+                else -> env.recentReblogs.of(user, post.key) ?: when {
+                    context.ownProfile -> post.author != user
+                    user in post.rebloggedBy -> true
+                    else -> quiet { env.api.hive.rebloggedBy(post.author, post.permlink) }?.contains(user) == true
+                }
             }
         }
         // RN keeps the wrapper's community on a cross-post
@@ -242,7 +245,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 PostMenuItem.DELETE -> canDelete
                 // an own reply or wave (a top post has the Edit button of its screen); the chain takes edits at any time
                 PostMenuItem.EDIT -> PostFooter.canEdit(shown, user)
-                PostMenuItem.CROSS_POST -> community != null && !post.isTakenDown
+                PostMenuItem.CROSS_POST -> community != null && !(shown.crossPostOriginal ?: shown).isTakenDown
                 else -> true
             }
         }
@@ -258,8 +261,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
         return (profile["pinned"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }
 
-    /** The entry the menu acts on: a cross-post's original (RN parsePost swaps it in). */
-    private fun target(post: Post): Post = post.crossPostOriginal ?: post
+    /** The entry the menu acts on: the one its card shows, a cross-post's original (RN parsePost swaps it in). */
+    private fun target(post: Post): Post = post.subject
 
     /** A menu tap. Effects the UI performs come back; broadcasts start here. Call on the main thread. */
     @Throws(CancellationException::class)
@@ -342,7 +345,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
                 val parent = env.api.posts.getPost(post.parentAuthor.orEmpty(), post.parentPermlink.orEmpty(), user, true)
                     ?: throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.postActions.parentPostNotFound, false))
                 // the pin writes the parent again: the notice that stands for its text would be saved over it
-                if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.post.removedHint, false))
+                if (parent.isTakenDown) throw AppException(AppError(ErrorKind.NOT_FOUND, L.native.reading.postTakenDown, false))
                 broadcast(user, PostActionOps.pinReply(parent, if (item == PostMenuItem.PIN_REPLY) post else null))
                 env.ui.toast(SUCCESSFUL)
                 changed(parent.key)
@@ -429,6 +432,7 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
             return
         }
         env.ui.toast(if (undo) L.alert.successReblogDeleted else L.alert.successRebloged)
+        env.recentReblogs.changed(user, post.key, reblogged = !undo)
         changed(post.key)
     }
 

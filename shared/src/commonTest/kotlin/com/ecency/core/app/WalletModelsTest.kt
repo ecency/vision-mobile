@@ -858,6 +858,90 @@ class WalletModelsTest {
         assertTrue(d.current.recurrent.isEmpty())
     }
 
+    /** An order's number is its owner's choice: another account's order with the same one is not the cancelled one. */
+    @Test
+    fun aCancelledOrderIsNotHiddenForAnotherAccount() = runTest {
+        val w = world(this)
+        KeyVault(w.app.store).save(VaultAccount("spike-other", AuthType.POSTING_KEY, postingKey = com.ecency.core.hive.GoldenVectors.WIF))
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        w.rpc["condenser_api.get_open_orders"] = {
+            """[{"id":911,"created":"2026-10-06T00:00:00","expiration":"2026-10-07T00:00:00","seller":"spike-voter","orderid":911,"for_sale":1000,"sell_price":{"base":"1.000 HIVE","quote":"0.300 HBD"}}]"""
+        }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        d.cancelOrder(911)
+        d.confirmPrompt()
+        testScheduler.advanceTimeBy(2_500)
+        assertTrue(d.current.pending.isEmpty())
+        w.env.session.switchTo("spike-other")
+        testScheduler.runCurrent()
+        d.refresh()
+        testScheduler.runCurrent()
+        assertEquals("spike-other", d.current.account)
+        assertEquals(listOf(911L), d.current.pending.map { it.trxIndex })
+    }
+
+    /** A node a block behind lists a cancelled order once more, and one that fails says nothing about the others. */
+    @Test
+    fun aCancelledOrderLeavesTheRequestsAndAFailedReadKeepsTheOthers() = runTest {
+        fun order(id: Int) = """{"id":$id,"created":"2026-10-06T00:00:00","expiration":"2026-10-07T00:00:00","seller":"spike-voter","orderid":$id,"for_sale":1000,"sell_price":{"base":"1.000 HIVE","quote":"0.250 HBD"}}"""
+        val w = world(this)
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_collateralized_conversion_requests", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        var reads = 0
+        w.rpc["condenser_api.get_open_orders"] = { reads++; "[${order(911)},${order(922)}]" }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(911L, 922L), d.current.pending.map { it.trxIndex })
+        d.cancelOrder(911)
+        d.confirmPrompt()
+        testScheduler.advanceTimeBy(2_500)
+        assertEquals(1, reads, "no node knows more before the next block")
+        assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        testScheduler.advanceUntilIdle()
+        assertTrue(reads > 1)
+        assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        for (answer in listOf<() -> String?>({ throw IllegalStateException("node down") }, { """{"orders":[]}""" })) {
+            w.rpc["condenser_api.get_open_orders"] = { answer() }
+            d.refresh()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(922L), d.current.pending.map { it.trxIndex })
+        }
+    }
+
+    /** Of the two kinds of conversions one that could not be read is not taken for none: the open ones stay. */
+    @Test
+    fun openConversionsStayWhileOneKindOfThemCannotBeRead() = runTest {
+        val w = world(this)
+        listOf("get_account_history", "get_savings_withdraw_from", "get_conversion_requests", "get_open_orders", "find_recurrent_transfers").forEach { w.rpc["condenser_api.$it"] = { "[]" } }
+        w.rpc["condenser_api.get_collateralized_conversion_requests"] = {
+            """[{"id":1,"owner":"spike-voter","requestid":5,"collateral_amount":"5.000 HIVE","converted_amount":"1.000 HBD","conversion_date":"2026-10-08T00:00:00"}]"""
+        }
+        w.env.wallet.start()
+        val d = w.env.assetDetailsModel("HIVE")
+        d.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("5.000 HIVE"), d.current.pending.map { it.value })
+        w.rpc["condenser_api.get_collateralized_conversion_requests"] = { throw IllegalStateException("node down") }
+        d.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("5.000 HIVE"), d.current.pending.map { it.value })
+
+        // the other kind follows its own answers meanwhile
+        w.rpc["condenser_api.get_conversion_requests"] = { """[{"id":2,"owner":"spike-voter","requestid":9,"amount":"2.000 HBD","conversion_date":"2026-10-08T00:00:00"}]""" }
+        val hbd = w.env.assetDetailsModel("HBD")
+        hbd.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("2.000 HBD"), hbd.current.pending.map { it.value })
+        w.rpc["condenser_api.get_conversion_requests"] = { "[]" }
+        hbd.refresh()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), hbd.current.pending.map { it.value })
+    }
+
     /** Review: the wallet details' delete sends an empty memo for a `#` one, as the transfer screen's does. */
     @Test
     fun aScheduleDeletedFromTheWalletDetailsSendsAnEmptyHashMemo() = runTest {

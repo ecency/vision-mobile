@@ -415,7 +415,7 @@ fun ProfileScreen(
                                 }
                             }
                         }
-                        items(feedState.items, key = { "${tab.key}:${it.key}" }, contentType = { if (tab.isComments) "comment" else "card" }) { card ->
+                        items(feedState.items, key = { "${tab.key}:${it.rowKey}" }, contentType = { if (tab.isComments) "comment" else "card" }) { card ->
                             if (tab.isComments) {
                                 CommentRow(card, nowMillis, voteInFlight(votes, card.key), rememberCardActions(feedActions, feed))
                             } else {
@@ -889,20 +889,32 @@ fun ProfileEditScreen(env: AppEnvironment, model: ProfileEditModel, onBack: () -
             picking = null
         }
     }
+    // the camera app needs the camera permission the QR scanner declared; refused, it is said (RN's alert) and nothing waits
+    val cameraGate = rememberCameraGate {
+        picking = null
+        env.ui.toast(com.ecency.core.app.QrScanModel.PERMISSION_MESSAGE)
+    }
     fun open(field: ProfileField, from: com.ecency.core.app.ProfileImageSource) {
         picking = field.name
-        val opened = runCatching {
+        // no picker or camera on this device: a tap must not look like nothing happened (RN)
+        fun failed() {
+            picking = null
+            env.ui.toast(UiCopy.SOMETHING_WRONG)
+        }
+        val picker = if (field == ProfileField.AVATAR) avatarPicker else coverPicker
+        runCatching {
             when (from) {
-                com.ecency.core.app.ProfileImageSource.GALLERY -> (if (field == ProfileField.AVATAR) avatarPicker else coverPicker).pickFromLibrary()
-                com.ecency.core.app.ProfileImageSource.FILES -> (if (field == ProfileField.AVATAR) avatarPicker else coverPicker).pickFromFiles()
-                com.ecency.core.app.ProfileImageSource.CAMERA -> {
-                    val uri = com.ecency.app.EditorImages.newCameraUri(context)
-                    cameraUri = uri
-                    camera.launch(uri)
+                com.ecency.core.app.ProfileImageSource.GALLERY -> picker.pickFromLibrary()
+                com.ecency.core.app.ProfileImageSource.FILES -> picker.pickFromFiles()
+                com.ecency.core.app.ProfileImageSource.CAMERA -> cameraGate {
+                    runCatching {
+                        val uri = com.ecency.app.EditorImages.newCameraUri(context)
+                        cameraUri = uri
+                        camera.launch(uri)
+                    }.onFailure { failed() }
                 }
             }
-        }
-        if (opened.isFailure) picking = null
+        }.onFailure { failed() }
     }
     // above the keyboard: the form shrinks and keeps the focused field in view, SAVE rides on the keyboard
     Box(Modifier.fillMaxSize().background(colors.background).statusBarsPadding().fitInside(androidx.compose.ui.layout.WindowInsetsRulers.Ime.current).testTag("profileEdit")) {
@@ -1052,33 +1064,38 @@ fun BookmarksScreen(
         }
         val tab = state.tab
         val listState = remember(tab) { LazyListState() }
-        val count = when (tab) {
-            BookmarksTab.BOOKMARKS -> state.bookmarks.items.size
-            BookmarksTab.FAVORITES -> state.favorites.items.size
-            BookmarksTab.TAGS -> state.tags.items.size
+        val list = when (tab) {
+            BookmarksTab.BOOKMARKS -> state.bookmarks
+            BookmarksTab.FAVORITES -> state.favorites
+            BookmarksTab.TAGS -> state.tags
         }
+        val count = list.items.size
         val nearEnd by remember(listState) {
             derivedStateOf { val info = listState.layoutInfo; info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3 }
         }
-        LaunchedEffect(nearEnd, count, tab) { if (nearEnd) model.loadMore(tab) }
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("blist:${tab.name}")) {
-            val error = state.error(tab)
-            when {
-                count == 0 && state.isLoading(tab) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 32.dp)) }
-                count == 0 && error != null -> item(key = "error") { ErrorBlock(error, Modifier.padding(top = 32.dp), com.ecency.core.esie.EsiePlacement.ERROR) { model.retry(tab) } }
-                state.isEmpty(tab) -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 32.dp)) }
-            }
-            when (tab) {
-                BookmarksTab.BOOKMARKS -> itemsIndexed(state.bookmarks.items, key = { _, b -> "b:${b.id}:${b.author}/${b.permlink}" }) { i, b ->
-                    UserListItem(env, i, b.author, onClick = { onPost(b.author, b.permlink) }, text = "${b.author}/${b.permlink}", onLongClick = { remove = b })
+        // hasMore: a pull can bring a next page while the end stays on screen under as many rows as before
+        LaunchedEffect(nearEnd, count, tab, list.hasMore) { if (nearEnd) model.loadMore(tab) }
+        // a pull reads the lists again (RN had none here); without rows the list shows its own wait, not the indicator
+        PullToRefreshBox(isRefreshing = count > 0 && state.isLoading(tab), onRefresh = model::refresh, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("blist:${tab.name}")) {
+                val error = state.error(tab)
+                when {
+                    count == 0 && state.isLoading(tab) -> item(key = "loading") { LoadingBlock(Modifier.padding(top = 32.dp)) }
+                    count == 0 && error != null -> item(key = "error") { ErrorBlock(error, Modifier.padding(top = 32.dp), com.ecency.core.esie.EsiePlacement.ERROR) { model.retry(tab) } }
+                    state.isEmpty(tab) -> item(key = "empty") { EsieMessageBlock(com.ecency.core.esie.EsiePlacement.EMPTY, UiCopy.NOTHING_HERE, Modifier.padding(top = 32.dp)) }
                 }
-                BookmarksTab.FAVORITES -> itemsIndexed(state.favorites.items, key = { _, f -> "f:${f.account}" }) { i, f ->
-                    UserListItem(env, i, f.account, onClick = { onUser(f.account) }, onLongClick = { remove = f })
+                when (tab) {
+                    BookmarksTab.BOOKMARKS -> itemsIndexed(state.bookmarks.items, key = { _, b -> "b:${b.id}:${b.author}/${b.permlink}" }) { i, b ->
+                        UserListItem(env, i, b.author, onClick = { onPost(b.author, b.permlink) }, text = "${b.author}/${b.permlink}", onLongClick = { remove = b })
+                    }
+                    BookmarksTab.FAVORITES -> itemsIndexed(state.favorites.items, key = { _, f -> "f:${f.account}" }) { i, f ->
+                        UserListItem(env, i, f.account, onClick = { onUser(f.account) }, onLongClick = { remove = f })
+                    }
+                    BookmarksTab.TAGS -> items(state.tags.items, key = { "t:${it.tag}" }) { t -> TagRow(t, onClick = { onTag(t.tag) }, onLongClick = { remove = t }) }
                 }
-                BookmarksTab.TAGS -> items(state.tags.items, key = { "t:${it.tag}" }) { t -> TagRow(t, onClick = { onTag(t.tag) }, onLongClick = { remove = t }) }
-            }
-            if (count > 0) {
-                if (state.isLoadingMore(tab)) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error) { model.retry(tab) } }
+                if (count > 0) {
+                    if (state.isLoadingMore(tab)) item(key = "more") { LoadingBlock() } else if (error != null) item(key = "more") { ErrorBlock(error) { model.retry(tab) } }
+                }
             }
         }
     }

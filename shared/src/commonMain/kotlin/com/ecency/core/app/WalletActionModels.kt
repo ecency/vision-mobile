@@ -91,7 +91,8 @@ data class TradeState(
     val from: String = "HIVE",
     val fromAmount: String = "",
     val toAmount: Double = 0.0,
-    val balance: Double = 0.0,
+    /** What of [from] can be swapped, null until it was read. */
+    val balance: Double? = null,
     val rateText: String? = null,
     val bookLoading: Boolean = true,
     val quote: SwapQuote? = null,
@@ -126,7 +127,10 @@ data class TradeState(
     /** The typed amount through the one amount reading (".5" is 0.5); 0 when empty or not an amount. */
     val fromValue: Double get() = Dec.of(fromAmount)?.toString()?.toDouble() ?: 0.0
 
-    val moreThanBalance: Boolean get() = fromValue > balance
+    /** The balance as shown, a placeholder until one was read. */
+    val balanceText: String get() = balance?.let { LocaleFormat.toFixed(it, 3) } ?: WalletFormat.UNKNOWN
+
+    val moreThanBalance: Boolean get() = balance != null && fromValue > balance
 
     val errors: List<String>
         get() = if (finished) emptyList() else buildList {
@@ -138,7 +142,7 @@ data class TradeState(
     val busy: Boolean get() = phase is SendPhase.Sending || phase is SendPhase.Checking
 
     val continueEnabled: Boolean
-        get() = !bookLoading && !moreThanBalance && quote?.invalidAmount != true && fromValue > 0 && toAmount > 0 && !busy && actionId == null && !finished
+        get() = !bookLoading && balance != null && !moreThanBalance && quote?.invalidAmount != true && fromValue > 0 && toAmount > 0 && !busy && actionId == null && !finished
 }
 
 sealed interface TradePrompt {
@@ -154,7 +158,7 @@ sealed interface TradePrompt {
 /**
  * RN TradeScreen / swapTokenContent: a HIVE <-> HBD swap on the internal market as one `limit_order_create`
  * (orderid "9" + now % 1e8, minimum to receive = the quoted amount, 27 days, not fill or kill). The order book
- * refreshes every minute; after the send the open orders tell "pending" from "swapped".
+ * refreshes every minute; after the send the open orders tell "pending" from "swapped": the swap's own order is among them.
  */
 class TradeModel internal constructor(private val env: AppEnvironment, fund: String) :
     StateModel<TradeState>(TradeState(from = if (fund == "HBD") "HBD" else "HIVE"), env.dispatchers) {
@@ -169,7 +173,9 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var bids: List<BookOrder> = emptyList()
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
-    private var ordersBefore = 0
+
+    /** The order id of the last swap sent. */
+    private var lastOrder = 0L
     private var started = false
     private var user: String? = null
 
@@ -199,7 +205,7 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     }
 
     // less the swaps no chain read is known to include (WalletModel.available), so "New Swap" never offers them again
-    private fun balance() = setState { s -> env.wallet.available(s.from)?.let { s.copy(balance = it) } ?: s }
+    private fun balance() = setState { it.copy(balance = env.wallet.available(it.from)) }
 
     private suspend fun loadBook() {
         try {
@@ -245,8 +251,11 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         requote()
     }
 
-    /** RN: a tap on the balance fills the whole balance. */
-    fun useBalance() = setAmount(Num.fixed(SwapCalculator.strip3(current.balance), 3))
+    /** RN: a tap on the balance fills the whole balance. One that could not be read is asked for again. */
+    fun useBalance() {
+        val balance = current.balance ?: return env.wallet.refresh()
+        setAmount(Num.fixed(SwapCalculator.strip3(balance), 3))
+    }
 
     /** RN handleAssetChange: the other side, with the previous "to" amount as the new "from". */
     fun flip() {
@@ -290,27 +299,25 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         val ops = WalletOps.ops(listOf(op))
         val actionId = env.idempotencyKey()
         setState { it.copy(prompt = null, actionId = actionId, phase = SendPhase.Sending, sold = prompt.amountToSell, received = prompt.minToReceive) }
-        scope.launch {
-            ordersBefore = runCatching { env.walletApi.openOrders(owner).size }.getOrDefault(0)
-            // the sale is the wallet's to know whoever watches the send: a screen closed before it ended included
-            val sold = prompt.amountToSell.split(' ').takeIf { it.size == 2 }
-            val wallet = env.wallet
-            val sends = env.walletSends
-            sends.afterOutcome(actionId) { s ->
-                val phase = s.phase
-                // landed, or may have: only a refusal or a cancel left the funds where they were
-                val mayHaveLanded = phase is SendPhase.Done || phase is SendPhase.Unconfirmed || (phase as? SendPhase.Failed)?.error?.undecided == true
-                if (!mayHaveLanded) return@afterOutcome
-                val keySigned = phase is SendPhase.Done && phase.method == SigningMethod.KEY
-                val expiresAt = (phase as? SendPhase.Done)?.expiresAtMillis?.takeIf { keySigned }
-                // undecided: a wallet app may still approve it later (a HiveAuth request closed while waiting)
-                val undecided = (phase as? SendPhase.Failed)?.error?.undecided == true
-                sold?.let { (amount, symbol) -> amount.toDoubleOrNull()?.let { wallet.spent(owner, symbol, it, keySigned, actionId, expiresAt, order, undecided) } }
-                wallet.refreshLater()
-            }
-            sends.send(owner, ops, OperationAuthority.required(ops), actionId)
-            owned.owns(actionId)
+        lastOrder = order
+        // the sale is the wallet's to know whoever watches the send: a screen closed before it ended included
+        val sold = prompt.amountToSell.split(' ').takeIf { it.size == 2 }
+        val wallet = env.wallet
+        val sends = env.walletSends
+        sends.afterOutcome(actionId) { s ->
+            val phase = s.phase
+            // landed, or may have: only a refusal or a cancel left the funds where they were
+            val mayHaveLanded = phase is SendPhase.Done || phase is SendPhase.Unconfirmed || (phase as? SendPhase.Failed)?.error?.undecided == true
+            if (!mayHaveLanded) return@afterOutcome
+            val keySigned = phase is SendPhase.Done && phase.method == SigningMethod.KEY
+            val expiresAt = (phase as? SendPhase.Done)?.expiresAtMillis?.takeIf { keySigned }
+            // undecided: a wallet app may still approve it later (a HiveAuth request closed while waiting)
+            val undecided = (phase as? SendPhase.Failed)?.error?.undecided == true
+            sold?.let { (amount, symbol) -> amount.toDoubleOrNull()?.let { wallet.spent(owner, symbol, it, keySigned, actionId, expiresAt, order, undecided) } }
+            wallet.refreshLater()
         }
+        sends.send(owner, ops, OperationAuthority.required(ops), actionId)
+        owned.owns(actionId)
     }
 
     /**
@@ -331,11 +338,19 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
         when (phase) {
             is SendPhase.Done -> {
                 owned.done(id)
+                val order = lastOrder
                 scope.launch {
-                    delay(1_000)
-                    val after = runCatching { env.walletApi.openOrders(user ?: return@launch).size }.getOrDefault(ordersBefore)
+                    // no node lists the order before it is in a block, and a node a block behind lists it only at the second
+                    // look. A list that could not be read does not say that the swap went through
+                    var pending = false
+                    repeat(2) {
+                        if (pending) return@repeat
+                        delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS)
+                        val open = runCatching { env.walletApi.openOrders(user ?: return@launch) }.getOrNull()
+                        pending = open == null || open.any { it.orderId == order }
+                    }
                     // a "New Swap" in the meantime started another form: this outcome is not its
-                    setState { if (it.actionId != id) it else it.copy(outcome = if (after != ordersBefore) TradeOutcome.PENDING else TradeOutcome.SUCCESSFUL) }
+                    setState { if (it.actionId != id) it else it.copy(outcome = if (pending) TradeOutcome.PENDING else TradeOutcome.SUCCESSFUL) }
                 }
             }
             // may have gone through (a HiveSigner page closed after signing, a lost wallet relay): the form stays blocked
@@ -548,16 +563,16 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
         val s = current
         if (s.prompt !is TradePrompt.Confirm) return
         val user = s.user ?: return
-        setState { it.copy(prompt = null) }
+        // sending from here on: the post is read first, and nothing is confirmed a second time meanwhile
+        setState { it.copy(prompt = null, phase = SendPhase.Sending) }
         scope.launch {
             val op: Operation = try {
                 when (s.kind) {
                     RedeemKind.PROMOTE -> {
                         val (author, permlink) = s.permlink.removePrefix("@").split('/', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                         // RN: the post must exist
-                        val post = runCatching { env.api.hive.post(author, permlink) }.getOrNull()
-                        if (post == null) {
-                            setState { it.copy(prompt = TradePrompt.Alert(WalletCopy.FAIL, RedeemCopy.NOT_EXISTING_POST)) }
+                        if (env.api.hive.post(author, permlink) == null) {
+                            setState { it.copy(phase = null, prompt = TradePrompt.Alert(WalletCopy.FAIL, RedeemCopy.NOT_EXISTING_POST)) }
                             return@launch
                         }
                         WalletOps.promote(user, author, permlink, s.days)
@@ -568,7 +583,7 @@ class RedeemModel internal constructor(private val env: AppEnvironment, kind: Re
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(prompt = TradePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "redeem.confirm").text)) }
+                setState { it.copy(phase = null, prompt = TradePrompt.Alert(WalletCopy.FAIL, AppError.from(e, "redeem.confirm").text)) }
                 return@launch
             }
             val ops = WalletOps.ops(listOf(op))
@@ -694,7 +709,7 @@ class TipModel internal constructor(private val env: AppEnvironment, author: Str
             }
             if (user == null) return@launch
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
-            fun bal(sym: String) = all.firstOrNull { it.symbol == sym }?.let { Amounts.fixed(Num.fixed(it.liquid ?: it.balance, 3), 3) }.orEmpty()
+            fun bal(sym: String) = all.firstOrNull { it.symbol == sym && !it.unread }?.let { Amounts.fixed(Num.fixed(it.liquid ?: it.balance, 3), 3) }.orEmpty()
             val engine = all.filter { it.layer == AssetLayer.ENGINE && it.balance > 0 }.sortedBy { it.symbol }
                 .map { TipCurrency(it.symbol, it.precision.takeIf { p -> p in 0..8 } ?: 8, Amounts.tokenQuantity(it.balance.toString(), it.precision), true) }
             setState { s ->
@@ -833,14 +848,15 @@ class ManageAssetsModel internal constructor(private val env: AppEnvironment) : 
             }
             val all = runCatching { env.walletApi.portfolio(user, env.wallet.current.currency.code, onlyEnabled = false) }.getOrDefault(emptyList())
             val selectable = all.filter { it.layer != AssetLayer.HIVE && it.layer != AssetLayer.POINTS }.map(::selectable).toMutableList()
-            // RN: engine balances the portfolio did not list can still be picked
+            // RN: engine balances the portfolio did not list can still be picked, but none named like a coin
             runCatching { env.walletApi.engineBalances(user) }.getOrNull()?.keys?.forEach { sym ->
-                if (selectable.none { it.symbol == sym }) selectable += SelectableAsset(sym, sym, null, AssetLayer.ENGINE)
+                if (selectable.none { it.symbol == sym } && !PortfolioItem.isTaken(sym, all)) selectable += SelectableAsset(sym, sym, null, AssetLayer.ENGINE)
             }
             // the profile says what an entry is, the balances only its name and logo: an engine token may have an external wallet's symbol
             val selected = existing.filter { it.show && it.type != "HIVE" && it.symbol != "SPK" }.map { t ->
-                val known = selectable.firstOrNull { it.symbol == t.symbol }
-                SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE)
+                val layer = if (t.type == "CHAIN") AssetLayer.CHAIN else AssetLayer.ENGINE
+                val known = selectable.firstOrNull { it.symbol == t.symbol && it.layer == layer }
+                SelectableAsset(t.symbol, known?.name ?: t.symbol, known?.iconUrl, layer)
             }
             setState { it.copy(selected = selected, available = selectable.filter { a -> selected.none { s -> s.symbol == a.symbol } }, isLoading = false) }
         }
