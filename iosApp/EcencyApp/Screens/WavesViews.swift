@@ -1355,8 +1355,10 @@ struct ImageAttachPickers: ViewModifier {
                 case .camera: CameraPicker(onResults: results, onPicked: picked).ignoresSafeArea().holdsSheet()
                 }
             }
-            // an unsupported file is said by the importer; nothing picked ends the attach
+            // an unsupported or broken file is said by the importer; nothing picked ends the attach
             .mediaFileImporter(surface: $files) { _, images in offer?.picked(image: images.first) }
+            // the composer is a sheet: it covers the app's own bar
+            .overlay(alignment: .bottom) { if MediaLoading.shared.isShown { MediaLoadingNotice().padding(16) } }
     }
 }
 

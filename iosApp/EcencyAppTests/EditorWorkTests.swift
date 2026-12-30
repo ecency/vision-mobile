@@ -129,6 +129,30 @@ final class EditorWorkTests: XCTestCase {
         XCTAssertEqual(work.model.current.uploading, 0)
     }
 
+    /// The Files importer closed without a file is no picture that could not be read; one that cannot be read is said once.
+    func testOnlyAPictureThatCannotBeReadIsAFailedPicture() throws {
+        start()
+        let (_, work) = try openEditor()
+        func finish(_ urls: [URL]?) {
+            var answered = false
+            MediaFileImporter.finish(.editor, urls: urls, onImages: { _, images in work.uploadFiles(images); answered = true }, onVideo: { _, _ in })
+            let end = Date().addingTimeInterval(10)
+            while !answered, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        let before = MediaLoading.shared.message
+        finish(nil)
+        XCTAssertNil(env.ui.current.toast)
+        XCTAssertEqual(MediaLoading.shared.message, before)
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try Data("not a picture".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        finish([file])
+        XCTAssertNil(env.ui.current.toast)
+        XCTAssertEqual(MediaLoading.shared.message, UiCopy.shared.INVALID_IMAGE)
+    }
+
     func testTheOpenSheetAndWhatItHoldsStayUnderTheLock() throws {
         start()
         let (_, work) = try openEditor()

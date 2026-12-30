@@ -225,6 +225,8 @@ struct MediaFileImporter: ViewModifier {
                     if video == nil { refused = MediaPicking.loadFailed }
                 } else if let image = EditorImages.prepare(file: url, name: url.lastPathComponent, index: index) {
                     images.append(image)
+                } else {
+                    refused = refused ?? UiCopy.shared.INVALID_IMAGE
                 }
             }
             if let refused { MediaLoading.shared.show(refused) }

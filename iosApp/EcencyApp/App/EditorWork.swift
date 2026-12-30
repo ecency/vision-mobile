@@ -53,6 +53,11 @@ final class EditorWork: ObservableObject {
         return kept
     }
 
+    /// From the Files importer, which says itself what is wrong with a file: nothing when it was closed without one.
+    func uploadFiles(_ images: [PickedImage]) {
+        if !images.isEmpty { upload(images) }
+    }
+
     /// `taken`: with the camera just now, so the picture is in no library.
     func upload(_ images: [PickedImage], insert: Bool = true, taken: Bool = false) {
         if images.isEmpty {

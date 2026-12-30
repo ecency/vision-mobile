@@ -670,7 +670,7 @@ struct EditorScreen: View {
         Binding(get: { importingFiles ? MediaSurface.editor : nil }, set: { importingFiles = $0 != nil })
     }
 
-    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { work.upload(images) }
+    private func onFilesPicked(_: MediaSurface, _ images: [PickedImage]) { work.uploadFiles(images) }
 
     private func finishPublished() {
         guard let done = draftPrompt else { return }
