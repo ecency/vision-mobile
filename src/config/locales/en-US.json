@@ -2777,6 +2777,7 @@
       "give_up_confirm": "If the request went through, the points were spent and the result will be lost.",
       "not_stored": "This request could not be stored on the device. Keep this screen open until it has finished.",
       "sign_in_again": "Your session has expired. Sign in again, then check again.",
+      "too_old": "The result of this request can no longer be fetched. A new request is charged again.",
       "other_account": "This belongs to @{owner}. Switch back to that account to continue."
     },
     "ai": {

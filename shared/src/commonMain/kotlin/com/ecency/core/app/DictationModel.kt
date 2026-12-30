@@ -108,6 +108,9 @@ internal enum class HeldReason(val code: String) {
 
     /** The server could not transcribe it and charged nothing. */
     FAILED("failed"),
+
+    /** It went out before and may be paid for, but its text can no longer be fetched: sent again, it is a new request. */
+    TOO_OLD("too_old"),
     ;
 
     val text: String
@@ -121,10 +124,11 @@ internal enum class HeldReason(val code: String) {
             CLOSED -> DictationModel.HELD_CLOSED
             COST -> L.native.dictation.noLongerFree
             FAILED -> DictationModel.FAILED
+            TOO_OLD -> PaidCopy.TOO_OLD
         }
 
     /** The recording was stopped, which is no failure: the alert says so in its title. */
-    val isStop: Boolean get() = this != COST && this != FAILED
+    val isStop: Boolean get() = this != COST && this != FAILED && this != TOO_OLD
 
     companion object {
         fun of(code: String?): HeldReason = entries.firstOrNull { it.code == code } ?: CLOSED
@@ -154,6 +158,8 @@ data class DictationState(
     val alert: String? = null,
     /** The message of the clip held unsent, as it was written, so a later language change still matches it. */
     val heldAlert: String? = null,
+    /** The clip that waits went out before ([HeldReason.TOO_OLD]): giving it up may give up points. */
+    val mayBePaid: Boolean = false,
 ) {
     /**
      * [CHECK]: the request may have been charged, only its key may be sent again. [TRY]: it was refused uncharged
@@ -216,7 +222,7 @@ data class DictationState(
      */
     val giveUpConfirm: String
         get() = when (retry) {
-            Retry.CONFIRM -> DictationModel.GIVE_UP_NOT_SENT
+            Retry.CONFIRM -> if (mayBePaid) PaidCopy.GIVE_UP_CONFIRM else DictationModel.GIVE_UP_NOT_SENT
             Retry.TRY -> DictationModel.GIVE_UP_NOT_CHARGED
             else -> PaidCopy.GIVE_UP_CONFIRM
         }
@@ -500,6 +506,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             retry = DictationState.Retry.CONFIRM,
             alert = reason.text,
             heldAlert = if (reason.isStop) reason.text else null,
+            mayBePaid = reason == HeldReason.TOO_OLD,
         )
     }
 
@@ -559,9 +566,15 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                 PaidOutcome.Unknown -> setState {
                     it.copy(phase = DictationPhase.IDLE, retry = DictationState.Retry.CHECK, notice = if (f.stored) PaidCopy.UNKNOWN else PaidCopy.UNKNOWN + " " + PaidCopy.NOT_STORED)
                 }
-                is PaidOutcome.Refused -> {
+                is PaidOutcome.Refused -> if (outcome.status == PaidCalls.TOO_OLD) {
+                    // the recording stays, for a new request at the cost its button names
+                    f.hold(request.payload, HeldReason.TOO_OLD.code)
+                    setState { it.copy(notice = null) }
+                    waits(HeldReason.TOO_OLD, request.payload.long("duration_ms") ?: 0)
+                } else {
                     // not transcribed and not charged: the recording stays for "Try again" (RN too), as a new request
-                    if (f.intent == null && outcome.status >= 500) f.hold(request.payload, HeldReason.FAILED.code)
+                    val again = outcome.status >= 500
+                    if (f.intent == null && again) f.hold(request.payload, HeldReason.FAILED.code)
                     val kept = f.intent != null
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
@@ -576,7 +589,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                         !kept -> null
                         // the clip may be paid for: only asked about, never "Try again"
                         f.mayBeCharged -> DictationState.Retry.CHECK
-                        outcome.status == 402 || outcome.status == 429 || outcome.status >= 500 -> DictationState.Retry.TRY
+                        outcome.status == 402 || outcome.status == 429 || again -> DictationState.Retry.TRY
                         else -> DictationState.Retry.CHECK
                     }
                     setState { it.copy(phase = DictationPhase.IDLE, seconds = if (kept) it.seconds else 0, retry = retry, notice = if (kept) it.notice else null, alert = alert) }

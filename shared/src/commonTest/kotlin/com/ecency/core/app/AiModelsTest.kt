@@ -930,6 +930,52 @@ class AiModelsTest {
         }
     }
 
+    /** The server knows a key for a day: later the same request would be a new one, so it is not sent under "not charged a second time". */
+    @Test
+    fun aRunWhoseResultCanNoLongerBeFetchedIsNotAskedForAgain() = runTest {
+        val w = World(this)
+        val m = w.assist(w.editor())
+        val image = w.image(w.editor())
+        w.answers += ::down
+        m.submit()
+        w.idle()
+        w.answers += ::down
+        image.generate()
+        w.idle()
+        w.app.now += PaidIntent.MAX_AGE_MILLIS + 1
+        w.app.monotonic += PaidIntent.MAX_AGE_MILLIS + 1
+        m.submit()
+        image.generate()
+        w.idle()
+        assertEquals(2, w.paid.size, "nothing was sent")
+        assertEquals(PaidCopy.TOO_OLD, m.current.alert)
+        assertEquals(PaidCopy.TOO_OLD, image.current.alert)
+        assertFalse(m.current.unresolved || image.current.unresolved)
+        assertNull(m.current.notice)
+        m.clearAlert()
+        m.submit()
+        w.idle()
+        assertEquals(3, w.keysSent().toSet().size, "the next run is a new one")
+        assertEquals("Improved text", m.current.result?.output)
+    }
+
+    /** The phone's clock is set right, or wrong, while the sheet waits: the request is as old as it is. */
+    @Test
+    fun aClockThatIsSetMakesNoRequestTooOld() = runTest {
+        for (set in listOf(-10L * 60_000, 3 * PaidIntent.MAX_AGE_MILLIS)) {
+            val w = World(this)
+            val m = w.assist(w.editor())
+            w.answers += ::down
+            m.submit()
+            w.idle()
+            w.app.now += set
+            m.submit()
+            w.idle()
+            assertEquals(1, w.keysSent().toSet().size, "by $set")
+            assertEquals("Improved text", m.current.result?.output, "by $set")
+        }
+    }
+
     @Test
     fun aRefusalWhileARunIsBeingAskedForKeepsItToo() = runTest {
         val w = World(this)

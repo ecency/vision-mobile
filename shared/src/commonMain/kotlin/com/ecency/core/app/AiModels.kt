@@ -29,6 +29,7 @@ object PaidCopy {
     val GIVE_UP_CONFIRM: String get() = L.native.paid.giveUpConfirm
     val NOT_STORED: String get() = L.native.paid.notStored
     val SIGN_IN_AGAIN: String get() = L.native.paid.signInAgain
+    val TOO_OLD: String get() = L.native.paid.tooOld
 
     fun otherAccount(owner: String) = L.native.paid.otherAccount(owner = owner)
 
@@ -66,6 +67,15 @@ internal class PaidFlow<T>(
     var mayBeCharged: Boolean = false
         private set
 
+    /** [SecurityConfig.monotonicMillis] when the intent went out; null for one of an earlier run, whose age only the phone's clock tells. */
+    private var sentMono: Long? = null
+
+    /** The server no longer knows its key: asked again, the same request would be charged as a new one. */
+    private fun isTooOld(): Boolean {
+        val asked = intent?.takeIf { it.held == null && it.answer == null } ?: return false
+        return sentMono?.let { env.security.monotonicMillis() - it > PaidIntent.MAX_AGE_MILLIS } ?: !asked.isFresh(env.nowMillis())
+    }
+
     /** The unfinished intent from an earlier run of the app, if any. */
     suspend fun restore(): PaidIntent? {
         if (intent == null) {
@@ -100,9 +110,15 @@ internal class PaidFlow<T>(
     suspend fun ask(payload: () -> JsonObject, onPending: () -> Unit = {}): PaidOutcome<T> {
         // the payer switched away while the price was read: nothing goes out, so nothing is left whose answer could be asked for
         if ((intent == null || intent?.held != null) && !ownerSignedIn()) return PaidOutcome.Refused(PaidCalls.ACCOUNT_CHANGED)
+        // the screen stayed open that long
+        if (mayBeCharged && isTooOld()) {
+            settle()
+            return PaidOutcome.Refused(PaidCalls.TOO_OLD)
+        }
         val current = intent?.let { if (it.held == null) it else asked(it) } ?: env.paidIntents.begin(owner, kind, scope(), payload()).let { (created, ok) ->
             stored = ok
             intent = created
+            sentMono = env.security.monotonicMillis()
             mayBeCharged = false
             created
         }
@@ -132,6 +148,7 @@ internal class PaidFlow<T>(
     private suspend fun asked(waiting: PaidIntent): PaidIntent {
         val now = waiting.copy(held = null, createdMillis = env.nowMillis())
         intent = now
+        sentMono = env.security.monotonicMillis()
         mayBeCharged = false
         stored = env.paidIntents.save(now, scope())
         return now
@@ -527,6 +544,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
                     val ended = f.isOver(outcome)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
+                        PaidCalls.TOO_OLD -> PaidCopy.TOO_OLD
                         401, 403 -> PaidCopy.SIGN_IN_AGAIN
                         402 -> PaidCopy.insufficient(PaidCalls.format(outcome.required ?: cost), PaidCalls.format(outcome.available ?: 0.0))
                         422 -> L.native.ai.contentViolatesOurContent
@@ -867,6 +885,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
                     val ended = f.isOver(outcome)
                     val alert = when (outcome.status) {
                         PaidCalls.ACCOUNT_CHANGED -> PaidCopy.otherAccount(f.owner)
+                        PaidCalls.TOO_OLD -> PaidCopy.TOO_OLD
                         401, 403 -> PaidCopy.SIGN_IN_AGAIN
                         402 -> PaidCopy.insufficient(PaidCalls.format(outcome.required ?: s.cost ?: 0.0), PaidCalls.format(outcome.available ?: s.balance ?: 0.0))
                         422 -> L.aiImageGenerator.errorContentPolicy

@@ -108,6 +108,9 @@ object PaidCalls {
     /** Nothing left the device for this request ([PaidNotSent]): it cannot have been charged by it. */
     const val NOT_SENT = -2
 
+    /** The refusal the client itself makes when the server no longer knows the key ([PaidIntent.isFresh]): nothing was sent. */
+    const val TOO_OLD = -3
+
     const val DEFAULT_RETRY_SECONDS = 5
 
     /** How often a pending request is asked for again by itself before the user has to. */
