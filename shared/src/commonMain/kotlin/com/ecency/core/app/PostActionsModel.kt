@@ -7,7 +7,6 @@ import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.model.PostMetadata
 import com.ecency.core.api.model.obj
-import com.ecency.core.api.postingJsonMetadata
 import com.ecency.core.api.rebloggedBy
 import com.ecency.core.hive.ChainTime
 import com.ecency.core.l10n.L
@@ -259,9 +258,9 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
     /** The footer icons of a reply or wave for the signed-in account ([PostFooter]); [votes] is the card's count. */
     fun footer(shown: Post, votes: Int): List<PostMenuItem> = PostFooter.actions(shown, votes, me)
 
-    /** The profile's pinned permlink, read fresh from posting_json_metadata. */
+    /** The profile's pinned permlink, read fresh from posting_json_metadata (a pin made here a moment ago counts). */
     private suspend fun pinnedOf(account: String): String? {
-        val raw = env.api.hive.postingJsonMetadata(account) ?: return null
+        val raw = env.api.accounts.getAccount(account, refresh = true)?.postingJsonMetadata ?: return null
         val profile = PostActionOps.parseObject(raw)["profile"] as? kotlinx.serialization.json.JsonObject ?: return null
         return (profile["pinned"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
     }

@@ -4,11 +4,14 @@ import com.ecency.core.api.EcencyException
 import com.ecency.core.api.HiveApi
 import com.ecency.core.api.guarded
 import com.ecency.core.api.model.Account
+import com.ecency.core.api.model.AccountProfile
 import com.ecency.core.api.model.Profile
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlin.time.TimeSource
 
 /** Account basics and profile headers, cached for [ttlMillis]. */
 @OptIn(ExperimentalTime::class)
@@ -26,17 +29,36 @@ class AccountRepository(
     suspend fun getAccount(name: String, refresh: Boolean = false): Account? = guarded {
         if (!refresh) accounts.get(name)?.let { return@guarded it }
         val account = api.accounts(listOf(name)).firstOrNull { it.name == name } ?: return@guarded null
-        accounts.put(name, account)
         note(account)
-        account
+        withOwnWrite(account).also { accounts.put(name, it) }
     }
+
+    /** The clock that only moves on; the app gives its own. */
+    internal var monotonicMillis: () -> Long = TimeSource.Monotonic.markNow().let { start -> { start.elapsedNow().inWholeMilliseconds } }
+
+    /**
+     * [account] with the profile this process just wrote, while a node still answers the one from before it (SDK
+     * fetchAccountToUpdate): a change is merged over the whole profile as it is read, so one built on that answer would
+     * undo the write. Any other profile is somebody's later change and stands. One without content is not judged here
+     * ([sawPosting], [wrotePosting]).
+     */
+    private suspend fun withOwnWrite(account: Account): Account {
+        val written = written(account.name)?.takeIf { it.isRecent() && account.postingJsonMetadata in it.before } ?: return account
+        val profile = runCatching { AccountProfile.fromMetadata(Json.parseToJsonElement(written.postingJsonMetadata)) }.getOrNull()
+        return account.copy(postingJsonMetadata = written.postingJsonMetadata, profile = profile ?: account.profile)
+    }
+
+    private fun Written.isRecent() = monotonicMillis() - atMono in 0 until INDEXING_LAG_MILLIS
 
     private val seenLock = kotlinx.coroutines.sync.Mutex()
     private val readPosting = mutableSetOf<String>()
     private val wrotePosting = mutableMapOf<String, Written>()
 
-    /** The posting_json_metadata this process broadcast for an account, and when. */
-    internal class Written(val postingJsonMetadata: String, val atMillis: Long)
+    /**
+     * The posting_json_metadata this process broadcast for an account, and when ([atMono]: on [monotonicMillis]).
+     * [before]: those a node that is behind may still answer, with content.
+     */
+    internal class Written(val postingJsonMetadata: String, val atMillis: Long, val atMono: Long, val before: Set<String>)
 
     private suspend fun note(account: Account) {
         if (hasPosting(account)) seenLock.withLock { readPosting += account.name }
@@ -64,8 +86,13 @@ class AccountRepository(
      */
     internal suspend fun wroteProfile(name: String): Boolean = seenLock.withLock { name in wrotePosting }
 
-    internal suspend fun noteWritten(name: String, postingJsonMetadata: String, atMillis: Long) {
-        seenLock.withLock { wrotePosting[name] = Written(postingJsonMetadata, atMillis) }
+    /** This process just broadcast [postingJsonMetadata] for [account], the row it was built on. */
+    internal suspend fun noteWritten(account: Account, postingJsonMetadata: String, atMillis: Long) {
+        seenLock.withLock {
+            val earlier = wrotePosting[account.name]?.takeIf { it.isRecent() }
+            val before = earlier?.before.orEmpty() + listOfNotNull(earlier?.postingJsonMetadata, account.postingJsonMetadata.takeIf { hasPosting(account) })
+            wrotePosting[account.name] = Written(postingJsonMetadata, atMillis, monotonicMillis(), before)
+        }
     }
 
     /** The write of [noteWritten] is known to have landed (hivemind shows it): as good as a node's row. */
@@ -94,6 +121,9 @@ class AccountRepository(
     }
 
     companion object {
+        /** For this long after an own write a node may still answer the profile from before it (SDK INDEXING_LAG_MS). */
+        internal const val INDEXING_LAG_MILLIS = 15_000L
+
         /** A posting_json_metadata with content (hivemind reads nothing from an empty one or `{}`). */
         internal fun hasPosting(account: Account) = account.postingJsonMetadata.trim().let { it.isNotEmpty() && it != "{}" }
     }

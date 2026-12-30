@@ -1208,6 +1208,66 @@ class FeedxTest {
         assertEquals("""{"profile":{"name":"Legacy","about":"Old about","pinned":"fresh","version":2}}""", op[1].jsonObject["posting_json_metadata"]!!.jsonPrimitive.content)
     }
 
+    /** The posting_json_metadata of the last write, or of the one at [index]. */
+    private fun written(app: TestApp, index: Int = app.broadcasts().lastIndex): String =
+        app.broadcasts()[index].params.jsonArray.single().jsonObject["operations"]!!.jsonArray.single().jsonArray[1]
+            .jsonObject["posting_json_metadata"]!!.jsonPrimitive.content
+
+    private fun about(metadata: String) = json(metadata).jsonObject["profile"]!!.jsonObject["about"]!!.jsonPrimitive.content
+
+    /** Two changes made shortly after each other are both kept, though the node still has the profile from before them. */
+    @Test
+    fun aSecondChangeKeepsTheOneMadeAMomentBefore() = runTest {
+        nodeMetadata = """{"profile":{"name":"Spike","about":"Old about","tokens":[{"symbol":"LEO"}],"version":2}}"""
+        hivemindProfile = """{"name":"Spike","about":"Old about"}"""
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val mine = post(entry(TestApp.USER, "fresh"))
+        editAbout(app, "New about")
+        app.monotonic += 5_000
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        val pinned = """{"profile":{"name":"Spike","about":"New about","tokens":[{"symbol":"LEO"}],"version":2,"profile_image":null,"pinned":"fresh"}}"""
+        assertEquals(json(pinned), json(written(app)))
+        assertTrue(PostMenuItem.UNPIN_BLOG in app.env.postActions.menu(mine, PostMenuContext()), "the menu knows the pin too")
+
+        // the node has the first of the two by now, and the form shows what the second left
+        nodeMetadata = written(app, 0)
+        app.monotonic += 5_000
+        val edit = app.env.profileEditModel()
+        edit.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals("New about", edit.current.value(ProfileField.ABOUT))
+        edit.close()
+        app.env.postActions.select(PostMenuItem.UNPIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals(json(pinned.replace("\"fresh\"", "null")), json(written(app)))
+        assertEquals(3, app.broadcasts().size)
+    }
+
+    /** Only the profile from before the own change is set aside, and only for a moment: any other one is somebody's later change. */
+    @Test
+    fun aProfileChangedElsewhereMeanwhileStands() = runTest {
+        val old = """{"profile":{"name":"Spike","about":"Old about","version":2}}"""
+        nodeMetadata = old
+        hivemindProfile = """{"name":"Spike","about":"Old about"}"""
+        val app = TestApp(this, handler = reads())
+        signedIn(app)
+        val mine = post(entry(TestApp.USER, "fresh"))
+        editAbout(app, "New about")
+        nodeMetadata = """{"profile":{"name":"Spike","about":"From the web","version":2}}"""
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals("From the web", about(written(app)))
+
+        // set back elsewhere, long after the change made here: that is what the account wants now
+        nodeMetadata = old
+        app.monotonic += 15_000
+        app.env.postActions.select(PostMenuItem.PIN_BLOG, mine)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Old about", about(written(app)))
+    }
+
     /** A legacy-only account changes its About in the app (the first posting row, written by this process). */
     private fun TestScope.editAbout(app: TestApp, about: String) {
         val edit = app.env.profileEditModel()

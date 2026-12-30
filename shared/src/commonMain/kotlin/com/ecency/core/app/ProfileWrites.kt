@@ -132,7 +132,7 @@ internal object ProfileWrites {
         env.signing.broadcast(user, ProfileMetadataGuard.operation(user, checked.base, profile), KeyRole.POSTING)
         val shown = runCatching { AccountProfile.fromMetadata(Json.parseToJsonElement(posting)) }.getOrNull()
         env.api.accounts.remember(checked.account.copy(postingJsonMetadata = posting, profile = shown ?: checked.account.profile))
-        env.api.accounts.noteWritten(user, posting, env.nowMillis())
+        env.api.accounts.noteWritten(checked.account, posting, env.nowMillis())
         return posting
     }
 }

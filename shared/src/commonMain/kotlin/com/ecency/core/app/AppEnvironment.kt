@@ -525,6 +525,7 @@ class AppEnvironment(
 
     init {
         api.hive.takedowns = takedowns
+        api.accounts.monotonicMillis = security.monotonicMillis
         // handled and quiet failures (ErrorReports) go to this environment's reporter, read when each one is sent
         ErrorReports.install({ crashReporter }, nowMillis)
         api.client.parseOn = dispatchers.render
