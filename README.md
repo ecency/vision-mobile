@@ -604,6 +604,8 @@ Everything above is compared byte for byte; the only exceptions are listed in co
 - **Digits between entities in a summary.** A digit between entities stays a digit: the stand-ins are read from left to right (`RenderSafeTest.aDigitBetweenEntitiesStaysInTheSummary`).
 - **Very long web addresses.** An address longer than the picture proxy takes (2,048 characters), or of several lines, is a plain link, and a player with one shows its address: the post, profile and video patterns read only what `Helper.isAddress` accepts (`RenderSafeTest.anAddressTooLongToReadIsAPlainLink`).
 
+- **Topic links with more behind the topic.** A link to a topic or community page that carries a referral, a fragment or a final slash opens the topic; one whose rest names no topic (`/trending/`, a page below a community) stays an outside link with its address. render-helper puts all of it into `data-tag` and, for the app, drops the address (`LinkRouterTest.aTopicLinkWithMoreBehindItStillOpens`; [docs](docs/upstream-render-helper-issues.md)). The four golden cases with such a link are in `TransformDeviations`.
+
 ### URLs and IDNA
 
 `render/url/WebUrl` is the WHATWG URL parser used everywhere in the renderer, the embed allow list included. Its host step (`Idna`) ports the IDNA code of the Node that produces the goldens (Ada: UTS 46 mapping, NFC, Punycode, CheckBidi and CheckJoiners as Ada applies them) over Ada's own tables:

@@ -1,5 +1,6 @@
 package com.ecency.core.render.methods
 
+import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.url.WebUrl
 import com.ecency.core.render.js.UriError
@@ -324,14 +325,14 @@ internal object AMethod {
         // Topic with filters url
         val topicMatch = Consts.TOPIC_REGEX.find(href)
         if (topicMatch != null && stripWww(topicMatch.g(1)!!) in Consts.WHITE_LIST) {
-            topicLink(el, href, topicMatch.g(2)!!, topicMatch.g(3)!!, forApp)
+            topicLink(el, href, topicMatch.g(2)!!, topicMatch.g(3)!!, ctx)
             return
         }
 
         // Topic with filters internal url
         val itopicMatch = Consts.INTERNAL_TOPIC_REGEX.find(href)
         if (itopicMatch != null) {
-            topicLink(el, href, itopicMatch.g(1)!!, itopicMatch.g(2)!!, forApp)
+            topicLink(el, href, itopicMatch.g(1)!!, itopicMatch.g(2)!!, ctx)
             return
         }
 
@@ -702,10 +703,20 @@ internal object AMethod {
     /** `/[?&]name=/.test(s)` */
     private fun hasParam(s: String, name: String): Boolean = s.contains("?$name=") || s.contains("&$name=")
 
-    private fun topicLink(el: Element, href: String, filter: String, tag: String, forApp: Boolean) {
+    /**
+     * Deliberate difference (docs/upstream-render-helper-issues.md, "Topic links with more behind the topic"): render-helper
+     * takes all of [rest] as the tag, also a referral, a fragment, a slash or a page below the topic, and for the app drops
+     * the address. The app opens the topic by its name, and what names none stays an outside link.
+     */
+    private fun topicLink(el: Element, href: String, filter: String, rest: String, ctx: RenderContext) {
+        var tag = rest
+        if (ctx.forApp && SafeTarget.tag(rest) == null) {
+            tag = rest.substringBefore('?').substringBefore('#').trimEnd('/')
+            if (SafeTarget.tag(tag) == null) return externalLink(el, if (href.startsWith("/")) "https://ecency.com$href" else href, ctx)
+        }
         el.setAttribute("class", "markdown-tag-link")
         if (el.textContent == href) el.textContent = "/$filter/$tag"
-        if (forApp) {
+        if (ctx.forApp) {
             el.removeAttribute("href")
             el.setAttribute("data-filter", filter)
             el.setAttribute("data-tag", tag)

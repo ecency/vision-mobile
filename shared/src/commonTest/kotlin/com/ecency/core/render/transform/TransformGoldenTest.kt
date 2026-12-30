@@ -203,5 +203,7 @@ class TransformGoldenTest {
 
 /** Cases that differ from render-helper only through a deliberate deviation (README "Deliberate deviations from the oracle"). */
 internal object TransformDeviations {
-    val reasons: Map<String, String> = emptyMap()
+    val reasons: Map<String, String> = listOf("url_107_a_app", "url_107_b_app", "url_107_b_ext_app", "random_300").associateWith {
+        "a topic link that names no topic (`/created/`) keeps its address as an outside link; render-helper leaves an empty data-tag"
+    }
 }

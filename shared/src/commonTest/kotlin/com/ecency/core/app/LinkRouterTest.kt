@@ -56,6 +56,25 @@ class LinkRouterTest {
         }
     }
 
+    /** What follows the topic (a referral, a slash, a fragment) is no part of its name; a page that is no topic stays a page. */
+    @Test
+    fun aTopicLinkWithMoreBehindItStillOpens() {
+        fun opened(url: String) = targets("[a label]($url)").map(LinkRouter::route).single()
+        val community = Route.Feed(FeedSource.Ranked(RankedSort.CREATED, "hive-153850"), "#hive-153850")
+        for (url in listOf("https://ecency.com/created/hive-153850", "https://ecency.com/created/hive-153850/", "https://ecency.com/created/hive-153850?referral=bob", "/created/hive-153850/#top")) {
+            assertEquals<Route>(community, opened(url), url)
+        }
+        for (page in listOf("https://ecency.com/trending/", "https://ecency.com/trending/?referral=bob", "https://ecency.com/created/hive-153850/subscribers", "https://ecency.com/hot/фото")) {
+            assertEquals<Route>(Route.ExternalBrowser(page), opened(page), page)
+        }
+        assertEquals<Route>(Route.ExternalBrowser("https://ecency.com/created/hive-153850/roles"), opened("/created/hive-153850/roles"))
+        // bare: the topic by its name, a page by its address
+        fun text(url: String) = BlockBuilder.build(RenderHelper().renderPostBody(url, forApp = true)).filterIsInstance<Block.Paragraph>()
+            .flatMap { it.inlines }.filterIsInstance<Inline.Link>().single().children.filterIsInstance<Inline.Text>().joinToString("") { it.text }
+        assertEquals("/created/hive-153850", text("https://ecency.com/created/hive-153850?referral=bob"))
+        assertEquals("https://ecency.com/trending/", text("https://ecency.com/trending/"))
+    }
+
     @Test
     fun maliciousTargetsAreUnsupported() {
         val bad = listOf(
