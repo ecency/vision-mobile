@@ -400,12 +400,16 @@ class OwnerKeyFlowsTest {
         waitFor("drawer")
         compose.onNodeWithTag("menu:logout").apply { runCatching { performScrollTo() } }.performClick()
         assertWarns("the menu", "logoutCancel")
-        compose.onNodeWithTag("drawerAccounts").apply { runCatching { performScrollTo() } }.performClick()
-        waitFor("accountSwitcher")
-        tap("logout:tester")
-        assertWarns("one account", "logoutCancel")
-        tap("accountLogoutAll")
-        assertWarns("all accounts", "logoutCancel")
+        // the accounts sheet gives way to the question
+        for ((where, button) in listOf("one account" to "logout:tester", "all accounts" to "accountLogoutAll")) {
+            if (!exists("drawerAccounts")) compose.onNodeWithTag("account").performClick()
+            waitFor("drawerAccounts")
+            compose.onNodeWithTag("drawerAccounts").apply { runCatching { performScrollTo() } }.performClick()
+            waitFor("accountSwitcher")
+            tap(button)
+            assertWarns(where, "logoutCancel")
+            assertFalse(exists("accountSwitcher"))
+        }
         assertStored("nobody signed out")
     }
 }
