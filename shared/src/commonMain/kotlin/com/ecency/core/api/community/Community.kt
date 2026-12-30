@@ -117,13 +117,20 @@ data class Community(
 
     /** SDK getCommunityType. */
     val type: String
-        get() = when {
-            name.startsWith("hive-3") || typeId == 3 -> L.native.community.council
-            name.startsWith("hive-2") || typeId == 2 -> L.native.community.journal
+        get() = when (typeId) {
+            3 -> L.native.community.council
+            2 -> L.native.community.journal
             else -> L.native.community.topic
         }
 
     companion object {
+        /**
+         * 1 topic, 2 journal, 3 council. The name tells the type a community was made with, `type_id` the one it has now:
+         * its admins can change it.
+         */
+        private fun typeId(name: String, id: Int?): Int =
+            listOf(id, name.removePrefix("hive-").take(1).toIntOrNull()).firstOrNull { it in 1..3 } ?: 1
+
         fun fromJson(element: JsonElement?): Community? {
             val o = element.obj() ?: return null
             val name = o.str("name")?.takeIf { it.isNotBlank() } ?: return null
@@ -139,7 +146,7 @@ data class Community(
                 subscribers = o.long("subscribers") ?: 0,
                 numAuthors = o.long("num_authors") ?: 0,
                 numPending = o.long("num_pending") ?: 0,
-                typeId = o.int("type_id") ?: 1,
+                typeId = typeId(name, o.int("type_id")),
                 createdAt = o.string("created_at"),
                 team = o["team"].arr().orEmpty().mapNotNull(::teamRow),
                 admins = o["admins"].arr().orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },

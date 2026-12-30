@@ -66,6 +66,17 @@ class CommunityApiTest {
         assertEquals("Topic", c.type)
     }
 
+    /** The admins of a community can change its type; its name keeps the one it was made with. */
+    @Test
+    fun theTypeOfACommunityIsTheOneItHasNow() {
+        fun type(name: String, id: String) = Community.fromJson(Json.parseToJsonElement("""{"name":"$name"$id}"""))!!.type
+        assertEquals("Topic", type("hive-300001", ""","type_id":1"""))
+        assertEquals("Council", type("hive-200001", ""","type_id":3"""))
+        assertEquals("Journal", type("hive-100001", ""","type_id":2"""))
+        // only the name is known
+        assertEquals(listOf("Topic", "Journal", "Council", "Topic"), listOf("hive-100001", "hive-200001", "hive-300001", "square").map { type(it, "") })
+    }
+
     @Test
     fun roleOfAnAccountInACommunity() = runTest {
         val (api, t) = api(mapOf("bridge.get_community_context" to """{"role":"mod","subscribed":true,"title":""}"""))
