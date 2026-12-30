@@ -50,7 +50,7 @@ final class OwnerKeyUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.staticTexts.containing(NSPredicate(format: "label CONTAINS '@spike-alice'")).firstMatch.exists)
     }
 
-    func testASheetPulledDownIsLaterAndTheNextStartAsksAgain() {
+    func testASheetPulledDownIsLaterAlsoForTheNextStart() {
         let app = launch("shown")
         XCTAssertTrue(value(app).waitForExistence(timeout: 20))
         let title = app.staticTexts["owner-key-title"]
@@ -63,6 +63,16 @@ final class OwnerKeyUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-fakeData", "YES", "-keepFakeStore", "YES", "-homeFilter", "trending"]
         app.launch()
+        XCTAssertTrue(app.buttons["account-menu"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["owner-key-later"].waitForExistence(timeout: 5), "not for a week")
+        // the key is still there: a sign-out names it, and called off it asks at once
+        app.buttons["account-menu"].tap()
+        XCTAssertTrue(app.buttons["menu-logout"].waitForExistence(timeout: 5))
+        app.buttons["menu-logout"].tap()
+        let logout = app.alerts["Are you sure you want to logout?"]
+        XCTAssertTrue(logout.waitForExistence(timeout: 5))
+        XCTAssertTrue(logout.staticTexts.containing(NSPredicate(format: "label CONTAINS 'the owner key of @spike-alice'")).firstMatch.exists)
+        logout.buttons["Cancel"].firstMatch.tap()
         isAsked(app, "asked again")
     }
 
