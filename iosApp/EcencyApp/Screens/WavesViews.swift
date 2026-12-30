@@ -89,7 +89,7 @@ struct WavesTabView: View {
                         })
             ZStack(alignment: .bottomTrailing) {
                 if state.showsShorts {
-                    ShortsReelsView(shorts: store.shorts())
+                    ShortsReelsView(shorts: store.shorts(), scrollTop: scrollTop)
                 } else {
                     VStack(spacing: 0) {
                         if let tag = state.activeTag, state.selected == WavesTab.companion.FOR_YOU {
@@ -892,6 +892,8 @@ enum ReelPlayers {
 /// lock take the view (or the focus) away, which tears the player down.
 struct ShortsReelsView: View {
     @ObservedObject var shorts: Observed<ShortsState>
+    /// Counts the taps on the Shorts tab while it is open: each goes to the first reel, at once as in RN.
+    var scrollTop = 0
     @EnvironmentObject private var app: AppContainer
     @Environment(\.scenePhase) private var scenePhase
     @State private var position: PostKey?
@@ -947,6 +949,7 @@ struct ShortsReelsView: View {
         }
         .onChange(of: scenePhase) { _, _ in focus() }
         .onChange(of: position) { _, _ in settle(shorts.state) }
+        .onChange(of: scrollTop) { _, _ in position = shorts.state.items.first?.key }
         .onChange(of: [state.items.count, state.hasMorePage ? 1 : 0, state.isRefreshing ? 1 : 0]) { old, new in
             // the page after the last reel is gone: the next reels took its place, or the last one is in view again
             if position == Self.more, new[1] == 0 { position = state.items.prefix(old[0] + 1).last?.key }

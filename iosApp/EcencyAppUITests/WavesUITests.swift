@@ -159,4 +159,29 @@ final class WavesUITests: XCTestCase {
         XCTAssertTrue(element(app, "wave-spike-carol-wave-one").waitForExistence(timeout: 10))
         XCTAssertFalse(element(app, "reel-player").exists)
     }
+
+    /// A reel marked as explicit has no player until it is tapped, and a tap on the open tab goes to the first reel.
+    func testAnExplicitReelIsCoveredAndTheOpenTabGoesToTheFirstReel() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["waves-tab-customise"].waitForExistence(timeout: 20))
+        app.buttons["waves-tab-customise"].tap()
+        XCTAssertTrue(app.buttons["waves-source-shorts"].waitForExistence(timeout: 10))
+        app.buttons["waves-source-shorts"].tap()
+        app.buttons["waves-picker-done"].tap()
+        XCTAssertTrue(app.buttons["waves-tab-SHORTS"].waitForExistence(timeout: 10))
+        app.buttons["waves-tab-SHORTS"].tap()
+        XCTAssertTrue(element(app, "reel-player").waitForExistence(timeout: 15))
+        element(app, "shorts").swipeUp()
+        let cover = app.buttons["reel-nsfw"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "reel-player").waitForNonExistence(timeout: 10), "a covered reel does not play")
+        cover.tap()
+        func plays(_ reel: String) -> Bool {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'reel-player' AND label ENDSWITH %@", reel)).firstMatch
+                .waitForExistence(timeout: 15)
+        }
+        XCTAssertTrue(plays("clip-two"))
+        app.buttons["waves-tab-SHORTS"].tap()
+        XCTAssertTrue(plays("clip-one"))
+    }
 }

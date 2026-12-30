@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -174,7 +175,10 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
     val user by rememberUpdatedState(username)
     val feedx = LocalFeedx.current
 
-    fun listState(key: String) = entry.get("waves:list:$key") { LazyListState() }
+    // one key for the list and for the tap on its open tab
+    fun listState() = entry.get("waves:list:${tabs.feedKey}:${tabs.activeTag.orEmpty()}") { LazyListState() }
+    // counts the taps on the Shorts tab while it is open
+    var shortsTop by remember { mutableIntStateOf(0) }
     fun compose(text: String?) = ui.requireLogin {
         composer = env.waves.composer().also { c ->
             text?.takeIf { it.isNotEmpty() }?.let(c::prefill)
@@ -246,7 +250,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
             onTab = { key ->
                 when (model.select(key)) {
                     WavesTabTap.NEEDS_LOGIN -> ui.login()
-                    WavesTabTap.SCROLL_TO_TOP -> scope.launch { listState(tabs.feedKey).scrollToItem(0) }
+                    WavesTabTap.SCROLL_TO_TOP -> if (tabs.showsShorts) shortsTop++ else scope.launch { listState().scrollToItem(0) }
                     WavesTabTap.SELECTED -> Unit
                 }
             },
@@ -257,7 +261,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tabs.showsShorts) {
-                ShortsReels(env, model.shorts(), actions, onReply = { post -> ui.requireLogin { feedx?.handle(PostMenuEffect.Reply(post), post.key) } })
+                ShortsReels(env, model.shorts(), actions, onReply = { post -> ui.requireLogin { feedx?.handle(PostMenuEffect.Reply(post), post.key) } }, top = shortsTop)
             } else {
                 Column(Modifier.fillMaxSize()) {
                     tabs.activeTag?.takeIf { tabs.selected == WavesTab.FOR_YOU }?.let { tag ->
@@ -277,7 +281,7 @@ fun WavesTabScreen(env: AppEnvironment, entry: StackEntry, username: String?, no
                     val feed = remember(key, tabs.activeTag, username) { model.feed(key) }
                     if (feed != null) {
                         androidx.compose.runtime.key(key, tabs.activeTag) {
-                            WavesList(env, feed, listState("$key:${tabs.activeTag.orEmpty()}"), env.votes.state, now, actions, body, ui, onLogin = ui.login, speakPlayers = entry.get("speakPlayers") { SpeakPlayers() })
+                            WavesList(env, feed, listState(), env.votes.state, now, actions, body, ui, onLogin = ui.login, speakPlayers = entry.get("speakPlayers") { SpeakPlayers() })
                         }
                     }
                 }
@@ -886,7 +890,14 @@ fun WaveComposerSheet(env: AppEnvironment, model: WaveComposeModel, tools: OpenS
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, onReply: (Post) -> Unit) {
+fun ShortsReels(
+    env: AppEnvironment,
+    model: ShortsModel,
+    actions: FeedActions,
+    onReply: (Post) -> Unit,
+    /** Counts the taps on the Shorts tab while it is open: each goes to the first reel, at once as in RN. */
+    top: Int = 0,
+) {
     val state by model.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
@@ -897,7 +908,10 @@ fun ShortsReels(env: AppEnvironment, model: ShortsModel, actions: FeedActions, o
         onDispose { model.setFocused(false) }
     }
     // a page after the last reel while the next ones load, or to ask for them again
-    val pager = rememberPagerState { state.items.size + if (state.hasMorePage) 1 else 0 }
+    // back on this tab the reel that was in view is again
+    val pager = rememberPagerState(initialPage = state.items.indexOfFirst { it.key == state.activeKey }.coerceAtLeast(0)) { state.items.size + if (state.hasMorePage) 1 else 0 }
+    val shownAt = remember { top }
+    LaunchedEffect(top) { if (top != shownAt) pager.scrollToPage(0) }
     LaunchedEffect(pager.settledPage, state.items) { model.setActive(state.items.getOrNull(pager.settledPage)?.key) }
     // hasMorePage: after an error a refresh may be over before it was ever drawn, and nothing else has changed then
     LaunchedEffect(pager.settledPage, state.pages, state.items.size, state.isRefreshing, state.hasMorePage) {

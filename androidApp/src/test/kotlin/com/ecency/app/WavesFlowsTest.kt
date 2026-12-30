@@ -705,6 +705,40 @@ class WavesFlowsTest {
         assertFalse(exists("retry"))
     }
 
+    /** RN: a tap on the tab that is open goes to its newest wave. */
+    @Test
+    fun aSecondTapOnAWavesTabGoesToItsTop() {
+        feedOverride = (listOf(row("alice", "w1")) + (2..18).map { row("bob", "w$it") }).joinToString(",", "[", "]")
+        launch()
+        openWaves()
+        compose.onNodeWithTag("wavesList").performTouchInput { repeat(3) { swipeUp() } }
+        compose.await("the first wave is out of view") { !exists("wave:alice/w1") }
+        click("waves:tab:for-you")
+        compose.await("the first wave is in view again", boundMillis = 15_000) { exists("wave:alice/w1") }
+    }
+
+    /** The reels stay where they were while another screen shows; a tap on their open tab goes to the first one. */
+    @Test
+    fun theReelsKeepTheirPlaceUntilTheirTabIsTappedAgain() {
+        openReels()
+        nextReel()
+        compose.await("the second reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        click("waves:tab:for-you")
+        waitFor("wave:alice/w1")
+        click("waves:tab:container:shorts")
+        waitFor("shorts")
+        compose.await("the second reel plays again", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        click("waves:tab:container:shorts")
+        compose.await("the first reel plays", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s1") }
+        // that tap was for then: leaving and coming back keeps the place as before
+        nextReel()
+        compose.await("the second reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+        compose.onNodeWithTag("bottomTab:FEED").performClick()
+        compose.await("nothing plays") { playing.isEmpty() }
+        compose.onNodeWithTag("bottomTab:WAVES").performClick()
+        compose.await("the second reel plays again", boundMillis = 15_000) { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
+    }
+
     /** "Always warn", the default: a reel its author marked as explicit shows neither picture nor video until it is tapped. */
     @Test
     fun anExplicitReelIsCoveredUntilItIsTapped() {
