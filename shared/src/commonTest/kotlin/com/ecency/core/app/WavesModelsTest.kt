@@ -119,7 +119,7 @@ class WavesModelsTest {
                 else -> FakeTransport.result(req, "null")
             }
             "database_api.find_comments" -> TestApp.commentAsked(req).let { (a, l) ->
-                TestApp.comments(req, onChainBody?.let { body -> """{"author":"$a","permlink":"$l","body":${Json.encodeToString(body)}}""" })
+                TestApp.comments(req, onChainBody?.let { body -> """{"author":"$a","permlink":"$l","parent_author":"ecency.waves","parent_permlink":"waves-20261006","body":${Json.encodeToString(body)}}""" })
             }
             "condenser_api.get_following" -> FakeTransport.result(req, "[]")
             "condenser_api.get_accounts" -> FakeTransport.result(req, "[]")
@@ -1084,30 +1084,37 @@ class WavesModelsTest {
         assertTrue(app.reportTypes().isEmpty(), "an edit of the wave that is out earns nothing")
     }
 
-    /** A wave's text is not on the device, so a photo taken for it stays there until the wave is out. */
+    /** The photo's address is kept with the wave from then on; a device that refuses the wave keeps the photo until the wave is out. */
     @Test
-    fun aPhotoStaysOnTheDeviceUntilItsWaveIsOut() = runTest {
-        val app = app(Backend())
-        val storage = InMemoryDraftStorage()
-        app.env.draftStorage = storage
-        signIn(app)
-        app.env.waves.attacher = object : WaveImageAttacher {
-            override suspend fun attach(username: String, source: WaveImageSource): String? = null
-            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
-                taken(PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8))
-                return "https://images.ecency.com/DQm/photo.jpg"
+    fun aPhotoStaysOnTheDeviceUntilItsAddressIsKeptWithTheWave() = runTest {
+        for (refused in listOf(false, true)) {
+            val app = app(Backend())
+            val storage = InMemoryDraftStorage()
+            app.env.draftStorage = object : DraftStorage by storage {
+                override fun write(account: String, slot: String, value: String?) =
+                    if (refused && slot == LocalDrafts.WAVE && value != null) throw IllegalStateException("disk full") else storage.write(account, slot, value)
             }
+            signIn(app)
+            app.env.waves.attacher = object : WaveImageAttacher {
+                override suspend fun attach(username: String, source: WaveImageSource): String? = null
+                override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                    taken(PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8))
+                    return "https://images.ecency.com/DQm/photo.jpg"
+                }
+            }
+            val composer = app.env.waves.composer()
+            composer.setText("Look at this")
+            composer.attach(WaveImageSource.CAMERA)
+            testScheduler.runCurrent()
+            assertEquals("https://images.ecency.com/DQm/photo.jpg", composer.current.imageUrl)
+            assertTrue(storage.values.keys.any { "photo" in it })
+            testScheduler.advanceUntilIdle()
+            assertEquals(refused, storage.values.keys.any { "photo" in it }, storage.values.keys.toString())
+            composer.send()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(composer.current.sent)
+            assertTrue(storage.values.keys.none { "photo" in it }, storage.values.keys.toString())
         }
-        val composer = app.env.waves.composer()
-        composer.setText("Look at this")
-        composer.attach(WaveImageSource.CAMERA)
-        testScheduler.advanceUntilIdle()
-        assertEquals("https://images.ecency.com/DQm/photo.jpg", composer.current.imageUrl)
-        assertTrue(storage.values.keys.any { "photo" in it })
-        composer.send()
-        testScheduler.advanceUntilIdle()
-        assertNotNull(composer.current.sent)
-        assertTrue(storage.values.keys.none { "photo" in it }, storage.values.keys.toString())
     }
 
     /** Another picture is shared into the composer over a photo that waits, and the wave goes out: the photo is still offered. */
@@ -1371,7 +1378,7 @@ class WavesModelsTest {
     }
 
     @Test
-    fun aShareTextNeverOverwritesADraftAndWaitsThroughLogin() = runTest {
+    fun aShareTextNeverReplacesADraftAndWaitsThroughLogin() = runTest {
         val app = app(Backend())
         // signed out: the text stays until someone is signed in
         app.env.waves.openLink("https://ecency.com/waves?text=Shared%20text")
@@ -1384,13 +1391,244 @@ class WavesModelsTest {
         assertEquals("Shared text", composer.current.text)
         assertEquals(1, composer.current.prefillSeq)
         assertNull(app.env.waves.takeComposeText(), "once")
-        // a second link while a draft is there: the draft wins, the editor is not told to change
-        assertFalse(composer.prefill("Another shared text"))
-        assertEquals("Shared text", composer.current.text)
-        assertEquals(1, composer.current.prefillSeq)
+        // a second link while a wave is being written: its text goes after what is there
+        assertTrue(composer.prefill("Another shared text"))
+        assertEquals("Shared text\n\nAnother shared text", composer.current.text)
+        assertEquals(2, composer.current.prefillSeq)
         composer.setText("   ")
         assertTrue(composer.prefill("Now it fits"))
-        assertEquals(2, composer.current.prefillSeq)
+        assertEquals("Now it fits", composer.current.text)
+        assertEquals(3, composer.current.prefillSeq)
+    }
+
+    // ---- the wave being written is kept on the device (RN quickPostModalContent, replyCache) ----
+
+    private val poll = com.ecency.core.editor.PollDraft(title = "Tea or coffee", choices = listOf("tea", "coffee"), endTime = "2036-12-01T00:00:00.000Z", voteChange = true)
+
+    /** The app closed and opened again: another environment over the same device. */
+    private fun TestScope.appOver(storage: DraftStorage, user: String = alice): TestApp = app(Backend()).also {
+        it.env.draftStorage = storage
+        signIn(it, user)
+    }
+
+    private fun TestScope.composer(app: TestApp): WaveComposeModel = app.env.waves.composer().also { testScheduler.advanceUntilIdle() }
+
+    @Test
+    fun aWaveBeingWrittenIsThereAfterTheAppWasClosed() = runTest {
+        val storage = InMemoryDraftStorage()
+        val first = composer(appOver(storage))
+        first.setText("Half a wave")
+        first.pickUploaded("https://images.ecency.com/DQm/one.jpg")
+        first.setPoll(poll)
+        testScheduler.advanceUntilIdle()
+
+        val second = composer(appOver(storage))
+        assertEquals("Half a wave", second.current.text)
+        assertEquals("https://images.ecency.com/DQm/one.jpg", second.current.imageUrl)
+        assertEquals(poll, second.current.poll)
+        assertEquals(1, second.current.prefillSeq, "the iPhone's own text field takes it")
+        assertTrue(second.current.publishEnabled)
+        // a video, and what was taken off is gone
+        second.removeImage()
+        second.setPoll(null)
+        second.setVideoEmbed("https://play.3speak.tv/embed?v=spike-voter/abcd1234")
+        testScheduler.advanceUntilIdle()
+        val third = composer(appOver(storage))
+        assertEquals("https://play.3speak.tv/embed?v=spike-voter/abcd1234", third.current.videoEmbedUrl)
+        assertNull(third.current.videoThumbUrl)
+        assertNull(third.current.imageUrl)
+        assertNull(third.current.poll)
+        // emptied by its writer: nothing is kept
+        third.removeVideo()
+        third.setText("")
+        testScheduler.advanceUntilIdle()
+        assertTrue(storage.values.isEmpty(), storage.values.keys.toString())
+    }
+
+    /** What is typed and taken back within a moment, and what an assistant wrote, is kept as it stands. */
+    @Test
+    fun theLastWordsOfAWaveAreTheOnesThatAreKept() = runTest {
+        val storage = InMemoryDraftStorage()
+        val app = appOver(storage)
+        val composer = composer(app)
+        suspend fun kept() = app.env.localDrafts.load(alice, LocalDrafts.WAVE)?.body
+        composer.setText("One")
+        testScheduler.advanceUntilIdle()
+        assertEquals("One", kept())
+        composer.setText("One two")
+        testScheduler.advanceTimeBy(EditorModel.LOCAL_SAVE_DELAY_MILLIS / 2)
+        composer.setText("One")
+        testScheduler.advanceUntilIdle()
+        assertEquals("One", kept())
+        assertTrue(composer.applyAiResult("improve", "One, better", emptyList()))
+        testScheduler.advanceUntilIdle()
+        assertEquals("One, better", kept())
+    }
+
+    @Test
+    fun aWaveBeingWrittenIsItsOwnersAloneAndGoesWithThem() = runTest {
+        val storage = InMemoryDraftStorage()
+        val app = appOver(storage)
+        composer(app).setText("Written by alice")
+        testScheduler.advanceUntilIdle()
+        switchTo(app, bob)
+        testScheduler.advanceUntilIdle()
+        val bobs = composer(app)
+        assertEquals("", bobs.current.text)
+        bobs.setText("Written by bob")
+        testScheduler.advanceUntilIdle()
+        switchTo(app, alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Written by alice", composer(app).current.text)
+        // signed out: hers goes, his stays
+        app.env.session.logout(alice)
+        testScheduler.advanceUntilIdle()
+        assertEquals(bob, app.env.session.current.username)
+        assertEquals("Written by bob", composer(app).current.text)
+        assertTrue(storage.values.keys.none { "/$alice/" in it }, storage.values.keys.toString())
+        // the wipe takes everybody's
+        app.env.resetAfterWipe()
+        testScheduler.advanceUntilIdle()
+        assertTrue(storage.values.isEmpty(), storage.values.keys.toString())
+    }
+
+    @Test
+    fun aSentWaveLeavesNothingBehind() = runTest {
+        val storage = InMemoryDraftStorage()
+        val app = appOver(storage)
+        val composer = composer(app)
+        composer.setText("On its way out, long enough")
+        // sent before it was kept, and after
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertTrue(storage.values.isEmpty(), storage.values.keys.toString())
+        assertEquals("", composer(app).current.text)
+        val next = composer(app)
+        next.setText("Another one, long enough")
+        testScheduler.advanceUntilIdle()
+        next.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(next.current.sent)
+        assertTrue(storage.values.isEmpty(), storage.values.keys.toString())
+        assertEquals("", composer(appOver(storage)).current.text)
+    }
+
+    /** The answer to a wave got lost and the app was closed: sent again after it was opened, the wave that is out is found. */
+    @Test
+    fun aWaveThatIsOutIsNotPostedAgainAfterTheAppWasClosed() = runTest {
+        val storage = InMemoryDraftStorage()
+        val app = appOver(storage)
+        val text = "Out already, although nobody said so"
+        rejectBroadcast = true
+        val composer = composer(app)
+        composer.setText(text)
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.error)
+        val permlink = broadcastOps(app)[0].jsonArray[1].jsonObject.getValue("permlink").jsonPrimitive.content
+
+        // the day's container is another one by now
+        rejectBroadcast = false
+        bridgePosts = mapOf("waves-20261006" to containers.getValue("ecency.waves"))
+        containers = mapOf("ecency.waves" to """{"author":"ecency.waves","permlink":"waves-next-day","json_metadata":{}}""")
+        onChainBody = text
+        val later = appOver(storage)
+        // however long the text waited
+        later.now = app.now + 3 * PendingPublish.MAX_AGE_MILLIS
+        val again = composer(later)
+        assertEquals(text, again.current.text)
+        again.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, later.broadcasts().size)
+        assertEquals(PostKey(alice, permlink), again.current.sent)
+        assertTrue(storage.values.isEmpty(), storage.values.keys.toString())
+    }
+
+    /** As the one before, with a poll that ended meanwhile: the wave is out, so nothing is refused. */
+    @Test
+    fun anEndedPollDoesNotHoldBackAWaveThatIsOut() = runTest {
+        val storage = InMemoryDraftStorage()
+        val app = appOver(storage)
+        val text = "Which one, tea or coffee?"
+        val ends = com.ecency.core.api.wallet.WalletHistory.isoOfMillis(app.now + 60_000)
+        rejectBroadcast = true
+        val composer = composer(app)
+        composer.setText(text)
+        composer.setPoll(poll.copy(endTime = ends))
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        rejectBroadcast = false
+        bridgePosts = mapOf("waves-20261006" to containers.getValue("ecency.waves"))
+        onChainBody = text
+        val later = appOver(storage)
+        later.now = app.now + 120_000
+        val again = composer(later)
+        again.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(again.current.sent)
+        assertEquals(0, later.broadcasts().size)
+    }
+
+    /** A wave that never got through goes out after the app was opened again, once, and so does another text in its place. */
+    @Test
+    fun aWaveThatIsNotOutIsSentAfterTheAppWasClosed() = runTest {
+        for (text in listOf("Not out yet, long enough", "Written anew, long enough")) {
+            val storage = InMemoryDraftStorage()
+            rejectBroadcast = true
+            composer(appOver(storage)).apply { setText("Not out yet, long enough"); send() }
+            testScheduler.advanceUntilIdle()
+            rejectBroadcast = false
+            val later = appOver(storage)
+            val again = composer(later)
+            again.setText(text)
+            again.send()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(again.current.sent)
+            assertEquals(1, later.broadcasts().size)
+            assertEquals(text, broadcastOps(later)[0].jsonArray[1].jsonObject.getValue("body").jsonPrimitive.content)
+        }
+    }
+
+    /** The app stayed open: a wave that is not out goes where the waves of the day are that it is sent on. */
+    @Test
+    fun aWaveSentAgainDaysLaterGoesIntoTheNewestContainer() = runTest {
+        val app = appOver(InMemoryDraftStorage())
+        val composer = composer(app)
+        composer.setText("Not out yet, long enough")
+        rejectBroadcast = true
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.error)
+        rejectBroadcast = false
+        app.now += PendingPublish.MAX_AGE_MILLIS + 1
+        containers = mapOf("ecency.waves" to """{"author":"ecency.waves","permlink":"waves-next-day","json_metadata":{}}""")
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertEquals("waves-next-day", broadcastOps(app)[0].jsonArray[1].jsonObject.getValue("parent_permlink").jsonPrimitive.content)
+    }
+
+    /** A share opens the app: the wave that was being written is read after its text came, and neither is lost. */
+    @Test
+    fun aShareIntoAClosedAppGoesAfterTheWaveBeingWritten() = runTest {
+        val storage = InMemoryDraftStorage()
+        val first = composer(appOver(storage))
+        first.setText("Half a wave")
+        first.pickUploaded("https://images.ecency.com/DQm/one.jpg")
+        testScheduler.advanceUntilIdle()
+        val app = appOver(storage)
+        app.env.imageHost = "https://images.example"
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, _, _ -> HttpResult(200, """{"url":"https://images.example/DQm/shared.jpg"}""") }
+        val composer = app.env.waves.composer()
+        assertTrue(composer.prefill("A shared text"))
+        testScheduler.advanceUntilIdle()
+        assertEquals("Half a wave\n\nA shared text", composer.current.text)
+        assertEquals("https://images.ecency.com/DQm/one.jpg", composer.current.imageUrl)
+        // a shared picture is the wave's one picture, as in RN
+        composer.attachPrepared(PickedImage(ByteArray(10), "shared.jpg", "image/jpeg", 12, 8))
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.example/DQm/shared.jpg", composer.current.imageUrl)
     }
 
     @Test

@@ -252,6 +252,7 @@ fun androidx.compose.foundation.layout.BoxScope.ScrollTopFab(visible: Boolean, d
 fun FeedWavesCard(env: com.ecency.core.app.AppEnvironment, entry: StackEntry, username: String, onCheckIn: () -> Unit) {
     val openComposer = remember(entry) { entry.get("feed:composer") { OpenComposer<com.ecency.core.app.WaveComposeModel>() } }
     var composer by openComposer
+    ReopenWaveComposer(env, openComposer, username)
     val lock by env.appLock.state.collectAsState()
     androidx.compose.runtime.LaunchedEffect(username, lock.hidesContent) {
         if (!lock.hidesContent) {

@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
@@ -517,7 +518,7 @@ class WavesFlowsTest {
     }
 
     @Test
-    fun aShareLinkOpensTheComposerAfterLoginAndNeverOverwritesADraft() {
+    fun aShareLinkOpensTheComposerAfterLoginAndNeverReplacesADraft() {
         launch()
         openWaves()
         // signed out: the reader is sent to log in, the text waits
@@ -532,10 +533,10 @@ class WavesFlowsTest {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         pump { exists("waveComposer") }
         assertEquals("Shared from a link", env.waves.composer().current.text)
-        // another link while that draft is there: the draft stays
+        // another link while that draft is there: its text goes after it
         compose.runOnUiThread { env.waves.openLink("https://ecency.com/waves?text=Second") }
         pump { env.waves.pendingComposeText == null }
-        assertEquals("Shared from a link", env.waves.composer().current.text)
+        assertEquals("Shared from a link\n\nSecond", env.waves.composer().current.text)
     }
 
     @Test
@@ -699,6 +700,91 @@ class WavesFlowsTest {
         click("retry")
         compose.await("the last reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
         assertFalse(exists("retry"))
+    }
+
+    // ---- the system ends the app while a wave is being written ----
+
+    private var reader = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    /** Its stack entry and account are remembered, not saved: a new process starts without them. */
+    @Composable
+    private fun WavesTab() = EcencyTheme(dark = false) {
+        val entry = androidx.compose.runtime.remember { com.ecency.app.ui.StackEntry(0, null) }
+        reader = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }
+        com.ecency.app.ui.WavesTabScreen(
+            env, entry, reader.value, 0, FeedActions({}, {}, {}, {}),
+            com.ecency.app.ui.WavesUi(com.ecency.app.render.PostActions(), login = {}, requireLogin = { it() }, push = {}),
+        )
+    }
+
+    /** The screen in a new process: only what was saved with the activity is left, and the account is read a moment later. */
+    private fun androidx.compose.ui.test.junit4.StateRestorationTester.inANewProcess() {
+        val account = reader.value
+        emulateSavedInstanceStateRestore()
+        waitFor("wavesScreen")
+        compose.waitForIdle()
+        assertFalse("nobody is signed in yet", exists("waveComposer"))
+        reader.value = account
+    }
+
+    @Test
+    fun aWaveComposerThatWasOpenOpensAgainAfterTheSystemEndedTheApp() {
+        node.signIn()
+        env.session.start()
+        compose.await("signed in") { env.session.current.username == "tester" }
+        val app = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        app.setContent { WavesTab() }
+        waitFor("createFab")
+        reader.value = "tester"
+        compose.waitForIdle()
+        click("createFab")
+        waitFor("waveComposer")
+        app.inANewProcess()
+        compose.await("the composer is open again", boundMillis = 15_000) { exists("waveComposer") }
+        // closed by its writer: it stays closed
+        click("waveClose")
+        waitGone("waveComposer")
+        app.inANewProcess()
+        waitFor("createFab")
+        compose.waitForIdle()
+        assertFalse(exists("waveComposer"))
+        // open while another account comes back: not theirs
+        click("createFab")
+        waitFor("waveComposer")
+        reader.value = "someone"
+        waitGone("waveComposer")
+    }
+
+    /** The camera app often pushes this one out of memory: the photo it took is in the wave all the same. */
+    @Test
+    fun aPhotoTakenForAWaveArrivesInANewProcess() {
+        node.signIn()
+        env.imageHost = "https://images.example"
+        env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, _, _ -> HttpResult(200, """{"url":"https://images.example/DQm/photo.jpg"}""") }
+        com.ecency.core.app.WaveUploadAttacher.install(env)
+        env.session.start()
+        compose.await("signed in") { env.session.current.username == "tester" }
+        val context = compose.activity.applicationContext as android.app.Application
+        org.robolectric.Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.CAMERA)
+        val app = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        app.setContent { WavesTab() }
+        waitFor("createFab")
+        reader.value = "tester"
+        compose.waitForIdle()
+        click("createFab")
+        waitFor("waveComposer")
+        compose.runOnUiThread { env.waves.composer().attach(com.ecency.core.app.WaveImageSource.CAMERA) }
+        val activity = org.robolectric.Shadows.shadowOf(compose.activity)
+        var camera: android.content.Intent? = null
+        compose.await("the camera opens") { camera = camera ?: activity.nextStartedActivityForResult?.intent; camera != null }
+        val photo = EditorImages.captureFile(context, androidx.core.content.IntentCompat.getParcelableExtra(camera!!, android.provider.MediaStore.EXTRA_OUTPUT, android.net.Uri::class.java)!!)!!
+        photo.parentFile!!.mkdirs()
+        photo.outputStream().use { android.graphics.Bitmap.createBitmap(160, 120, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        app.inANewProcess()
+        waitFor("waveComposer")
+        compose.runOnUiThread { activity.receiveResult(camera, android.app.Activity.RESULT_OK, null) }
+        compose.await("the photo is in the wave", boundMillis = 15_000) { env.waves.composer().current.imageUrl == "https://images.example/DQm/photo.jpg" }
+        assertFalse("no copy stays in the camera's folder", photo.exists())
     }
 
     @Test

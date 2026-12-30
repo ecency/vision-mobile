@@ -14,16 +14,25 @@ import com.ecency.core.api.waves.Waves
 import com.ecency.core.api.waves.WavesApi
 import com.ecency.core.api.waves.WavesFeedParams
 import com.ecency.core.api.waves.WavesPager
+import com.ecency.core.editor.PollDraft
+import com.ecency.core.editor.VideoThumb
 import com.ecency.core.hive.ChainTime
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlin.coroutines.cancellation.CancellationException
@@ -126,7 +135,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
         val offer = Offer(open)
         offers += offer
         return WavePickerOffer(
-            picked = { prepare -> if (openedBy === offer) waiting?.complete(prepare) },
+            picked = { prepare -> openedBy === offer && waiting?.complete(prepare) == true },
             withdraw = {
                 offers.remove(offer)
                 if (openedBy === offer) picked(null)
@@ -166,9 +175,7 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
                 openedBy = null
             }
         }
-        val image = prepare?.invoke() ?: return null
-        if (source == WaveImageSource.CAMERA) taken(image)
-        return ImageUploads.uploadOrKeep(env, username, image)
+        return ArrivedImage(env, prepare ?: return null).attach(username, source, taken)
     }
 
     companion object {
@@ -185,17 +192,34 @@ class WaveUploadAttacher internal constructor(private val env: AppEnvironment) :
     }
 }
 
+/**
+ * A picture that is here already, for a composer's one image attach. Android ends an app in the background when memory is
+ * short, most of all behind the camera: the picture then comes to a composer that never asked for it.
+ */
+internal class ArrivedImage(private val env: AppEnvironment, private val prepare: suspend () -> PickedImage?) : WaveImageAttacher {
+    override suspend fun attach(username: String, source: WaveImageSource): String? = attach(username, source) {}
+
+    override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+        val image = prepare() ?: return null
+        if (source == WaveImageSource.CAMERA) taken(image)
+        return ImageUploads.uploadOrKeep(env, username, image)
+    }
+}
+
 /** One composer's picker offer ([WaveUploadAttacher.offerPicker]). Main thread. */
-class WavePickerOffer internal constructor(private val picked: ((suspend () -> PickedImage?)?) -> Unit, private val withdraw: () -> Unit) {
+class WavePickerOffer internal constructor(private val picked: ((suspend () -> PickedImage?)?) -> Boolean, private val withdraw: () -> Unit) {
     /** This composer's picker closed: with the prepared image, or null when nothing was picked. */
-    fun picked(image: PickedImage?) = picked.invoke(image?.let { { it } })
+    fun picked(image: PickedImage?) {
+        picked.invoke(image?.let { { it } })
+    }
 
     /**
      * This composer's picker closed with a picture that [prepare] still has to read (null: it could not). It is prepared
      * by the attach, not by the screen: the app lock may take the composer off the screen meanwhile, and a photo from
-     * the camera app exists nowhere else.
+     * the camera app exists nowhere else. False when no pick of this composer waits for it: the one that opened the
+     * picker is gone, and the picture is still to be attached ([WaveComposeModel.attachArrived]).
      */
-    fun chosen(prepare: suspend () -> PickedImage?) = picked.invoke(prepare)
+    fun chosen(prepare: suspend () -> PickedImage?): Boolean = picked.invoke(prepare)
 
     /** The composer left: its picker is no longer offered, and a pick it opened is cancelled. */
     fun withdraw() = withdraw.invoke()
@@ -358,7 +382,7 @@ class WavesService internal constructor(private val env: AppEnvironment) {
     /**
      * The wave composer of the signed-in account: one for the app, so the draft is still there when the sheet
      * is opened again and a send outlives the sheet. A composer never changes hands: after an account change
-     * this returns a new, empty one.
+     * this returns a new one, with that account's own draft ([LocalDrafts.WAVE]).
      */
     fun composer(): WaveComposeModel {
         val user = env.session.current.username
@@ -429,7 +453,7 @@ data class WaveComposeState(
     /** Set after a successful publish; the UI closes the sheet. */
     val sent: PostKey? = null,
     val username: String? = null,
-    /** Bumped when [WaveComposeModel.prefill] replaced the text: a UI that keeps its own editor text takes it then. */
+    /** Bumped when the model changed the text (a share, the kept draft, an assistant): a UI that keeps its own editor text takes it then. */
     val prefillSeq: Int = 0,
     /**
      * RN hasClipboardImage: the clipboard holds an image, so the "Paste image" chip shows. Once the chip was used
@@ -459,7 +483,7 @@ data class WaveComposeState(
     constructor(text: String, imageUrl: String?, isAttaching: Boolean, isSending: Boolean, error: AppError?, errorTitle: String, sent: PostKey?, username: String?) :
         this(text, imageUrl, isAttaching, isSending, error, errorTitle, sent, username, 0)
 
-    /** As [ReplyState.isKept]: the composer is one for the app and keeps what is in it. */
+    /** As [ReplyState.isKept]: the composer is one for the app and keeps what is in it, on the device too. */
     val isKept: Boolean get() = !isAttaching && !isVideoUploading && !isSending && unsentImage == null
 
     /** RN: the video button is off while a video is attached or on its way. */
@@ -496,6 +520,9 @@ data class WaveComposeState(
  *
  * The first [send] of a text fixes the wave (container, permlink, metadata); a failed send keeps it, so a retry
  * broadcasts the same operations again and a key account resends the same transaction.
+ *
+ * What is being written (text, picture, video, poll) is kept on the device under the rules of the reply drafts
+ * ([LocalDrafts.WAVE]: per account, gone with its sign-out, a wipe and the sent wave).
  */
 class WaveComposeModel internal constructor(
     private val env: AppEnvironment,
@@ -569,11 +596,115 @@ class WaveComposeModel internal constructor(
         if (mapped == WaveImageSource.CLIPBOARD) pasteClipboardImage() else attach(mapped)
     }
 
-    /** The attached image when it was taken here: kept on the device until the wave is out, as nothing else of it is. */
+    /** The attached image when it was taken here: it stays on the device until its address is kept with the wave ([store]). */
     private var attachedPhoto: String? = null
 
+    // ---- the wave being written, on the device (RN quickPostModalContent kept it in its replyCache; the rules are the reply composer's) ----
+
+    /** What the device holds, without its time; an empty one: nothing. */
+    private var stored = LocalDraft()
+
+    /** The wave that was sent last and may be out although no answer said so. */
+    private var pending: PendingPublish? = null
+
+    private val storing = Mutex()
+    private var saver: Job? = null
+
+    /** The kept draft was read, or there is none: a send waits for it, and nothing is stored over it before. */
+    private val draftRead = CompletableDeferred<Unit>()
+
     init {
-        scope.launch { offerKept() }
+        scope.launch {
+            try {
+                readDraft()
+            } finally {
+                draftRead.complete(Unit)
+            }
+            if (owner != null) {
+                saver = scope.launch {
+                    // not only the last of many changes: whoever writes on and on loses a moment, not a page
+                    state.map(::draftOf).distinctUntilChanged().conflate().collect {
+                        delay(EditorModel.LOCAL_SAVE_DELAY_MILLIS)
+                        store()
+                    }
+                }
+            }
+            offerKept()
+        }
+    }
+
+    /** The kept draft goes before what came while it was read (a share that opened the app); a picture that came meanwhile is the wave's one. */
+    private suspend fun readDraft() {
+        val local = env.localDrafts.load(owner ?: return, LocalDrafts.WAVE) ?: return
+        stored = local.copy(updated = 0)
+        pending = local.pending
+        if (current.isSending) return
+        val video = local.videoThumbs.firstOrNull()
+        setState { s ->
+            val text = joined(local.body, s.text)
+            s.copy(
+                text = text,
+                prefillSeq = if (text == s.text) s.prefillSeq else s.prefillSeq + 1,
+                imageUrl = s.imageUrl ?: local.replyImage,
+                poll = s.poll ?: local.poll,
+                videoEmbedUrl = s.videoEmbedUrl ?: video?.embedUrl,
+                videoThumbUrl = if (s.videoEmbedUrl != null) s.videoThumbUrl else video?.thumbUrl?.ifEmpty { null },
+            )
+        }
+    }
+
+    /** What of the wave is kept: nothing that is still on its way. */
+    private fun draftOf(s: WaveComposeState) = LocalDraft(
+        body = s.text,
+        poll = s.poll,
+        replyImage = s.imageUrl,
+        videoThumbs = listOfNotNull(s.videoEmbedUrl?.let { VideoThumb(it, s.videoThumbUrl.orEmpty()) }),
+    )
+
+    /** The device holds what the composer shows. A refused write is tried again with the next change. */
+    private suspend fun store() {
+        val user = owner ?: return
+        storing.withLock {
+            val content = draftOf(current)
+            val next = if (content == LocalDraft()) content else content.copy(pending = pending)
+            if (next != stored) {
+                if (next == LocalDraft()) {
+                    env.localDrafts.delete(user, LocalDrafts.WAVE)
+                } else if (!env.localDrafts.save(user, LocalDrafts.WAVE, next.copy(updated = env.nowMillis()))) {
+                    return
+                }
+                stored = next
+            }
+            // the picture's address is on the device now: the photo may go
+            if (next.replyImage != null && next.replyImage == current.imageUrl) {
+                giveUpPhoto(attachedPhoto)
+                attachedPhoto = null
+            }
+        }
+    }
+
+    /** The wave is out: nothing of it stays on the device, and nothing is stored any more. */
+    private suspend fun forgetDraft(user: String) {
+        saver?.cancelAndJoin()
+        storing.withLock { env.localDrafts.delete(user, LocalDrafts.WAVE) }
+        stored = LocalDraft()
+        pending = null
+    }
+
+    /**
+     * The send of exactly this wave that nobody answered, also one from before the app was closed. However long ago: the
+     * text waits as long as the wave is not known to be out.
+     */
+    private fun sentBefore(body: String, poll: PollDraft?): PendingPublish? =
+        pending?.takeIf { hashOf(body, poll) in it.hashes }
+
+    private fun hashOf(body: String, poll: PollDraft?) = PendingPublish.hashOf("", "", WavePublish.pollKey(poll), body)
+
+    /** [text], then [more] in a paragraph of its own; one that is blank gives way to the other. */
+    private fun joined(text: String, more: String): String = when {
+        Js.trim(more).isEmpty() -> text
+        Js.trim(text).isEmpty() -> more
+        else -> "$text\n\n$more"
     }
 
     /**
@@ -667,16 +798,18 @@ class WaveComposeModel internal constructor(
 
     fun removeVideo() = setVideoEmbed(null)
 
-    fun setText(text: String) = setState { it.copy(text = text, sent = null) }
+    fun setText(text: String) = setState { if (it.text == text) it else it.copy(text = text, sent = null) }
 
     /**
-     * RN share link and share sheet: the composer opens with this text. A draft the user already has is never
-     * overwritten: with any text or image in the composer the prefill is ignored (false).
+     * RN share link and share sheet: the composer opens with this text. It goes after a draft that is there (kept on
+     * the device, it may be one of days ago), so neither is lost. False while the wave is on its way.
      */
     fun prefill(text: String): Boolean {
-        val s = current
-        if (s.isSending || Js.trim(s.text).isNotEmpty() || s.imageUrl != null || s.videoEmbedUrl != null) return false
-        setState { it.copy(text = text, sent = null, prefillSeq = it.prefillSeq + 1) }
+        if (current.isSending) return false
+        setState {
+            val next = joined(it.text, text)
+            if (next == it.text) it else it.copy(text = next, sent = null, prefillSeq = it.prefillSeq + 1)
+        }
         return true
     }
 
@@ -729,7 +862,7 @@ class WaveComposeModel internal constructor(
     fun retryImage() {
         val image = current.unsentImage ?: return
         if (current.isAttaching || current.isSending || refuseOtherAccount()) return
-        upload(image, replaces = true)
+        upload(image)
     }
 
     private fun refuseOtherAccount(): Boolean {
@@ -739,11 +872,15 @@ class WaveComposeModel internal constructor(
     }
 
     /** RN image button: pick, upload, attach one image. */
-    fun attach(source: WaveImageSource) {
+    fun attach(source: WaveImageSource) = attach(source, env.waves.attacher)
+
+    /** A picture picked or taken for this wave whose picker's composer is gone ([WavePickerOffer.chosen]): attached all the same. */
+    fun attachArrived(source: WaveImageSource, prepare: suspend () -> PickedImage?) = attach(source, ArrivedImage(env, prepare))
+
+    private fun attach(source: WaveImageSource, attacher: WaveImageAttacher?) {
         val s = current
         if (s.isAttaching || s.isSending) return
         if (refuseOtherAccount()) return
-        val attacher = env.waves.attacher
         if (attacher == null) {
             setState { it.copy(error = AppError(ErrorKind.INVALID_INPUT, NO_UPLOAD, false), errorTitle = SOMETHING_WRONG) }
             return
@@ -789,23 +926,22 @@ class WaveComposeModel internal constructor(
 
     /**
      * A shared image ([ShareModel]), prepared by the platform like a picked one (metadata stripped, resized):
-     * uploaded for [owner] and attached, unless an image or a video is already there or a send runs.
+     * uploaded for [owner], it takes the place of an image that is there (RN), unless a video is or a send runs.
      */
     fun attachPrepared(image: PickedImage) {
         val s = current
-        if (s.isAttaching || s.isSending || s.imageUrl != null || s.videoEmbedUrl != null) return
+        if (s.isAttaching || s.isSending || s.videoEmbedUrl != null) return
         if (refuseOtherAccount()) return
-        upload(image, replaces = false)
+        upload(image)
     }
 
-    private fun upload(image: PickedImage, replaces: Boolean) {
+    private fun upload(image: PickedImage) {
         val user = owner ?: return
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
             try {
                 env.keptPhotos.keep(user, image) { PAID_SCOPE }
-                val url = ImageUploads.uploadOrKeep(env, user, image)
-                if (replaces || current.imageUrl == null) attached(url, image.kept) else setState { it.copy(isAttaching = false) }
+                attached(ImageUploads.uploadOrKeep(env, user, image), image.kept)
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
@@ -830,10 +966,10 @@ class WaveComposeModel internal constructor(
             setState { it.copy(error = AppError(ErrorKind.INVALID_INPUT, L.native.waveCompose.writeSomethingFirst, false), errorTitle = SOMETHING_WRONG) }
             return
         }
-        // a poll that is over already takes no votes; a wave that may be out already ([attempted]) is looked for first
+        // a poll that is over already takes no votes; a wave that may be out already is looked for first
         fun pollIsOver() = state.poll?.isOverAt(env.nowMillis()) == true
         fun refusePoll() = setState { it.copy(isSending = false, error = AppError(ErrorKind.INVALID_INPUT, L.native.ui.editor.pollEndedBody, false), errorTitle = SOMETHING_WRONG) }
-        if (!attempted && pollIsOver()) {
+        if (!attempted && sentBefore(body, state.poll) == null && pollIsOver()) {
             refusePoll()
             return
         }
@@ -843,8 +979,9 @@ class WaveComposeModel internal constructor(
         val authorityRetry = authority.takeRetry()
         scope.launch {
             try {
+                draftRead.await()
                 val container = try {
-                    containerFor(body)
+                    containerFor(author, body, state.poll)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -863,6 +1000,9 @@ class WaveComposeModel internal constructor(
                 }
                 attempted = true
                 if (onChain != body) {
+                    // on the device before it is sent: opened again after a lost answer, the app looks for it first
+                    pending = PendingPublish(wave.permlink, listOf(hashOf(body, state.poll)), env.nowMillis())
+                    store()
                     val operations = if (onChain == null) wave.operations else wave.operations.filterNot { it is com.ecency.core.hive.CommentOptions }
                     // the same draft gives the same operations, so a key account's retry resends the same transaction
                     val signed = env.signing.broadcast(author, JsonArray(operations.map(OperationJson::encode)))
@@ -870,6 +1010,7 @@ class WaveComposeModel internal constructor(
                     env.pointActivities.recordBroadcast(author, PointActivity.content(container.author, isUpdate = onChain != null), signed)
                 }
                 val item = localItem(wave, container, body)
+                forgetDraft(author)
                 env.waves.addLocal(author, item)
                 // a wave's permlink is a hash of its text: published again after a delete, it is the deleted copy itself
                 env.api.posts.published(item.key)
@@ -934,9 +1075,17 @@ class WaveComposeModel internal constructor(
         }
     }
 
-    /** The container of the kept draft while the body is unchanged, else the newest one. */
-    private suspend fun containerFor(body: String): Post {
-        draftContainer?.let { if (draftBody == body && draft != null && draftPoll == current.poll) return it }
+    /**
+     * The container of the kept draft while the body is unchanged, that of the same wave when it is out from before the
+     * app was closed (its permlink holds the container's: under the newest one it would be another wave), else the newest one.
+     */
+    private suspend fun containerFor(author: String, body: String, poll: PollDraft?): Post {
+        // nor for one of days ago, whose container is no longer read: as after a start, it is looked for and else made anew
+        if (pending?.isFresh(env.nowMillis()) == false) draft = null
+        draftContainer?.let { if (draftBody == body && draft != null && draftPoll == poll) return it }
+        sentBefore(body, poll)?.let { env.api.hive.content(author, it.permlink) }?.let { out ->
+            return env.api.hive.post(out.parentAuthor, out.parentPermlink) ?: Post(author = out.parentAuthor, permlink = out.parentPermlink)
+        }
         return env.waves.latestContainer()
     }
 
@@ -971,7 +1120,7 @@ class WaveComposeModel internal constructor(
             author, container.author, container.permlink, WavePublish.containerTags(container.metadata.rawJson), body, linked, ratios,
             poll = poll, videoThumbs = listOfNotNull(videoThumb),
         ).also {
-            attempted = false
+            attempted = it.permlink == sentBefore(body, poll)?.permlink
             draft = it
             draftBody = body
             draftPoll = poll

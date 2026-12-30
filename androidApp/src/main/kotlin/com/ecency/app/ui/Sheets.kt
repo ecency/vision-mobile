@@ -227,7 +227,7 @@ fun ReplySheet(env: com.ecency.core.app.AppEnvironment, model: ComposeReplyModel
     val sending by rememberUpdatedState(state.isSending)
     LaunchedEffect(state.sent) { if (state.sent != null) onSent() }
     // RN quick reply's image button: the app's pickers behind the shared attach (as the wave composer)
-    (env.waves.attacher as? com.ecency.core.app.WaveUploadAttacher)?.let { WaveImagePickers(env, it) }
+    (env.waves.attacher as? com.ecency.core.app.WaveUploadAttacher)?.let { WaveImagePickers(env, it, model::attachArrived) }
     ClipboardImageWatch(model) { model.setClipboardHasImage(it) }
     var aiSheet by tools
     var uploadsSheet by remember { mutableStateOf(false) }

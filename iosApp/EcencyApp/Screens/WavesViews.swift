@@ -159,7 +159,7 @@ struct WavesTabView: View {
     }
 
     /// RN: ecency.com/waves?text=... opens the composer with the text, once. Signed out, the text waits through the
-    /// login this sends the reader to; a draft already in the composer is kept (the prefill is ignored).
+    /// login this sends the reader to; it goes after a draft that is there.
     private func openShared() {
         guard app.env.waves.pendingComposeText != nil else { return }
         if !session.state.isLoggedIn {
@@ -835,6 +835,8 @@ struct WaveComposerSheet: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { checkClipboard() } }
         .modifier(ImageAttachPickers(attacher: attacher, ui: ui))
         .onAppear {
+            // the kept draft may have been read since this sheet was made
+            if text.isEmpty { text = composer.state.text }
             focused = true
             checkClipboard()
         }
@@ -848,7 +850,7 @@ struct WaveComposerSheet: View {
         }
         .onChange(of: pollSheet) { _, shown in if !shown { model.pollClosed() } }
         .onChange(of: state.sent) { _, sent in if sent != nil { onClose() } }
-        // a share link while the sheet is open: the model took the text, the editor follows
+        // the kept draft was read, or a share came while the sheet is open: the model has the text, the editor follows
         .onChange(of: state.prefillSeq) { _, _ in text = composer.state.text }
         // RN: a publish HiveSigner refused for the missing ecency.app authority offers the grant; closing it is a skip
         .postingAuthorityPrompt(isPresented: state.authorityPrompt, onAnswer: { model.answerAuthorityPrompt(grant: $0) }, onDismiss: { model.answerAuthorityPrompt(grant: false) })

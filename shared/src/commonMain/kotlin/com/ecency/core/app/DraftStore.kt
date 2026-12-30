@@ -513,6 +513,9 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
 
         fun edit(author: String, permlink: String) = "edit:$author/$permlink"
 
+        /** The wave being written ([WaveComposeModel]): one an account. */
+        const val WAVE = "wave"
+
         fun key(account: String, slot: String) = "draft/$account/$slot"
     }
 }

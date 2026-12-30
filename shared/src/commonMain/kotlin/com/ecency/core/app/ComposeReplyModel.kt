@@ -159,6 +159,14 @@ class ComposeReplyModel internal constructor(
         }
     }
 
+    /** A picture picked or taken for this reply whose picker's composer is gone ([WavePickerOffer.chosen]): attached all the same. */
+    fun attachArrived(source: WaveImageSource, prepare: suspend () -> PickedImage?) = attaching { user, _, keep ->
+        ArrivedImage(env, prepare).attach(user, source) { image ->
+            env.keptPhotos.mark(image)
+            keep(image)
+        }
+    }
+
     /** The photo behind [ReplyState.imageUrl], until its address is kept with the draft ([KeptPhotos]); never one that is still on its way. */
     private var attachedPhoto: String? = null
 
