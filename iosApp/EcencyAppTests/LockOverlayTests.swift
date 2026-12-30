@@ -148,6 +148,7 @@ final class LockOverlayTests: XCTestCase {
         defer { toasts.window?.isHidden = true }
         env.ui.toast(text: "Operation successful")
         let shown = try XCTUnwrap(env.ui.current.toast)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1)) // let the message's own watcher render
         XCTAssertTrue(toasts.isShowing)
 
         toasts.overlay.onEvent(.deactivated)
