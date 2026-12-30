@@ -4126,6 +4126,70 @@ class EditorModelTest {
         assertEquals(TextSelection(5), m.current.selection, "the caret is restored")
     }
 
+    private val sharedPoll = PollDraft(title = "Tea?", choices = listOf("Yes", "No"), endTime = "2026-10-20T10:00:00.000Z")
+
+    /** The server's draft "d1" with a share of bob's, a poll and an AI disclosure, and a newer copy of it on the device. */
+    private fun kotlinx.coroutines.test.TestScope.draftWithShares(copyOf: String?): World = World(this).also { w ->
+        val meta = """{"beneficiaries":[{"account":"$user","weight":9000},{"account":"bob","weight":1000}],"poll":${LocalDraft.pollJson(sharedPoll)},"ai_tools":{"writing_edit":true}}"""
+        w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"Server","body":"server body","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":$meta}""").jsonObject
+        w.storage.write(user, LocalDrafts.draft("d1"), LocalDraft(title = "Mine", body = "my newer words", updated = TestApp.NOW, draftId = copyOf).encode())
+    }
+
+    /**
+     * A copy the update brought from the RN app without the draft's shares and poll ([LocalDraft.draftId] is null): both
+     * come from the server's draft with the newer text.
+     */
+    @Test
+    fun aCopyOfTheRnAppKeepsTheServerDraftsSharesAndPoll() = runTest {
+        val ways = mapOf<String, (World) -> EditorModel>(
+            "opened" to { w -> w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1")) },
+            "offered" to { w -> w.newPost(this).also { it.loadRecentDraft() } },
+        )
+        for ((way, how) in ways) {
+            val w = draftWithShares(copyOf = null)
+            val m = how(w)
+            testScheduler.advanceUntilIdle()
+            assertEquals("my newer words", m.current.body, way)
+            assertEquals(listOf(BeneficiaryRoute("bob", 1000)), m.current.beneficiaries, way)
+            assertEquals(sharedPoll, m.current.poll, way)
+            m.setTitle("Mine too")
+            m.saveLocal()
+            val kept = w.app.env.localDrafts.load(user, LocalDrafts.draft("d1"))!!
+            assertEquals(listOf<Any?>(listOf(BeneficiaryRoute("bob", 1000)), sharedPoll, listOf("writing_edit"), "d1"), listOf(kept.beneficiaries, kept.poll, kept.aiTools, kept.draftId), way)
+            m.close()
+            // this app's own copy says what its author chose, also when that is nothing
+            val own = how(draftWithShares(copyOf = "d1"))
+            testScheduler.advanceUntilIdle()
+            assertEquals("my newer words", own.current.body, way)
+            assertEquals(emptyList(), own.current.beneficiaries, way)
+            assertNull(own.current.poll, way)
+            own.close()
+        }
+    }
+
+    /** The server cannot be asked: the load error with Retry, never the text without its shares, which would pay its author alone. */
+    @Test
+    fun aCopyOfTheRnAppWaitsForTheServerDraftsShares() = runTest {
+        val w = draftWithShares(copyOf = null)
+        w.apiDown = true
+        val m = w.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.draftLoadFailed)
+        w.apiDown = false
+        m.retryLoad()
+        testScheduler.advanceUntilIdle()
+        assertEquals("my newer words", m.current.body)
+        assertEquals(listOf(BeneficiaryRoute("bob", 1000)), m.current.beneficiaries)
+        m.close()
+        // the draft is gone from the server: the copy is all there is
+        val gone = draftWithShares(copyOf = null).also { it.drafts.clear() }
+        val alone = gone.newPost(this, EditorArgs(EditorKind.NEW_POST, draftId = "d1"))
+        testScheduler.advanceUntilIdle()
+        assertEquals("my newer words", alone.current.body)
+        assertEquals("d1", alone.current.draftId)
+        alone.close()
+    }
+
     @Test
     fun anEmptyEditorOffersTheMostRecentDraftButNeverATemplate() = runTest {
         val w = World(this)

@@ -15,9 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * The RN editor's unsaved drafts (README "Importing accounts from the RN app"). RN autosaves the editor into the
  * persisted redux `cache.draftsCollection` (in `persist:root`): the new post under `DEFAULT_USER_DRAFT_ID_<username>`,
  * an opened server draft under its id, each `{author, title, body, tags: "a,b", meta: {description, image,
- * rewardType, poll...}, created, updated, expiresAt}` and kept 7 days. RN's old `draft` key (storage.ts
- * `setDraftPost`) has no writer left in RN 3.x and is not read. Reply autosaves (`replyCache`) and the
- * meta parts the editor would have to re-validate (poll, beneficiaries) are not carried over.
+ * rewardType, beneficiaries, poll}, created, updated, expiresAt}` and kept 7 days. RN's old `draft` key (storage.ts
+ * `setDraftPost`) has no writer left in RN 3.x and is not read. Reply autosaves (`replyCache`) are not carried over.
  */
 object LegacyEditorDrafts {
     const val RN_NEW_POST_PREFIX = "DEFAULT_USER_DRAFT_ID_"
@@ -53,6 +52,9 @@ object LegacyEditorDrafts {
                 updated = d.long("updated") ?: 0,
                 reward = meta?.str("rewardType")?.let { key -> RewardType.entries.firstOrNull { it.key == key } },
                 description = meta?.str("description").orEmpty(),
+                beneficiaries = LocalDraft.routesOf(meta, author).ifEmpty { null },
+                poll = meta?.get("poll").obj()?.let(LocalDraft::pollOf),
+                draftId = id.takeIf { slot != LocalDrafts.NEW_POST },
                 thumbUrl = meta?.get("image").arr()?.firstOrNull()?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty(),
             )
             if (draft.hasContent) Entry(author, slot, draft) else null

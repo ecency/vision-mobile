@@ -1,5 +1,7 @@
 package com.ecency.core.app
 
+import com.ecency.core.editor.BeneficiaryRoute
+import com.ecency.core.editor.PollDraft
 import com.ecency.core.editor.RewardType
 import com.ecency.core.legacy.LegacyImportError
 import com.ecency.core.legacy.MapLegacyStorage
@@ -27,7 +29,9 @@ class LegacyEditorDraftsTest {
 
     private val rnDrafts = """{
         "DEFAULT_USER_DRAFT_ID_alice":{"title":"Hello","body":"Body text","tags":"hive,photography","author":"alice",
-            "meta":{"description":"Short","image":["https://images.ecency.com/a.png"],"rewardType":"sp","poll":{"title":"x"}},
+            "meta":{"description":"Short","image":["https://images.ecency.com/a.png"],"rewardType":"sp",
+                "beneficiaries":[{"account":"alice","weight":9000},{"account":"bob","weight":1000}],
+                "poll":{"title":"Tea?","choices":["Yes","No"],"endTime":"2026-10-20T10:00:00.000Z"}},
             "created":${now - 5000},"updated":${now - 1000},"expiresAt":${now + 600000000}},
         "srv-123":{"title":"Server draft","body":"b","tags":"","author":"bob","updated":${now - 2000},"expiresAt":${now + 1}},
         "DEFAULT_USER_DRAFT_ID_carol":{"title":"Old","body":"b","author":"carol","expiresAt":${now - 1}},
@@ -50,8 +54,14 @@ class LegacyEditorDraftsTest {
         assertEquals("Short", alice.description)
         assertEquals("https://images.ecency.com/a.png", alice.thumbUrl)
         assertEquals(RewardType.POWER_UP, alice.reward)
-        assertEquals(null, alice.poll, "poll is not carried over")
-        assertEquals(emptyList(), entries.getValue("bob" to LocalDrafts.draft("srv-123")).draft.tags)
+        assertEquals(listOf(BeneficiaryRoute("bob", 1000)), alice.beneficiaries, "the co-author's share, without the author's own")
+        assertEquals(PollDraft(title = "Tea?", choices = listOf("Yes", "No"), endTime = "2026-10-20T10:00:00.000Z"), alice.poll)
+        assertEquals(null, alice.draftId, "no draft on the server")
+        val bob = entries.getValue("bob" to LocalDrafts.draft("srv-123")).draft
+        assertEquals(emptyList(), bob.tags)
+        assertEquals(null, bob.beneficiaries, "none chosen: the saved support still applies")
+        assertEquals(null, bob.poll)
+        assertEquals("srv-123", bob.draftId, "read with its shares and poll: nothing is taken from the server's copy")
     }
 
     @Test
