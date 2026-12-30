@@ -3172,7 +3172,7 @@
     "account_notice": {
       "manage_keys": "Settings, Manage Authorities",
       "no_signing_key_title": "Sign in again as @{account}",
-      "no_signing_key": "@{account} has no posting or active key stored here. Sign in again with your master password or with a posting or active key, or add a key under {manageKeys} (Import Private).",
+      "no_signing_key_here": "@{account} has no posting or active key stored here. Sign in again with your master password or with a posting or active key, or add a key under {manageKeys} (Import Private).",
       "missing_roles_title": "Some keys were not added",
       "cannot_post": "post, vote or comment",
       "cannot_transfer": "send transfers or change account settings",

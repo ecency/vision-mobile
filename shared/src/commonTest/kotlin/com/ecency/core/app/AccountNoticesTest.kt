@@ -4,6 +4,7 @@ import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthException
 import com.ecency.core.hive.KeyRole
+import com.ecency.core.l10n.L10n
 import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.PinLock
@@ -346,5 +347,18 @@ class AccountNoticesTest {
             AppError.from(AuthException.MissingKey(KeyRole.POSTING), "test.where").message,
         )
         assertTrue(AppError.from(AuthException.MissingKey(KeyRole.ACTIVE), "test.where").message.startsWith("active key is required to perform this transaction"))
+    }
+
+    /** A language whose translation is from before shows no reason that is not true any more. */
+    @Test
+    fun theNoticeAboutMissingKeysGivesNoOldReasonInAnyLanguage() {
+        try {
+            L10n.setLanguage("de-DE")
+            val text = AccountNoticeCopy.noSigningKey("spike-alice")
+            assertTrue("@spike-alice" in text)
+            assertFalse("Owner-Schlüssel" in text, text)
+        } finally {
+            L10n.setLanguage(L10n.SOURCE)
+        }
     }
 }
