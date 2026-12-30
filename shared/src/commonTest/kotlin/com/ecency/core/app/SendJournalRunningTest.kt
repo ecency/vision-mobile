@@ -72,6 +72,27 @@ class SendJournalRunningTest {
         assertTrue(w.env.sendJournal.current.entries.isEmpty())
     }
 
+    /** A pull to refresh and a send that ends in doubt can ask in the same moment. */
+    @Test
+    fun askedTwiceAtOnceTheJournalAsksTheChainOnce() = runTest {
+        val w = world(this)
+        w.env.sendJournal.start()
+        testScheduler.runCurrent()
+        var lookups = 0
+        w.statusAnswer = { lookups++; "\"unknown\"" }
+        w.env.sendJournal.record(w.user, "a1", "transfer", "ab".repeat(20), ChainTime.fromEpochSeconds(w.app.clock() / 1000 + 60))
+        repeat(2) { w.env.sendJournal.recheck() }
+        testScheduler.runCurrent()
+        assertEquals(1, lookups)
+        assertTrue(w.env.sendJournal.current.checking)
+        pass(6_000)
+        assertEquals(2, lookups)
+        w.statusAnswer = { "\"within_reversible_block\"" }
+        pass(20_000)
+        assertFalse(w.env.sendJournal.current.checking)
+        assertEquals(listOf<JournalOutcome?>(JournalOutcome.WENT_THROUGH), w.env.sendJournal.current.entries.map { it.outcome })
+    }
+
     @Test
     fun everyTransactionIsInTheJournalBeforeItLeaves() = runTest {
         val w = world(this)
