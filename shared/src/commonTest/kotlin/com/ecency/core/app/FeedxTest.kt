@@ -1461,6 +1461,28 @@ class FeedxTest {
         model.close()
     }
 
+    /** Tapped and left at once: the tag is followed, and the user reads it. */
+    @Test
+    fun aTagIsFollowedWhenItsScreenIsLeftAtOnce() = runTest {
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/favorite-tags-check") -> HttpResult(200, "false")
+                r.url.endsWith("/private-api/favorite-tags-add") -> HttpResult(200, "{}")
+                else -> null
+            }
+        }
+        signedIn(app)
+        val model = app.env.tagFollowModel("photography")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.authBackend.sent.count { it.url.endsWith("/private-api/favorite-tags-add") }, "asked for")
+        assertEquals(com.ecency.core.l10n.L.favoriteTags.added, app.env.ui.current.toast?.text)
+    }
+
     /** The row belongs to the account that reads: it comes once the session is known and asks again for the next account. */
     @Test
     fun theTagFollowRowKeepsToTheAccountThatReads() = runTest {

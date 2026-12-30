@@ -391,6 +391,10 @@ class LegacyMigrationTest {
             val mem = InMemorySecureStore()
             val storage = MapLegacyStorage(rnData + ("sc_accounts" to sessions))
             runCatching { run(storage, target = KeyVault(DyingStore(mem, n))) }
+            // the app opens on what is there: never the account alone, which would ask to sign in again
+            if (KeyVault(mem).account("spike-signer") != null) {
+                assertEquals("dummy-rn-refresh", com.ecency.core.auth.VaultAccountStore(KeyVault(mem), mem).session("spike-signer")?.refreshToken, "the account before its session, after $n writes")
+            }
             run(storage, target = KeyVault(mem))
             assertEquals("dummy-rn-refresh", com.ecency.core.auth.VaultAccountStore(KeyVault(mem), mem).session("spike-signer")?.refreshToken, "killed after $n writes")
         }

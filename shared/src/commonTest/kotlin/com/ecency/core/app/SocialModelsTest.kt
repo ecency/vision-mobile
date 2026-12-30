@@ -718,6 +718,29 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** Asked for and left at once: the bookmark goes, and the user reads it. */
+    @Test
+    fun aBookmarkIsRemovedWhenTheScreenIsLeftAtOnce() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            when {
+                r.url.contains("/private-api/bookmarks?format=wrapped") -> HttpResult(200, """[{"_id":"b1","author":"alice","permlink":"old","timestamp":1}]""")
+                r.url.endsWith("/private-api/bookmarks-delete") -> HttpResult(200, "{}")
+                r.url.contains("?format=wrapped") -> HttpResult(200, "[]")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.removeBookmark(model.current.bookmarks.items.single())
+        model.close()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, app.authBackend.sent.count { it.url.endsWith("/private-api/bookmarks-delete") }, "asked for")
+        assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+    }
+
     @Test
     fun bookmarksPageWrappedListsAndRemoveWithTheRightFields() = runTest {
         val app = TestApp(this, handler = ProfileFixtures.chain())
