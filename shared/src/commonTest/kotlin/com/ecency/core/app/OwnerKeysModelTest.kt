@@ -98,9 +98,11 @@ class OwnerKeysModelTest {
         return start(app)
     }
 
-    /** The app ended and is opened again on what the phone holds: nothing of the earlier run goes on. */
-    private fun TestScope.nextStart(earlier: TestApp, settle: () -> Unit = { idle() }): TestApp {
+    /** The app ended and is opened again on what the phone holds, [days] later: nothing of the earlier run goes on. */
+    private fun TestScope.nextStart(earlier: TestApp, days: Double = 0.0, settle: () -> Unit = { idle() }): TestApp {
         val next = app()
+        val now = earlier.clock() + (days * DAY).toLong()
+        next.clock = { now }
         next.store.entries.putAll(earlier.store.entries)
         earlier.env.prefs.keys().forEach { next.env.prefs.putString(it, earlier.env.prefs.getString(it)) }
         return start(next, settle)
@@ -211,7 +213,7 @@ class OwnerKeysModelTest {
     }
 
     @Test
-    fun laterKeepsTheKeyAndTheNextStartAsksAgain() = runTest {
+    fun laterKeepsTheKeyAndCountsForAWeek() = runTest {
         val app = started()
         val id = app.asked().id
         app.keys.later(id + 1)
@@ -225,8 +227,82 @@ class OwnerKeysModelTest {
         app.keys.check(alice)
         idle()
         assertNull(app.keys.current.question, "asked once in a run")
-        assertEquals(alice, nextStart(app).asked().account)
-        assertEquals(alice, nextStart(started()).asked().account, "closed without an answer")
+        for (days in listOf(0.0, 1.0, 6.9)) {
+            val next = nextStart(app, days)
+            assertNull(next.keys.current.question, "$days days later")
+            assertNull(next.prompt)
+            assertTrue("the owner key of @spike-alice," in next.keys.logoutMessage(null, listOf(alice)).orEmpty(), "a sign-out names it all the same")
+        }
+        assertEquals(alice, nextStart(app, 7.0).asked().account)
+        assertEquals(alice, nextStart(nextStart(app, 6.0), 1.0).asked().account, "a start in between does not put it off further")
+        assertEquals(alice, nextStart(app, -1.0).asked().account, "the phone's clock was set back")
+        assertEquals(alice, nextStart(started()).asked().account, "the app ended without an answer")
+    }
+
+    /** Only the same question waits: another key, or another reason to ask about the same one, is asked about at once. */
+    @Test
+    fun aLaterCountsForItsQuestionOnly() = runTest {
+        ownerKeys = separate
+        val app = started { it.keptByRn(alice) }
+        assertEquals(OwnerKeyKind.FROM_RN, app.asked().kind)
+        app.keys.later(app.asked().id)
+        idle()
+        assertNull(nextStart(app).keys.current.question)
+        // somebody else may have taken the account over: the key put off is what gets it back
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        ownerChanged = "2026-12-26T12:00:00"
+        formerOwners = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.OWNER)) }
+        val replaced = nextStart(app)
+        assertEquals(OwnerKeyKind.REPLACED, replaced.asked().kind)
+        replaced.keys.later(replaced.asked().id)
+        idle()
+        assertNull(nextStart(replaced).keys.current.question)
+        // the same while the app is open: it had looked before the key was replaced
+        ownerKeys = separate
+        ownerChanged = "1970-01-01T00:00:00"
+        val open = nextStart(app)
+        assertNull(open.keys.current.question)
+        ownerKeys = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+        ownerChanged = "2026-12-26T12:00:00"
+        open.keys.check(alice)
+        idle()
+        assertEquals(OwnerKeyKind.REPLACED, open.asked().kind)
+    }
+
+    /** Who wants to save the key before the week is over opens the keys screen, or calls a sign-out off. */
+    @Test
+    fun aLaterOfAnEarlierStartEndsWithTheKeysScreenAndACalledOffSignOut() = runTest {
+        val app = started()
+        app.keys.later(app.asked().id)
+        idle()
+        val screen = nextStart(app)
+        assertNull(screen.keys.current.question)
+        screen.keys.check(alice)
+        idle()
+        assertNull(screen.keys.current.question, "a sign-in only looks")
+        screen.keys.check(alice, assertNotNull(screen.env.chain.authorities(alice)))
+        idle()
+        assertEquals(alice, screen.asked().account)
+
+        val signOut = nextStart(app)
+        assertTrue(signOut.keys.askAgain(listOf(alice)))
+        assertEquals(alice, signOut.asked().account)
+        assertEquals(alice, nextStart(signOut).asked().account, "the app ended before the answer")
+    }
+
+    /** Nothing of a "Later" says who used the phone. */
+    @Test
+    fun aLaterGoesWithItsAccount() = runTest {
+        fun TestApp.names() = env.prefs.keys().mapNotNull(env.prefs::getString).filter { "spike-" in it }
+        for (wipe in listOf(false, true)) {
+            val app = started()
+            app.keys.later(app.asked().id)
+            idle()
+            assertTrue(app.names().any { pub(alice) in it })
+            if (wipe) app.env.resetAfterWipe() else app.env.session.logout(alice)
+            idle()
+            assertEquals(emptyList(), app.names().filter { pub(alice) in it }, "wipe: $wipe")
+        }
     }
 
     @Test
@@ -528,13 +604,15 @@ class OwnerKeysModelTest {
         // bob's is only found after the "Later"
         val gate = CompletableDeferred<Unit>()
         ownerKeys = { node, user -> if (user == bob) gate.await(); separate(node, user) }
-        val next = nextStart(app, settle = testScheduler::runCurrent)
-        assertEquals(alice, next.asked().account, "every start asks again")
+        assertNull(nextStart(app, 6.0).keys.current.question, "nor at the starts of the week after it")
+        val next = nextStart(app, 7.0, settle = testScheduler::runCurrent)
+        assertEquals(alice, next.asked().account, "a week later it is asked again")
         next.keys.later(next.asked().id)
         gate.complete(Unit)
         idle()
         assertTrue("the owner keys of @spike-alice and @spike-bob," in next.keys.logoutMessage(null, listOf(alice, bob)).orEmpty(), "both are known")
         assertNull(next.keys.current.question)
+        assertNull(nextStart(next).keys.current.question, "bob's waits for the week too")
         // a sign-out that was called off asks about its account all the same
         assertTrue(next.keys.askAgain(listOf(bob)))
         idle()
@@ -544,7 +622,7 @@ class OwnerKeysModelTest {
         for (after in listOf(false, true)) {
             val answer = CompletableDeferred<Unit>().apply { if (!after) complete(Unit) }
             ownerKeys = { node, user -> if (user == bob) { answer.await(); listOf(pub(user)) } else separate(node, user) }
-            val mixed = nextStart(app, settle = testScheduler::runCurrent)
+            val mixed = nextStart(app, 7.0, settle = testScheduler::runCurrent)
             assertEquals(alice to OwnerKeyKind.FROM_RN, mixed.asked().run { account to kind })
             mixed.keys.later(mixed.asked().id)
             answer.complete(Unit)
@@ -895,7 +973,7 @@ class OwnerKeysModelTest {
         idle()
         assertEquals(key(alice), app.stored().postingKey)
         assertNull(app.keys.current.question)
-        val next = nextStart(app)
+        val next = nextStart(app, 7.0)
         assertEquals(alice, next.asked().account)
 
         // too late for a "Later": the key is out of the vault already, and the app says so everywhere
@@ -993,7 +1071,7 @@ class OwnerKeysModelTest {
         app.keys.later(id)
         keysScreen()
         assertNull(app.keys.current.question, "asked once in a run")
-        assertEquals(alice, nextStart(app).asked().account)
+        assertEquals(alice, nextStart(app, 7.0).asked().account)
     }
 
     /** What the keys screen says in the owner's row, which has no button. */
@@ -1421,6 +1499,7 @@ class OwnerKeysModelTest {
 
     private companion object {
         /** The head block's time. */
+        const val DAY = 86_400_000L
         const val HEAD = "2026-12-29T12:00:00"
     }
 }

@@ -537,6 +537,7 @@ object DemoAuthServices {
      */
     @Throws(Exception::class)
     fun demoOwnerKey(env: AppEnvironment, step: String) {
+        env.prefs.putNames(OwnerKeysModel.LATER, emptyList())
         if (step.startsWith("oldapp")) return demoKeptOwnerKey(env, step.removePrefix("oldapp").removePrefix("-"))
         val vault = env.vault.vault
         fun key(of: String, role: com.ecency.core.hive.KeyRole) = com.ecency.core.hive.PrivateKey.fromLogin(of, DemoHiveTransport.PASSWORD, role).toWif()

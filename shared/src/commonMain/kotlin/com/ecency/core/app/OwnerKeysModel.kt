@@ -105,7 +105,7 @@ data class OwnerKeyState(
  * A stored key that is also its account's owner key controls the whole account. The app does not keep such a key, and
  * this phone may hold its only copy, so its user is asked ([RootPrompt.OWNER_KEY]): they look at the key, save it, and only
  * their own last yes, for a key they looked at, removes it. Until then it stays where it is and works as before, and the
- * question comes back at every start. Beyond RN.
+ * question comes back: at the next start, after a "Later" at the first one a week later ([putOff]). Beyond RN.
  *
  * Found by the start's check ([start]: what the RN import wrote, names that still wait and entries with
  * [VaultAccount.keysToCheck]), after a sign-in that put other keys in place, and by the keys
@@ -119,6 +119,9 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     private class Found(val id: Long, val account: String, val publicKey: String, var kind: OwnerKeyKind) {
         /** Put off by its user: not asked again in this run. */
         var later = false
+
+        /** Put off in an earlier run, less than a week ago, when it was asked about for this reason: another one is asked about at once. */
+        var waitsAs: OwnerKeyKind? = null
 
         /** Its user looked at it in this run. */
         var seen = false
@@ -149,6 +152,7 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
                     AppEvent.Backgrounded, is AppEvent.SessionChanged -> hide()
                     AppEvent.DataWiped -> {
                         env.prefs.putNames(CHECK, emptyList())
+                        env.prefs.putNames(LATER, emptyList())
                         brought.clear()
                         leave(emptySet())
                     }
@@ -168,6 +172,7 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
 
     private fun leave(here: Set<String>) {
         unchecked.retainAll(here)
+        forgetLater { it.isNotEmpty() && it !in here }
         if (found.removeAll { it.account !in here }) publish()
     }
 
@@ -209,7 +214,12 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
             if (stored?.keysToCheck.isNullOrEmpty()) unchecked -= name else unchecked += name
             if (stored == null) return settled(name)
             // the words of a question go by what is stored now, also when no node answers
-            found.forEach { if (it.account == name) it.kind = kindOf(it.publicKey, stored, it.wasReplaced, it.kind == OwnerKeyKind.SPARE) }
+            found.forEach {
+                if (it.account != name) return@forEach
+                it.kind = kindOf(it.publicKey, stored, it.wasReplaced, it.kind == OwnerKeyKind.SPARE)
+                // its user opened the keys screen, where the keys are saved
+                if (read != null) it.waitsAs = null
+            }
             publish()
             val said = read ?: env.chain.authorities(name)
             // one node that names the owner keys is enough to see that there is nothing to ask, never to end a question or to drop a key
@@ -237,7 +247,10 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
                 val kind = kindOf(key, now, isReplaced = key !in owner && key in replaced, isSpare = key !in owner && key !in replaced)
                 val known = found.firstOrNull { it.account == name && it.publicKey == key }
                 if (known != null) known.kind = kind
-                else found += Found(nextId++, name, key, kind).apply { later = restWaits && kind == OwnerKeyKind.FROM_RN }
+                else found += Found(nextId++, name, key, kind).apply {
+                    later = restWaits && kind == OwnerKeyKind.FROM_RN
+                    if (read == null && isPutOff(this)) waitsAs = kind
+                }
             }
             if (former != null && found.none { it.account == name }) settled(name)
             publish()
@@ -304,7 +317,7 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
 
     private fun settled(name: String) = env.prefs.putNames(CHECK, env.prefs.names(CHECK) - name)
 
-    private fun asked(): Found? = found.firstOrNull { !it.later }
+    private fun asked(): Found? = found.firstOrNull { !it.later && it.waitsAs != it.kind }
 
     private fun publish() {
         val next = asked()
@@ -415,17 +428,36 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
 
     /**
      * "Later", or the question [id] was closed without an answer: the key stays, also when the nodes are being asked already.
-     * For a key the RN app kept it counts for all of these: they are asked about one after the other, but closed once.
+     * It counts for a week, also over the end of the app. For a key the RN app kept it counts for all of these: they are
+     * asked about one after the other, but closed once.
      */
     fun later(id: Long) {
         val key = asked()?.takeIf { it.id == id } ?: return
         removing?.cancel()
-        key.later = true
-        if (key.kind == OwnerKeyKind.FROM_RN) {
-            restWaits = true
-            found.forEach { if (it.kind == OwnerKeyKind.FROM_RN) it.later = true }
-        }
+        val fromRn = key.kind == OwnerKeyKind.FROM_RN
+        if (fromRn) restWaits = true
+        val all = if (fromRn) found.filter { it.kind == OwnerKeyKind.FROM_RN } else listOf(key)
+        all.forEach { it.later = true }
+        val lines = all.map(::line) + listOfNotNull(REST_FROM_RN.takeIf { fromRn })
+        env.prefs.putNames(LATER, putOff().filter { it.substringBeforeLast('/') !in lines } + lines.map { "$it/${env.nowMillis()}" })
         publish()
+    }
+
+    /** A question in [LATER], before its time. The public key: an account can have several keys to ask about. */
+    private fun line(key: Found) = "${key.account}/${key.kind.name}/${key.publicKey}"
+
+    /** What was put off less than a week ago. A clock that was set back since ends it. */
+    private fun putOff(): List<String> =
+        env.prefs.names(LATER).filter { env.nowMillis() - (it.substringAfterLast('/').toLongOrNull() ?: 0) in 0 until LATER_MILLIS }
+
+    private fun isPutOff(key: Found): Boolean = putOff().map { it.substringBeforeLast('/') }
+        .any { it == line(key) || key.kind == OwnerKeyKind.FROM_RN && it == REST_FROM_RN }
+
+    /** Drops what was put off about the accounts that [of] names; without a name it is [REST_FROM_RN]. */
+    private fun forgetLater(of: (String) -> Boolean) {
+        val lines = env.prefs.names(LATER)
+        val kept = lines.filterNot { of(it.substringBefore('/')) }
+        if (kept.size < lines.size) env.prefs.putNames(LATER, kept)
     }
 
     /**
@@ -453,7 +485,13 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
      * put off is asked again, and what nobody could check is looked at again. True: the question is open.
      */
     fun askAgain(names: List<String>): Boolean {
-        found.forEach { if (it.account in names) it.later = false }
+        forgetLater { it.isEmpty() || it in names }
+        found.forEach {
+            if (it.account in names) {
+                it.later = false
+                it.waitsAs = null
+            }
+        }
         names.filter { it in unchecked }.forEach {
             restWaits = false
             check(it)
@@ -465,6 +503,13 @@ class OwnerKeysModel internal constructor(private val env: AppEnvironment) : Sta
     companion object {
         /** Accounts whose stored keys are looked at again at the next start: not read yet, or asked about and not answered. */
         const val CHECK = "accounts.ownerKeyCheck"
+
+        /** The questions put off, `account/kind/public key/time` each ([line]): no key, and gone with the account. */
+        const val LATER = "accounts.ownerKeyLater"
+
+        /** In [LATER]: the keys the RN app kept that are only found later. */
+        private val REST_FROM_RN = "/${OwnerKeyKind.FROM_RN.name}/"
+        private const val LATER_MILLIS = 7L * 24 * 60 * 60 * 1000
 
         /** HIVE_OWNER_AUTH_RECOVERY_PERIOD. */
         private const val RECOVERY_MILLIS = 30L * 24 * 60 * 60 * 1000
