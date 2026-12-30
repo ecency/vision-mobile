@@ -41,7 +41,26 @@ final class TwoPaneUITests: XCTestCase {
         // the pane's menu button: the menu and the feed again
         element(app, "pane-menu").tap()
         XCTAssertTrue(element(app, "drawer-main").waitForExistence(timeout: 5))
+        XCTAssertTrue(pane.wait(for: \.isHittable, toEqual: false, timeout: 5), "behind the menu, as it was left")
+    }
+
+    /// VoiceOver finds what is hidden in a screen that stays mounted: behind the menu nothing is, and what was typed is
+    /// there again after it.
+    func testNothingBehindTheUserMenuIsThereForAScreenReader() throws {
+        let app = try launch(["-startTab", "CHATS", "-assistiveTechnology", "YES"])
+        let row = element(app, "chat-row-ch-ecency")
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        let composer = element(app, "chat-composer")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.focusAndType("half a sen")
+        element(app, "pane-menu").tap()
+        XCTAssertTrue(element(app, "drawer-main").waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(element(app, "detail-pane").waitForNonExistence(timeout: 5))
+        app.buttons["account-menu"].tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, "half a sen")
     }
 
     func testWhatAPostOpensGoesOnInThePaneAndComesBack() throws {
@@ -105,7 +124,7 @@ final class TwoPaneUITests: XCTestCase {
         composer.focusAndType("half a sen")
         element(app, "pane-menu").tap()
         XCTAssertTrue(element(app, "drawer-main").waitForExistence(timeout: 5))
-        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(composer.wait(for: \.isHittable, toEqual: false, timeout: 5))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard for a hidden field")
         app.buttons["account-menu"].tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
@@ -113,7 +132,8 @@ final class TwoPaneUITests: XCTestCase {
         let before = XCUIDevice.shared.orientation
         defer { XCUIDevice.shared.orientation = before }
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(element(app, "chat-back").waitForExistence(timeout: 10), "one column")
+        let oneColumn = element(app, "chat-back").waitForExistence(timeout: 10)
+        XCTAssertEqual(oneColumn, app.windows.firstMatch.frame.width < 840, "one column, but on an iPad that has room for two upright")
         XCTAssertEqual(composer.value as? String, "half a sen")
     }
 

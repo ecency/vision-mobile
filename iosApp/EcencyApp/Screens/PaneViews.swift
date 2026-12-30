@@ -109,7 +109,8 @@ private struct PaneRowInsets: ViewModifier {
 
 /// A tab's list with one column beside it (NavState.menuBesideList): the user menu before it while nothing is open,
 /// then the list and the pane with what it opened, the menu closed. The account button or the pane's sidebar
-/// button brings the menu back in the pane's place; its screens stay behind, hidden, as they were left.
+/// button brings the menu back in the pane's place; its screens stay behind, hidden, as they were left. Not for a screen
+/// reader, which would still find them there: they open again as what they work on was kept (`AppContainer.work`).
 struct PanedTab<List: View>: View {
     let tab: AppTab
     @ViewBuilder let list: () -> List
@@ -117,6 +118,7 @@ struct PanedTab<List: View>: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.motion) private var motion
     @Environment(\.viewportSize) private var viewport
+    @Environment(\.assistiveTechnology) private var assistiveTechnology
 
     var body: some View {
         // the navigation (its pane, its menu) is the selected tab's: a tab kept alive behind it shows its list alone,
@@ -141,7 +143,7 @@ struct PanedTab<List: View>: View {
         }
         // over the room the list leaves it, at that size under the menu too: a hidden post is not laid out anew
         .overlay {
-            if pane || (selected && !app.nav.pane.isEmpty) {
+            if pane || (selected && !app.nav.pane.isEmpty && !assistiveTechnology.isRunning) {
                 DetailPane(tab: tab, behindMenu: menu)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, width + Self.separatorWidth)
