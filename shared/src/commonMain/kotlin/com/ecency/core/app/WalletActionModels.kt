@@ -71,7 +71,7 @@ object TradeCopy {
     val OFFER_UNAVAILABLE: String get() = L.trade.offerUnavailable
     val TOO_MUCH_SLIPPAGE: String get() = L.trade.tooMuchSlippage
     val SUCCESSFUL: String get() = L.trade.swapSuccessful
-    val PENDING: String get() = L.trade.swapPending
+    val PENDING: String get() = L.native.trade.swapPending
     val PENDING_BODY: String get() = L.trade.swapPendingBody
     val NEW_SWAP: String get() = L.trade.newSwap
     val DONE: String get() = L.alert.done

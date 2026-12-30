@@ -950,7 +950,7 @@ class WalletFlowsTest {
         until { exists("deleteSchedule") }
         compose.onNodeWithTag("deleteSchedule").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         until { exists("deleteScheduleConfirm") }
-        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("Stop the recurring transfer to spike-bob?\nAmount: 1.500 HIVE")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(node.broadcasts().isEmpty())
     }
 
@@ -974,7 +974,7 @@ class WalletFlowsTest {
         until { exists("recurrentDelete:spike-bob") && exists("recurrentDelete:spike-bob:7") }
         compose.onNodeWithTag("recurrentDelete:spike-bob:7").performClick()
         until { exists("detailsConfirm") }
-        assertTrue(compose.onAllNodes(hasText("Unsubscribe recurrent transfer to spike-bob?\nAmount: 2.000 HIVE")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodes(hasText("Stop the recurring transfer to spike-bob?\nAmount: 2.000 HIVE")).fetchSemanticsNodes().isNotEmpty())
         assertTrue(node.broadcasts().isEmpty())
         compose.onNodeWithTag("detailsConfirm").performClick()
         until { node.broadcasts().isNotEmpty() }

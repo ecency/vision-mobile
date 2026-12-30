@@ -64,6 +64,12 @@ class TransferQuestionTest {
     }
 
     @Test
+    fun aScheduleIsSaidInWords() {
+        val said = listOf("1", "24", "48", "168").map { RecurrentCopy.scheduleSummary("2", it).substringAfter(", ") }
+        assertEquals(listOf("every hour", "every day", "every 48 hours", "every week"), said)
+    }
+
+    @Test
     fun aScheduledTransferNamesItsIntervalAndTimes() = runTest {
         val w = WalletWorld(this)
         w.rpc["condenser_api.find_recurrent_transfers"] = { "[]" }
@@ -72,7 +78,7 @@ class TransferQuestionTest {
         m.setAmount("2")
         m.setRecurrence(Recurrence.WEEKLY.hours)
         m.setExecutions("5")
-        assertEquals("Amount: 2.000 HIVE\nTo: @spike-bob\nSchedule: 5 transfers, each every 168 hours", question(m))
+        assertEquals("Amount: 2.000 HIVE\nTo: @spike-bob\nSchedule: 5 transfers, every week", question(m))
         assertEquals(
             listOf("""["recurrent_transfer",{"from":"spike-voter","to":"spike-bob","amount":"2.000 HIVE","memo":"","recurrence":168,"executions":5,"extensions":[]}]"""),
             signed(w, m),
@@ -88,7 +94,7 @@ class TransferQuestionTest {
         w.rpc["condenser_api.find_recurrent_transfers"] = {
             listOf(schedule(4, "spike-carol", "9.000 HIVE"), schedule(5, "spike-bob", "8.000 HIVE", pair = 7), schedule(6, "spike-bob", "1.500 HIVE")).joinToString(",", "[", "]")
         }
-        val replaced = mapOf("HBD" to "\nReplaces: 1.500 HIVE, 5 transfers, each every 168 hours", "HIVE" to "")
+        val replaced = mapOf("HBD" to "\nReplaces: 1.500 HIVE, 5 transfers, every week", "HIVE" to "")
         for ((coin, line) in replaced) {
             val m = form(w, AppScreen.Transfer("transfer", coin, "hive"))
             m.setRecipient("spike-bob")
@@ -97,7 +103,7 @@ class TransferQuestionTest {
             m.setAmount("2")
             m.setExecutions("3")
             m.setRecurrence(Recurrence.DAILY.hours)
-            assertEquals("Amount: 2.000 $coin\nTo: @spike-bob\nSchedule: 3 transfers, each every 24 hours$line", question(m))
+            assertEquals("Amount: 2.000 $coin\nTo: @spike-bob\nSchedule: 3 transfers, every day$line", question(m))
         }
     }
 
@@ -180,7 +186,7 @@ class TransferQuestionTest {
         testScheduler.advanceUntilIdle()
         m.deleteSchedule()
         val asked = assertIs<TransferPrompt.ConfirmDeleteSchedule>(m.current.prompt)
-        assertEquals("Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE", asked.question)
+        assertEquals("Stop the recurring transfer to spike-bob?\nAmount: 1.500 HIVE", asked.question)
         // the name changes behind the question: the answer is still about the person it named
         m.setRecipient("spike-carol")
         m.confirmDeleteSchedule()

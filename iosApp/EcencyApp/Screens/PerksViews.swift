@@ -252,7 +252,7 @@ struct SpinGameScreen: View {
             VStack(spacing: 5) {
                 if state.showCounters {
                     Text(Fmt.int(state.gameRight)).scaledFont(40, weight: .bold).foregroundStyle(theme.secondary).accessibilityIdentifier("spin-count")
-                    Text(copy.SPIN_LEFT).scaledFont(16, weight: .bold).foregroundStyle(theme.secondary)
+                    Text(copy.spinsLeft(count: state.gameRight)).scaledFont(16, weight: .bold).foregroundStyle(theme.secondary)
                 }
             }
         } wheel: { side in

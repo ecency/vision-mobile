@@ -18,12 +18,14 @@ import kotlin.time.Instant
 /** RN en-US `free_estm.*` and the spin game's alerts. */
 object SpinCopy {
     val TITLE: String get() = L.freeEstm.title
-    val SPIN_LEFT: String get() = L.freeEstm.spinRight
     val BUTTON: String get() = L.freeEstm.button
     val GET_SPIN: String get() = L.freeEstm.getSpin
     val TIMER_TEXT: String get() = L.freeEstm.timerText
     val KEY_MISSING: String get() = L.native.spin.keyMissing
     val UNKNOWN_ERROR: String get() = L.alert.unknowError
+
+    /** The label under the number of spins (RN wrote "Spin Left" for every number). */
+    fun spinsLeft(count: Int) = L.native.spin.spinsLeft(count = count)
 
     fun score(score: Int) = L.native.spin.score(score = score)
 

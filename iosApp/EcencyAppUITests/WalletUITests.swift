@@ -286,7 +286,7 @@ final class WalletUITests: XCTestCase {
         XCTAssertTrue(app.buttons["recurrent-delete-spike-bob"].exists)
         XCTAssertTrue(app.staticTexts["5.000 HIVE"].exists && app.staticTexts["1.500 HIVE"].exists, "each row shows its own amount")
         second.tap()
-        XCTAssertTrue(app.alerts.firstMatch.staticTexts["Unsubscribe recurrent transfer to spike-bob?\nAmount: 1.500 HIVE"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.alerts.firstMatch.staticTexts["Stop the recurring transfer to spike-bob?\nAmount: 1.500 HIVE"].waitForExistence(timeout: 10), app.debugDescription)
         app.alerts.firstMatch.buttons["Cancel"].firstMatch.tap()
     }
 

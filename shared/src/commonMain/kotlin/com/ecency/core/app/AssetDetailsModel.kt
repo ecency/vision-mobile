@@ -566,7 +566,7 @@ object RecurrentCopy {
 
     /** The question before a schedule ends. Names the amount too, as one person can have several schedules. */
     fun unsubscribe(username: String, amount: String) =
-        "${L.recurrent.unsubscribeConfirmation(username = username)}\n${TransferCopy.AMOUNT}: ${Bidi.inUi(amount)}"
+        "${L.native.recurrent.unsubscribeConfirmation(username = username)}\n${TransferCopy.AMOUNT}: ${Bidi.inUi(amount)}"
 
     fun deleteFailed(error: String) = L.recurrent.deleteFailed(error = error)
 

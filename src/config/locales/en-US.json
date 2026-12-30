@@ -2005,7 +2005,7 @@
       "author_comments": "{count, plural, one {# comment} other {# comments}}",
       "top_post": "Your top post",
       "votes_comments": "{votes, plural, one {# vote} other {# votes}} · {comments, plural, one {# comment} other {# comments}}",
-      "busiest": "Busiest month: {month}. Most of your writing landed on {weekday}s.",
+      "busiest": "Busiest month: {month}. Favorite day to write: {weekday}.",
       "people_title": "Your people",
       "people_line": "{followers, plural, one {# new follower} other {# new followers}}. These people showed up most.",
       "people_line_no_followers": "These people showed up most.",
@@ -2131,7 +2131,7 @@
       "intro_text_visitor": "Posts, comments, votes and communities: here is how their year added up.",
       "writing_title_visitor": "What they wrote",
       "top_post_visitor": "Top post",
-      "busiest_visitor": "Busiest month: {month}. Most of their writing landed on {weekday}s.",
+      "busiest_visitor": "Busiest month: {month}. Their favorite day to write: {weekday}.",
       "people_title_visitor": "Their people",
       "where_you_lived_visitor": "Where they lived",
       "persona_eyebrow_visitor": "{year} persona",
@@ -2756,7 +2756,11 @@
       "max_decimals": "Maximum {n, plural, one {# decimal place} other {# decimal places}}"
     },
     "trade": {
-      "swap_summary": "{fromAmount} for {toAmount}"
+      "swap_summary": "{fromAmount} for {toAmount}",
+      "swap_pending": "Swap pending"
+    },
+    "recurrent": {
+      "unsubscribe_confirmation": "Stop the recurring transfer to {username}?"
     },
     "paid": {
       "check_again": "Check again",
@@ -3379,7 +3383,8 @@
     },
     "spin": {
       "key_missing": "Game key missing",
-      "score": "{score, plural, one {# Point} other {# Points}}"
+      "score": "{score, plural, one {# Point} other {# Points}}",
+      "spins_left": "{count, plural, one {spin left} other {spins left}}"
     },
     "daily_reset": {
       "today_resets_in": "Today (UTC), resets in {time}",
@@ -3486,7 +3491,7 @@
       },
       "recurrent": {
         "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
-        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, each every {hours, plural, one {# hour} other {# hours}}"
+        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, {hours, plural, =24 {every day} =168 {every week} one {every hour} other {every # hours}}"
       },
       "editor": {
         "short_content_hint": "Too short to earn points ({n, plural, one {# character} other {# characters}} or fewer, links excluded)"

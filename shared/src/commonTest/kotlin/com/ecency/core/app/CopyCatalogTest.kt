@@ -557,7 +557,7 @@ class CopyCatalogTest {
         "SigningModel.INVALID_KEY" to { SigningModel.INVALID_KEY },
         "SigningModel.KEY_MISMATCH" to { SigningModel.KEY_MISMATCH },
         "SpinCopy.TITLE" to { SpinCopy.TITLE },
-        "SpinCopy.SPIN_LEFT" to { SpinCopy.SPIN_LEFT },
+        "SpinCopy.spinsLeft" to { SpinCopy.spinsLeft(7) },
         "SpinCopy.BUTTON" to { SpinCopy.BUTTON },
         "SpinCopy.GET_SPIN" to { SpinCopy.GET_SPIN },
         "SpinCopy.TIMER_TEXT" to { SpinCopy.TIMER_TEXT },

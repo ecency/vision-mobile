@@ -225,6 +225,11 @@ class SpinGameTest {
     }
 
     @Test
+    fun theLabelUnderTheNumberFollowsIt() {
+        assertEquals(listOf("spins left", "spin left", "spins left"), listOf(0, 1, 5).map(SpinCopy::spinsLeft))
+    }
+
+    @Test
     fun onlyTheNewestStatusSetsTheCountersAndOnlyItsFailureAlerts() = runTest {
         val app = app()
         val first = CompletableDeferred<Unit>()
