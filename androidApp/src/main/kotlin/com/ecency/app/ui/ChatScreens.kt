@@ -796,7 +796,6 @@ private fun HeaderChip(icon: AppIcon, count: String?, description: String, tag: 
     }
 }
 
-/** In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work. */
 /** What of the conversation could not be read, on one line with Retry (iOS `chatNotLoaded`). */
 @Composable
 private fun NotLoaded(error: String, tag: String, onRetry: () -> Unit) {
@@ -807,6 +806,7 @@ private fun NotLoaded(error: String, tag: String, onRetry: () -> Unit) {
     }
 }
 
+/** In place of the messages of a channel the reader is not in: what they can do, the button, and why it did not work. */
 @Composable
 private fun JoinPrompt(notice: String, join: ChatJoin?, error: String?, onJoin: () -> Unit, modifier: Modifier) {
     val colors = LocalEcencyColors.current
