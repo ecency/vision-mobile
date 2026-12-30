@@ -96,7 +96,7 @@ class BalanceAnalyticsModel internal constructor(private val env: AppEnvironment
         try {
             val result = env.walletApi.balanceHistory(s.username, s.coinType, PAGE_SIZE, page)
             entries = entries + result.entries
-            olderPage = result.olderPage
+            olderPage = result.olderPage.takeIf { entries.size < MAX_POINTS }
             setState { it.copy(points = points(entries), historyLoading = false, loadingOlder = false, hasOlder = olderPage != null, historyError = null) }
         } catch (e: CancellationException) {
             throw e
@@ -156,6 +156,13 @@ class BalanceAnalyticsModel internal constructor(private val env: AppEnvironment
 
     companion object {
         const val PAGE_SIZE = 200
+
+        /**
+         * The most operations the chart shows; older ones stay in the summary. Android draws 12 dp a point in one
+         * canvas, which holds 262,142 px at most: 4,000 points fit up to a density of 5.4
+         * (phones have 4.5 at most).
+         */
+        const val MAX_POINTS = 4_000
         val GRANULARITIES = listOf("yearly", "monthly", "daily")
         /** `intl.formatNumber(v, {maximumFractionDigits: 3})` in the app language: grouped, no trailing zeros. */
         fun formatAmount(value: Double): String = LocaleFormat.decimal(value, 3, 0)

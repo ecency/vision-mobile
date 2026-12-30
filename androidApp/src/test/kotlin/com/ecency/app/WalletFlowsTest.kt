@@ -709,6 +709,18 @@ class WalletFlowsTest {
         until { exists("tipConfirm") }
     }
 
+    /** The longest history the chart is given fits into one canvas on the densest phones. */
+    @Test
+    fun theLongestBalanceHistoryFitsTheChart() {
+        val points = List(com.ecency.core.app.BalanceAnalyticsModel.MAX_POINTS) { com.ecency.core.app.ChartPoint(it.toDouble(), "") }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(4.5f)) {
+                com.ecency.app.ui.BalanceChart(points, onNearStart = {})
+            }
+        }
+        compose.onNodeWithTag("balanceChart").assertIsDisplayed()
+    }
+
     /** More than the account holds: the sheet says so, and Send does nothing. */
     @Test
     fun aTipAboveTheBalanceSaysWhyItDoesNotSend() {
