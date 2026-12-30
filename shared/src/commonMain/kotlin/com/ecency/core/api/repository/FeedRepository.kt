@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Which feed to page through. */
@@ -62,7 +63,7 @@ class FeedRepository(
             source is FeedSource.Account && raw.size < limit -> null
             else -> PageCursor(last.author, last.permlink)
         }
-        val posts = if (resolveCrossPosts) resolve(raw, observer) else raw
+        val posts = if (resolveCrossPosts) withOriginals(raw, observer) else raw
         // a cross-post and its original each as the node has them: opened by its own address, a cross-post is itself
         postCache?.remember(raw + posts.mapNotNull { it.crossPostOriginal }, observer)
         FeedPage(posts.map(::withEdits), next)
@@ -75,26 +76,40 @@ class FeedRepository(
     }
 
     /** [post] with the original it shares, as in a page; itself when it shares none or the original cannot be read. */
-    internal suspend fun resolved(post: Post, observer: String?): Post = guarded { withEdits(resolve(listOf(post), observer).single()) }
+    internal suspend fun resolved(post: Post, observer: String?): Post = guarded { withEdits(withOriginal(post, observer)) }
 
     /** A stateful pager for one list screen. */
     fun pager(source: FeedSource, observer: String? = null): FeedPager = FeedPager(this, source, observer)
 
-    private suspend fun resolve(posts: List<Post>, observer: String?): List<Post> = coroutineScope {
+    /** A page's rows, each cross-post with its original; one that cannot be read in time stays as it is (SDK withOriginals). */
+    private suspend fun withOriginals(posts: List<Post>, observer: String?): List<Post> = coroutineScope {
         posts.map { post ->
-            async {
-                if (!post.isCrossPost) return@async post
-                try {
-                    val original = api.post(post.metadata.originalAuthor!!, post.metadata.originalPermlink!!, observer)
-                    if (original != null) post.copy(crossPostOriginal = original) else post
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    com.ecency.core.app.ErrorReports.quiet(e, "feed.crossPostOriginal")
-                    post // as the SDK: a failed original fetch keeps the wrapper
-                }
-            }
+            async { if (post.isCrossPost) withTimeoutOrNull(ORIGINALS_TIMEOUT_MILLIS) { withOriginal(post, observer) } ?: post else post }
         }.awaitAll()
+    }
+
+    /**
+     * SDK resolvePost: [post] with the original it shares: a post of its own, so no reply and no other cross-post, of an
+     * account that is not taken down. A page shows no other as the original either.
+     */
+    private suspend fun withOriginal(post: Post, observer: String?): Post {
+        val author = post.metadata.originalAuthor
+        val permlink = post.metadata.originalPermlink
+        if (!post.isCrossPost || author == null || permlink == null || api.takedowns?.hidesAccount(author) == true) return post
+        return try {
+            val original = api.post(author, permlink, observer)
+            if (original == null || original.depth > 0 || !original.parentAuthor.isNullOrEmpty() || original.isCrossPost) post else post.copy(crossPostOriginal = original)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.ecency.core.app.ErrorReports.quiet(e, "feed.crossPostOriginal")
+            post // as the SDK: a failed original fetch keeps the wrapper
+        }
+    }
+
+    companion object {
+        /** A list does not wait longer than this for the originals of its cross-posts (SDK ORIGINALS_TIMEOUT_MS). */
+        const val ORIGINALS_TIMEOUT_MILLIS = 3_000L
     }
 }
 

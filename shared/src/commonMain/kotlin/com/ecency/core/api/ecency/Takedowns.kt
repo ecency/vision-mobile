@@ -80,6 +80,8 @@ class Takedowns(
             return post.copy(title = "", body = L.native.reading.postTakenDown, metadata = PostMetadata(), updated = "", crossPostOriginal = null, isTakenDown = true)
         }
         val quoted = post.crossPostOriginal ?: return post
+        // the address of a listed account's post shows a notice, so no card shows the post (SDK resolvePost)
+        if (hidesAccount(quoted.author)) return post.copy(crossPostOriginal = null)
         val shown = shown(quoted)
         return if (shown === quoted) post else post.copy(crossPostOriginal = shown)
     }
