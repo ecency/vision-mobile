@@ -641,6 +641,64 @@ class FeedxTest {
         feed.close()
     }
 
+    /** A page asked for before a moderator's change, or answered by a node behind it, does not take it back; later the node says how it is. */
+    @Test
+    fun whatAModeratorDidStaysOverAPageFromBeforeIt() = runTest {
+        for (how in listOf("a refresh", "a quiet refresh")) {
+            val base = reads(team = """[["${TestApp.USER}","mod",""]]""")
+            var held: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+            val app = TestApp(this, handler = { req ->
+                if (req.method == "bridge.get_ranked_posts") held?.await()
+                base(req)
+            })
+            signedIn(app)
+            val feed = app.env.feedModel(FeedSource.Ranked(RankedSort.CREATED, "hive-100001"))
+            feed.start()
+            testScheduler.advanceUntilIdle()
+            fun card() = feed.current.items.single { it.author == "bob" }
+            suspend fun offered() = app.env.postActions.menu(feed.post(card())!!, PostMenuContext())
+            // not until idle: the held read would run into its time limit
+            fun aMoment() {
+                testScheduler.advanceTimeBy(500)
+                testScheduler.runCurrent()
+            }
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            held = gate
+            if (how == "a refresh") feed.refresh() else {
+                app.env.freshness.onBackground()
+                app.monotonic += 60 * 60_000L
+                app.env.freshness.onForeground()
+                feed.start()
+            }
+            aMoment()
+            app.env.postActions.confirm(PostMenuItem.MUTE_POST, feed.post(card())!!, TestApp.USER, "off topic")
+            aMoment()
+            app.env.postActions.select(PostMenuItem.PIN_COMMUNITY, feed.post(card())!!)
+            aMoment()
+            assertTrue(card().isMuted && card().isPinned, how)
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertTrue(card().isMuted, "$how asked for before it: muted")
+            assertTrue(card().isPinned, "$how asked for before it: pinned")
+            assertNotNull(card().mutedText)
+            app.monotonic += 30_000
+            feed.refresh()
+            testScheduler.advanceUntilIdle()
+            assertTrue(card().isMuted && card().isPinned, "$how: a node behind it")
+            assertTrue(offered().containsAll(listOf(PostMenuItem.UNMUTE_POST, PostMenuItem.UNPIN_COMMUNITY)), how)
+            // the post itself, as a node behind it shows it
+            val read = app.env.postActions.menu(post(entry("bob", "two")), PostMenuContext())
+            assertTrue(read.containsAll(listOf(PostMenuItem.UNMUTE_POST, PostMenuItem.UNPIN_COMMUNITY)), how)
+            // by then it is what somebody did elsewhere since
+            app.monotonic += 31_000
+            feed.refresh()
+            testScheduler.advanceUntilIdle()
+            assertFalse(card().isMuted || card().isPinned, "$how: a minute later")
+            assertTrue(offered().containsAll(listOf(PostMenuItem.MUTE_POST, PostMenuItem.PIN_COMMUNITY)), how)
+            feed.close()
+        }
+    }
+
     /** A reblog taken back leaves the reader's own blog at once, also while a node still lists it; nobody else's list. */
     @Test
     fun aReblogTakenBackLeavesTheOwnBlog() = runTest {
@@ -663,7 +721,7 @@ class FeedxTest {
         assertEquals(listOf("one"), own.rows(), "a node that still lists it")
         assertEquals(listOf("one", "two"), other.rows())
         // reblogged again: it is back with the next read
-        app.env.recentReblogs.changed(TestApp.USER, PostKey("bob", "two"), reblogged = true)
+        app.env.recentPostChanges.reblogged(TestApp.USER, PostKey("bob", "two"), reblogged = true)
         own.refresh()
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("one", "two"), own.rows())

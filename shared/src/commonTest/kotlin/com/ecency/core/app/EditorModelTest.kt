@@ -3038,7 +3038,7 @@ class EditorModelTest {
         m.submit()
         testScheduler.advanceUntilIdle()
         val done = m.current.done as EditorDone.Published
-        assertEquals(true, w.app.env.recentReblogs.of(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
+        assertEquals(true, w.app.env.recentPostChanges.isReblogged(done.author, com.ecency.core.api.model.PostKey(done.author, done.permlink)))
     }
 
     /** The trash button leaves an editor as a new one opens: no co-author, poll, planned time or reward of the old post. */

@@ -43,11 +43,10 @@ sealed interface AppEvent {
     data class CommentPosted(val root: PostKey, val comment: PostKey) : AppEvent
 
     /**
-     * [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. What a moderator set
-     * in its community ([muted], [pinned]; null for what was not touched) shows in the lists without a read, which could
-     * still answer with the state before.
+     * [key] changed on chain from this device (reblog, pin, mute...): screens showing it reload it. A read may still
+     * answer with the state before: what [AppEnvironment.recentPostChanges] holds of it goes over that.
      */
-    data class PostChanged(val key: PostKey, val muted: Boolean? = null, val pinned: Boolean? = null) : AppEvent
+    data class PostChanged(val key: PostKey) : AppEvent
 
     /** [key] was deleted from this device: lists drop it, its screen goes back. */
     data class PostDeleted(val key: PostKey) : AppEvent
@@ -293,8 +292,8 @@ class AppEnvironment(
 
     val localVotes = LocalVotes { security.monotonicMillis() }
 
-    /** Reblogs made and undone here that a node may not list yet. */
-    internal val recentReblogs = RecentReblogs { security.monotonicMillis() }
+    /** Reblogs, and a moderator's mutes and pins, made and undone here that a node may not show yet. */
+    internal val recentPostChanges = RecentPostChanges { security.monotonicMillis() }
 
     /** Non-secret preferences (feed tabs, content filters). Each platform sets its own store at start. */
     var prefs: Prefs = InMemoryPrefs()
