@@ -775,7 +775,12 @@ class ProTest {
             m.open()
             testScheduler.runCurrent()
             assertEquals(asked + 1, r.statusReads(alice), "listed: $isListed, nobody asks again")
-            assertTrue(m.current.canBuy)
+            // the buyer taps meanwhile, and closes the store's sheet again
+            r.store.onSheet = { id -> r.store.storeListener?.onError(StoreError(StoreError.USER_CANCELLED, "cancelled", id, StoreError.PLAY_USER_CANCELED)) }
+            m.buy()
+            testScheduler.runCurrent()
+            assertEquals(1, r.store.sheets.size)
+            assertTrue(m.current.canBuy, "listed: $isListed, the button is gone while it is asked")
             assertFalse(m.current.isLoading)
             testScheduler.advanceUntilIdle()
             assertEquals(asked + ProModel.MEMBERSHIP_TRIES, r.statusReads(alice))
