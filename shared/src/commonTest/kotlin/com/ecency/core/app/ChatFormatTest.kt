@@ -395,6 +395,19 @@ class ChatFormatTest {
         assertEquals(expected, expected.shuffled(Random(7)).sortedWith { a, b -> Collate.compare(a, b) })
     }
 
+    /** One order for all of them, whichever two are looked at first. */
+    @Test
+    fun namesThatDifferOnlyInTheirAccentsHaveOneOrder() {
+        val names = listOf("Andre", "andre", "andr\u00e8", "andr\u00e9", "ANDR\u00c9", "andr\u00ea", "\u00c0ndr\u00e8", "\u00e1ndre", "\u00c2ndre", "\u4e00", "\u4e8c", "andre\u4e00", "andre\u4e8c")
+        for (a in names) for (b in names) {
+            assertEquals(Collate.compare(a, b).compareTo(0), -Collate.compare(b, a).compareTo(0), "$a and $b")
+            assertEquals(a == b, Collate.compare(a, b) == 0, "$a and $b")
+            for (c in names) if (Collate.compare(a, b) < 0 && Collate.compare(b, c) < 0) assertTrue(Collate.compare(a, c) < 0, "$a, $b, $c")
+        }
+        // the plain letter before the accented one, the small one before the capital
+        assertEquals(listOf("andre", "Andre", "andr\u00e9", "ANDR\u00c9"), listOf("ANDR\u00c9", "andr\u00e9", "Andre", "andre").sortedWith(Collate::compare))
+    }
+
     @Test
     fun emojiMapIsRnsWholeMap() {
         assertEquals(g["emojiCount"]!!.jsonPrimitive.long.toInt(), ChatEmoji.map.size)

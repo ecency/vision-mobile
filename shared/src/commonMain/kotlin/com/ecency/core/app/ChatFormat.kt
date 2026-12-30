@@ -762,10 +762,17 @@ object Collate {
         }
         if (a.length != b.length) return a.length.compareTo(b.length)
         // secondary: an accent sorts after its plain letter; tertiary: lower case before upper case
-        for (i in 0 until n) if (a[i].lowercaseChar() != b[i].lowercaseChar()) return if (a[i].lowercaseChar() == fold(a[i])) -1 else 1
-        for (i in 0 until n) if (a[i] != b[i]) return if (a[i].isLowerCase()) -1 else 1
+        // two accents, or two capitals, in the order of their codes: never "the first one asked about" (a sort needs one order)
+        for (i in 0 until n) {
+            val la = a[i].lowercaseChar()
+            val lb = b[i].lowercaseChar()
+            if (la != lb) return firstOf(la, lb) { it == fold(it) }
+        }
+        for (i in 0 until n) if (a[i] != b[i]) return firstOf(a[i], b[i], Char::isLowerCase)
         return 0
     }
+
+    private fun firstOf(a: Char, b: Char, leads: (Char) -> Boolean): Int = if (leads(a) != leads(b)) (if (leads(a)) -1 else 1) else a.compareTo(b)
 }
 
 /** RN emoji helpers (utils/emoji.ts, utils/emojiMapper.ts, the emoji picker) over the app's emoji map. */
