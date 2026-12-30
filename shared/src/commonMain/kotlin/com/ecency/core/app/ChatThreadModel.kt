@@ -958,8 +958,8 @@ class ChatThreadModel internal constructor(
         if (current.loaded && current.hasMore && current.olderError == null) load(refresh = false)
     }
 
-    /** The page before that failed ([ChatThreadState.olderError]), once more. */
-    fun retryOlder() = load(refresh = false)
+    /** Retry: the page before that failed ([ChatThreadState.olderError]), or a conversation without a message, from its start. */
+    fun retryOlder() = load(refresh = current.items.isEmpty(), pulled = false)
 
     /**
      * The server does not let the reader read: nothing of the channel stays here, what is still asked about it is not
@@ -1044,13 +1044,14 @@ class ChatThreadModel internal constructor(
         }
     }
 
-    private fun load(refresh: Boolean) {
+    /** [pulled]: the spinner is the one of a pull to refresh, not the thread's own. */
+    private fun load(refresh: Boolean, pulled: Boolean = refresh) {
         val u = user ?: return
         if (current.isLoading || current.isRefreshing || current.join == ChatJoin.JOINING) return
         if (!refresh && !current.hasMore) return
         val from = if (refresh) null else before?.id
         // the page before says nothing about the newest messages: that they could not be read again stays said
-        setState { it.copy(isLoading = !refresh, isRefreshing = refresh, error = if (from == null) null else it.error, olderError = null) }
+        setState { it.copy(isLoading = !pulled, isRefreshing = pulled, error = if (from == null) null else it.error, olderError = null) }
         loadJob = scope.launch {
             try {
                 val (read, page) = ask(u, from, refresh) ?: return@launch

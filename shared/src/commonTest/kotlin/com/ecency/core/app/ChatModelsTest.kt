@@ -1333,6 +1333,43 @@ class ChatThreadTest {
         }
     }
 
+    /** Nothing older is there to ask for in an empty conversation: its Retry reads it from the start, read before or not. */
+    @Test
+    fun theRetryOfAnEmptyConversationReadsItAgain() = runTest {
+        for (readBefore in listOf(true, false)) {
+            val f = ChatFixture(this)
+            f.start()
+            val posts = { r: com.ecency.core.auth.AuthHttpRequest -> r.method == "GET" && "/ch-ecency/posts" in r.url }
+            val none = { r: com.ecency.core.auth.AuthHttpRequest -> if (posts(r)) HttpResult(200, """{"posts":[]}""") else null }
+            val down = { r: com.ecency.core.auth.AuthHttpRequest -> if (posts(r)) HttpResult(502, "") else null }
+            f.before = if (readBefore) none else down
+            val m = openedByLink(f, "ch-ecency")
+            try {
+                assertEquals(emptyList(), m.current.items)
+                f.before = down
+                if (readBefore) {
+                    assertNull(m.current.error)
+                    m.refresh()
+                    f.run(1)
+                }
+                assertTrue(m.current.error.orEmpty().startsWith("Request failed (502)"), "${m.current.error}")
+                m.retryOlder()
+                assertTrue(m.current.isLoading, "a spinner in its place")
+                f.run(1)
+                assertNotNull(m.current.error, "read before $readBefore")
+                f.before = null
+                m.retryOlder()
+                f.run(1)
+                assertNull(m.current.error, "read before $readBefore")
+                assertTrue(m.current.items.isNotEmpty(), "read before $readBefore")
+            } finally {
+                f.before = null
+                m.close()
+                f.run(1)
+            }
+        }
+    }
+
     /** The messages stay, so a line above them says that they are not what the chat has now. */
     @Test
     fun aRefreshThatFailedIsSaidOverTheMessages() = runTest {
