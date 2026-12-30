@@ -469,6 +469,11 @@ class WalletApi(
     suspend fun engineHistory(account: String, symbol: String, limit: Int, offset: Int): List<JsonObject> =
         rest.get("$host/private-api/engine-account-history?account=$account&symbol=$symbol&limit=$limit&offset=$offset").rowsOrThrow { it.obj() }
 
+    /** What [from] has lent to [to] of [symbol] (tokens `delegations`): the most that can be taken back from that account. */
+    @Throws(EcencyException::class, CancellationException::class)
+    suspend fun engineDelegation(from: String, to: String, symbol: String): String =
+        engineFind("tokens", "delegations", buildJsonObject { put("from", from); put("to", to); put("symbol", symbol) }).firstOrNull().obj()?.str("quantity") ?: "0"
+
     private suspend fun engineFind(contract: String, table: String, query: JsonObject): List<JsonElement> {
         val body = rest.post("$host/private-api/engine-api", buildJsonObject {
             put("jsonrpc", "2.0"); put("method", "find")

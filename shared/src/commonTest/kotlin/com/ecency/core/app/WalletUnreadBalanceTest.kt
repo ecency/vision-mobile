@@ -245,6 +245,50 @@ class WalletUnreadBalanceTest {
         assertEquals("2", form("undelegate").current.balance, "the wallet was never read here")
     }
 
+    /** Tokens lent to several accounts: from one of them no more comes back than that one has, so this is what the form offers. */
+    @Test
+    fun onlyWhatAnAccountHasOfALoanCanBeTakenBack() = runTest {
+        val w = WalletWorld(this, tokensJson = tokens)
+        val lent = mapOf("ecency" to "5.50", "spike-author" to "14.5")
+        var down = false
+        w.http["/private-api/engine-api"] = { r ->
+            val body = r.body!!
+            when {
+                "\"delegations\"" !in body -> HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"LEO","precision":3,"balance":"3.5","stake":"7.25","delegationsOut":"20"}]}""")
+                down -> HttpResult(503, "")
+                else -> HttpResult(200, """{"result":[${lent.entries.firstOrNull { "\"to\":\"${it.key}\"" in body }?.let { """{"from":"spike-voter","to":"${it.key}","symbol":"LEO","quantity":"${it.value}"}""" }.orEmpty()}]}""")
+            }
+        }
+        w.rpc["condenser_api.lookup_accounts"] = { r -> "[${r.params.toString().substringBefore(',').removePrefix("[")}]" }
+        val m = w.env.transferModel(AppScreen.Transfer("undelegate", "LEO", "engine"))!!.also { it.start() }
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("20", m.current.balance, "nobody is chosen yet")
+        m.setRecipient("ecency")
+        testScheduler.advanceTimeBy(2_000)
+        assertEquals("5.5", m.current.balance)
+        m.setAmount("20")
+        assertEquals("", m.current.amount)
+        m.max()
+        assertEquals("5.5", m.current.amount)
+        assertTrue(m.current.nextEnabled)
+        // another account: while its loan is not known nothing goes on
+        down = true
+        m.setRecipient("spike-author")
+        assertEquals("20", m.current.balance)
+        testScheduler.advanceTimeBy(2_000)
+        assertNull(m.current.balance)
+        assertTrue(m.current.balanceFailed)
+        assertFalse(m.current.nextEnabled)
+        down = false
+        m.retryBalance()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("14.5", m.current.balance)
+        // one that has nothing of it
+        m.setRecipient("spike-other")
+        testScheduler.advanceTimeBy(2_000)
+        assertEquals("0", m.current.balance)
+        m.close()
+    }
     /** The side chain, and the Points, take a moment more than a block. */
     @Test
     fun theBalancesAreReadASecondTimeAfterASend() = runTest {
