@@ -125,6 +125,21 @@ class ReplyToolbarFlowsTest {
         text.assertTextEquals("first line\nsecond line", includeEditableText = true)
     }
 
+    /** No room on the phone: the words are only in the sheet, which says so and does not hand over to the editor. */
+    @Test
+    fun aReplyThePhoneDoesNotKeepIsSaid() {
+        openReplySheet()
+        env.draftStorage = object : com.ecency.core.app.DraftStorage by com.ecency.core.app.InMemoryDraftStorage() {
+            override fun write(account: String, slot: String, value: String?) = error("no room")
+        }
+        compose.onNodeWithTag("replyText").performTextInput("Nice post")
+        waitFor("replyNotKept")
+        compose.onNodeWithTag("replyExpand").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertTrue(exists("replySheet"))
+        compose.onNodeWithTag("replyText").assertTextEquals("Nice post", includeEditableText = true)
+    }
+
     @Test
     fun anImagePickedInTheReplySheetGoesOutWithTheReply() {
         val asked = mutableListOf<WaveImageSource>()

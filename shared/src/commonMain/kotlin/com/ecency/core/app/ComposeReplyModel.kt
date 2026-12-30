@@ -40,6 +40,8 @@ data class ReplyState(
     val clipboardChip: Boolean = false,
     /** Bumped when the model replaced the text (dictation, AI assist, expand): the text field takes it. */
     val prefillSeq: Int = 0,
+    /** The device refused to keep the text: it is only in memory, and the sheet says so (the editor's `localSaveFailed`). */
+    val notKept: Boolean = false,
     /** The picture [error] is about, when it may still get through ([ComposeReplyModel.retryImage]). */
     internal val unsentImage: PickedImage? = null,
 ) {
@@ -255,6 +257,7 @@ class ComposeReplyModel internal constructor(
 
     companion object {
         val ACCOUNT_CHANGED: String get() = L.native.composeReply.accountChanged
+        val NOT_KEPT: String get() = L.native.composeReply.notKept
     }
 
     /** Screens do not own this model; it lives as long as the environment keeps the draft. */
@@ -327,7 +330,7 @@ class ComposeReplyModel internal constructor(
             if (sends != sendsBefore || current.isSending || current.isAttaching || saveJob?.isActive == true) return@launch
             // a permlink a failed send left is kept until a send settles it: a read from before it was saved has none
             pending = local.pending ?: pending
-            setState { it.copy(text = local.body, imageUrl = local.replyImage, draftPermlink = pending?.permlink, sent = null, error = null, prefillSeq = it.prefillSeq + 1) }
+            setState { it.copy(text = local.body, imageUrl = local.replyImage, draftPermlink = pending?.permlink, sent = null, error = null, notKept = false, prefillSeq = it.prefillSeq + 1) }
         }
     }
 
@@ -339,11 +342,15 @@ class ComposeReplyModel internal constructor(
         if (pending == null) pending = base?.pending
         if (text.isEmpty() && image == null && pending == null) {
             env.localDrafts.delete(user, slot)
+            if (current.notKept) setState { it.copy(notKept = false) }
             return true
         }
         val saved = env.localDrafts.save(user, slot, (base ?: LocalDraft()).copy(body = text, updated = env.nowMillis(), pending = pending, replyImage = image))
         // the address is on the device now: the photo may go
         if (saved && image != null && image == current.imageUrl) letGo()
+        // refused because the account left the device: the teardown at work, nothing to say
+        val notKept = !saved && !env.localDrafts.hasLeft(user)
+        if (current.notKept != notKept) setState { it.copy(notKept = notKept) }
         return saved
     }
 
@@ -387,7 +394,7 @@ class ComposeReplyModel internal constructor(
     /**
      * RN's quick reply "expand" button: the full editor continues this reply. The text is written to the shared
      * slot first, then [onReady] gets the editor's arguments (main thread). Nothing happens while an image is
-     * being picked or uploaded: the editor would open without it.
+     * being picked or uploaded, nor when the device does not keep the text: the editor would open without it.
      */
     fun expand(onReady: (EditorArgs) -> Unit) {
         if (current.isAttaching) return
@@ -402,7 +409,12 @@ class ComposeReplyModel internal constructor(
         }
         scope.launch {
             saveJob?.cancel()
-            if (user != null && store(user, text, null) && s.imageUrl != null) letGo()
+            if (user != null && !store(user, text, null)) {
+                // the photo is not handed over either: it is offered here again
+                if (waits) setState { it.copy(error = s.error, unsentImage = s.unsentImage) }
+                return@launch
+            }
+            if (user != null && s.imageUrl != null) letGo()
             onReady(EditorArgs(EditorKind.REPLY, parent.author, parent.permlink, rootAuthor = root.author, rootPermlink = root.permlink))
         }
     }

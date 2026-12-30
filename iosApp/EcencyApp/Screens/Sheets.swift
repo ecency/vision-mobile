@@ -79,6 +79,10 @@ struct ReplyComposer: View {
                 }
                 .foregroundStyle(theme.text)
                 .disabled(state.isSending || state.isAttaching)
+                if state.notKept {
+                    Text(ComposeReplyModel.companion.NOT_KEPT).scaledFont(13, relativeTo: .footnote).foregroundStyle(theme.dangerText)
+                        .announces(ComposeReplyModel.companion.NOT_KEPT).accessibilityIdentifier("reply-not-kept")
+                }
                 if let error = state.error {
                     AdaptiveStack(verticalAlignment: .top) {
                         HStack(alignment: .top) {

@@ -244,6 +244,7 @@ class CopyCatalogTest {
         "ModNotes.DEFAULT_TITLE" to { ModNotes.DEFAULT_TITLE },
         "ModNotes.DEFAULT_PLACEHOLDER" to { ModNotes.DEFAULT_PLACEHOLDER },
         "ComposeReplyModel.ACCOUNT_CHANGED" to { ComposeReplyModel.ACCOUNT_CHANGED },
+        "ComposeReplyModel.NOT_KEPT" to { ComposeReplyModel.NOT_KEPT },
         "ComposeTranslateModel.TITLE" to { ComposeTranslateModel.TITLE },
         "ComposeTranslateModel.REVIEW_NOTE" to { ComposeTranslateModel.REVIEW_NOTE },
         "ComposeTranslateModel.TOO_SHORT" to { ComposeTranslateModel.TOO_SHORT },

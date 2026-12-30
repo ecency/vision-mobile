@@ -3258,6 +3258,7 @@
     },
     "compose_reply": {
       "account_changed": "This reply was written as another account. Close it and write it again.",
+      "not_kept": "This reply could not be kept on this device. Send it before you close the app.",
       "write_something_first": "Write something first.",
       "please_sign_in_first": "Please sign in first."
     },
