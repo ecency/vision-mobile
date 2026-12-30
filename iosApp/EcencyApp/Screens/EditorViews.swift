@@ -1535,6 +1535,7 @@ struct UploadsSheet: View {
     var onAdd: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @State private var askDelete = false
 
     private var model: UploadsModel { uploads.model as! UploadsModel }
 
@@ -1572,7 +1573,10 @@ struct UploadsSheet: View {
                                 .accessibilityIdentifier("add-to-gallery")
                         }
                         if state.uploading > 0 { ProgressView() }
-                        if !state.selected.isEmpty { Button(EditorUiCopy.shared.deleteCount(count: Int32(state.selected.count)), role: .destructive) { model.deleteSelected() }.accessibilityIdentifier("delete-images") }
+                        if !state.selected.isEmpty {
+                            Button(EditorUiCopy.shared.deleteCount(count: Int32(state.selected.count)), role: .destructive) { askDelete = true }
+                                .disabled(state.deleting).accessibilityIdentifier("delete-images")
+                        }
                     }
                     // a failed or empty gallery says so (an empty grid read as "no gallery")
                     if state.showsError, let error = state.error { InlineErrorRow(error: error) { model.refresh() } }
@@ -1605,6 +1609,11 @@ struct UploadsSheet: View {
             .navigationTitle(UiCopy.shared.IMAGE).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { model.clearSelection(); dismiss() } } }
             .onAppear { model.start() }
+            .alert(UiCopy.shared.DELETE, isPresented: $askDelete) {
+                // RN's Cancel ends the selection too
+                Button(UiCopy.shared.CANCEL, role: .cancel) { model.clearSelection() }
+                Button(UiCopy.shared.CONFIRM, role: .destructive) { model.deleteSelected() }
+            } message: { Text(UploadsCopy.shared.DELETE_CONFIRM) }
         }
         .holdsSheet(!state.selected.isEmpty)
         .accessibilityIdentifier("uploads-sheet")

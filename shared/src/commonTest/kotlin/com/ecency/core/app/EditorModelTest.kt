@@ -4323,6 +4323,26 @@ class EditorModelTest {
         snippets.close()
     }
 
+    @Test
+    fun aSecondTapDeletesNoUploadTwice() = runTest {
+        val w = World(this)
+        w.paged = true
+        w.images += rows(3)
+        val gallery = w.app.env.uploadsModel(null).also { it.start() }
+        testScheduler.advanceUntilIdle()
+        listOf("r1", "r2").forEach(gallery::toggleSelected)
+        repeat(2) { gallery.deleteSelected() }
+        testScheduler.runCurrent()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("r1", "r2"), w.api.filter { it.first == "images-delete" }.map { it.second["id"]!!.jsonPrimitive.content })
+        assertEquals(listOf("r3"), gallery.current.images.map { it.id })
+        gallery.toggleSelected("r3")
+        gallery.deleteSelected()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), gallery.current.images, "the next delete runs")
+        gallery.close()
+    }
+
     /**
      * #3782 review: the drafts list pages as it scrolls and stops for a failed load until Retry; each list stops only
      * for its own failure, so schedules that fail never stop older drafts from loading.

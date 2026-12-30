@@ -411,6 +411,9 @@ object UploadsCopy {
 
     /** RN uploadsGalleryContent's empty list. */
     val NO_IMAGES: String get() = L.uploadsModal.labelNoImages
+
+    /** RN uploadsGalleryContent's question before the marked images leave the uploads. */
+    val DELETE_CONFIRM: String get() = L.uploadsModal.confirmDelete
 }
 
 /** An image the platform picked and prepared (HEIC converted, resized to 1920 px, off the main thread). */
@@ -431,6 +434,8 @@ data class UploadsState(
     val progress: Float? = null,
     /** Gallery rows picked for delete (RN's delete mode). */
     val selected: Set<String> = emptySet(),
+    /** The picked rows are being deleted ([UploadsModel.deleteSelected]): no second delete until it ended. */
+    val deleting: Boolean = false,
     /** RN's "Fail!" alert body after uploads failed; the UI shows it once and calls [UploadsModel.clearAlert]. */
     val alert: String? = null,
     /** Pictures of [alert] wait for "Try again" ([UploadsModel.retry]). */
@@ -728,11 +733,12 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
     fun clearSelection() = setState { it.copy(selected = emptySet()) }
 
-    /** RN useMediaDeleteMutation: the selected gallery images, one request each. */
+    /** RN useMediaDeleteMutation: the selected gallery images, one request each, after the UI's [UploadsCopy.DELETE_CONFIRM]. */
     fun deleteSelected() {
         val user = owner() ?: return
         val ids = current.selected.toList()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || current.deleting) return
+        setState { it.copy(deleting = true) }
         scope.launch {
             try {
                 for (id in ids) {
@@ -742,12 +748,14 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
                         setState { it.copy(images = it.images.filter { img -> img.id != id }, selected = it.selected - id) }
                     }
                 }
+                setState { it.copy(deleting = false) }
                 if (current.images.isEmpty() && !current.endReached) loadMore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "uploads.delete")
                 env.ui.toast(L.native.editorSide.failedToDelete)
+                setState { it.copy(deleting = false) }
                 refresh()
             }
         }

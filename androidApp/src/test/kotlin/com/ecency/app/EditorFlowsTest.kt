@@ -1637,6 +1637,27 @@ class EditorFlowsTest {
         assertEquals(2, api.count { it.first == "fragments-add" && "Hello from here" in it.second })
     }
 
+    /** RN uploadsGalleryContent: "Delete" asks before it takes the marked images off the uploads. */
+    @Test
+    fun uploadedImagesAreDeletedOnlyAfterTheQuestion() {
+        fun deletes() = api.count { it.first == "images-delete" }
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("toolImage").performClick()
+        val image = "galleryImage:https://images.example/one.jpg"
+        waitFor(image)
+        fun mark() = compose.onNodeWithTag(image, useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)
+        mark()
+        tap("deleteImages")
+        assertEquals("nothing goes before the answer", 0, deletes())
+        tap("deleteImagesCancel")
+        assertFalse("Cancel ends the selection", exists("deleteImages"))
+        mark()
+        tap("deleteImages")
+        tap("deleteImagesConfirm")
+        waitUntil { deletes() == 1 }
+    }
+
     /** Only an account that has none reads "No Snippets Found" or "Nothing here": a list that did not load says so, with Retry. */
     @Test
     fun snippetsAndDraftsThatDidNotLoadSaySo() {
