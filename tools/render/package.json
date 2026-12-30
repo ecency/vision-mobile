@@ -4,7 +4,7 @@
   "description": "Offline golden oracle for the native renderer. Never shipped in the app.",
   "type": "module",
   "dependencies": {
-    "@ecency/render-helper": "2.6.6",
+    "@ecency/render-helper": "2.6.7",
     "htmlparser2": "10.1.0"
   }
 }

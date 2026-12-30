@@ -1,6 +1,6 @@
 // Golden fixtures for the native port of the render-helper post transforms (traverse, a, img,
 // iframe, text, linkify, clean-reply, markdown-to-html), postBodySummary, catchPostImage and the
-// helpers, produced by @ecency/render-helper 2.6.6 itself. All inputs are synthetic: example
+// helpers, produced by @ecency/render-helper 2.6.7 itself. All inputs are synthetic: example
 // accounts, example hosts and made-up ids. JS never runs in the app.
 //
 //   cd tools/render && npm ci
@@ -1192,6 +1192,136 @@ const rules266 = {
   notes_19_levels: inNotes(19, '**a** ~~b~~ `c` [d](https://example.com/d) <b>e</b> [^1]') + '\n\n[^1]: f',
   notes_20_levels: inNotes(20, '**a** ~~b~~ `c` [d](https://example.com/d) <b>e</b> [^1]') + '\n\n[^1]: f',
 }
+// Rules of 2.6.7, from the inputs of its spec files. A text that needs a repair goes another way (`_repaired`). Kept out
+// of FRAGMENTS.
+const byNumber = (name, texts) => Object.fromEntries(texts.map((text, i) => [`${name}_${i}`, text]))
+const andRepaired = (texts) => Object.fromEntries(Object.entries(texts).flatMap(([name, text]) => [[name, text], [`${name}_repaired`, `${text}\n\n<div><b></div>`]]))
+const IMAGE = '![](https://images.ecency.com/DQmXYZ/a.png)'
+const cellWith = (attributes) => `<table><tbody><tr><td ${attributes}>a</td></tr></tbody></table>`
+const lists267 = {
+  list_goes_on: `1. cut\n\n${IMAGE}\n\n2. mix\n\n${IMAGE}\n\n3. bake`,
+  ...byNumber('list_start', ['x', '-1', '1.5', '2&quot; class=&quot;y', '99999999999', '999999999', '0', '007'].map((start) => `<ol start="${start}"><li>a</li></ol>`)),
+  list_start_elsewhere: '<ul start="2"><li start="2">a</li></ul>',
+  list_ids: '<ul id="a"><li id="b">c</li></ul>\n\n[d](#b) [e](#a)',
+  table_alignment: '| a | b | c | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |',
+  ...byNumber('cell', ['align="right"', 'align="CENTER"', 'style="color: red; text-align: right;"', 'align="left" style="text-align: right"', 'style="text-align: right" align="left"',
+    'colspan="2" rowspan="100"', 'align="justify"', 'align="center&quot; class=&quot;x"', 'style="position: fixed"', 'style="x-text-align: right"', 'style="text-align: right url(x)"',
+    'colspan="1" rowspan="1"', 'colspan="0"', 'colspan="101"', 'colspan="2e1"', 'rowspan="-2"', 'rowspan="1000"', 'colspan=" 2"', 'align="justify" style="text-align:center"',
+    'style="text-align:left;text-align:right"', 'align=" left "', 'STYLE="TEXT-ALIGN:RIGHT"', 'dir="rtl" align="right"', 'colspan="9" rowspan="10"'].map(cellWith)),
+  cell_head: '<table><thead><tr><th colspan="2" align="right">a</th></tr></thead><tbody><tr><td>b</td><td rowspan="2">c</td></tr></tbody></table>',
+  cell_attributes_elsewhere: '<table align="right" colspan="2"><tbody><tr align="right" rowspan="2"><td>a</td></tr></tbody></table>\n\n<div align="right" style="text-align: right">a</div>',
+}
+const AR = '\u0643\u064a\u0641 \u062a\u0628\u062f\u0623 \u0641\u064a Hive\u061f'
+const HE = '\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd'
+const FA = '\u06cc\u06a9 \u067e\u0633\u062a \u0641\u0627\u0631\u0633\u06cc'
+const direction267 = {
+  ...byNumber('rtl_heading', [AR, HE, FA].map((text) => [1, 2, 3, 4, 5, 6].map((level) => `${'#'.repeat(level)} ${text}`).join('\n\n'))),
+  rtl_list: `- ${AR}\n- ${HE}`,
+  rtl_numbers: `2. ${AR}\n3. ${HE}`,
+  rtl_table: `| ${HE} | Hive |\n|---|---|\n| ${AR} | 12 |`,
+  rtl_quote: `> ${AR}`,
+  ...byNumber('rtl_first_letter', [`## 1. \u{1f389} \u00ab${AR}\u00bb`, `## &quot;${AR}&quot;`, `## **${AR}**`, '## \u200fHive', `## Hive: ${AR}`, `## \u200e${AR}`, `<h2><style>a</style>${AR}</h2>`,
+    `## 1\n\n## ${AR}`, '## \u061cHive', '## \u{10800}', '## \u{1e900}', '## \u07ca', '## \u4f60\u597d', '## \u0301\u05d0', '## \ufb1d', '## \ufeffa']),
+  ...byNumber('rtl_beside_ltr', [`- ${AR}\n- Hive.`, `- Hive.\n- ${AR}`, `> ${AR}\n>\n> ## Hive`, `- ${AR}\n  - Hive`, `- Hive.\n\n- ${AR}`, `> - ${AR}\n>\n> Hive`, `> Hive\n>\n> - ${AR}`]),
+  rtl_code_in_a_list: `- ${AR}\n\n  \`\`\`\n  npm test\n  \`\`\``,
+  rtl_code: `${AR}\n\n\`\`\`\n# ${AR}\n\`\`\``,
+  ...byNumber('rtl_written', [`<h2 dir="ltr">${AR}</h2>`, '<h2 dir="rtl">Hive</h2>', `<h2 dir="center">${AR}</h2>`, `<h2 dir="RTL">Hive</h2>`, `<h2 dir="ltr"><ul><li>${AR}</li></ul></h2>`]),
+  rtl_mention_first: `- @example-user ${AR}\n- ${AR}\n\n> #hive ${AR}`,
+  rtl_empty: '<ul></ul>\n\n<blockquote></blockquote>\n\n<table><tbody><tr><td></td></tr></tbody></table>\n\n<h2></h2>',
+  ltr_all: '# a\n\n- b\n  1. c\n\n> d\n\n| e | 1 |\n|---|---|\n| f | \u{1f389} |\n\n```\ng\n```\n\n## 1\n\n- \u{1f389}',
+  ltr_written: '<ul dir="rtl"><li dir="rtl">a</li></ul>\n<table dir="rtl"><tbody><tr><td dir="rtl">b</td></tr></tbody></table><blockquote dir="rtl">c</blockquote><pre dir="rtl">d</pre>',
+}
+const MP4 = 'https://example.com/a.mp4?x=1&amp;y=2'
+const OGG = 'https://example.com/a.ogg'
+const media267 = {
+  ...Object.fromEntries(['video', 'audio'].flatMap((tag) => [
+    [`source_${tag}`, `<${tag} controls><source src="${MP4}" type="${tag}/mp4"><source src="${OGG}"></${tag}>`],
+    [`source_${tag}_lines`, `<${tag} controls>\n<source src="${MP4}" type="${tag}/mp4" />\nNo player here.\n</${tag}>`],
+  ])),
+  ...byNumber('sources', ['<source src="https://example.com/a.ogg"><source src="https://example.com/a.MP3?x=1">',
+    '<source src="https://example.com/a.webm" type="video/webm"><source src="https://example.com/a.mp4" type="video/mp4">',
+    '<source src="https://example.com/a.webm"><source src="https://example.com/a.ogg">',
+    '<source src="https://example.com/a" type="audio/ogg"><source src="https://example.com/b" type="audio/mpeg">',
+    '<source src="https://example.com/a.webm"><source src="https://example.com/b?c=d.mp4"><source src=" https://example.com/e.m4a #f">',
+    '<source src="https://example.com/a.webm"><p>b</p><source src="https://example.com/c" type=" AUDIO/MP3; codecs=x">'].map((sources) => `<audio controls>${sources}</audio>`)),
+  source_of_no_file: `<video><source src="/a.mp4"><source src="data:video/mp4;base64,AAAA"><source><source src="${OGG}"></video>`,
+  source_script: '<video controls><source src="javascript:a.mp4"></video>',
+  source_and_src: `<video src="${OGG}"><source src="${MP4}"></video>`,
+  source_and_path: `<video src="/a.mp4"><source src="${MP4}"></video>`,
+  source_outside: `<div><source src="${MP4}"></div>`,
+  source_of_a_picture: `<picture><source src="${MP4}" type="image/webp"></picture>`,
+  source_in_a_block: '<div><audio controls><source src="https://example.com/a" type="audio/ogg"><source src="https://example.com/b" type="audio/mpeg"></audio></div>',
+  source_deeper: `<video><div><source src="${MP4}"></div></video>`,
+  source_of_a_player_of_ours: '<audio><source src="https://cdn.liketu.com/liketu/speak/a/b.webm"></audio>',
+}
+const ID = 'dQw4w9WgXcQ'
+const YT_PLAYER = `https://www.youtube.com/embed/${ID}`
+const HASH = '0a1b2c3d4e'
+const VIMEO = 'https://player.vimeo.com/video/123456789'
+const TWITCH = 'https://player.twitch.tv/'
+const players267 = {
+  ...byNumber('video_from', [`https://youtu.be/${ID}?t=90`, `https://www.youtube.com/watch?v=${ID}&t=1m30s`, `https://www.youtube.com/watch?v=${ID}&start=45`, `https://youtu.be/${ID}`,
+    `https://youtu.be/${ID}?t=0`, `https://youtu.be/${ID}?t=soon`].flatMap((href) => [href, inText(href)])),
+  player_from: frames(`${YT_PLAYER}?start=90`, `${YT_PLAYER}?rel=0&amp;start=90&amp;end=120&amp;autoplay=1`, `//www.youtube.com/embed/${ID}?start=90`, `https://www.youtube.com/shorts/${ID}?start=5`,
+    `${YT_PLAYER}?end=9&amp;list=PLa#start=3`, `https://m.youtube.com/embed/${ID}?START=1&amp;start=2&amp;start=3`),
+  player_list: frames('https://www.youtube.com/embed/videoseries?list=PLabc_-123', `${YT_PLAYER}?list=PLabc&amp;si=x`, `https://www.youtube.com/embed/?list=PLabc`),
+  player_from_nothing: frames(`${YT_PLAYER}?start=1e9&amp;end=-1`, `${YT_PLAYER}?list=PL%26autoplay%3D1`, `${YT_PLAYER}?origin=https://example.com&amp;autoplay=1`, `${YT_PLAYER}?start=12345678`,
+    `${YT_PLAYER}?start=%31%30`, `${YT_PLAYER}?start=+1`, `${YT_PLAYER}?`),
+  ...byNumber('vimeo', [`https://vimeo.com/123456789/${HASH}`, 'https://vimeo.com/123456789/f0a1b2c3d4', 'https://vimeo.com/123456789/1234567890', `https://vimeo.com/123456789/${HASH}?share=copy`,
+    `https://player.vimeo.com/video/123456789?h=${HASH}`, 'https://vimeo.com/123456789', 'https://vimeo.com/123456789/likes', 'https://vimeo.com/channels/staffpicks/123456789',
+    `https://VIMEO.com/123456789/${HASH.toUpperCase()}/`, `https://vimeo.com/123456789/${HASH}/x`, 'https://vimeo.com/123456789/abc12']),
+  player_vimeo: frames(`${VIMEO}?h=${HASH}&amp;title=0`, `${VIMEO}?title=0&amp;h=${HASH}#t=1`, `${VIMEO}?h=x%26autoplay%3D1`, `${VIMEO}?autoplay=1`, `${VIMEO}?H=${HASH}`),
+  player_twitch: frames(`${TWITCH}?channel=example&amp;parent=www.example.com`, `${TWITCH}?parent=www.example.com&amp;channel=example&amp;parent=example.org&amp;autoplay=true`, `${TWITCH}?channel=example`, TWITCH,
+    `${TWITCH}?channel=example#parent=a`, `${TWITCH}?PARENT&amp;&amp;channel=example?b=c&amp;Autoplay=true`),
+  ...byNumber('twitch', ['https://www.twitch.tv/examplechannel/clip/FunnyName-abc_123', 'https://www.twitch.tv/directory/game/Chess', 'https://www.twitch.tv/directory', 'https://www.twitch.tv/examplechannel',
+    'https://www.twitch.tv/directoryfan?sr=a', 'https://www.twitch.tv/videos/123456789', `https://www.twitch.tv/${'a'.repeat(26)}`, 'https://www.twitch.tv/examplechannel/clips']),
+}
+const linkTo = (href) => `[text](${href})`
+const anchorTo = (href) => `<a href="${href}">text</a>`
+const COMMENT = 'https://hive.blog/hive-1/@example-author/post-a#@example-user/re-root-post-b'
+const links267 = {
+  ...byNumber('community_page', ['', '/', '/hot', '/payout', '/roles', '/about', '/members', '/trending/', '/trending?sort=1', '//example.com', '/\\example.com', '/constructor', '/HOT', '/discord', '1/hot']
+    .map((rest) => linkTo(`https://peakd.com/c/hive-125125${rest}`))),
+  community_page_bare: 'https://ecency.com/c/hive-125125/trending/ and https://ecency.com/c/hive-125125//example.com',
+  ...byNumber('comment', [COMMENT, 'https://peakd.com/@example-author/post-a#@example-user/re-root-post-b', 'https://hive.blog/hive-1/@example-author/post-a?sort=new#@example-user/re-root-post-b',
+    'https://ecency.com/ccc/example-author/post-a#@example-user/re-root-post-b', '/hive-1/@example-author/post-a#@example-user/re-root-post-b', '/@example-author/post-a#@example-user/re-root-post-b', `${COMMENT}/`, `${COMMENT}?a=1`].map(linkTo)),
+  comment_bare: COMMENT,
+  comment_of_another_site: `[https://peakd.com/hive-1/@example-author/post-a#@example-user/re-root-post-b](${COMMENT})`,
+  comment_path_in_text: 'see /hive-1/@example-author/post-a#@example-user/re-root-post-b now, or /@example-author/post-a#@example-user/re-root-post-b now',
+  comment_path_with_a_slash: 'see /hive-1/@example-author/post-a/ now, or /@example-author/post-a/ now, or /@example-author/wallet/ now',
+  comment_in_html: inText(COMMENT),
+  post_in_html: inText('https://hive.blog/hive-1/@example-author/post-a/'),
+  ...byNumber('no_comment', ['#comments', '#@example-user', '#@example-user/Not_A_Permlink', '#@x/re-root-post-b', '#a#@example-user/re-root-post-b', '#@example-user/re-root-post-b/more', '#@example-user/re-root-post-b#c']
+    .map((rest) => linkTo(`https://hive.blog/hive-1/@example-author/post-a${rest}`))),
+  ...byNumber('slash_at_the_end', ['https://peakd.com/@example-user/', '/@example-user/', 'https://peakd.com/@Example-User/', 'https://ecency.com/@example-user/wallet/', '/@example-user/wallet/', 'https://peakd.com/hive-1/@example-user/my-post/',
+    'https://peakd.com/@example-user/my-post/', '/@example-user/my-post/', 'https://peakd.com/@example-user//', 'https://ecency.com/ccc/example-user/my-post/', 'https://ecency.com/@example-user/wallet/?a=1'].map(linkTo)),
+  slash_at_the_end_bare: 'https://peakd.com/@example-user/\n\nhttps://ecency.com/@example-user/wallet/\n\nhttps://peakd.com/hive-1/@example-user/my-post/',
+  ...byNumber('no_post', ['https://peakd.com/hive-1/@example-user/My-Post', 'https://peakd.com/@example-user/My-Post', 'https://peakd.com/@example-user/photo.jpg', 'https://ecency.com/ccc/example-user/My-Post', 'https://peakd.com/@x',
+    '/@x', '/@example-user/My-Post', '/hive-1/@example-user/My-Post', 'https://ecency.com/@ab', '/@example-user/wallet/Some_Token', 'https://ecency.com/@example-user/wallet/Some_Token'].map(linkTo)),
+  ...byNumber('space_at_the_end', ['\n', '  ', '\t', '&#10;', '&#x2028;'].map((end) => ['/@example-user/my-post', 'https://peakd.com/@example-user/my-post', 'https://peakd.com/@example-user/', '/hive-1/@example-user/my-post', '/trending/tag',
+    'https://example.com/a'].map((href) => anchorTo(href + end)).join('\n\n'))),
+}
+const ownPages267 = {
+  ...byNumber('own_page', ['https://ecency.com/@example-user/recap/2026', 'https://www.ecency.com/@example-user/recap/2026', 'https://ecency.com/@example-user/wallet/hive', 'https://ecency.com/@example-user/wallet/some/token',
+    'https://ecency.com/hive-1/@example-user/post-a/edit', '/@example-user/recap/2026', 'HTTPS://ECENCY.COM/@example-user/recap/2026/'].map(linkTo)),
+  ...byNumber('no_own_page', ['https://peakd.com/@example-user/recap/2026', 'https://ecency.com.example.com/@example-user/recap/2026', 'https://ecency.com@example.com/@example-user/recap/2026', 'http://example.com/@example-user/recap/2026',
+    'http://ecency.com/@example-user/recap/2026'].map(linkTo)),
+  ...byNumber('no_own_path', ['//example.com/@example-user/recap/2026', '/\\example.com/@example-user/recap/2026', '/\t/example.com/@example-user/recap/2026', '/&#9;/@peakd.com/a/b', '/&#13;/@hive.blog/a/b',
+    '/&#10;/@peakd.com:81/a/b'].map(anchorTo)),
+}
+const ESCAPED = ['Write &amp;lt;div&amp;gt; here', 'The sign &amp;amp; is an &amp;', '&amp;copy; and &amp;#169; are \u00a9', '`&lt;b&gt;` or &lt;b&gt;', 'Q&A, AT&T & a&b;']
+const text267 = {
+  ...byNumber('escaped', ESCAPED.flatMap((text) => [text, `${text} @example-user`, `#hive ${text}`, `@example-user #hive ${text} @other-user`, `/@example-user/my-post ${text}`, `${text} https://example.com/a.png`])),
+  escaped_before_a_tag: '\\>#hive',
+  escaped_twice_before_a_tag: '&amp;gt;#hive @example-user',
+  escaped_before_a_mention: 'a &@example-user',
+  ...byNumber('picture_address', ['https://example.com/a.png?a=1&b=2', 'https://example.com/a.png?a=1&amp;b=2', 'https://example.com/a&b.png']
+    .flatMap((address) => [address, `see ${address} by @example-user`, inText(`see ${address} by @example-user`)])),
+  picture_address_with_an_escape: inText('https://images.ecency.com/p/2bP4pJr4wVimqCWjYimXJe2cnCgnAhYxiBtbXg5JBpk.png?x=&amp;lt;b @example-user'),
+  picture_address_and_more: inText('https://example.com/a.png?a=1&b=2&lt;x&gt; & @example-user'),
+  picture_address_and_marks: inText('https://example.com/a.png). https://example.com/a&amp;amp;b.png, @example-user'),
+}
+const rules267 = { ...andRepaired(lists267), ...andRepaired(direction267), ...andRepaired(media267), ...players267, ...links267, ...ownPages267, ...text267 }
 for (const [name, body] of Object.entries(handcrafted)) bodies.push([name, body])
 for (const [name, body] of Object.entries(bylines2542)) bodies.push([name, body])
 for (const [name, body] of Object.entries(rules2552)) bodies.push([name, body])
@@ -1218,7 +1348,7 @@ function render(md, forApp, parentDomain = 'ecency.com', seo, opts) {
 
 const renderCases = []
 // The rules of 2.6.2 and of 2.6.4 to 2.6.6 stay out of `bodies`: the other cases count over it and stay as they are.
-bodies.concat(Object.entries(rules262), Object.entries(rules264), Object.entries(rules265), Object.entries(rules266)).forEach(([name, md], i) => {
+bodies.concat(...[rules262, rules264, rules265, rules266].map(Object.entries)).forEach(([name, md], i) => {
   renderCases.push({ name: `${name}_app`, md, forApp: true, parentDomain: 'ecency.com', seo: null, opts: {}, html: render(md, true) })
   renderCases.push({ name: `${name}_web`, md, forApp: false, parentDomain: 'ecency.com', seo: null, opts: {}, html: render(md, false) })
   const cfg = extraConfigs[i % extraConfigs.length]
@@ -1238,6 +1368,13 @@ for (const text of ['gone_frame', 'gone_frame_with_a_video_address']) {
     }
   }
 }
+const renderCases267 = Object.entries(rules267).flatMap(([name, md]) => {
+  // a player and a page of the site are written by the options and the site the text is on
+  const configs = [{ name: '', parentDomain: 'ecency.com', opts: {} }, ...extraConfigs.filter((cfg) => (name in players267 && cfg.name === 'embed') || (name in { ...players267, ...ownPages267 } && cfg.name === 'ext'))]
+  return configs.flatMap((cfg) => [true, false].map((forApp) => ({
+    name: [name, cfg.name, forApp ? 'app' : 'web'].filter(Boolean).join('_'), md, forApp, parentDomain: cfg.parentDomain, seo: null, opts: cfg.opts, html: render(md, forApp, cfg.parentDomain, undefined, cfg.opts),
+  })))
+})
 
 // ---- seeded random combinations (hash only) ---------------------------------------------------
 
@@ -1323,7 +1460,7 @@ summaryBodies.forEach(([name, md], i) => {
     summaryCases.push({ name: `${name}_${length}_${platform}`, md, length, platform, expected: rh.postBodySummary(md, length, platform) })
   }
 })
-for (const [name, md] of Object.entries({ ...rules264, ...rules265 })) {
+for (const [name, md] of Object.entries({ ...rules264, ...rules265, ...links267, ...text267 })) {
   summaryCases.push({ name: `${name}_0_web`, md, length: 0, platform: 'web', expected: rh.postBodySummary(md, 0, 'web') })
 }
 
@@ -1476,6 +1613,27 @@ cardBodies2556.forEach((body, i) => {
   imageCases.push({ name: `c2556str_${i}`, kind: 'string', body, meta: null, w: 0, h: 0, fast: false, expected: rh.catchPostImage(body) })
   imageCases.push({ name: `c2556strfast_${i}`, kind: 'string', body, meta: null, w: 300, h: 0, fast: true, expected: rh.catchPostImage(body, 300, 0, 'match', { fast: true }) })
 })
+// 2.6.7: a cover the proxy does not take gives way to the picture of the text. The upstream spec's inputs (unusable-cover.spec.ts).
+const COVER = 'https://example.com/cover.jpg'
+;[{ image: ['not a url'] }, { image: ['/relative.jpg'] }, { image: 'relative.jpg' }, { image: [{ url: COVER }] }, { image: [`https://example.com/${'a'.repeat(5000)}.jpg`] }, { thumbnails: ['x'], image: ['y'] },
+  { image: [['https://example.com/nested.jpg']] }, { image: ['', COVER] }, { image: [COVER] }, { image: COVER }, { thumbnails: ['x'], image: [COVER] }, { thumbnails: [COVER], image: ['x'] },
+  { image: ['javascript:x.jpg'] }, { image: [` ${COVER} `] }, { image: ['https://example.com/a.jpg?b=1&amp;c=%20d'] },
+].forEach((cover, i) => {
+  const meta = JSON.stringify(cover)
+  ;['text\n\n![](https://example.com/body.jpg)', 'text'].forEach((body, j) => {
+    const entry = { author: 'example-user', permlink: `cover-${i}-${j}`, last_update: '2026-12-29T00:00:00', body, json_metadata: meta }
+    for (const fast of [false, true]) {
+      imageCases.push({ name: `cover_${i}_${j}_${fast ? 'fast' : 'full'}`, kind: 'entry', body, meta, w: 600, h: 500, fast, expected: rh.catchPostImage(entry, 600, 500, 'match', { fast }) })
+    }
+    imageCases.push({ name: `covercard_${i}_${j}`, kind: 'card', body, meta, w: 0, h: 0, fast: false, expected: rh.getEntryCardImageRawUrl(entry) })
+    imageCases.push({ name: `coverraw_${i}_${j}`, kind: 'raw', body, meta, w: 0, h: 0, fast: false, expected: rh.getEntryImageRawUrl(entry) })
+  })
+})
+// 2.6.7: a picture in a text beside an escaped `&` has the address the card names.
+Object.entries(text267).forEach(([name, body]) => {
+  imageCases.push({ name: `body_${name}`, kind: 'string', body, meta: null, w: 0, h: 0, fast: false, expected: rh.catchPostImage(body) })
+  imageCases.push({ name: `bodyraw_${name}`, kind: 'rawstring', body, meta: null, w: 0, h: 0, fast: false, expected: rh.getEntryImageRawUrl(body) })
+})
 // Rendered bodies from the render set through the full lookup too.
 bodies.filter((_, i) => i % 4 === 1).forEach(([name, body]) => {
   imageCases.push({ name: `body_${name}`, kind: 'string', body, meta: null, w: 0, h: 0, fast: false, expected: rh.catchPostImage(body) })
@@ -1495,7 +1653,7 @@ const simpleBodies2557 = [
   ['surrogate_reversed', '\udc00\ud800 *x*'],
   ['surrogate_image', '![a\ud800](https://example.com/\ud800.png)'],
 ]
-const simpleCases = bodies.filter((_, i) => i % 6 === 0).concat(simpleBodies2557, Object.entries(rules264), Object.entries(rules265))
+const simpleCases = bodies.filter((_, i) => i % 6 === 0).concat(simpleBodies2557, ...[rules264, rules265, lists267, direction267, media267].map(Object.entries))
   .map(([name, md]) => ({ name, input: md, expected: rh.simpleMarkdownToHTML(md) }))
 
 const helperInputs = {
@@ -1554,6 +1712,13 @@ for (const [name, body] of Object.entries(handcrafted)) {
   }
   linkifyCases.push({ name: `${name}_inert`, input: body, forApp: false, inert: true, ext: 'https://ecency.com', expected: rh.__linkify(body, false, { inertAuthorAndTagChips: true, externalProfileBase: 'https://ecency.com' }) })
 }
+// 2.6.7: linkify gets its text with every `&`, `<` and `>` escaped, and reads the address of a picture without that.
+const escapeText = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+for (const [name, body] of Object.entries(text267)) {
+  for (const forApp of [true, false]) {
+    linkifyCases.push({ name: `${name}_${forApp}`, input: escapeText(body), forApp, inert: false, ext: null, expected: rh.__linkify(escapeText(body), forApp, {}) })
+  }
+}
 
 // ---- write Kotlin ----------------------------------------------------------------------------
 
@@ -1580,10 +1745,11 @@ const ktOpts = (o, seo) => `TOpts(${!!o.embedVideosDirectly}, ${!!o.inertAuthorA
   `${seo ? seo.authorReputation.toFixed(2) : 'null'}, ${seo ? seo.postPayout.toFixed(2) : 'null'})`
 
 mkdirSync(outDir, { recursive: true })
-const header = '// GENERATED by tools/render/generate-transform-fixtures.mjs from @ecency/render-helper 2.6.6. Do not edit by hand.\n' +
+const header = '// GENERATED by tools/render/generate-transform-fixtures.mjs from @ecency/render-helper 2.6.7. Do not edit by hand.\n' +
   'package com.ecency.core.render.transform\n'
 
-const rp = parts(renderCases, (c) => `RenderCase(${k(c.name)}, ${k(c.md)}, ${c.forApp}, ${k(c.parentDomain)}, ${ktOpts(c.opts, c.seo)}, ${k(c.html)})`)
+const renderCase = (c) => `RenderCase(${k(c.name)}, ${k(c.md)}, ${c.forApp}, ${k(c.parentDomain)}, ${ktOpts(c.opts, c.seo)}, ${k(c.html)})`
+const rp = parts(renderCases, renderCase)
 writeFileSync(join(outDir, 'RenderCases.kt'), `${header}
 internal class TOpts(
     val embedVideosDirectly: Boolean,
@@ -1599,9 +1765,18 @@ internal class RenderCase(val name: String, val markdown: String, val forApp: Bo
 internal object RenderCases {
     const val PROXY_BASE = ${k(PROXY_BASE)}
 
-    val cases: List<RenderCase> by lazy { ${rp.list} }
+    val cases: List<RenderCase> by lazy { ${rp.list} + RenderCases267.cases }
 
 ${rp.fns}
+}
+`)
+// The rules of 2.6.7 in a file of their own: one file over about 2.5 MB is more than Android lint reads.
+const rp267 = parts(renderCases267, renderCase)
+writeFileSync(join(outDir, 'RenderCases267.kt'), `${header}
+internal object RenderCases267 {
+    val cases: List<RenderCase> by lazy { ${rp267.list} }
+
+${rp267.fns}
 }
 `)
 
@@ -1773,5 +1948,5 @@ ${linkp.fns}
 }
 `)
 
-console.log(`render ${renderCases.length}, random ${randomCases.length}, entry ${entryCases.length}, summary ${summaryCases.length}, ` +
+console.log(`render ${renderCases.length + renderCases267.length}, random ${randomCases.length}, entry ${entryCases.length}, summary ${summaryCases.length}, ` +
   `image ${imageCases.length}, simple ${simpleCases.length}, helper ${helperCases.length}, linkify ${linkifyCases.length}`)

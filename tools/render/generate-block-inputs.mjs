@@ -91,6 +91,21 @@ export const cases = {
   hive_uri: '[sign](hive://sign/op/WyJ2b3RlIix7fV0.)',
   unknown_tags: '<section><article>Inside <abbr title="x">abbr</abbr> <custom-el>custom</custom-el></article></section>',
   empty_paragraphs: '<p></p>\n\n<p> </p>\n\ntext\n\n<p><br></p>',
+  // 2.6.7
+  steps: '1. cut\n\n![step](https://images.ecency.com/p/step.png)\n\n2. mix\n\n![step](https://images.ecency.com/p/step.png)\n\n3. bake',
+  table_aligned: '| a | b | c | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |',
+  table_spans: '<table><tr><th colspan="2">a</th><th>b</th></tr><tr><td rowspan="2">c</td><td>d</td><td>e</td></tr><tr><td>f</td><td align="right">g</td></tr></table>',
+  footnote: 'Text[^1] more.\n\n[^1]: A note.',
+  rtl_blocks: '## كيف تبدأ\n\n1. أولا\n2. Hive\n\n> שלום עולם\n\n| مرحبا | Hive |\n|---|--:|\n| واحد | 12 |\n\n```\nnpm test\n```',
+  rtl_in_ltr: 'A text.\n\n- one\n\n  > مرحبا بالعالم\n- two\n\n- @spike-user مرحبا\n- مرحبا',
+  media_source: '<video controls><source src="https://example.com/v.webm"><source src="https://example.com/v.mp4" type="video/mp4"></video>\n\n<audio controls><source src="https://example.com/a.mp3"></audio>',
+  player_from: '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?start=90&amp;end=120&amp;autoplay=1"></iframe>',
+  player_list: '<iframe src="https://www.youtube.com/embed/videoseries?list=PLabc_-123"></iframe>\n\n<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?list=PLabc_-123"></iframe>',
+  vimeo_unlisted: 'https://vimeo.com/123456789/0a1b2c3d4e',
+  comment_link: 'See [this comment](https://hive.blog/hive-123456/@spike-author/spike-permlink#@spike-user/re-spike-permlink).',
+  slash_links: '[a](https://peakd.com/@spike-user/) [b](https://ecency.com/hive-123456/@spike-author/spike-permlink/) [c](https://ecency.com/@spike-user/Not-A-Post)',
+  community_page: '[a](https://peakd.com/c/hive-123456/about/team) [b](https://ecency.com/c/hive-123456/hot/)',
+  escaped_text: 'Write &amp;lt;b&amp;gt; to @spike-user, Q&A',
 }
 
 const rendered = Object.entries(cases).map(([name, md]) => [name, rh.renderPostBody(md, true, false)])
