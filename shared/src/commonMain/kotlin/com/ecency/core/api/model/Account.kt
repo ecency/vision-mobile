@@ -205,7 +205,7 @@ object Mana {
 
     /**
      * Downvote power in percent (0 to 100, two decimals) at [nowMillis], SDK downVotingPower; 0 without the bar. The
-     * max is from [effectiveVests] (a power down lowers it, as hived counts it) where the SDK leaves the power down out.
+     * max is from [effectiveVests]: a power down lowers it, as hived counts it.
      */
     fun downvotePowerPercent(account: Account, nowMillis: Long): Double {
         if (account.downvoteManabar == null) return 0.0
