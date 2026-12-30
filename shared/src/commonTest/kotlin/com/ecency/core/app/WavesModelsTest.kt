@@ -1632,6 +1632,72 @@ class WavesModelsTest {
         assertEquals("https://images.example/DQm/shared.jpg", composer.current.imageUrl)
     }
 
+    /** Publish tapped before the kept wave is read: it is shown first, and nothing of it is lost or goes out unseen. */
+    @Test
+    fun aTapOnPublishBeforeTheKeptWaveIsReadShowsItFirst() = runTest {
+        val storage = InMemoryDraftStorage()
+        composer(appOver(storage)).setText("Half a wave")
+        testScheduler.advanceUntilIdle()
+        val app = appOver(storage)
+        val composer = app.env.waves.composer()
+        assertTrue(composer.prefill("A shared text"))
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals("Half a wave\n\nA shared text", composer.current.text)
+        assertNull(composer.current.sent)
+        assertFalse(composer.current.isSending)
+        assertEquals("Half a wave\n\nA shared text", app.env.localDrafts.load(alice, LocalDrafts.WAVE)?.body)
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertEquals("Half a wave\n\nA shared text", broadcastOps(app)[0].jsonArray[1].jsonObject.getValue("body").jsonPrimitive.content)
+        assertNull(app.env.localDrafts.load(alice, LocalDrafts.WAVE))
+    }
+
+    /** Nothing was kept: a tap goes on, also when the text changed while the device was asked. */
+    @Test
+    fun aTapOnPublishIsNotLostWhenNothingWasKept() = runTest {
+        val app = appOver(InMemoryDraftStorage())
+        val composer = app.env.waves.composer()
+        composer.setText("A wave")
+        composer.send()
+        composer.setText("A wave!")
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertEquals("A wave!", broadcastOps(app)[0].jsonArray[1].jsonObject.getValue("body").jsonPrimitive.content)
+    }
+
+    /** A device that cannot read it for a while: what is typed meanwhile is not written over the kept wave, and joins it later. */
+    @Test
+    fun aKeptWaveThatCannotBeReadForNowIsNotWrittenOver() = runTest {
+        val disk = InMemoryDraftStorage()
+        composer(appOver(disk)).setText("Half a wave")
+        testScheduler.advanceUntilIdle()
+        var refuses = true
+        val storage = object : DraftStorage by disk {
+            override fun read(account: String, slot: String): String? = if (refuses && slot == LocalDrafts.WAVE) error("refused") else disk.read(account, slot)
+        }
+        val app = appOver(storage)
+        val composer = composer(app)
+        composer.setText("Typed meanwhile")
+        testScheduler.advanceUntilIdle()
+        assertEquals("Half a wave", LocalDraft.decode(disk.read(alice, LocalDrafts.WAVE))?.body)
+        // a wave sent now is the one on the screen; the kept one stays for the next
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        assertEquals("Typed meanwhile", broadcastOps(app)[0].jsonArray[1].jsonObject.getValue("body").jsonPrimitive.content)
+        assertEquals("Half a wave", LocalDraft.decode(disk.read(alice, LocalDrafts.WAVE))?.body)
+        val next = composer(appOver(storage))
+        next.setText("Typed")
+        testScheduler.advanceUntilIdle()
+        refuses = false
+        next.setText("Typed later")
+        testScheduler.advanceUntilIdle()
+        assertEquals("Half a wave\n\nTyped later", next.current.text)
+        assertEquals("Half a wave\n\nTyped later", LocalDraft.decode(disk.read(alice, LocalDrafts.WAVE))?.body)
+    }
+
     @Test
     fun withoutAContainerNothingIsBroadcastAndTheDraftStays() = runTest {
         val app = app(Backend())

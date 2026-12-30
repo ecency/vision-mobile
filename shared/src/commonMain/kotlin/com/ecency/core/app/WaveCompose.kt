@@ -20,7 +20,6 @@ import com.ecency.core.hive.ChainTime
 import com.ecency.core.l10n.L
 import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -610,16 +609,13 @@ class WaveComposeModel internal constructor(
     private val storing = Mutex()
     private var saver: Job? = null
 
-    /** The kept draft was read, or there is none: a send waits for it, and nothing is stored over it before. */
-    private val draftRead = CompletableDeferred<Unit>()
+    /** The kept draft was read, or there is none: nothing is stored over it, and it is not deleted, before. */
+    private var isRead = false
+    private val reading = Mutex()
 
     init {
         scope.launch {
-            try {
-                readDraft()
-            } finally {
-                draftRead.complete(Unit)
-            }
+            readDraft()
             if (owner != null) {
                 saver = scope.launch {
                     // not only the last of many changes: whoever writes on and on loses a moment, not a page
@@ -633,12 +629,18 @@ class WaveComposeModel internal constructor(
         }
     }
 
-    /** The kept draft goes before what came while it was read (a share that opened the app); a picture that came meanwhile is the wave's one. */
-    private suspend fun readDraft() {
-        val local = env.localDrafts.load(owner ?: return, LocalDrafts.WAVE) ?: return
+    /**
+     * The kept draft goes before what came while it was read (a share that opened the app); a picture that came meanwhile
+     * is the wave's one. A device that refuses to read it is asked again with the next change ([store]) and send.
+     */
+    private suspend fun readDraft() = reading.withLock {
+        val user = owner ?: return@withLock
+        if (isRead || current.isSending) return@withLock
+        val kept = env.localDrafts.readRaw(user, LocalDrafts.WAVE).getOrElse { return@withLock }
+        isRead = true
+        val local = LocalDraft.decode(kept) ?: return@withLock
         stored = local.copy(updated = 0)
         pending = local.pending
-        if (current.isSending) return
         val video = local.videoThumbs.firstOrNull()
         setState { s ->
             val text = joined(local.body, s.text)
@@ -664,6 +666,8 @@ class WaveComposeModel internal constructor(
     /** The device holds what the composer shows. A refused write is tried again with the next change. */
     private suspend fun store() {
         val user = owner ?: return
+        readDraft()
+        if (!isRead) return
         storing.withLock {
             val content = draftOf(current)
             val next = if (content == LocalDraft()) content else content.copy(pending = pending)
@@ -683,10 +687,10 @@ class WaveComposeModel internal constructor(
         }
     }
 
-    /** The wave is out: nothing of it stays on the device, and nothing is stored any more. */
+    /** The wave is out: nothing of it stays on the device, and nothing is stored any more. A kept wave nobody has seen stays. */
     private suspend fun forgetDraft(user: String) {
         saver?.cancelAndJoin()
-        storing.withLock { env.localDrafts.delete(user, LocalDrafts.WAVE) }
+        if (isRead) storing.withLock { env.localDrafts.delete(user, LocalDrafts.WAVE) }
         stored = LocalDraft()
         pending = null
     }
@@ -957,6 +961,18 @@ class WaveComposeModel internal constructor(
         setState { it.copy(isAttaching = false, error = error, errorTitle = SOMETHING_WRONG, unsentImage = unsent) }
 
     fun send() {
+        if (isRead || owner == null) {
+            publish()
+            return
+        }
+        // a wave the device kept has just joined what is on the screen: its writer sees it before it goes out
+        scope.launch {
+            readDraft()
+            if (stored == LocalDraft()) publish()
+        }
+    }
+
+    private fun publish() {
         val state = current
         if (!state.canPublish) return
         val body = WavePublish.body(state.text, state.imageUrl, state.videoEmbedUrl)
@@ -979,7 +995,6 @@ class WaveComposeModel internal constructor(
         val authorityRetry = authority.takeRetry()
         scope.launch {
             try {
-                draftRead.await()
                 val container = try {
                     containerFor(author, body, state.poll)
                 } catch (e: CancellationException) {
