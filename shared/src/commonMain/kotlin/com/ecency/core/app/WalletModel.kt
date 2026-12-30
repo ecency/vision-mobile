@@ -778,9 +778,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
             AssetRow(
                 item = item,
                 name = WalletCopy.assetName(item),
-                balanceText = if (item.unread) WalletFormat.UNKNOWN else WalletFormat.amount(item.balance),
+                balanceText = if (item.unread) WalletFormat.UNKNOWN else WalletFormat.amount(item.balance, item),
                 fiatText = item.fiatRate?.takeUnless { item.unread }?.let { WalletFormat.fiat(item.balance * it, s.currency) },
-                pendingText = if (item.pendingRewards > 0) "${WalletFormat.amount(item.pendingRewards)} ${item.symbol}" else null,
+                pendingText = if (item.pendingRewards > 0) "${WalletFormat.amount(item.pendingRewards, item)} ${item.symbol}" else null,
                 claiming = claimKey(s.account, item.symbol) in claimingNow,
             )
         }

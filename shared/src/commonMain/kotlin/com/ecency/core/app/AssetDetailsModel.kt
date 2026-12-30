@@ -537,9 +537,9 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
         val currency = env.wallet.current.currency
         // none of an unread balance's figures says anything
         val summary = if (item.unread) emptyList() else buildList {
-            if (item.symbol != "HP") add(SummaryRow(WalletCopy.BALANCE, WalletFormat.amount(item.liquid ?: item.balance)))
-            item.staked?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.STAKED, WalletFormat.amount(it))) }
-            item.savings?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.SAVINGS, WalletFormat.amount(it))) }
+            if (item.symbol != "HP") add(SummaryRow(WalletCopy.BALANCE, WalletFormat.amount(item.liquid ?: item.balance, item)))
+            item.staked?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.STAKED, WalletFormat.amount(it, item))) }
+            item.savings?.takeIf { it > 0 }?.let { add(SummaryRow(WalletCopy.SAVINGS, WalletFormat.amount(it, item))) }
             item.fiatRate?.let { add(SummaryRow(WalletCopy.ESTIMATED_VALUE, "~" + WalletFormat.fiat(item.balance * it, currency))) }
             item.extraData.forEach { e ->
                 val opens = when (e.dataKey) {

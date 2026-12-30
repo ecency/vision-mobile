@@ -1,5 +1,6 @@
 package com.ecency.core.app
 
+import com.ecency.core.api.wallet.AssetLayer
 import com.ecency.core.api.wallet.PortfolioItem
 import com.ecency.core.l10n.L
 import com.ecency.core.l10n.LocaleFormat
@@ -35,6 +36,9 @@ object WalletFormat {
     /** In place of a figure that is not known (RN's total before its first load): never a zero. */
     const val UNKNOWN = "--.--"
 
+    /** Hive Engine's most decimals (RN MAX_ENGINE_PRECISION). */
+    private const val MAX_TOKEN_DECIMALS = 8
+
     /** [value] with [decimals] decimals (JS toFixed rounding) and the app language's grouping and separators. */
     fun grouped(value: Double, decimals: Int): String = LocaleFormat.fixed(value, decimals)
 
@@ -44,6 +48,10 @@ object WalletFormat {
 
     /** RN `formatAmount(balance, 3 dp)`. */
     fun amount(value: Double): String = grouped(value, 3)
+
+    /** RN assetCard's displayPrecision: [value] of a side chain token with the digits it has (3 when it names none), a coin's with 3. */
+    fun amount(value: Double, item: PortfolioItem): String =
+        if (item.layer == AssetLayer.ENGINE && item.precision > 0) grouped(value, minOf(item.precision, MAX_TOKEN_DECIMALS)) else amount(value)
 
     /** RN coinSummary APR: toFixed(3) under 10, else toFixed(2). */
     fun apr(value: Double): String = "${WalletCopy.APR} ${LocaleFormat.percent(value, if (value < 10) 3 else 2, if (value < 10) 3 else 2)}"

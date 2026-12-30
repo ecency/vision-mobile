@@ -1067,6 +1067,42 @@ class WalletModelsTest {
         assertEquals(WalletCopy.SUCCESSFUL, w.env.ui.current.toast?.text)
     }
 
+    /** RN assetCard: a side chain token shows the digits it has (up to 8), every coin three. */
+    @Test
+    fun aSmallTokenBalanceShowsAllItsDigits() = runTest {
+        val names = listOf("SWAP.BTC", "LEO", "WHOLE", "LONG")
+        val w = world(this, names.joinToString(",", "[", "]") { """{"symbol":"$it","type":"ENGINE","meta":{"show":true}}""" })
+        fun token(symbol: String, precision: Int, figures: String) =
+            """{"name":"$symbol","symbol":"$symbol","layer":"engine","fiatRate":0.1,"currency":"USD","precision":$precision,"actions":[{"id":"transfer"}],$figures},"""
+        val leo = """{"name":"Leo","symbol":"LEO","""
+        w.http["/wallet-api/portfolio-v2"] = {
+            HttpResult(
+                200,
+                WalletWorld.PORTFOLIO.replace(
+                    leo,
+                    token("SWAP.BTC", 8, """"balance":0.00022345,"liquid":0.00012345,"staked":0.0001,"pendingRewards":0.00000005""") +
+                        token("WHOLE", 0, """"balance":12,"liquid":12""") + token("LONG", 18, """"balance":1234.5,"liquid":1234.5""") + leo,
+                ),
+            )
+        }
+        w.env.wallet.start()
+        val details = w.env.assetDetailsModel("SWAP.BTC")
+        details.start()
+        testScheduler.advanceUntilIdle()
+        val rows = w.env.wallet.current.rows.associateBy { it.symbol }
+        assertEquals("0.00022345", rows.getValue("SWAP.BTC").balanceText)
+        assertEquals("0.00000005 SWAP.BTC", rows.getValue("SWAP.BTC").pendingText)
+        assertEquals("1,234.50000000", rows.getValue("LONG").balanceText)
+        assertEquals("3.500", rows.getValue("LEO").balanceText)
+        assertEquals("12.000", rows.getValue("WHOLE").balanceText)
+        assertEquals("12.345", rows.getValue("HIVE").balanceText)
+        assertEquals("950.000", rows.getValue("HP").balanceText)
+        assertEquals(
+            listOf(SummaryRow(WalletCopy.BALANCE, "0.00012345"), SummaryRow(WalletCopy.STAKED, "0.00010000")),
+            details.current.summary.filter { it.label == WalletCopy.BALANCE || it.label == WalletCopy.STAKED },
+        )
+    }
+
     /** A name copied from a post or a chat comes with its @. */
     @Test
     fun namesWithAnAtSignAreTheSameNamesInEveryTransfer() = runTest {
