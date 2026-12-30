@@ -186,7 +186,18 @@ final class DappBrowserTests: XCTestCase {
             func picture(_ end: String, _ size: DynamicTypeSize) async throws -> Data {
                 id += 1
                 _ = try await show([], warnings: (frame.width > frame.height, "This gives another-app lasting permission to post, vote and comment as you, on this phone and on \(end)"), id: id, size: size, in: window)
-                return UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                func shot() -> Data {
+                    UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                }
+                // Confirm may still fade in: the picture counts once it stopped changing
+                var last = shot()
+                for _ in 0..<20 {
+                    try await Task.sleep(for: .milliseconds(150))
+                    let next = shot()
+                    if next == last { break }
+                    last = next
+                }
+                return last
             }
             // on the display held sideways a warning that scrolls ends above the rows at the end of the request
             for size in textSizes where frame.width < frame.height || !size.isAccessibilitySize {

@@ -193,10 +193,11 @@ final class ChatUITests: XCTestCase {
         let app = launch(["-openScreen", "chat:ch-dm-alice:D", "-demoChat", "unreadable"])
         XCTAssertTrue(any(app, prefix: "chat-message-").waitForExistence(timeout: 20))
         let line = app.staticTexts["chat-refresh-error"]
-        // read again until the chat stops answering (a few seconds after the start)
+        // read again until the chat stops answering (a few seconds after the start); the list is flipped, the newest
+        // message at the bottom, so the pull goes up from there
         for _ in 0..<6 where !line.exists {
             let list = element(app, "chat-messages")
-            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
             _ = line.waitForExistence(timeout: 3)
         }
         XCTAssertTrue(line.exists, "the line above the messages")
