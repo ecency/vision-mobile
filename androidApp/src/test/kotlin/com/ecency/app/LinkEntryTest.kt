@@ -471,6 +471,36 @@ class LinkEntryTest {
         scenario.close()
     }
 
+    /** What was chosen in a sheet and not applied is nowhere else either: a weight for a vote, the feed's filters. */
+    @Test
+    fun aLinkLeavesAChoiceNobodyAppliedInFront() {
+        node.signIn()
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val scenario = ActivityScenario.launch<MainActivity>(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java))
+        compose.await("a post in the feed") { idle(); env.session.current.username == "tester" && exists("tabBar") }
+        val nav = navigator(scenario)
+        val sheets = nav.sheets
+        var vote by sheets.vote
+        val card = com.ecency.core.app.PostCard(
+            com.ecency.core.api.model.PostKey("alice", "trending-one"), "alice", "", 25, "t", "", null, "2026-01-01T00:00:00", 0L, "c", null, null,
+            1.0, "$1.00", false, 4, 0, false, false, false, false, emptyList(), null,
+        )
+        for (chosen in listOf(false, true)) {
+            scenario.onActivity { nav.reset(); vote = card; sheets.reading.customise = true }
+            compose.await("both sheets") { idle(); exists("voteSubmit") && exists("customiseSheet") }
+            if (chosen) {
+                click("votePreset:25")
+                compose.onAllNodes(androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("customiseSheet")))[0]
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            }
+            compose.waitForIdle()
+            scenario.onActivity { it.handleLink(link("https://ecency.com/hive-100001/@alice/trending-one")) }
+            compose.await("the post") { idle(); nav.screens.lastOrNull() == post }
+            assertEquals("chosen: $chosen", chosen to chosen, (vote != null) to sheets.reading.customise)
+        }
+        scenario.close()
+    }
+
     /** A reply without a word is no text nobody sent, whatever is open over it; what is typed or waits in the tool is. */
     @Test
     fun aLinkTakesThePlaceOfAnEmptyReplyAndTheToolOverIt() {

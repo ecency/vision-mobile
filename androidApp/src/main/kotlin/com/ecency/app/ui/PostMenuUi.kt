@@ -503,16 +503,17 @@ private fun Stat(label: String, value: String?) {
 @Composable
 private fun CustomiseFiltersSheet(ui: FeedxUi) = CustomiseTabsSheet(
     saved = FeedTabs.saved(ui.env.prefs), all = FeedFilter.entries, label = { it.label }, key = { it.key },
-    onApply = { FeedTabs.save(ui.env.prefs, it) }, onDismiss = { ui.customise = false },
+    onApply = { FeedTabs.save(ui.env.prefs, it) }, onDismiss = { ui.customise = false }, onChosen = { ui.sheets.filtersChosen = it },
 )
 
 /**
  * RN customiseFiltersModal: selected first (in tab order), then available; APPLY needs three. The home feed's filters and
  * another account's profile tabs (#3783). [onApply] answers null when saved (the sheet closes), else the alert text.
+ * [onChosen] says whether something was chosen that is not applied yet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> String, key: (T) -> String, onApply: (List<T>) -> String?, onDismiss: () -> Unit) {
+internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> String, key: (T) -> String, onApply: (List<T>) -> String?, onDismiss: () -> Unit, onChosen: (Boolean) -> Unit = {}) {
     val colors = LocalEcencyColors.current
     // the choice in progress, saved by key with the activity, so a rotation keeps what was not applied yet
     val selected = androidx.compose.runtime.saveable.rememberSaveable(
@@ -521,6 +522,8 @@ internal fun <T> CustomiseTabsSheet(saved: List<T>, all: List<T>, label: (T) -> 
             restore = { keys -> mutableStateListOf<T>().apply { addAll(keys.mapNotNull { k -> all.firstOrNull { key(it) == k } }) } },
         ),
     ) { mutableStateListOf<T>().apply { addAll(saved) } }
+    val chosen = selected.toList() != saved
+    androidx.compose.runtime.SideEffect { onChosen(chosen) }
     var alert by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         // scrolls: every filter, selected and available, is taller than a short window

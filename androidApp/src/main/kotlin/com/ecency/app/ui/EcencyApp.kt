@@ -871,7 +871,7 @@ private fun EcencyRoot(env: AppEnvironment, host: AppHost, navigator: Navigator)
         voteTarget?.let { card ->
             val preview by produceState<com.ecency.core.app.VotePreview?>(null, session.username) { value = env.votePreview() }
             // RN keeps the last weight for posts, comments and waves apart (upvotePopover, #3779)
-            val chosen = sheets.vote.field("weight") { com.ecency.core.app.VoteSheetState.open(env.voteWeights.percentFor(card), card.votedByMe, card.downvotedByMe) }
+            val chosen = sheets.voteWeight { com.ecency.core.app.VoteSheetState.open(env.voteWeights.percentFor(card), card.votedByMe, card.downvotedByMe) }
             VoteSheet(card, preview = preview, weight = chosen, onVote = { weight ->
                 voteTarget = null
                 haptics(com.ecency.core.app.HapticEvent.VOTE)

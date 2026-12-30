@@ -1558,6 +1558,7 @@ struct EmojiPickerSheet: View {
         }
         .padding(16)
         .presentationDetents([.large])
+        .holdsSheet(!query.isEmpty)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("emoji-picker")
     }

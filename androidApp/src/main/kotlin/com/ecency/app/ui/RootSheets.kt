@@ -1,5 +1,6 @@
 package com.ecency.app.ui
 
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,7 @@ import com.ecency.core.app.PostMenuEffect
 import com.ecency.core.app.Route
 import com.ecency.core.app.StateModel
 import com.ecency.core.app.TipModel
+import com.ecency.core.app.VoteSheetState
 
 /**
  * What is open over the whole app, whatever screen is in front, with what is chosen, typed or running in it. The
@@ -37,11 +39,11 @@ class RootSheets : AutoCloseable {
 
     /**
      * Something from outside (a notification, a link, a widget, a share) opens a screen: what would hide it closes, but
-     * not a text nobody sent, nor a payment. [chosen]: the user chose the screen at a question
+     * not a text nobody sent, a choice nobody applied, nor a payment. [chosen]: the user chose the screen at a question
      * of the app, so a reply whose text is kept goes too.
      */
     fun giveWay(chosen: Boolean = false) {
-        vote.close()
+        if (!weightChosen) vote.close()
         if (tip.peekModel<TipModel>()?.current?.unsent != true) tip.close()
         if (!toolHolds && replying?.current?.let { !it.unsent || (chosen && it.isKept) } != false) reply.close()
         reading.giveWay()
@@ -53,6 +55,15 @@ class RootSheets : AutoCloseable {
     }
 
     private val replying by reply
+
+    /** The vote sheet's direction and weight, and as it opened. */
+    fun voteWeight(open: () -> VoteSheetState): MutableState<VoteSheetState> =
+        vote.field("weight") { open().also { voteStart = it } }
+
+    private var voteStart: VoteSheetState? = null
+
+    private val weightChosen: Boolean
+        get() = vote.isOpen && voteStart?.let { voteWeight { it }.value != it } == true
 
     /** The assistant or the dictation over the reply holds words, a request, an answer or a recording. */
     private val toolHolds: Boolean
@@ -89,6 +100,8 @@ class FeedxSheets : AutoCloseable {
     var selectText by mutableStateOf<MenuRequest?>(null)
     var quickProfile by mutableStateOf<String?>(null)
     var customise by mutableStateOf(false)
+    /** The filters chosen in the [customise] sheet are not the ones it opened with. */
+    var filtersChosen = false
 
     /** The reason typed in the [notes] sheet. */
     val notesText get() = notes.field("text") { "" }
@@ -97,7 +110,10 @@ class FeedxSheets : AutoCloseable {
     fun giveWay() {
         if (!notes.isOpen || notesText.value.isEmpty()) notes.close()
         if (crossPost.peekModel<CrossPostModel>()?.current?.unsent != true) crossPost.close()
+        val choosing = customise && filtersChosen
         closeReading()
+        customise = choosing
+        filtersChosen = choosing
     }
 
     override fun close() {
@@ -114,5 +130,6 @@ class FeedxSheets : AutoCloseable {
         selectText = null
         quickProfile = null
         customise = false
+        filtersChosen = false
     }
 }

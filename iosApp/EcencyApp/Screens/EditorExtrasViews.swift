@@ -88,6 +88,7 @@ struct ComposeTranslateSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() }.accessibilityIdentifier("translate-close") } }
         }
         .onAppear { model.start() }
+        .holdsSheet(state.translating || !state.translated.isEmpty)
         .accessibilityIdentifier("translate-sheet")
     }
 }
@@ -628,7 +629,8 @@ struct VideoUploadSheet: View {
         }
         .fittedDetents()
         .interactiveDismissDisabled(state.uploading)
-        .holdsSheet(state.uploading || state.leavingLosesIt)
+        // also one from the library that was not sent: the sheet's end drops it, with the thumbnail chosen for it
+        .holdsSheet(state.hasVideo && !state.done)
         .themedSheet(item: $picker) { which in
             switch which {
             case .library: VideoPicker { libraryClosed() }.ignoresSafeArea()

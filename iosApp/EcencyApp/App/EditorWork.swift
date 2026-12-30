@@ -74,5 +74,11 @@ final class EditorWork: ObservableObject {
 @MainActor
 final class SheetForm<Value>: ObservableObject {
     @Published var value: Value
-    init(_ value: Value) { self.value = value }
+    /// As the sheet opened: what differs is the user's (`holdsSheet`).
+    let start: Value
+
+    init(_ value: Value) {
+        self.value = value
+        start = value
+    }
 }

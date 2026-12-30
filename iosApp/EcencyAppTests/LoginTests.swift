@@ -147,6 +147,39 @@ final class LoginTests: XCTestCase {
         }
     }
 
+    private struct VideoHost: View {
+        @ObservedObject var form: Form
+        let video: Observed<VideoUploadState>
+        var body: some View { Color.clear.themedSheet(isPresented: $form.open) { VideoUploadSheet(video: video) } }
+    }
+
+    /// The end of its sheet drops a chosen video that was not sent, and the thumbnail picked for it.
+    func testAChosenVideoThatWasNotSentStaysInFrontOfWhatArrives() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let args = try XCTUnwrap(AppScreenEditor.companion.of(arg: "draft:d1") as? AppScreenEditor).args
+        let editor = env.editorModel(args: args)
+        let model = env.videoUploadModel(editor: editor)
+        defer { model.close(); editor.close() }
+        let clip = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        try Data(repeating: 7, count: 2000).write(to: clip)
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let form = Form()
+        let giveWay = PassthroughSubject<Bool, Never>()
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: VideoHost(form: form, video: Observed(model, ownsModel: false)).environment(\.sheetsGiveWay, giveWay))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+        await EditorVideos.adopt(clip, name: "clip.mov", recorded: false, asked: model.asked, into: model)
+        XCTAssertTrue(model.current.hasVideo)
+        try await Task.sleep(for: .milliseconds(500))
+        giveWay.send(false)
+        XCTAssertTrue(form.open)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(model.current.hasVideo)
+    }
+
     /// The wallet comes up by itself for a request while the app is in front. For one that came behind the wallet it waits
     /// until the user is back, and stays down when they approved it there or went to the wallet themselves meanwhile.
     func testTheWalletComesUpOnceTheUserIsBackInTheApp() async {

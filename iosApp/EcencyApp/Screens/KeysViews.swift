@@ -79,6 +79,7 @@ struct BackupKeysSheet: View {
         .onAppear { model.start() }
         .onChange(of: state.phase) { _, phase in if phase == .closed { dismiss() } }
         .interactiveDismissDisabled(state.isImporting)
+        .holdsSheet(state.isImporting || state.importOpen || state.copyAsks != nil || state.phase == .needsPin)
         // RN settings.keys_warning: Cancel leaves, Set PIN opens the new PIN pad
         .alert(copy.WARNING, isPresented: .constant(state.phase == .needsPin)) {
             Button(copy.CANCEL, role: .cancel) { model.dismiss() }

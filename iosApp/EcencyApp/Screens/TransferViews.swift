@@ -922,6 +922,7 @@ struct FavoritesSheet: View {
         .onAppear { model.start() }
         // a searchable List cannot be measured (#3728)
         .presentationDetents([.large])
+        .holdsSheet(!s.addName.isEmpty || !s.query.isEmpty)
     }
 }
 

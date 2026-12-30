@@ -649,12 +649,14 @@ struct HistoryFilterSheet: View {
     let onApply: ([String]?) -> Void
     @State private var picked: Set<String>
     private let all: [String]
+    private let saved: Set<String>
 
     init(symbol: String, selected: [String]?, onApply: @escaping ([String]?) -> Void) {
         self.symbol = symbol
         self.onApply = onApply
         all = WalletHistory.shared.opsFor(symbol: symbol)
-        _picked = State(initialValue: Set(selected ?? all))
+        saved = Set(selected ?? all)
+        _picked = State(initialValue: saved)
     }
 
     var body: some View {
@@ -673,6 +675,7 @@ struct HistoryFilterSheet: View {
             .navigationTitle(copy.FILTER_TITLE).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(copy.FILTER_APPLY) { onApply(all.filter { picked.contains($0) }) }.disabled(picked.isEmpty).accessibilityIdentifier("filter-apply") }
         }
+        .holdsSheet(picked != saved)
     }
 }
 
@@ -756,6 +759,7 @@ struct DelegationsSheet: View {
             .navigationTitle(s.title).navigationBarTitleDisplayMode(.inline)
         }
         .onAppear { model.start() }
+        .holdsSheet(!s.query.isEmpty)
         .accessibilityIdentifier("delegations-sheet")
     }
 }

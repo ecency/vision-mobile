@@ -1052,9 +1052,9 @@ struct EditorScreen: View {
                 onInsert: { urls in uploader.insert(urls: urls); sheet = nil },
                 onAdd: { sheet = .addPhotos }
             )
-        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0) }).ignoresSafeArea()
+        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0) }).ignoresSafeArea().holdsSheet()
         // RN uploads gallery "+": the picked images only join the gallery, and the gallery comes back to show them
-        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onReading: uploader.reading, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea()
+        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onReading: uploader.reading, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea().holdsSheet()
         case .translate:
             ComposeTranslateSheet(work.hold { Observed(env.composeTranslateModel(editor: model, appLanguage: app.readerLanguage), ownsModel: true) })
         // the AI hub: the image generator and dictation take its place, each as it opened from the toolbar before
@@ -1069,7 +1069,7 @@ struct EditorScreen: View {
 }
 
 /// RN insertLinkModal.
-private struct LinkForm {
+private struct LinkForm: Equatable {
     var label: String
     var url: String
     var type = 0
@@ -1124,7 +1124,7 @@ private struct LinkSheet: View {
         }
         // a Form cannot be measured (#3728)
         .presentationDetents([.large])
-        .holdsSheet(!form.value.label.isEmpty || !form.value.url.isEmpty)
+        .holdsSheet(form.value != form.start)
     }
 }
 
@@ -1210,6 +1210,7 @@ private struct SnippetsSheet: View {
                 Button(UiCopy.shared.CONFIRM, role: .destructive) { if let id = deleting { model.delete(id: id) }; deleting = nil }
             } message: { Text(EditorUiCopy.shared.DELETE_SNIPPET_CONFIRM) }
         }
+        .holdsSheet(deleting != nil)
     }
 }
 
@@ -1309,7 +1310,7 @@ struct PollSheet: View {
             .navigationTitle(EditorUiCopy.shared.CREATE_A_POLL).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
         }
-        .holdsSheet(!form.value.title.isEmpty || form.value.choices.contains { !$0.isEmpty })
+        .holdsSheet(form.value != form.start)
     }
 }
 
@@ -1497,6 +1498,7 @@ private struct CommunitySheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
             .onAppear { model.start() }
         }
+        .holdsSheet(!state.query.isEmpty)
     }
 }
 
@@ -1600,6 +1602,7 @@ struct UploadsSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { model.clearSelection(); dismiss() } } }
             .onAppear { model.start() }
         }
+        .holdsSheet(!state.selected.isEmpty)
         .accessibilityIdentifier("uploads-sheet")
     }
 }

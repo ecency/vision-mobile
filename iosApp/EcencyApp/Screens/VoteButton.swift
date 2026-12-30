@@ -170,6 +170,7 @@ struct VoteWeightSheet: View {
     let onDone: (_ choice: VoteSheetState?) -> Void
     @EnvironmentObject private var app: AppContainer
     @State private var sheet: VoteSheetState
+    private let start: VoteSheetState
     @State private var preview: VotePreview?
     /// The content's measured height: the sheet's detent.
     @State private var measured: CGFloat?
@@ -179,6 +180,7 @@ struct VoteWeightSheet: View {
     init(isVoted: Bool, start: VoteSheetState, onDone: @escaping (VoteSheetState?) -> Void) {
         self.isVoted = isVoted
         self.onDone = onDone
+        self.start = start
         _sheet = State(initialValue: start)
     }
 
@@ -237,6 +239,7 @@ struct VoteWeightSheet: View {
         .presentationDetents([.height(measured ?? estimate)])
         .presentationDragIndicator(.visible)
         .task { preview = try? await app.env.votePreview() }
+        .holdsSheet(sheet != start)
     }
 
     /// Up / Down, the selected half filled in the direction's colour.

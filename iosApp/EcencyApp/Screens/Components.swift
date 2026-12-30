@@ -438,8 +438,8 @@ final class OpenSheet: ObservableObject {
     deinit { goes() }
 }
 
-/// What in a sheet, or in one over it, must not go with it: words nobody sent, a picture, a payment, a question that
-/// waits for its answer (`holdsSheet`).
+/// What in a sheet, or in one over it, must not go with it: words nobody sent, a choice nobody applied, a picture, a
+/// payment, a question that waits for its answer (`holdsSheet`).
 final class SheetHolds: ObservableObject {
     /// Each with whether the sheet has it again when it is opened another time.
     private var holders = [ObjectIdentifier: Bool]()

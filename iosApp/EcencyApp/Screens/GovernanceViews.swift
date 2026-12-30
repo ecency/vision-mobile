@@ -102,5 +102,6 @@ private struct GovernanceConfirmSheet: View {
         .fittedDetents()
         // never closed while it signs and sends
         .interactiveDismissDisabled(state.sending)
+        .holdsSheet()
     }
 }
