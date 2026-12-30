@@ -2486,6 +2486,75 @@ class WalletActionsTest {
         assertTrue("not enough funds" in toast, toast)
     }
 
+    /** The chain takes a message for more Points or tokens than there are, and nothing arrives: the sheet refuses it first. */
+    @Test
+    fun aTipAboveTheBalanceIsNotSent() = runTest {
+        val w = world(this)
+        // a token's balance counts its stake, which cannot be tipped; one that is all staked is not offered
+        val leo = """{"name":"Leo","symbol":"LEO","layer":"engine","balance":3.5,"""
+        val more = listOf("BIG" to "12345678.5", "TINY" to "0.00012345", "STAKED" to "0").joinToString("") { (symbol, liquid) ->
+            """{"name":"$symbol","symbol":"$symbol","layer":"engine","balance":${if (liquid == "0") "9" else liquid},"precision":8,"liquid":$liquid},"""
+        }
+        w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, WalletWorld.PORTFOLIO.replace(leo, more + leo.replace("3.5", "10.75"))) }
+        val m = w.env.tipModel("spike-author", "a-post")
+        m.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("HIVE", "HBD", "POINTS", "BIG", "LEO", "TINY"), m.current.currencies.map { it.symbol })
+        val amounts = listOf(
+            Triple("HIVE", "12.345", "12.346"), Triple("HBD", "5", "5.001"), Triple("POINTS", "1500.5", "5000"), Triple("LEO", "3.5", "10"),
+            Triple("BIG", "12345678.5", "12345678.50000001"), Triple("TINY", "0.00012345", "0.00012346"),
+        )
+        for ((currency, all, over) in amounts) {
+            m.setCurrency(currency)
+            m.setAmount(over)
+            assertFalse(m.current.sendEnabled, "$over $currency")
+            assertTrue(m.current.overBalance, "$over $currency")
+            m.send()
+            assertFalse(m.current.confirming)
+            m.setAmount(all)
+            assertTrue(m.current.sendEnabled, "$all $currency")
+            assertFalse(m.current.overBalance, "$all $currency")
+        }
+        // an amount kept for another currency is held against that one's balance
+        m.setCurrency("POINTS")
+        m.setAmount("1000")
+        assertTrue(m.current.sendEnabled)
+        m.setCurrency("HIVE")
+        assertFalse(m.current.sendEnabled)
+        assertTrue(w.app.broadcasts().isEmpty())
+    }
+
+    /** Before the balance is read nothing is refused; one that comes under an open question stops the tip there. */
+    @Test
+    fun aTipIsCheckedAgainWhenTheBalanceComesLate() = runTest {
+        val w = world(this)
+        w.http["/wallet-api/portfolio-v2"] = { HttpResult(500, "") }
+        val unread = w.env.tipModel("spike-author", "a-post")
+        unread.start()
+        testScheduler.advanceUntilIdle()
+        unread.setCurrency("POINTS")
+        unread.setAmount("5000")
+        assertTrue(unread.current.sendEnabled, "a balance that is not known refuses nothing")
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        w.http["/wallet-api/portfolio-v2"] = { HttpResult(200, WalletWorld.PORTFOLIO) }
+        w.app.authBackend.gate = { r -> if ("/portfolio-v2" in r.url) answer.await() }
+        val m = w.env.tipModel("spike-author", "a-post")
+        m.start()
+        testScheduler.runCurrent()
+        m.setCurrency("POINTS")
+        m.setAmount("5000")
+        m.send()
+        assertTrue(m.current.confirming)
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.confirm()
+        testScheduler.advanceUntilIdle()
+        assertTrue(w.app.broadcasts().isEmpty())
+        assertFalse(m.current.confirming)
+        assertEquals("5000", m.current.amount, "the sheet stays, with the reason")
+        assertNull(m.current.phase)
+    }
+
     @Test
     fun tipAmountsAreCheckedLikeRn() = runTest {
         val w = world(this)

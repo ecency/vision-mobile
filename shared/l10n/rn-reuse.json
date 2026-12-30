@@ -944,6 +944,7 @@
   "tipping.currency": "Token",
   "tipping.error": "Failed to send tip",
   "tipping.existing_tips": "Existing Tips",
+  "tipping.insufficient_balance": "Insufficient balance",
   "tipping.invalid_amount": "Please enter a valid amount",
   "tipping.no_tips": "No tips yet",
   "tipping.send": "Send Tip",

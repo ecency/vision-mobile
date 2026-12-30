@@ -715,6 +715,7 @@ fun TipSheet(model: TipModel, onDismiss: () -> Unit) {
             Field(TipCopy.AMOUNT, s.amount, model::setAmount, "tipAmount", enabled = !s.busy, number = true)
             Text(TipCopy.maxDecimals(s.selected.precision), color = colors.darkGray, fontSize = 12.sp)
             if (s.user == null) Warning(TipCopy.LOGIN_REQUIRED, "tipLogin")
+            if (s.overBalance) Warning(TipCopy.INSUFFICIENT, "tipOverBalance")
             SendPhasePanel(s.phase, onClose = onDismiss, sheet = true)
             if (!s.busy) PrimaryButton(TipCopy.SEND, s.sendEnabled, "tipSend", model::send)
         }
