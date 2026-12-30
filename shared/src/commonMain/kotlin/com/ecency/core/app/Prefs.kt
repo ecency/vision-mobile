@@ -23,14 +23,15 @@ interface Prefs {
 
 /**
  * Preferences that name an account or what it read: the digest offer's "already offered" flag, the Waves
- * onboarding of an account, the posts whose translate banner was dismissed, the spotlights an account dismissed and the streak its widget shows. A wipe removes them, so nothing
- * on the device says who used it. Device settings without a name stay (rating counters, the waves vote weight).
+ * onboarding of an account, the posts whose translate banner was dismissed, the spotlights an account dismissed, the
+ * streak its widget shows and the accounts whose stored keys are asked about. A wipe removes them, so nothing on the
+ * device says who used it. Device settings without a name stay (rating counters, the waves vote weight).
  */
 object AccountPrefs {
     val PREFIXES = listOf(
         DigestModel.OFFERED_PREFIX, WavesOnboardingModel.KEY_PREFIX, TranslateModel.DISMISSED_PREFIX, PointActivities.KEY_PREFIX,
         SpotlightModel.DISMISSED_PREFIX, ProposalVoteModel.KEY_PREFIX, GovernanceCardModel.KEY_PREFIX, PURCHASES_PREFIX, DigestTarget.PROMPT_PREFIX,
-        RecapBannerModel.KEY_PREFIX, WidgetFeed.KEY_STREAK_PREFIX,
+        RecapBannerModel.KEY_PREFIX, WidgetFeed.KEY_STREAK_PREFIX, OwnerKeysModel.CHECK, OwnerKeysModel.LATER,
     )
 
     /** Saved purchase targets (account names, a paid account's e-mail) and receipt marks ([PurchaseService]). */
