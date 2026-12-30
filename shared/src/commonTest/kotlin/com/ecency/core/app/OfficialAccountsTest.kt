@@ -42,6 +42,15 @@ class OfficialAccountsTest {
             "Es\u200bie", "E\u2060s\u200di\u00ade", "Ec\u202eency", "\u200bE\u200bs\u200bi\u200be",
             // beyond the web's list: fullwidth, accents, mathematical letters, a letter we cannot read
             "\uff25\uff53\uff49\uff45", "\u00c9sie", "\u00e9cency", "\ud835\udc04\ud835\udc2c\ud835\udc22\ud835\udc1e", "Es\u4e00e",
+            // spaces too narrow to part a word, and one that parts two
+            "Es\u200aie", "Ec\u2009en\u202fcy Team", "Support\u2009Esie",
+            // whole words in letters of other scripts, capitals that look like another letter than their small ones, signs
+            "\ua4f0\ua4e2\ua4f2\ua4f0", "\u13ac\u13da\u13a5\u13ac", "\uab7c\uabaa\uab75\uab7c", "\u0395C\u0395\u039dC\u03a5", "E\u2ca4\u0395\u2c9a\u2ca4\u2ca8",
+            "E\ud801\udc20\u13a5e", "Help of Ecenc\u10e7", "ec\u0435\u0578\ud801\udc3dy", "E\u00a7\u026ae", "\u20acsie", "Ecen\u00a9\u00a5", "Es\u00a1e",
+            // the same signs beside a name are no letters of it
+            "@Ecency", "\u00a1Esie!", "\u00a9Ecency",
+            // both at once
+            "\u00a9E\$ie", "\u00a1Ecen\u00a2y", "Team \u20acE\$ie",
         )
         for (name in names) assertTrue(OfficialAccounts.impersonates(name, "scammer"), name)
     }
@@ -50,7 +59,7 @@ class OfficialAccountsTest {
     fun ordinaryNamesAreLeftAlone() {
         val names = listOf(
             "Jessie", "Alice", "Desiree", "Ecosystem", "Agency", "Jane Siegel", "Jose Sierra", "Cassie Sievers",
-            "Kate Sie", "Agnes Iem", "Mike 51e", "Decency", "Recency Bias", "\u0421\u0435\u0440\u0433\u0435\u0439",
+            "Kate Sie", "Agnes Iem", "Mike 51e", "Jane\u2009Siegel", "Kate\u202fSie", "Decency", "Recency Bias", "\u0421\u0435\u0440\u0433\u0435\u0439",
             "\u738b\u5c0f\u660e", "\u738b\u5c0f\u660e\u83ef", "\u0394\u03b7\u03bc\u03ae\u03c4\u03c1\u03b7\u03c2", "2024", "",
         )
         for (name in names) assertFalse(OfficialAccounts.impersonates(name, "someone"), name)

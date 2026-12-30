@@ -5,9 +5,9 @@ import com.ecency.core.api.chat.ChatUser
 import com.ecency.core.l10n.L
 
 /**
- * Ecency's own chat accounts (web `features/chat/official-accounts.ts`, ported as is): the list, the official badge
- * and the check that keeps other people's display names from posing as them. The badge is keyed only by the
- * account's username, never by a name someone chose.
+ * Ecency's own chat accounts (web `features/chat/official-accounts.ts`): the list, the official badge and the check
+ * that keeps other people's display names from posing as them. The badge is keyed only by the account's username,
+ * never by a name someone chose. Signs and narrow spaces, which may stand inside a name or beside it, are read every way.
  */
 object OfficialAccounts {
     /** Esie, the Ecency AI helper. It answers in chat, so it needs a chat session. */
@@ -33,9 +33,16 @@ object OfficialAccounts {
      */
     fun impersonates(displayName: String?, username: String?): Boolean {
         if (displayName.isNullOrEmpty() || isOfficial(username)) return false
-        val words = nameWords(displayName)
-        return USERNAMES.any { official -> words.any { startsLike(it, official) } }
+        return Signs.entries.any { signs ->
+            listOf(false, true).any { narrowParts ->
+                val words = nameWords(displayName, signs, narrowParts)
+                USERNAMES.any { official -> words.any { startsLike(it, official) } }
+            }
+        }
     }
+
+    /** What a sign that looks like a letter ("$", "@") is: that letter, no letter, or a letter only inside a word. */
+    internal enum class Signs { LETTERS, GAPS, LETTERS_INSIDE }
 
     /**
      * Web isOfficialPostAuthor: true only for a post by the official account's own chat user, looked up by the post's
@@ -69,19 +76,41 @@ object OfficialAccounts {
         map("\u04bb", 'h') // һ
         map("\u0501", 'd') // ԁ
         map("\u03bd", 'v') // ν
+        // letters of other scripts, Latin letters with a stroke or a hook, signs
+        map("\u04bd\uab32\u0247\uab7c\ua4f0\u212e\u20ac", 'e') // ҽ ꬲ ɇ ꭼ ꓰ ℮ €
+        map("\u023c\u0255\uabaf\ua4da\u2ca5\u00a9", 'c') // ȼ ɕ ꮯ ꓚ ⲥ ©
+        map("\u0263\u1eff\uab5a\u024f\u01b4\u10e7\uab79\uabbd\ua4ec\u2ca9\u00a5", 'y') // ɣ ỿ ꭚ ɏ ƴ ყ ꭹ ꮍ ꓬ ⲩ ¥
+        map("\u026a\u0268\ua647\uab75\ua4f2\u2c93\u0582\u00a1", 'i') // ɪ ɨ ꙇ ꭵ ꓲ ⲓ ւ ¡
+        map("\u01bd\u023f\u0282\ua7a9\uaba5\uabaa\ua4e2\u00a7", 's') // ƽ ȿ ʂ ꞩ ꮥ ꮪ ꓢ §
+        map("\u019e\u0272\u014b\ua7a5\u0578\u057c\ua4e0\u2c9b", 'n') // ƞ ɲ ŋ ꞥ ո ռ ꓠ ⲛ
+        put(0x1043D, 'c') // Deseret 𐐽
+        put(0x10448, 's') // Deseret 𐑈
     }
+
+    /** Capitals that look like another letter than their small ones do: Greek Ν Υ ϒ, Armenian Տ. */
+    private val CAPITALS: Map<Int, Int> = mapOf(0x039D to 'n'.code, 0x03A5 to 'y'.code, 0x03D2 to 'y'.code, 0x054F to 's'.code)
+
+    /** Spaces narrower than an ordinary one: between two letters they hardly show. */
+    private const val NARROW = "\u2006\u2008\u2009\u200a\u202f\u205f"
 
     // A letter or digit still unknown after the mapping above matches any one letter
     private const val ANY = '*'
 
-    /** The name's words in Latin letters. A run of single letters ("E s i e", "E.s.i.e") is one word. */
-    internal fun nameWords(text: String): List<String> {
+    /**
+     * The name's words in Latin letters. A run of single letters ("E s i e", "E.s.i.e") is one word. [signs] says
+     * what a sign is; narrow spaces part words, or are not there.
+     */
+    internal fun nameWords(text: String, signs: Signs = Signs.LETTERS, narrowParts: Boolean = true): List<String> {
         val visible = StringBuilder()
-        for (cp in codePoints(text)) if (!isInvisible(cp)) appendCodePoint(visible, cp)
+        for (cp in codePoints(text)) {
+            if (isInvisible(cp) || (!narrowParts && cp < 0x10000 && cp.toChar() in NARROW)) continue
+            appendCodePoint(visible, CAPITALS[cp] ?: cp)
+        }
         val latin = StringBuilder()
         for (cp in codePoints(visible.toString().lowercase())) {
             // the table first: decomposing can turn a lookalike into something else (lunate ϲ into ς)
-            val direct = LOOKALIKES[cp]
+            val isGap = signs == Signs.GAPS || signs == Signs.LETTERS_INSIDE && latin.lastOrNull().let { it == null || it == ' ' }
+            val direct = LOOKALIKES[cp]?.let { if (isGap && !UnicodeText.isLetterOrNumber(cp)) ' ' else it }
             val parts = if (direct != null) intArrayOf(direct.code) else decomposed(cp)
             for (part in parts) {
                 val ch = LOOKALIKES[part]?.code ?: part
