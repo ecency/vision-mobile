@@ -263,7 +263,7 @@
     "unpin-blog": "맨 위 고정 해제",
     "report": "신고",
     "reply": "댓글",
-    "bookmarks": "즐겨찾기에 추가",
+    "bookmarks": "북마크에 추가",
     "translate": "번역",
     "voice": "음성",
     "boost": "후원",
@@ -305,7 +305,7 @@
     "schedules": "일정",
     "communities": "커뮤니티",
     "accounts": "계정",
-    "bookmarks": "즐겨찾기",
+    "bookmarks": "북마크",
     "create_a_new_account": "새 계정 만들기",
     "gallery": "갤러리",
     "cancel": "취소",
@@ -329,7 +329,7 @@
     "trending": "인기",
     "scroll_top": "맨 위로",
     "popup_postfix": "게시된",
-    "top": "트렌드순",
+    "top": "상위순",
     "posts": "글 목록",
     "blog": "블로그",
     "communities": "커뮤니티",
@@ -449,7 +449,7 @@
     "reply": " 님이 댓글을 남겼습니다.",
     "older_then": "지난달 및 그 이전",
     "leaderboard": "순위표",
-    "unvote": "다운보팅된",
+    "unvote": "님이 다운보팅했습니다",
     "activities": "모든",
     "rvotes": "투표",
     "follows": "팔로우",
@@ -462,7 +462,7 @@
     "tags_bundle": "#{tag}에 새 글 {count}개",
     "tags_title": "팔로우한 태그에 새 글이 있습니다",
     "mentions": "언급",
-    "spin": "더 많은 포이트를 획득할 시간입니다.",
+    "spin": "더 많은 포인트를 획득할 시간입니다.",
     "last_week": "지난 주",
     "recent": "최근",
     "ignore": "님이 당신을 차단했습니다",
@@ -984,7 +984,7 @@
     "success_reblog_deleted": "리블로그가 삭제되었습니다!",
     "removed": "삭제되었습니다",
     "copied": "복사됨!",
-    "google_play_version": "기기에 설치된 앱이 구 버전인 것 같습니다. 구글 플레이에서 업데이트된 앱을 다운로드받은 후 다시 시도해보세요!",
+    "google_play_version": "기기의 Google Play 버전이 오래된 것 같습니다. Google Play 서비스를 업데이트한 후 다시 시도해 주세요!",
     "connection_fail": "연결 실패!",
     "can_not_be_empty": "제목과 내용이 비어있을 수 없습니다!",
     "logging_out": "{username} 로그아웃 중",
@@ -1158,7 +1158,7 @@
     "auth_request_as_current": "{requester}에서 Ecency 계정으로 로그인하려고 합니다.\n\n사용자 이름과 로그인 증명만 공유되며, 키는 Ecency 밖으로 나가지 않습니다."
   },
   "payout": {
-    "breakdown": "중단",
+    "breakdown": "상세 내역",
     "curation_payout": "큐레이션 보상",
     "author_payout": "저자 보상",
     "payout_date": "보상",
@@ -1322,8 +1322,8 @@
     "tokens_create": "토큰 생성됨",
     "nft_delegate": "NFT 위임됨",
     "withdraw_to_saving": "안전 금고에서 출금하기",
-    "checkin_desc": "주기적으로 접속 시, 0.25 포인트를 얻을 수 있습니다.",
-    "fill_transfer_from_savings": "안전 금고에 보관하였습니다.",
+    "checkin_desc": "정기적으로 체크인하면 0.25 포인트를 받을 수 있습니다.",
+    "fill_transfer_from_savings": "저축에서 출금이 완료되었습니다.",
     "activities": "활동",
     "no_activities": "아직 거래 내역이 없습니다",
     "activities_failed": "거래 내역을 불러오지 못했습니다. 아래로 당겨 다시 시도하세요.",
@@ -1553,7 +1553,7 @@
     "author_reward": "저자 보상",
     "withdraw_hbd": "저축 출금",
     "convert_request": "전환 요청",
-    "cancel_transfer_from_savings": "안전 금고 보관 취소",
+    "cancel_transfer_from_savings": "저축 출금 취소",
     "comment_desc": "댓글 작성을 통해 팔로워와의 소통뿐만 아니라,  팔로워를 늘릴 수 있습니다. 또한, 최대 5 포인트를 획득할 수 있습니다.",
     "reblog_title": "리블로그 포인트",
     "power_up": "파워업",
@@ -1666,7 +1666,7 @@
     "username_alert_detail": "다른 사용자 이름을 선택해 주세요",
     "incoming_funds": "입금 예정 자산",
     "withdraw_accounts": "출금 계정",
-    "save": "안전 금고에 보관하기",
+    "save": "저장",
     "address_view": "지갑 주소 보기",
     "withdraw_to_saving": "안전 금고로 출금",
     "power_down_amount_subhead": "언스테이킹할 hive power의 금액을 입력하세요",
@@ -2405,7 +2405,7 @@
         "draft": "임시 저장",
         "delete_count": "삭제({count})",
         "dictate_desc": "말하면 받아쓰기한 내용이 글에 들어갑니다",
-        "discard": "취소",
+        "discard": "버리기",
         "discard_changes": "변경 사항을 취소할까요?",
         "grant": "부여",
         "italic": "기울임",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth 서버에 연결하지 못했습니다. 다시 시도해 주세요.",
       "unexpected_redirect": "서버가 예상치 못한 리디렉션을 보냈습니다. 변경된 내용은 없습니다. 나중에 다시 시도하세요.",
       "missing_key_hint": "설정의 권한 관리(개인 키 가져오기)에서 추가하거나 해당 키로 다시 로그인하세요.",
-      "this_key_is_also": "이 키는 이 계정의 소유자 키이기도 합니다. Ecency는 소유자 권한을 제어하는 키를 보관하지 않습니다. 활성 및 포스팅 권한에 각각 별도의 키를 지정한 후 그 키로 로그인하세요.",
+      "this_key_is_also": "이 키는 이 계정의 소유자 키이기도 합니다. Ecency는 소유자 권한을 제어하는 키를 보관하지 않습니다. HiveSigner 또는 HiveAuth로 로그인하거나, 활성 및 포스팅 권한에 각각 별도의 키를 지정한 후 그 키로 로그인하세요.",
       "this_is_the_owner": "이것은 소유자 키입니다. Ecency는 소유자 키를 저장하거나 사용하지 않습니다. 마스터 비밀번호 또는 포스팅 키나 활성 키로 로그인하세요.",
       "this_password_only_matches": "이 비밀번호는 계정의 소유자 키와만 일치합니다. Ecency는 소유자 키를 저장하거나 사용하지 않습니다. 포스팅 키나 활성 키로 로그인하세요.",
       "this_key_cannot_sign": "이 키만으로는 계정에 서명할 수 없습니다. 이 계정에는 둘 이상의 서명이 필요합니다(가중치가 임계값보다 낮음).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "네트워크에서 확인 중인 이전 전송이 너무 많습니다. 확인될 때까지 기다린 후 더 전송하세요.",
-      "check_later": "네트워크에서 제때 확인하지 못했습니다. 다시 보내기 전에 지갑이나 내역을 확인하세요. 앱은 다음 시작 시 다시 확인합니다.",
+      "check_later": "네트워크에서 제때 확인하지 못했습니다. 다시 보내기 전에 지갑이나 내역을 확인하세요. 앱은 계속 확인합니다.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,29 +3487,29 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "이번 달에 글을 {count}개 작성하셨습니다. 계속 이어가세요!",
-        "checkin": "이번 주에 {count}일 체크인하셨습니다. 계속 이어가세요!",
+        "monthly_posts": "You created {count, plural, one {# post} other {# posts}} this month. Keep it up!",
+        "checkin": "You checked in {count, plural, one {# day} other {# days}} this week. Keep it up!",
         "tags_bundle": "#{tag}에 {count, plural, other {새 글 #개}}"
       },
       "pincode": {
         "attempts_postfix": "{count, plural, other {# 실패 횟수}}"
       },
       "perks": {
-        "streak": "{n}일 연속"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• {days}일 이상 된 계정만 허용",
-        "max_choices": "• 최대 {choices}개의 선택지를 선택할 수 있습니다"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "남은 송금 {executions}회",
-        "schedule_summary": "{executions}회 송금, {hours}시간마다"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {#회 송금}}, {hours, plural, =24 {매일} =168 {매주} =731 {매월} =1 {매시간} other {#시간마다}}"
       },
       "editor": {
         "short_content_hint": "너무 짧아 포인트를 받을 수 없습니다({n, plural, other {#자}} 이하, 링크 제외)"
       },
       "chats": {
-        "people_joined": "{count}명이 참여했습니다",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "약 {count, plural, other {#분}} 후",
         "ban-remaining-hours": "약 {count, plural, other {#시간}} 후",
         "ban-remaining-days": "약 {count, plural, other {#일}} 후"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "최소 {count}자가 필요합니다",
-        "chars_remaining": "{count}자 남음"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "한 번에 최대 {count, plural, other {#개}}의 이미지를 선택할 수 있습니다"
@@ -3532,7 +3532,7 @@
         "rate": "{s, plural, other {#초}}당 {n} Points"
       },
       "transfer": {
-        "powering_down_info": "다음 언스테이킹은 {days}일 후, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min}자에서 {max, plural, other {#자}} 사이"

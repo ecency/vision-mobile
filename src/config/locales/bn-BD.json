@@ -107,7 +107,7 @@
     "savings": "সঞ্চয়",
     "reputation": "সুনাম",
     "following": "অনুসরণ করছেন",
-    "havent_posted": "আপনি এখনো কিছু পোস্ট করেন নি"
+    "havent_posted": "এখনও কিছু পোস্ট করেননি"
   },
   "post_poll": {
     "choice_placeholder": "পছন্দ {number}",
@@ -177,14 +177,14 @@
     "title": "রিব্লগ তথ্য"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "নতুন PIN সেট করুন",
     "attempts_postfix": "ব্যর্থ চেষ্টা",
     "message_reset_warning": "পরবর্তী ব্যর্থ চেষ্টায় ব্যবহারকারীর ডেটা মুছে ফেলা হবে",
     "forgot_text": "ওহ, আমি এটি ভুলে গিয়েছিলাম ...",
     "write_again": "আবার লেখা",
     "pin_not_matched": "PIN মিলছে না, অনুগ্রহ করে আবার চেষ্টা করুন।",
     "biometric_desc": "চালিয়ে যেতে ডিভাইসের স্ক্যানারে আপনার আঙুলের ছাপ স্ক্যান করুন",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "আনলক করতে PIN লিখুন"
   },
   "community": {
     "muted": "নিঃশব্দ করা হয়েছে",
@@ -261,7 +261,7 @@
     "share": "শেয়ার",
     "edit-history": "সম্পাদনার ইতিহাস",
     "unpin-blog": "ব্লগ থেকে আনপিন করুন",
-    "report": "প্রতিবেদন",
+    "report": "রিপোর্ট করুন",
     "reply": "উত্তর",
     "bookmarks": "বুকমার্কে যোগ করুন",
     "translate": "অনুবাদ করুন",
@@ -330,10 +330,10 @@
     "scroll_top": "উপরে স্ক্রোল করুন",
     "popup_postfix": "পোস্ট করা হয়েছে",
     "top": "শীর্ষ",
-    "posts": "Post",
+    "posts": "পোস্ট",
     "blog": "ব্লগ",
     "communities": "সম্প্রদায়গুলি",
-    "hot": "গরম",
+    "hot": "হট",
     "popular": "জনপ্রিয়",
     "new": "নতুন",
     "friends": "ফলো করছেন",
@@ -430,7 +430,7 @@
       "account_updates": "অ্যাকাউন্ট আপডেট",
       "weekly_earnings": "সাপ্তাহিক আয়"
     },
-    "this_week": "সপ্তাহ",
+    "this_week": "এই সপ্তাহ",
     "reblog": "রিব্লগড",
     "unfollow": "আপনাকে অননুসরণ করেছে",
     "epoint": "পয়েন্টস",
@@ -444,9 +444,9 @@
     "noactivity": "কোন সাম্প্রতিক কার্যকলাপ নেই",
     "transfer": "স্থানান্তর",
     "reply_on": "নতুন উত্তর",
-    "leaderboard_title": "ব্যবহারকারীরা",
+    "leaderboard_title": "শীর্ষ ব্যবহারকারী",
     "delegations": "ডেলিগেট করেছেন",
-    "reply": "উত্তরে",
+    "reply": "উত্তর দিয়েছেন",
     "older_then": "গত মাস এবং পুরনো",
     "leaderboard": "লিডারবোর্ড",
     "unvote": "ডাউনভোট করেছেন",
@@ -469,8 +469,8 @@
     "blacklist": "আপনাকে ব্ল্যাকলিস্ট করেছেন",
     "follow": "আপনাকে অনুসরণ করেছে",
     "notification": "বিজ্ঞপ্তি",
-    "this_month": "মাস",
-    "referral": "আপনার রেফারেলের সাথে যোগদান, তাদের স্বাগত জানাই",
+    "this_month": "এই মাস",
+    "referral": "আপনার রেফারেলে যোগ দিয়েছেন, তাদের স্বাগত জানান",
     "account_update": "আপনার অ্যাকাউন্ট বা প্রোফাইল আপডেট করা হয়েছে",
     "account_update_owner_key": "আপনার owner key পরিবর্তন করা হয়েছে। যদি এটি আপনি না করে থাকেন, তাহলে অবিলম্বে আপনার অ্যাকাউন্ট সুরক্ষিত করুন।",
     "account_update_active_key": "আপনার active key পরিবর্তন করা হয়েছে। যদি এটি আপনি না করে থাকেন, তাহলে আপনার অ্যাকাউন্ট সুরক্ষিত করুন।",
@@ -511,7 +511,7 @@
     "short_desc": "সংক্ষিপ্ত বিবরণ",
     "my_blog": "আমার ব্লগ",
     "reply_placeholder": "আপনার উত্তর যুক্ত করুন ...",
-    "scheduled_for": "যার জন্য সময়সূচী নির্ধারিত",
+    "scheduled_for": "নির্ধারিত সময়",
     "setting_thumb": "থাম্বনেইল সেট করুন",
     "alert_init_body": "সাম্প্রতিক খসড়া খুলুন বা নতুন পোস্ট তৈরি করুন",
     "reward_power_up": "১০০% স্টেক করুন",
@@ -555,7 +555,7 @@
     "schedule_video_unsupported": "ভিডিও পোস্ট সময়সূচী নির্ধারণ উপলব্ধ নয়",
     "draft_save_title": "খসড়া সংরক্ষণ করা হচ্ছে",
     "limited_dash": "প্রতিটি ট্যাগে একটি ড্যাশ ব্যবহার করুন",
-    "tags": "ট্যাগস (স্থানের সাথে পৃথক)",
+    "tags": "ট্যাগ (স্পেস দিয়ে আলাদা করুন)",
     "enter_label_placeholder": "লেবেল প্রবেশ করান (ঐচ্ছিক)",
     "select_thumb": "পোস্ট থাম্বনেইল নির্বাচন করুন",
     "setting_reblog": "রিব্লগ",
@@ -628,7 +628,7 @@
     "monthly": "মাসিক",
     "tooltip_earn": "Ecency-তে সক্রিয়ভাবে অংশগ্রহণ করে Points অর্জন করুন।",
     "daily": "প্রতিদিন",
-    "weekly": "সপ্তাহান্তে"
+    "weekly": "সাপ্তাহিক"
   },
   "quick_reply": {
     "summary_wave": "{host} এ প্রকাশ করা হচ্ছে",
@@ -740,7 +740,7 @@
     "group": "গ্রুপ"
   },
   "free_estm": {
-    "timer_text": "পরবর্তী বিনামূল্যে স্পিন ইন",
+    "timer_text": "পরবর্তী ফ্রি স্পিনের বাকি সময়",
     "button": "স্পিন করুন এবং জিতুন",
     "get_spin": "৫ স্পিন",
     "spin_right": "বাম স্পিন",
@@ -899,11 +899,11 @@
     "not_logged_in": "অনুগ্রহ করে প্রথমে লগ ইন করুন",
     "pin_not_set": "PIN সেট করা নেই",
     "connection_issues": "সার্ভারে পৌঁছানো যাচ্ছে না, অনুগ্রহ করে আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
-    "success_mute": "নিঃশব্দ সাফল্য !",
+    "success_mute": "মিউট সফল হয়েছে!",
     "no_internet": "কোনো সংযোগ নেই",
     "clear_alert": "আপনি কি পরিষ্কার করতে চান?",
     "success_favorite": "পছন্দ যোগ হয়েছে",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "অবৈধ PIN কোড, অনুগ্রহ করে যাচাই করে আবার চেষ্টা করুন।",
     "move": "স্থানান্তর",
     "remind_later": "পরে মনে করিয়ে দিন",
     "success_subscribe": "সাবস্ক্রাইব সফল!",
@@ -922,7 +922,7 @@
     "rc_down_boost": "অ্যাকাউন্ট বুস্ট করুন",
     "done": "সম্পন্ন",
     "something_wrong_alt": "এর মধ্যে, আপনার ব্রাউজার থেকে Ecency.com চেষ্টা করুন",
-    "same_user": "এই ব্যবহারকারী ইতিমধ্যে তালিকায় যুক্ত করেছেন",
+    "same_user": "এই ব্যবহারকারীকে আগেই তালিকায় যুক্ত করা হয়েছে",
     "fail": "ব্যর্থ!",
     "operation_failed_with_reason": "{operation} ব্যর্থ হয়েছে: {reason}",
     "request_timed_out": "সংযোগে অনেক সময় লাগছে। নেটওয়ার্ক পরীক্ষা করে আবার চেষ্টা করুন।",
@@ -961,11 +961,11 @@
     "invalid_response": "অনুরোধ প্রক্রিয়া করা যায়নি, পরে আবার চেষ্টা করুন।",
     "permission_denied": "অনুমতি প্রত্যাখ্যাত",
     "permission_text": "দয়া করে, ফোন সেটিংসে যান এবং এসেন্সি অ্যাপের অনুমতিগুলি পরিবর্তন করুন।",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "আপনি কি নিশ্চিত যে সরাতে চান?",
     "wallet_updating": "ওয়ালেট আপডেট চলছে, আপডেট শেষ হলে আবার চেষ্টা করুন",
     "open_settings": "সেটিংস খুলুন",
     "notice": "লক্ষ্য করুন!",
-    "claim_reward_balance_ok": "পুরুষ্কার ব্যালেন্স দাবি করা",
+    "claim_reward_balance_ok": "পুরস্কার ব্যালেন্স দাবি করা হয়েছে",
     "okay": "ঠিক আছে",
     "external_link": "বাহ্যিক লিঙ্ক খুলুন",
     "successful": "সার্থক",
@@ -977,10 +977,10 @@
     "thankyou": "ধন্যবাদ!",
     "fail_subscribe": "সাবস্ক্রাইব ব্যর্থ হয়েছে!",
     "claim_failed": "পুরস্কার দাবি করা যায়নি, {message}",
-    "success_follow": "সাফল্য অনুসরণ করুন!",
-    "success_unmute": "সাবলীল সাফল্য!",
+    "success_follow": "ফলো সফল হয়েছে!",
+    "success_unmute": "আনমিউট সফল হয়েছে!",
     "remove_all_alert": "আপনি কি নিশ্চিত যে নির্বাচিত সব আইটেম সরাতে চান?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "রিব্লগ করা হয়েছে!",
     "success_reblog_deleted": "রিব্লগ সরানো হয়েছে!",
     "removed": "সরানো হয়েছে",
     "copied": "কপি করা হয়েছে",
@@ -1005,8 +1005,8 @@
     "auth_method_hiveauth": "HiveAuth",
     "auth_method_hivesigner": "HiveSigner",
     "warning": "সতর্কতা",
-    "success_unfollow": "সাফল্য অনুসরণ!",
-    "move_question": "আপনি কি খসড়াতে যাওয়ার বিষয়ে নিশ্চিত?"
+    "success_unfollow": "আনফলো সফল হয়েছে!",
+    "move_question": "আপনি কি নিশ্চিত যে এটি খসড়াতে সরাতে চান?"
   },
   "account_list": {
     "title": "ব্যবহারকারী"
@@ -1166,7 +1166,7 @@
     "beneficiaries": "স্বত্বভোগী",
     "potential_payout": "সম্ভাব্য পেআউট",
     "promoted": "প্রচারিত",
-    "warn_zero_payout": "পেআউট এর জন্য পরিমাণ অবশ্যই $০.০০২ এ পৌঁছাতে হবে"
+    "warn_zero_payout": "পেআউটের জন্য পরিমাণ অবশ্যই $0.02 এ পৌঁছাতে হবে"
   },
   "search": {
     "posts": "পোস্ট",
@@ -1304,7 +1304,7 @@
     "memo_placeholder": "আপনার নোট এখানে লিখুন",
     "tokens_cancelUnstake": "আনস্টেক বাতিল করা হয়েছে",
     "last_updated_placeholder": "--:--:--",
-    "transfer_to_savings": "সাশ্রয়",
+    "transfer_to_savings": "সেভিংসে",
     "tokens_enableDelegation": "ডেলিগেশন সক্রিয় করা হয়েছে",
     "low_liquidity": "কম তারল্য!",
     "promote": "প্রচার করুন",
@@ -1322,7 +1322,7 @@
     "tokens_create": "টোকেন তৈরি হয়েছে",
     "nft_delegate": "NFT ডেলিগেট হয়েছে",
     "withdraw_to_saving": "সঞ্চয় উইথড্রো",
-    "checkin_desc": "নিয়মিত চেক করা আপনাকে ০.২৫ পয়েন্ট দেয়।",
+    "checkin_desc": "নিয়মিত চেক ইন করলে আপনি ০.২৫ পয়েন্ট পান।",
     "fill_transfer_from_savings": "সঞ্চয় সম্পাদিত",
     "activities": "কার্যকলাপ",
     "no_activities": "এখনও কোনো লেনদেন নেই",
@@ -1384,7 +1384,7 @@
     "market_sell": "টোকেন বিক্রি হয়েছে",
     "nft_transferFee": "NFT স্থানান্তর ফি",
     "net_hive_power": "নিট স্টেক",
-    "delegation": "প্রতিনিধি",
+    "delegation": "ডেলিগেশন",
     "fill_convert_request": "রূপান্তর কার্যকর",
     "comment_title": "মন্তব্য করার জন্য পয়েন্ট",
     "btc": {
@@ -1415,7 +1415,7 @@
     "tokens_undelegateStart": "ডেলিগেশন বাতিল শুরু হয়েছে",
     "undelegate": "ডেলিগেশন বাতিল",
     "pending_requests": "অমীমাংসিত অনুরোধ",
-    "checkin_title": "লগিনের জন্য পয়েন্ট",
+    "checkin_title": "সক্রিয়তার জন্য পয়েন্ট",
     "fill_vesting_withdraw": "আনস্টেক সম্পন্ন হয়েছে",
     "tokens_issue": "টোকেন ইস্যু হয়েছে",
     "tokens_delegate": "টোকেন ডেলিগেট হয়েছে",
@@ -1461,7 +1461,7 @@
     "referral_title": "রেফারেল রিওয়ার্ডস",
     "to_placeholder": "ইউজারনেম",
     "from": "থেকে",
-    "post_title": "পদের জন্য পয়েন্ট",
+    "post_title": "পোস্টের জন্য পয়েন্ট",
     "transfer": "স্থানান্তর",
     "available_assets": "উপলব্ধ অ্যাসেট",
     "witnesses_proposeRound": "উইটনেস প্রপোজ রাউন্ড",
@@ -1500,7 +1500,7 @@
     "nftmarket_enableMarket": "NFT সিম্বলের জন্য মার্কেট সক্রিয় হয়েছে",
     "market_placeOrder": "অর্ডার দেওয়া হয়েছে",
     "nft_create": "NFT সিম্বল তৈরি হয়েছে",
-    "delegation_title": "প্রতিনিধি পুরষ্কার",
+    "delegation_title": "ডেলিগেশন পুরস্কার",
     "nft_updateName": "NFT নাম আপডেট হয়েছে",
     "market_buyRemaining": "অবশিষ্ট টোকেন স্থানান্তরিত হয়েছে (ক্রয়)",
     "referral": "রেফারেল",
@@ -1513,7 +1513,7 @@
     "fill_recurrent_transfer": "পুনরাবৃত্ত স্থানান্তর সম্পন্ন হয়েছে",
     "delegations_in": "আগত ডেলিগেশন",
     "withdraw_hive": "সেভিংস উত্তোলন করুন",
-    "reblog_desc": "আপনি কি পোস্ট আপনার বন্ধুদের সাথে ভাগ করুন এবং পয়েন্ট উপার্জন করুন।",
+    "reblog_desc": "আপনার পছন্দের পোস্ট বন্ধুদের সাথে শেয়ার করুন এবং পয়েন্ট অর্জন করুন।",
     "tokens_stake": "টোকেন স্টেক হয়েছে",
     "community_reward": "কমিউনিটি পুরস্কার",
     "scheduled_power_downs": "নির্ধারিত আনস্টেক",
@@ -1555,7 +1555,7 @@
     "convert_request": "রূপান্তর অনুরোধ",
     "cancel_transfer_from_savings": "সঞ্চয় থেকে বাতিল করুন",
     "comment_desc": "আপনার করা প্রতিটি মন্তব্য আপনাকে আপনার শ্রোতা বাড়াতে সহায়তা করে এবং আপনাকে ৫ পয়েন্ট পর্যন্ত উপার্জন করতে পারে।",
-    "reblog_title": "পুনর্বাসনের জন্য পয়েন্টস",
+    "reblog_title": "রিব্লগের জন্য পয়েন্ট",
     "power_up": "ভেস্টিং-এ",
     "transfer_to_saving": "সংরক্ষণ করার জন্য",
     "transfer_engine": "স্থানান্তর",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth সার্ভারে পৌঁছানো যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
       "unexpected_redirect": "সার্ভার একটি অপ্রত্যাশিত রিডাইরেক্ট পাঠিয়েছে। কিছু বদলানো হয়নি। অনুগ্রহ করে পরে আবার চেষ্টা করুন।",
       "missing_key_hint": "সেটিংস, অথরিটি পরিচালনা (Import Private)-এ এটি যোগ করুন, অথবা এটি দিয়ে আবার সাইন ইন করুন।",
-      "this_key_is_also": "এই কীটি এই অ্যাকাউন্টের ওনার কীও। Ecency এমন কী রাখে না যা ওনার ভূমিকা নিয়ন্ত্রণ করে: আপনার অ্যাক্টিভ ও পোস্টিং ভূমিকাকে নিজস্ব কী দিন, তারপর সেগুলো দিয়ে সাইন ইন করুন।",
+      "this_key_is_also": "এই কীটি এই অ্যাকাউন্টের ওনার কীও। Ecency এমন কী রাখে না যা ওনার ভূমিকা নিয়ন্ত্রণ করে: HiveSigner বা HiveAuth দিয়ে সাইন ইন করুন, অথবা আপনার অ্যাক্টিভ ও পোস্টিং ভূমিকাকে নিজস্ব কী দিন এবং সেগুলো দিয়ে সাইন ইন করুন।",
       "this_is_the_owner": "এটি ওনার কী। Ecency কখনো ওনার কী সংরক্ষণ বা ব্যবহার করে না: আপনার মাস্টার পাসওয়ার্ড, অথবা পোস্টিং বা অ্যাক্টিভ কী দিয়ে সাইন ইন করুন।",
       "this_password_only_matches": "এই পাসওয়ার্ড শুধু অ্যাকাউন্টের ওনার কীর সঙ্গে মেলে। Ecency কখনো ওনার কী সংরক্ষণ বা ব্যবহার করে না: আপনার পোস্টিং বা অ্যাক্টিভ কী দিয়ে সাইন ইন করুন।",
       "this_key_cannot_sign": "এই কী একা অ্যাকাউন্টের জন্য সাইন করতে পারে না: অ্যাকাউন্টের একাধিক সাক্ষর প্রয়োজন (এর ওজন সীমার নিচে)।",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "আগের অনেকগুলো পাঠানো এখনও নেটওয়ার্কে যাচাই হচ্ছে। আরও পাঠানোর আগে সেগুলো নিশ্চিত হওয়া পর্যন্ত অপেক্ষা করুন।",
-      "check_later": "নেটওয়ার্ক সময়মতো এটি নিশ্চিত করেনি। আবার পাঠানোর আগে অনুগ্রহ করে আপনার ওয়ালেট বা ইতিহাস দেখুন; অ্যাপ পরের বার চালু হলে আবার যাচাই করবে।",
+      "check_later": "নেটওয়ার্ক সময়মতো এটি নিশ্চিত করেনি। আবার পাঠানোর আগে অনুগ্রহ করে আপনার ওয়ালেট বা ইতিহাস দেখুন; অ্যাপ যাচাই চালিয়ে যাচ্ছে।",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# ব্যর্থ চেষ্টা} other {# ব্যর্থ চেষ্টা}}"
       },
       "perks": {
-        "streak": "{n}-দিনের ধারাবাহিকতা"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• শুধুমাত্র {days} দিনের পুরনো অ্যাকাউন্ট অনুমোদিত",
-        "max_choices": "• আপনি সর্বোচ্চ {choices}টি পছন্দ নির্বাচন করতে পারবেন"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "বাকি {executions}টি স্থানান্তর",
-        "schedule_summary": "{executions}টি স্থানান্তর, প্রতিটি প্রতি {hours} ঘণ্টা অন্তর"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {#টি স্থানান্তর} other {#টি স্থানান্তর}}, {hours, plural, =24 {প্রতিদিন} =168 {প্রতি সপ্তাহে} =731 {প্রতি মাসে} one {প্রতি ঘণ্টায়} other {প্রতি # ঘণ্টায়}}"
       },
       "editor": {
         "short_content_hint": "Points অর্জনের জন্য খুব ছোট ({n, plural, one {# অক্ষর} other {# অক্ষর}} বা তার কম, লিংক বাদে)"
       },
       "chats": {
-        "people_joined": "{count} জন যোগ দিয়েছেন",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "প্রায় {count, plural, one {# মিনিটে} other {# মিনিটে}}",
         "ban-remaining-hours": "প্রায় {count, plural, one {# ঘণ্টায়} other {# ঘণ্টায়}}",
         "ban-remaining-days": "প্রায় {count, plural, one {# দিনে} other {# দিনে}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "ন্যূনতম {count}টি অক্ষর প্রয়োজন",
-        "chars_remaining": "{count}টি অক্ষর বাকি"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "আপনি একবারে সর্বোচ্চ {count, plural, one {#টি ছবি} other {#টি ছবি}} বাছাই করতে পারবেন"
@@ -3532,7 +3532,7 @@
         "rate": "প্রতি {s, plural, one {# সেকেন্ডে} other {# সেকেন্ডে}} {n} Points"
       },
       "transfer": {
-        "powering_down_info": "পরবর্তী আনস্টেক {days} দিনে, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} থেকে {max, plural, one {# অক্ষর} other {# অক্ষর}}-এর মধ্যে"

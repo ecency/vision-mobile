@@ -187,7 +187,7 @@
     "enter_text": "輸入PIN碼解鎖"
   },
   "community": {
-    "muted": "已拉黑",
+    "muted": "已靜音",
     "payout": "收益",
     "details": "詳細資訊",
     "community": "社區",
@@ -259,7 +259,7 @@
     "promote": "推廣",
     "delete-post": "刪除",
     "share": "分享",
-    "edit-history": "更改副本",
+    "edit-history": "編輯紀錄",
     "unpin-blog": "取消置頂",
     "report": "舉報",
     "reply": "回覆",
@@ -329,7 +329,7 @@
     "trending": "熱門",
     "scroll_top": "頂部",
     "popup_postfix": "已發佈",
-    "top": "顶部",
+    "top": "最佳",
     "posts": "文章",
     "blog": "部落格",
     "communities": "社區",
@@ -354,7 +354,7 @@
     "btn_close": "關閉",
     "title_add_snippet": "新增片段",
     "title_remove_confirmation": "刪除片段",
-    "message_remove_confirmation": "是否確定要刪除此腳本?",
+    "message_remove_confirmation": "是否確定要刪除此片段？",
     "btn_save": "保存",
     "message_failed": "未能創建片段",
     "btn_confirm": "確認",
@@ -462,8 +462,8 @@
     "tags_bundle": "#{tag} 有 {count} 篇新文章",
     "tags_title": "你追蹤的標籤有新文章",
     "mentions": "提及",
-    "spin": "旋轉",
-    "last_week": "最後一周",
+    "spin": "該賺取更多積分了",
+    "last_week": "上週",
     "recent": "最新",
     "ignore": "屏蔽了您",
     "blacklist": "已將你加入黑名單",
@@ -621,8 +621,8 @@
     "title": "獲取積分",
     "next": "下一個",
     "points_purchase_success": "Points 購買成功",
-    "confirm_purchase_summary": "使用 {points} 積分兌換點贊給 {username} 大約值 {price}",
-    "confirm_purchase": "確認購買推薦給 @{username}"
+    "confirm_purchase_summary": "以 {price} 為 {username} 購買 {points}",
+    "confirm_purchase": "確認為 @{username} 購買"
   },
   "leaderboard": {
     "monthly": "每月",
@@ -741,7 +741,7 @@
   },
   "free_estm": {
     "timer_text": "下次轉盤抽獎機會出現在",
-    "button": "贏取轉盤抽獎",
+    "button": "轉盤贏獎",
     "get_spin": "5個轉盤抽獎機會",
     "spin_right": "轉盤抽獎機會還剩",
     "title": "免費領取積分"
@@ -899,7 +899,7 @@
     "not_logged_in": "請先登入",
     "pin_not_set": "尚未設定 PIN 碼",
     "connection_issues": "無法連線至伺服器，請檢查您的網路連線後再試一次。",
-    "success_mute": "遮罩成功！",
+    "success_mute": "靜音成功！",
     "no_internet": "沒有連接！",
     "clear_alert": "您確定要清除嗎？",
     "success_favorite": "已添加我的最愛",
@@ -978,7 +978,7 @@
     "fail_subscribe": "訂閱失敗",
     "claim_failed": "領取獎勵失敗，{message}",
     "success_follow": "關注成功！",
-    "success_unmute": "遮罩取消成功",
+    "success_unmute": "已取消靜音！",
     "remove_all_alert": "您確定要移除所有已選取的項目嗎？",
     "success_rebloged": "已轉發！",
     "success_reblog_deleted": "已移除轉發！",
@@ -1012,8 +1012,8 @@
     "title": "使用者"
   },
   "user": {
-    "mute": "屏蔽",
-    "unmute": "接觸屏蔽",
+    "mute": "靜音 / 封鎖",
+    "unmute": "取消靜音 / 解除封鎖",
     "unfollow": "取消關注",
     "add_to_favourites": "加入收藏夾",
     "remove_from_favourites": "從收藏夾移除",
@@ -1159,7 +1159,7 @@
   },
   "payout": {
     "breakdown": "明细",
-    "curation_payout": "審查收益",
+    "curation_payout": "策展收益",
     "author_payout": "作者收益",
     "payout_date": "收益",
     "max_accepted": "最高接受值",
@@ -1298,7 +1298,7 @@
       "name": "已質押 Hive",
       "title": "HIVE POWER（已鎖倉）"
     },
-    "conversions_requested": "直接兌換",
+    "conversions_requested": "已申請兌換",
     "address_unavailable": "此資產無可用的地址資訊。",
     "reblog": "轉發",
     "memo_placeholder": "在此輸入您的備註",
@@ -1448,7 +1448,7 @@
     "vote_title": "點贊得積分",
     "nftmarket_buy": "已購買訂單",
     "apr": "APR",
-    "vote_desc": "點贊不但可以給對方作者獎勵，每0.01點贊權重都會使你獲得Ecency積分",
+    "vote_desc": "透過投票，您不但能獎勵其他創作者，還能賺回最多 0.01 × 投票權重的積分。",
     "curation_reward": "審查獎勵",
     "nft_updateUrl": "已更新 NFT URL",
     "unstake_engine": "解除質押",
@@ -1542,7 +1542,7 @@
     "inactive_token": "此代幣相對不活躍，部分功能可能會受到影響。",
     "purchase_estm": "購買Ecency積分",
     "escrow_approve": "托管轉賬（批准）",
-    "expires": "已過期",
+    "expires": "到期",
     "transaction_id": "交易 ID",
     "copy_transaction_id": "複製交易連結",
     "filter_activities": "篩選活動",
@@ -1665,8 +1665,8 @@
     "amount_information": "拖動滑塊來調整數量",
     "username_alert_detail": "請使用另外一個用戶昵稱",
     "incoming_funds": "轉入資金",
-    "withdraw_accounts": "斷電用戶",
-    "save": "儲蓄",
+    "withdraw_accounts": "提領帳號",
+    "save": "儲存",
     "address_view": "檢視地址",
     "withdraw_to_saving": "提現到儲蓄",
     "power_down_amount_subhead": "輸入要解除質押的 Hive Power 數量",
@@ -1698,7 +1698,7 @@
     "memo_desc": "這個備註是公開的",
     "percent_information": "百分比資訊",
     "account_select_title": "賬號資訊",
-    "username_alert": "用戶昵稱不存在！",
+    "username_alert": "使用者名稱錯誤！",
     "convert_desc": "兌換需要3.5天時間。如果HBD市價超過一美元不鼓勵兌換",
     "delegate_engine": "委派代幣",
     "confirm_summary_para": "這個操作將會更新原來代理的 {prev} HP",
@@ -1777,7 +1777,7 @@
     "theme": {
       "dark": "夜間模式",
       "light": "白天模式",
-      "system": "界面設定"
+      "system": "跟隨裝置設定"
     },
     "color_theme": "界面設定",
     "dm-privacy": {
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "無法連線到 HiveAuth 伺服器。請再試一次。",
       "unexpected_redirect": "伺服器傳回了非預期的重新導向。未做任何變更。請稍後再試。",
       "missing_key_hint": "請在「設定」的「管理權限」（匯入私密金鑰）中新增，或用它重新登入。",
-      "this_key_is_also": "此金鑰同時也是該帳號的 owner 金鑰。Ecency 不會保存控制 owner 角色的金鑰：請為 active 和 posting 角色設定各自獨立的金鑰，然後用它們登入。",
+      "this_key_is_also": "此金鑰同時也是該帳號的 owner 金鑰。Ecency 不會保存控制 owner 角色的金鑰：請使用 HiveSigner 或 HiveAuth 登入，或為 active 和 posting 角色設定各自獨立的金鑰，然後用它們登入。",
       "this_is_the_owner": "這是 owner 金鑰。Ecency 從不儲存或使用 owner 金鑰：請用主密碼，或用 posting 或 active 金鑰登入。",
       "this_password_only_matches": "此密碼僅符合該帳號的 owner 金鑰。Ecency 從不儲存或使用 owner 金鑰：請用 posting 或 active 金鑰登入。",
       "this_key_cannot_sign": "此金鑰無法單獨為該帳號簽署：該帳號需要多個簽署（其權重低於門檻）。",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "有太多較早的傳送仍在向網路確認中。請等它們確認後再繼續傳送。",
-      "check_later": "網路未能及時確認此操作。重新傳送前請先查看你的錢包或歷史紀錄；應用程式會在下次啟動時再次檢查。",
+      "check_later": "網路未能及時確認此操作。重新傳送前請先查看你的錢包或歷史紀錄；應用程式會繼續檢查。",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, other {# 失敗嘗試}}"
       },
       "perks": {
-        "streak": "連續 {n} 天"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• 僅允許註冊超過 {days} 天的帳號",
-        "max_choices": "• 你最多可選擇 {choices} 個選項"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "剩餘 {executions} 次轉帳",
-        "schedule_summary": "{executions} 筆轉帳，每 {hours} 小時一次"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {# 筆轉帳}}，{hours, plural, =24 {每天} =168 {每週} =731 {每月} =1 {每小時} other {每 # 小時}}一次"
       },
       "editor": {
         "short_content_hint": "內容太短，無法獲得積分（{n, plural, other {# 個字元}}以下，不含連結）"
       },
       "chats": {
-        "people_joined": "{count} 人已加入",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "約 {count, plural, other {# 分鐘}}後",
         "ban-remaining-hours": "約 {count, plural, other {# 小時}}後",
         "ban-remaining-days": "約 {count, plural, other {# 天}}後"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "至少需要 {count} 個字元",
-        "chars_remaining": "尚餘 {count} 個字元"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "一次最多可選擇 {count, plural, other {# 張圖片}}"
@@ -3532,7 +3532,7 @@
         "rate": "每 {s, plural, other {# 秒}} {n} Points"
       },
       "transfer": {
-        "powering_down_info": "下次解除質押將於 {days} 天後進行，{hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} 至 {max, plural, other {# 個字元}}"

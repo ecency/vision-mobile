@@ -17,7 +17,7 @@
     "daily": "Dnevno",
     "weekly": "Nedeljno",
     "monthly": "Mesečno",
-    "checkin": "Prijavi se",
+    "checkin": "Čekiraj se",
     "post": "Objavi objavu",
     "comment": "Ostavi komentare",
     "vote": "Kuriraj objave",
@@ -64,7 +64,7 @@
     "item_wave": "Objavite svoj prvi Wave",
     "item_vote": "Glasajte za Wave koji vam se sviđa",
     "item_reply": "Odgovorite nekome",
-    "item_checkin": "Prijavite se da započnete niz",
+    "item_checkin": "Čekirajte se da započnete niz",
     "all_done_title": "Sve gotovo 🎉",
     "all_done_subtitle": "Sve je spremno. Nastavite sa Waves objavama!"
   },
@@ -93,7 +93,7 @@
     "next_power_text": "Sledeće povlačenje uloga je za",
     "edit": {
       "website": "Web stranica",
-      "about": "O Nama",
+      "about": "O meni",
       "display_name": "Prikazano ime",
       "cover_img": "Slika naslovnice",
       "profile_img": "Profilna slika",
@@ -101,12 +101,12 @@
       "edit_profile": "Uredi profil"
     },
     "edit_label": "Uredi",
-    "unclaimed_rewards": "Nepotvrđene nagrade",
+    "unclaimed_rewards": "Nepreuzete nagrade",
     "days": "dana",
     "login_to_see": "Prijavite se da bi videli",
     "savings": "Ušteđevina",
     "reputation": "Reputacija",
-    "following": "Pratim",
+    "following": "Praćenja",
     "havent_posted": "još uvek nije objavio ništa"
   },
   "post_poll": {
@@ -174,7 +174,7 @@
   "reblog": {
     "reblog_post": "Podeli objavu",
     "reblog_delete": "Poništi deljenje",
-    "title": "Podeli informaciju"
+    "title": "Informacije o deljenju"
   },
   "pincode": {
     "set_new": "Postavi novi PIN",
@@ -254,14 +254,14 @@
     "mute-post": "Utišaj objavu",
     "unmute-post": "Vrati objavu",
     "mute": "Ućutkaj / Blokiraj",
-    "reblog": "podeli",
+    "reblog": "podeli na blogu",
     "undo-reblog": "poništi deljenje",
     "promote": "promoviši",
     "delete-post": "Obriši",
     "share": "podeli",
     "edit-history": "Istorija izmena",
     "unpin-blog": "Otkači sa bloga",
-    "report": "izveštaj",
+    "report": "prijavi",
     "reply": "odgovori",
     "bookmarks": "dodaj u obeleživače",
     "translate": "Prevedi",
@@ -329,7 +329,7 @@
     "trending": "U trendu",
     "scroll_top": "Idi na vrh",
     "popup_postfix": "Objavljeno",
-    "top": "Vrh",
+    "top": "Najbolje",
     "posts": "Postovi",
     "blog": "Blog",
     "communities": "Zajednice",
@@ -446,7 +446,7 @@
     "reply_on": "Novi odgovor na",
     "leaderboard_title": "Vrhunski korisnici",
     "delegations": "delegirao/la",
-    "reply": "odgovoreno",
+    "reply": "odgovorio/la na",
     "older_then": "Prošli mesec i starije",
     "leaderboard": "Rang lista",
     "unvote": "glasao/la negativno",
@@ -470,7 +470,7 @@
     "follow": "vas je zapratio",
     "notification": "Obaveštenja",
     "this_month": "Ovaj mesec",
-    "referral": "pridružili su se sa vašom preporukom, pozdravite ih",
+    "referral": "pridružio/la se uz vašu preporuku, poželite dobrodošlicu",
     "account_update": "Tvoj nalog ili profil su ažurirani",
     "account_update_owner_key": "Tvoj vlasnički ključ je promenjen. Ako to nisi bio/la ti, odmah obezbedi svoj nalog.",
     "account_update_active_key": "Tvoj aktivni ključ je promenjen. Ako to nisi bio/la ti, obezbedi svoj nalog.",
@@ -892,14 +892,14 @@
     "invalid_pin": "Nevažeći PIN kod, molimo proverite i pokušajte ponovo",
     "already_logged": "Već ste prijavljeni, molimo pokušajte da dodate drugi nalog",
     "invalid_username": "Pogrešno korisničko ime, molimo proverite i pokušajte ponovo",
-    "invalid_credentials": "Nevažeća ovlašćenja, molimo proverite i pokušajte ponovo",
+    "invalid_credentials": "Neispravni podaci za prijavu, proverite i pokušajte ponovo",
     "unknow_error": "Nepoznata greška, molimo pišite na support@ecency.com"
   },
   "alert": {
     "not_logged_in": "Prvo se prijavite",
     "pin_not_set": "PIN nije postavljen",
     "connection_issues": "Server je nedostupan, proverite svoju vezu i pokušajte ponovo.",
-    "success_mute": "Isključivanje notifikacija uspešno!",
+    "success_mute": "Uspešno ućutkano!",
     "no_internet": "Niste konektovani na internet!",
     "clear_alert": "Da li ste sigurni da želite da izbrišete?",
     "success_favorite": "Favorit je dodat!",
@@ -910,7 +910,7 @@
     "payloadTooLarge": "Veličina datoteke je prevelika, promenite veličinu ili otpremite manju sliku",
     "too_many_images": "Možeš izabrati najviše {count} slika odjednom",
     "fail_follow": "Praćenje neuspešno!",
-    "clear_user_alert": "Da li stе sigurni da žеlitе da izbrišеtе svе korisničke podatkе?",
+    "clear_user_alert": "Da li ste sigurni da želite da izbrišete sve korisničke podatke?",
     "cancel": "Otkaži",
     "connection_success": "Uspešno povezan!",
     "rc_down": "Nema dovoljno resurs kredita za izvođenje radnje! \n\nPojačajte svoj nalog da biste nastavili uživati u iskustvu. Da li želite da pojačate svoj nalog sada?",
@@ -965,7 +965,7 @@
     "wallet_updating": "Ažuriranje novčanika je u toku, pokušajte ponovo kada se ažuriranje završi",
     "open_settings": "Otvori Podešavanja",
     "notice": "Obaveštenje!",
-    "claim_reward_balance_ok": "Potvrđeni bilans nagrade",
+    "claim_reward_balance_ok": "Nagrade preuzete",
     "okay": "U redu",
     "external_link": "Otvori spoljnu vezu",
     "successful": "Uspešno",
@@ -978,7 +978,7 @@
     "fail_subscribe": "Neuspešna pretplata!",
     "claim_failed": "Preuzimanje nagrada nije uspelo, {message}",
     "success_follow": "Uspešno praćenje!",
-    "success_unmute": "Uključivanje notifikacija uspešno!",
+    "success_unmute": "Uspešno uklonjeno ućutkivanje!",
     "remove_all_alert": "Da li ste sigurni da želite da uklonite sve izabrane stavke?",
     "success_rebloged": "Podeljeno!",
     "success_reblog_deleted": "Reblog je uklonjen!",
@@ -995,7 +995,7 @@
     "later": "Kasnije",
     "continue": "Nastavi",
     "auth_expired": "Vaša sesija je istekla. Potvrdite svoju prijavu da biste potvrdili pristup svom nalogu.",
-    "error": "Grеška",
+    "error": "Greška",
     "restart_ecency_desc": "Primena izmena zahtevaće ponovno pokretanje.",
     "key_warning": "Za operaciju je potreban aktivni ključ ili glavna lozinka, molimo vas da se ponovo prijavite!",
     "active_key_required_title": "Potreban je aktivni ključ",
@@ -1006,7 +1006,7 @@
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Upozorenje",
     "success_unfollow": "Prestanak praćenja uspešan!",
-    "move_question": "Da li ste sigurni da želite preći na radne verzije?"
+    "move_question": "Da li ste sigurni da želite da premestite u radne verzije?"
   },
   "account_list": {
     "title": "Korisnici"
@@ -1105,7 +1105,7 @@
     "cross_post": "unakrsna objava korisnika {username} u {community}",
     "image_saved_error": "Greška pri čuvanju slike",
     "removed_hint": "Sadržaj nije dostupan",
-    "link": "Vеza",
+    "link": "Veza",
     "link_copy": "Kopiraj",
     "link_open_explore": "Otvori u Explore-u",
     "link_open_system": "Otvori u sistemskom pregledaču",
@@ -1322,7 +1322,7 @@
     "tokens_create": "Token kreiran",
     "nft_delegate": "NFT delegiran",
     "withdraw_to_saving": "Povuci štednju",
-    "checkin_desc": "Redovno prijavljivanje vam daje 0.25 poena.",
+    "checkin_desc": "Redovno čekiranje vam daje 0.25 poena.",
     "fill_transfer_from_savings": "Ušteda izvšena",
     "activities": "Aktivnosti",
     "no_activities": "Još nema transakcija",
@@ -1403,7 +1403,7 @@
     "savinghive": {
       "title": "HIVE štednja"
     },
-    "post_desc": "Možete zaraditi poene redovnim objavljivanjem. Objavljivanje vam daje 15 poena.",
+    "post_desc": "Možete zaraditi poene redovnim objavljivanjem. Objavljivanje vam donosi do 15 poena.",
     "nft_undelegate": "Pokrenut opoziv delegiranja NFT-a",
     "escrow_dispute": "Ospori zalog",
     "market_expire": "Nalog istekao",
@@ -1448,7 +1448,7 @@
     "vote_title": "Poeni za glas",
     "nftmarket_buy": "Nalog kupljen",
     "apr": "APR",
-    "vote_desc": "Glasanjem dajete nagradu drugim autorima, ali i takođe zarađujete 0.01 x težina glasa poena.",
+    "vote_desc": "Glasanjem nagrađujete druge autore, a i sami zarađujete do 0,01 x težina glasa poena.",
     "curation_reward": "Nagrade za glasanje",
     "nft_updateUrl": "URL NFT-a ažuriran",
     "unstake_engine": "Povuci ulog",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "Prenos",
     "stake": "Uloži",
-    "fill_order": "Popunite nalog",
+    "fill_order": "Nalog izvršen",
     "vote_value": "Vrednost glasa",
     "nft_burn": "NFT spaljen",
     "delegated_hive_power": "Odlazna delegiranja",
@@ -1562,7 +1562,7 @@
     "hive_dollar": {
       "name": "Hive dolar"
     },
-    "claim_reward_balance": "Potvrdi nagradu ",
+    "claim_reward_balance": "Preuzmi nagradu ",
     "hivepegged_buy": "HIVE deponovan",
     "boost_account": "Boost",
     "savings_withdrawal": "Povlačenja na čekanju",
@@ -1691,7 +1691,7 @@
     "transfer_engine": "Prenos tokena",
     "powering_down_info": "Sledeće povlačenje uloga je za {days} dana, {hp} HIVE",
     "convert": "Pretvori HBD u HIVE",
-    "auto_vests": "Automatsko odobravanje",
+    "auto_vests": "Automatski VESTS",
     "vests": "VESTS",
     "stop_information": "Da li ste sigurni da želite da zaustavite?",
     "amount": "Iznos",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth server nije dostupan. Pokušaj ponovo.",
       "unexpected_redirect": "Server je poslao neočekivano preusmeravanje. Ništa nije izmenjeno. Pokušaj ponovo kasnije.",
       "missing_key_hint": "Dodaj ga u Podešavanja, Upravljanje ovlašćenjima (Uvezi privatni) ili se ponovo prijavi sa njim.",
-      "this_key_is_also": "Ovaj ključ je ujedno i owner ključ ovog naloga. Ecency ne čuva ključ koji kontroliše ulogu owner: daj ulogama active i posting sopstvene ključeve, pa se prijavi sa njima.",
+      "this_key_is_also": "Ovaj ključ je ujedno i owner ključ ovog naloga. Ecency ne čuva ključ koji kontroliše ulogu owner: prijavi se preko HiveSigner-a ili HiveAuth-a, ili daj ulogama active i posting sopstvene ključeve i prijavi se sa njima.",
       "this_is_the_owner": "Ovo je owner ključ. Ecency nikada ne čuva niti koristi owner ključ: prijavi se glavnom lozinkom ili posting ili active ključem.",
       "this_password_only_matches": "Ova lozinka odgovara samo owner ključu naloga. Ecency nikada ne čuva niti koristi owner ključ: prijavi se posting ili active ključem.",
       "this_key_cannot_sign": "Ovaj ključ ne može sam da potpiše za nalog: nalogu je potrebno više od jednog potpisa (njegova težina je ispod praga).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Postavi PIN kao rezervu za otključavanje biometrijom",
       "biometric_on_notice": "PIN zaključavanje je uključeno. Otključaj biometrijom ili PIN-om.",
       "offer_title": "Otključaj biometrijom",
-      "offer_body": "Otvori Ecency licem ili otiskom prsta. Postavio/la si i PIN, koji otključava aplikaciju kada biometrija nije dostupna.",
+      "offer_body": "Otvori Ecency licem ili otiskom prsta. Postavljaš i PIN, koji otključava aplikaciju kada biometrija nije dostupna.",
       "offer_use": "Koristi biometriju",
       "offer_use_pin": "Koristi PIN umesto toga"
     },
@@ -3288,7 +3288,7 @@
     "follows": {
       "fail": "Neuspeh: {message}",
       "followers_count": "Followers ({count})",
-      "following_count": "Pratim ({count})"
+      "following_count": "Praćenja ({count})"
     },
     "link": {
       "unsupported": "Ova veza još nije podržana.",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Previše ranijih slanja se još proverava sa mrežom. Sačekaj da budu potvrđena pre slanja novih.",
-      "check_later": "Mreža ovo nije potvrdila na vreme. Proveri novčanik ili istoriju pre nego što ponovo pošalješ; aplikacija proverava ponovo pri sledećem pokretanju.",
+      "check_later": "Mreža ovo nije potvrdila na vreme. Proveri novčanik ili istoriju pre nego što ponovo pošalješ; aplikacija nastavlja da proverava.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,29 +3487,29 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Napravio/la si {count, plural, one {# objavu} few {# objavu} other {# objavu}} ovog meseca. Samo tako nastavi!",
-        "checkin": "Prijavio/la si se {count, plural, one {# dan} few {# dan} other {# dan}} ove nedelje. Samo tako nastavi!",
+        "monthly_posts": "Napravio/la si {count, plural, one {# objavu} few {# objave} other {# objava}} ovog meseca. Samo tako nastavi!",
+        "checkin": "Čekirao/la si se {count, plural, one {# dan} few {# dana} other {# dana}} ove nedelje. Samo tako nastavi!",
         "tags_bundle": "{count, plural, one {# nova objava} few {# nove objave} other {# novih objava}} u #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# neuspeli pokušaj(i)} few {# neuspeli pokušaj(i)} other {# neuspeli pokušaj(i)}}"
+        "attempts_postfix": "{count, plural, one {# neuspeli pokušaj} few {# neuspela pokušaja} other {# neuspelih pokušaja}}"
       },
       "perks": {
-        "streak": "Niz od {n} dana"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Dozvoljeni samo nalozi stariji od {days} dana",
-        "max_choices": "• Možeš izabrati najviše {choices} izbora"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "Preostalo {executions} prenosa",
-        "schedule_summary": "{executions} prenosa, svaki na svakih {hours} sati"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# prenos} few {# prenosa} other {# prenosa}}, {hours, plural, =24 {svakog dana} =168 {svake sedmice} =731 {svakog meseca} =1 {svakog sata} one {na svakih # sat} few {na svaka # sata} other {na svakih # sati}}"
       },
       "editor": {
         "short_content_hint": "Prekratko za Points ({n, plural, one {# znak} few {# znaka} other {# znakova}} ili manje, bez veza)"
       },
       "chats": {
-        "people_joined": "{count} ljudi se pridružilo",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "za oko {count, plural, one {# minut} few {# minuta} other {# minuta}}",
         "ban-remaining-hours": "za oko {count, plural, one {# sat} few {# sata} other {# sati}}",
         "ban-remaining-days": "za oko {count, plural, one {# dan} few {# dana} other {# dana}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Potrebno je najmanje {count} znakova",
-        "chars_remaining": "Preostalo {count} znakova"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Možeš izabrati najviše {count, plural, one {# sliku} few {# slike} other {# slika}} odjednom"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points na {s, plural, one {# sekundu} few {# sekunde} other {# sekundi}}"
       },
       "transfer": {
-        "powering_down_info": "Sledeće povlačenje uloga je za {days} dana, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Između {min} i {max, plural, one {# znak} few {# znaka} other {# znakova}}"

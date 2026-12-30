@@ -93,7 +93,7 @@
     "next_power_text": "A következő unstake-elés ekkor lesz:",
     "edit": {
       "website": "Weboldal",
-      "about": "Rólunk",
+      "about": "Bemutatkozás",
       "display_name": "Megjelenítendő név",
       "cover_img": "Borítókép",
       "profile_img": "Profilkép",
@@ -254,7 +254,7 @@
     "mute-post": "Bejegyzés némítása",
     "unmute-post": "Bejegyzés némításának feloldása",
     "mute": "Némítás / Letiltás",
-    "reblog": "megosztás",
+    "reblog": "újraosztás",
     "undo-reblog": "újraosztás visszavonása",
     "promote": "hirdetés",
     "delete-post": "Törlés",
@@ -350,19 +350,19 @@
   },
   "snippets": {
     "btn_cancel": "Mégse",
-    "placeholder_body": "Add hozzá a kódrészlet szövegét...",
+    "placeholder_body": "Add hozzá a szövegrészlet szövegét...",
     "btn_close": "BEZÁRÁS",
-    "title_add_snippet": "Kódrészlet hozzáadása",
-    "title_remove_confirmation": "Kódrészlet törlése",
-    "message_remove_confirmation": "Biztosan törölni szeretnéd ezt a kódrészletet?",
+    "title_add_snippet": "Szövegrészlet hozzáadása",
+    "title_remove_confirmation": "Szövegrészlet törlése",
+    "message_remove_confirmation": "Biztosan törölni szeretnéd ezt a szövegrészletet?",
     "btn_save": "MENTÉS",
-    "message_failed": "A kódrészlet mentése sikertelen",
+    "message_failed": "A szövegrészlet mentése sikertelen",
     "btn_confirm": "Megerősítés",
-    "placeholder_title": "Kódrészlet címe",
-    "btn_add": "Kódrészlet",
-    "label_no_snippets": "Nem található kódrészlet",
-    "title_edit_snippet": "Kódrészlet szerkesztése",
-    "message_incomplete": "Kérjük, add meg a kódrészlet címét és szövegét"
+    "placeholder_title": "Szövegrészlet címe",
+    "btn_add": "Szövegrészlet",
+    "label_no_snippets": "Nem található szövegrészlet",
+    "title_edit_snippet": "Szövegrészlet szerkesztése",
+    "message_incomplete": "Kérjük, add meg a szövegrészlet címét és szövegét"
   },
   "dsteem": {
     "date_error": {
@@ -531,7 +531,7 @@
     "published_draft_delete_title": "Bejegyzés közzétéve",
     "published_draft_delete_body": "Szeretnéd törölni a piszkozatot is, amelyből közzétetted?",
     "published_draft_keep": "Piszkozat megtartása",
-    "snippets": "Kódrészletek",
+    "snippets": "Szövegrészletek",
     "community_restriction": "Csak a(z) {title} közösség tagjai tehetnek közzé bejegyzést",
     "invalid_url_error": "Kérjük, adj meg egy érvényes URL-t",
     "capture_photo": "Készíts egy fotót",
@@ -911,15 +911,15 @@
     "too_many_images": "Egyszerre legfeljebb {count} képet választhatsz ki",
     "fail_follow": "A követés nem sikerült!",
     "clear_user_alert": "Biztos, hogy törölsz minden adatot?",
-    "cancel": "Elvet",
+    "cancel": "Mégse",
     "connection_success": "A kapcsolat sikerült!",
     "rc_down": "Nincs elegendő erőforrás-jóváírásod ezen művelet végrehajtásához!\n\nPörgesd fel a fiókod, hogy továbbra is élvezhessd az élményt. Most szeretnéd belpörgetni a fiókodat?",
     "rc_down_title": "Nincs elég Resource Credits",
     "rc_precheck_title": "Ez a bejegyzés túl nagy lehet a közzétételhez",
     "rc_precheck_body": "A Resource Credits értéked túl alacsonynak tűnik ekkora bejegyzéshez.",
-    "rc_down_body": "Nincs elég Resource Credits ehhez a művelethez.\n\nTöltsd fel most Pontokkal a folytatáshoz, vagy erősítsd meg végleg a fiókodat.",
+    "rc_down_body": "Nincs elég Resource Credits ehhez a művelethez.\n\nTöltsd fel most Pontokkal a folytatáshoz, vagy turbózd fel végleg a fiókodat.",
     "rc_down_topup": "RC feltöltése Pontokkal",
-    "rc_down_boost": "Fiók megerősítése",
+    "rc_down_boost": "Fiók felturbózása",
     "done": "Kész",
     "something_wrong_alt": "Addig is próbáld ki az Ecency.com-ot a böngésződből",
     "same_user": "Ez a felhasználó már szerepel a listán",
@@ -1120,7 +1120,7 @@
     "muted": "A tartalom szabályszegés miatt némítva",
     "community_muted": "A tartalom a közösségi irányelvek megsértése miatt némítva",
     "muted_low_reputation": "Alacsony hírnevű fiók tartalma",
-    "muted_downvoted": "A felhasználók által lealacsonyított tartalom",
+    "muted_downvoted": "A felhasználók által leszavazott tartalom",
     "muted_low_trust": "Alacsony hírnevű fiók ellenőrizetlen kimenő hivatkozással",
     "muted_reveal": "Koppints a megjelenítéshez",
     "promoted": "NÉPSZERŰSÍTETT",
@@ -1239,7 +1239,7 @@
       "username_no_ascii_first_letter_error": "Betűvel kell kezdődnie",
       "username_contains_double_hyphens": "Nem tartalmazhat dupla kötőjelet",
       "username_resembles_exchange": "Ez a felhasználónév túl hasonlít egy kriptotőzsde fiókjához, és összezavarhat másokat. Kérjük, válassz egyedibb nevet.",
-      "username_restricted_prefix": "Az „uid” előtaggal kezdődő, számokat követő felhasználónevek nem engedélyezettek, mert gyakran használják őket mások megszemélyesítésére. Kérjük, válassz másik nevet.",
+      "username_restricted_prefix": "Az „uid” előtaggal és utána számokkal kezdődő felhasználónevek nem engedélyezettek, mert gyakran használják őket mások megszemélyesítésére. Kérjük, válassz másik nevet.",
       "username_contains_underscore": "Nem tartalmazhat aláhúzásjelet"
     },
     "500_error": "Kérésedet nem sikerült feldolgozni, a regisztrációs sor valószínűleg megtelt! Próbálkozzon újra néhány perc múlva...",
@@ -1448,7 +1448,7 @@
     "vote_title": "Szavazási pontok",
     "nftmarket_buy": "Megbízás megvásárolva",
     "apr": "APR",
-    "vote_desc": "Szavazás által megjutalmazol más alkotókat és elismerésed fejezed ki, de kaphatsz 0,01 x a szavazás értékéből.",
+    "vote_desc": "Szavazással megjutalmazod a többi alkotót, és akár 0,01 x a szavazat súlyának megfelelő pontot is visszakaphatsz.",
     "curation_reward": "Kuráció Jutalom",
     "nft_updateUrl": "NFT URL frissítve",
     "unstake_engine": "Letét feloldása",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "Átutalás",
     "stake": "Letétbe helyezés",
-    "fill_order": "Megrendelés Kitöltése",
+    "fill_order": "Megbízás teljesítése",
     "vote_value": "Szavazat értéke",
     "nft_burn": "NFT elégetve",
     "delegated_hive_power": "Kimenő delegálások",
@@ -1690,7 +1690,7 @@
     "amount_select_description": "Adjon meg összeget a maximális elérhető egyenlegen belül: {suffix}",
     "transfer_engine": "Token átutalása",
     "powering_down_info": "A következő letétfeloldás {days} nap múlva esedékes, {hp} HIVE",
-    "convert": "HDB konvertálás HIVE-ra",
+    "convert": "HBD átváltása HIVE-ra",
     "auto_vests": "Automatikus VESTS",
     "vests": "VESTS",
     "stop_information": "Bistos megállítod?",
@@ -1699,7 +1699,7 @@
     "percent_information": "Százalék információ",
     "account_select_title": "Fiók részletei",
     "username_alert": "Felhasználónév hiba!",
-    "convert_desc": "A konvertálás 3,5 napig tart és NEM ajánlott, HA a HDB ára nagyobb ming $1",
+    "convert_desc": "A konvertálás 3,5 napig tart és NEM ajánlott, HA a HBD ára magasabb, mint $1",
     "delegate_engine": "Token delegálása",
     "confirm_summary_para": "Ez felülírja a korábbi, {prev} HP összegű delegálását ennek a felhasználónak.",
     "points": "Points átutalása",
@@ -1810,7 +1810,7 @@
     "nsfw_content": "NSFW",
     "default_footer": "Alapértelmezett lábléc",
     "feedback_fail": "A levelezőprogram nem nyitható meg",
-    "reset_pin": "Pin kód beállítása",
+    "reset_pin": "PIN kód visszaállítása",
     "backup_keys_modal": {
       "reveal_public": "Nyilvános megjelenítése",
       "reveal_private": "Privát megjelenítése",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "A HiveAuth szerver nem érhető el. Próbáld újra.",
       "unexpected_redirect": "A szerver váratlan átirányítást küldött. Semmi sem változott. Próbáld újra később.",
       "missing_key_hint": "Add hozzá a Beállítások, Jogosultságok kezelése (Privát kulcs importálása) alatt, vagy jelentkezz be újra vele.",
-      "this_key_is_also": "Ez a kulcs egyben a fiók owner kulcsa is. Az Ecency nem tárol olyan kulcsot, amely az owner szerepkört vezérli: adj az active és posting szerepkörnek saját kulcsot, majd azokkal jelentkezz be.",
+      "this_key_is_also": "Ez a kulcs egyben a fiók owner kulcsa is. Az Ecency nem tárol olyan kulcsot, amely az owner szerepkört vezérli: jelentkezz be a HiveSignerrel vagy a HiveAuthtal, vagy adj az active és posting szerepkörnek saját kulcsot, és azokkal jelentkezz be.",
       "this_is_the_owner": "Ez az owner kulcs. Az Ecency soha nem tárolja és nem használja az owner kulcsot: jelentkezz be a főjelszóddal, vagy a posting vagy active kulccsal.",
       "this_password_only_matches": "Ez a jelszó csak a fiók owner kulcsához illik. Az Ecency soha nem tárolja és nem használja az owner kulcsot: jelentkezz be a posting vagy active kulccsal.",
       "this_key_cannot_sign": "Ez a kulcs önmagában nem írhat alá a fiók nevében: a fiókhoz több aláírás kell (a súlya a küszöb alatt van).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Túl sok korábbi küldés ellenőrzése folyik még a hálózattal. Várd meg a megerősítésüket, mielőtt újabbat küldesz.",
-      "check_later": "A hálózat nem erősítette meg időben. Újraküldés előtt nézd meg a pénztárcádat vagy az előzményeket; az alkalmazás a következő indításkor újra ellenőrzi.",
+      "check_later": "A hálózat nem erősítette meg időben. Újraküldés előtt nézd meg a pénztárcádat vagy az előzményeket; az alkalmazás tovább ellenőrzi.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3452,12 +3452,12 @@
     },
     "system": {
       "dictation_channel": "Diktálás",
-      "listen_channel": "Listen",
+      "listen_channel": "Hallgatás",
       "dictation_channel_description": "Akkor látszik, amikor a háttérben diktálási felvétel készül, Leállítás művelettel.",
       "dictation_title": "Felvétel diktáláshoz",
       "dictation_text": "Az Ecency rögzíti a diktálásodat. A leállítás elküldetlenül tartja, amíg nem erősíted meg az alkalmazásban.",
-      "listen_channel_description": "Értesít, ha a Listen nem tudott a háttérben tovább menni.",
-      "listen_paused": "Listen szüneteltetve",
+      "listen_channel_description": "Értesít, ha a hallgatás nem tudott folytatódni a háttérben.",
+      "listen_paused": "Hallgatás szüneteltetve",
       "listen_paused_text": "Nyisd meg az Ecency-t a hallgatás folytatásához.",
       "skip_back": "15 másodperc vissza",
       "skip_forward": "15 másodperc előre"
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# sikertelen próbálkozás} other {# sikertelen próbálkozás}}"
       },
       "perks": {
-        "streak": "{n} napos sorozat"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Csak a {days} napnál régebbi fiókok engedélyezettek",
-        "max_choices": "• Legfeljebb {choices} lehetőséget választhatsz"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "Hátralévő {executions} utalás",
-        "schedule_summary": "{executions} átutalás, mindegyik {hours} óránként"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# átutalás} other {# átutalás}}, {hours, plural, =24 {minden nap} =168 {minden héten} =731 {minden hónapban} one {óránként} other {# óránként}}"
       },
       "editor": {
         "short_content_hint": "Túl rövid a pontszerzéshez (legfeljebb {n, plural, one {# karakter} other {# karakter}}, hivatkozások nélkül)"
       },
       "chats": {
-        "people_joined": "{count} ember csatlakozott",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "körülbelül {count, plural, one {# perc} other {# perc}} múlva",
         "ban-remaining-hours": "körülbelül {count, plural, one {# óra} other {# óra}} múlva",
         "ban-remaining-days": "körülbelül {count, plural, one {# nap} other {# nap}} múlva"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Legalább {count} karakter szükséges",
-        "chars_remaining": "{count} karakter maradt"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Egyszerre legfeljebb {count, plural, one {# képet} other {# képet}} választhatsz ki"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Pont {s, plural, one {# másodpercenként} other {# másodpercenként}}"
       },
       "transfer": {
-        "powering_down_info": "A következő letétfeloldás {days} nap múlva esedékes, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} és {max, plural, one {# karakter} other {# karakter}} között"

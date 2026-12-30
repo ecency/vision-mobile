@@ -17,7 +17,7 @@
     "daily": "Gündəlik",
     "weekly": "Həftəlik",
     "monthly": "Aylıq",
-    "checkin": "Qeydiyyatdan keç",
+    "checkin": "Check-in et",
     "post": "Paylaşım dərc et",
     "comment": "Şərh yaz",
     "vote": "Paylaşımları kuratorla",
@@ -64,7 +64,7 @@
     "item_wave": "İlk Wave-ni paylaş",
     "item_vote": "Xoşuna gələn Wave-ə səs ver",
     "item_reply": "Kiməsə cavab yaz",
-    "item_checkin": "Seriyanı başlatmaq üçün giriş et",
+    "item_checkin": "Seriyanı başlatmaq üçün check-in et",
     "all_done_title": "Hamısı hazırdır 🎉",
     "all_done_subtitle": "Hər şey hazırdır. Waves paylaşmağa davam et!"
   },
@@ -101,7 +101,7 @@
       "edit_profile": "Profili redaktə et"
     },
     "edit_label": "Redaktə et",
-    "unclaimed_rewards": "Sahibsiz Mükafatlar",
+    "unclaimed_rewards": "Götürülməmiş Mükafatlar",
     "days": "gün",
     "login_to_see": "Baxmaq üçün giriş et",
     "savings": "Yığımlar",
@@ -438,7 +438,7 @@
     "inactive": "Aktiv olun! Göndəriş yazın, qazanmağa davam edin",
     "monthly_posts": "Bu ay {count} paylaşım{suffix} yaratdın. Belə davam et!",
     "replies": "Cavablar",
-    "vote": "səs verildi",
+    "vote": "səs verdi",
     "reblogs": "Yenidən paylaşmalar",
     "bookmarks": "əlfəcinə salınmış məzmuna cavab verdi",
     "noactivity": "Son fəaliyyət yoxdur",
@@ -446,7 +446,7 @@
     "reply_on": "Yeni cavab:",
     "leaderboard_title": "Ən Yaxşı İstifadəçilər",
     "delegations": "deleqasiya etdi",
-    "reply": "cavablandı",
+    "reply": "cavab verdi",
     "older_then": "Keçən ay və daha əvvəl",
     "leaderboard": "Liderlər cədvəli",
     "unvote": "əleyhinə səs verdi",
@@ -1136,7 +1136,7 @@
     "title": "Tanıt",
     "days": "gün",
     "user": "İstifadəçi",
-    "permlink": "Dərc et"
+    "permlink": "Göndəriş"
   },
   "refer": {
     "earned": "Qazanılmış Points",
@@ -1300,7 +1300,7 @@
     },
     "conversions_requested": "Tələb Edilən Konversiyalar",
     "address_unavailable": "Bu aktiv üçün ünvan məlumatı mövcud deyil.",
-    "reblog": "Paylaşma",
+    "reblog": "Yenidən paylaşma",
     "memo_placeholder": "Qeydlərinizi buraya daxil edin",
     "tokens_cancelUnstake": "Unstake Ləğv Edildi",
     "last_updated_placeholder": "--:--:--",
@@ -1313,23 +1313,23 @@
     "checkin_extra_desc": "Tətbiqin ardıcıl istifadəsi sizə daha çox Points qazanmaq üçün əlavə şanslar verir, daha aktiv olun və daha çox qazanın.",
     "transfer_to_vesting": "Stake Et",
     "tokens_unstakeStart": "Unstake Başladıldı",
-    "to": "Buraya",
+    "to": "Kimə",
     "nftmarket_changePrice": "Sifariş Qiyməti Dəyişdirildi",
     "nft_updatePropertyDefinition": "NFT üçün Xüsusiyyət Tərifi Yeniləndi",
     "estimated_amount": "Səsvermə dəyəri",
-    "delegations": "Heyətlər",
+    "delegations": "Deleqasiyalar",
     "engine_title": "Hive Engine Tokenləri",
     "tokens_create": "Token Yaradıldı",
     "nft_delegate": "NFT Deleqasiya Edildi",
     "withdraw_to_saving": "Yığımdan Çıxar",
-    "checkin_desc": "Müntəzəm yoxlama 0.25 xal verər.",
+    "checkin_desc": "Müntəzəm check-in 0.25 xal verir.",
     "fill_transfer_from_savings": "Yığım İcra Edildi",
     "activities": "Fəaliyyətlər",
     "no_activities": "Hələ əməliyyat yoxdur",
     "activities_failed": "Əməliyyatlar yüklənmədi. Yenidən cəhd üçün aşağı çək.",
     "tap_update": "Yeniləmək üçün toxunun",
     "mining_lottery": "Lotereya Qazanıldı",
-    "checkin": "Qeydiyyat",
+    "checkin": "Check-in",
     "tokens_transfer": "Tokenlər Köçürüldü",
     "outgoing_transfer_title": "Köçürmə/Hədiyyə",
     "burned_title": "Süni intellekt istifadəsi",
@@ -1350,7 +1350,7 @@
     "manage_tokens_hint": "Token idarəetməsini aç",
     "refresh": "Yenilə",
     "refresh_hint": "Balansları yenilə",
-    "delegate": "Nümayəndə",
+    "delegate": "Deleqasiya et",
     "nft_undelegateDone": "NFT üçün Deleqasiyanın Geri Alınması Tamamlandı",
     "coin_details": "Təfərrüatlar",
     "balance_history": "Balans Tarixçəsi",
@@ -1384,7 +1384,7 @@
     "market_sell": "Tokenlər satıldı",
     "nft_transferFee": "NFT köçürmə haqqı",
     "net_hive_power": "Xalis steyk",
-    "delegation": "Heyət",
+    "delegation": "Deleqasiya",
     "fill_convert_request": "Çevrilmə icra edildi",
     "comment_title": "Rəy üçün xal",
     "btc": {
@@ -1420,7 +1420,7 @@
     "tokens_issue": "Tokenlər buraxıldı",
     "tokens_delegate": "Tokenlər deleqasiya edildi",
     "nft_addAuthorizedIssuingAccounts": "NFT-yə səlahiyyətli buraxan hesablar əlavə edildi",
-    "delegation_desc": "Heyət üçün hər gün xal qazan",
+    "delegation_desc": "Deleqasiya üçün hər gün xal qazan",
     "get_boost": "Boost al",
     "post": "Göndəriş",
     "change": "Dəyişiklik",
@@ -1500,7 +1500,7 @@
     "nftmarket_enableMarket": "NFT simvolu üçün bazar aktivləşdirildi",
     "market_placeOrder": "Sifariş verildi",
     "nft_create": "NFT simvolu yaradıldı",
-    "delegation_title": "Heyət mükafatı",
+    "delegation_title": "Deleqasiya mükafatı",
     "nft_updateName": "NFT adı yeniləndi",
     "market_buyRemaining": "Qalan tokenlər köçürüldü (Alış)",
     "referral": "Yönləndirmə",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "Köçürmə",
     "stake": "Steyk et",
-    "fill_order": "Sifarişi Doldur",
+    "fill_order": "Sifariş icra olundu",
     "vote_value": "Səs dəyəri",
     "nft_burn": "NFT yandırıldı",
     "delegated_hive_power": "Gedən deleqasiyalar",
@@ -1650,7 +1650,7 @@
     "amount_hp": "Məbləğ (HP)",
     "information": "Əməliyyatı davam etdirək?",
     "to_placeholder": "İstifadəçi adı",
-    "from": "Buradan",
+    "from": "Kimdən",
     "transfer_token": "Köçürmə",
     "confirm_summary": "@{delegatee} hesabından @{delegator} hesabına {hp} HP ({vests} VESTS) deleqasiya et ",
     "confirm": "Deleqasiyanı təsdiqlə",
@@ -1665,14 +1665,14 @@
     "amount_information": "Miqdarı nizamlamaq üçün diyircəyi sürüşdürün",
     "username_alert_detail": "Zəhmət olmasa fərqli istifadəçi adı seçin",
     "incoming_funds": "Gələn vəsaitlər",
-    "withdraw_accounts": "Hesablardan çıxar",
+    "withdraw_accounts": "Çıxarış hesabları",
     "save": "SAXLA",
     "address_view": "Ünvana bax",
     "withdraw_to_saving": "Əmanətə çıxar",
     "power_down_amount_subhead": "Hive Power steykini çıxarmaq üçün məbləği daxil edin",
     "destination_accounts": "Hədəf Hesablar",
     "invalid_amount_desc": "Zəhmət olmasa düzgün məbləğ daxil edin",
-    "to": "Buraya",
+    "to": "Kimə",
     "sc_power_down_error": "Bu özəllik hələ ki, Hivesigner girişi üçün tətbiq edilmədi",
     "power_down_amount_head": "Çıxarılacaq məbləğ",
     "memo": "Qeyd",
@@ -1703,7 +1703,7 @@
     "delegate_engine": "Token deleqasiya et",
     "confirm_summary_para": "Bu, bu istifadəçiyə əvvəlki {prev} HP deleqasiyanızı əvəz edəcək.",
     "points": "Points köçür",
-    "delegate": "Nümayəndə",
+    "delegate": "Deleqasiya et",
     "amount_select_title": "Əməliyyat təfərrüatları",
     "stake_engine": "Token steyk et",
     "amount_select_desc_limit": " və 0.001-dən böyük olmalıdır",
@@ -1758,7 +1758,7 @@
       "comment": "Rəy",
       "bookmark": "Əlfəcinlər",
       "tags": "Teqlər",
-      "reblog": "Paylaşma",
+      "reblog": "Yenidən paylaşma",
       "favorite": "Sevimlilər",
       "mention": "Adını çəkmə",
       "delegations": "Deleqasiyalar",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth serverinə çatmaq mümkün olmadı. Yenidən cəhd et.",
       "unexpected_redirect": "Server gözlənilməz yönləndirmə göndərdi. Heç nə dəyişmədi. Sonra yenidən cəhd et.",
       "missing_key_hint": "Tənzimləmələr, Səlahiyyətləri idarə et (Şəxsi açarı idxal et) bölməsindən əlavə et və ya onunla yenidən daxil ol.",
-      "this_key_is_also": "Bu açar eyni zamanda bu hesabın sahib açarıdır. Ecency sahib rolunu idarə edən açarı saxlamır: aktiv və posting rollarına öz açarlarını ver, sonra onlarla daxil ol.",
+      "this_key_is_also": "Bu açar eyni zamanda bu hesabın sahib açarıdır. Ecency sahib rolunu idarə edən açarı saxlamır: HiveSigner və ya HiveAuth ilə daxil ol, yaxud aktiv və posting rollarına öz açarlarını ver və onlarla daxil ol.",
       "this_is_the_owner": "Bu sahib açarıdır. Ecency sahib açarını heç vaxt saxlamır və ya istifadə etmir: master parolla, ya da posting və ya aktiv açarla daxil ol.",
       "this_password_only_matches": "Bu parol yalnız hesabın sahib açarına uyğun gəlir. Ecency sahib açarını heç vaxt saxlamır və ya istifadə etmir: posting və ya aktiv açarla daxil ol.",
       "this_key_cannot_sign": "Bu açar hesab üçün tək başına imzalaya bilməz: hesabın birdən çox imzaya ehtiyacı var (çəkisi həddən aşağıdır).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Əvvəlki çoxlu göndərmə hələ şəbəkə ilə yoxlanılır. Daha çox göndərməzdən əvvəl təsdiqlənmələrini gözlə.",
-      "check_later": "Şəbəkə bunu vaxtında təsdiqləmədi. Yenidən göndərməzdən əvvəl pulqabını və ya tarixçəni yoxla; tətbiq növbəti açılışda yenidən yoxlayır.",
+      "check_later": "Şəbəkə bunu vaxtında təsdiqləmədi. Yenidən göndərməzdən əvvəl pulqabını və ya tarixçəni yoxla; tətbiq yoxlamağa davam edir.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3488,28 +3488,28 @@
     "plurals": {
       "notification": {
         "monthly_posts": "Bu ay {count, plural, one {# paylaşım} other {# paylaşım}} yaratdın. Belə davam et!",
-        "checkin": "Bu həftə {count, plural, one {# gün} other {# gün}} qeydiyyatdan keçdin. Belə davam et!",
+        "checkin": "Bu həftə {count, plural, one {# gün} other {# gün}} check-in etdin. Belə davam et!",
         "tags_bundle": "#{tag} teqində {count, plural, one {# yeni göndəriş} other {# yeni göndəriş}}"
       },
       "pincode": {
         "attempts_postfix": "{count, plural, one {# uğursuz cəhd(lər)} other {# uğursuz cəhd(lər)}}"
       },
       "perks": {
-        "streak": "{n} günlük seriya"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Yalnız {days} gündən köhnə hesablara icazə verilir",
-        "max_choices": "• Ən çoxu {choices} seçim edə bilərsən"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "Qalan {executions} köçürmə",
-        "schedule_summary": "{executions} köçürmə, hər biri hər {hours} saatdan bir"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# köçürmə} other {# köçürmə}}, {hours, plural, =24 {hər gün} =168 {hər həftə} =731 {hər ay} one {hər saat} other {hər # saatdan bir}}"
       },
       "editor": {
         "short_content_hint": "Points qazanmaq üçün çox qısadır ({n, plural, one {# simvol} other {# simvol}} və ya daha az, keçidlər istisna olmaqla)"
       },
       "chats": {
-        "people_joined": "{count} nəfər qoşuldu",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "təxminən {count, plural, one {# dəqiqəyə} other {# dəqiqəyə}}",
         "ban-remaining-hours": "təxminən {count, plural, one {# saata} other {# saata}}",
         "ban-remaining-days": "təxminən {count, plural, one {# günə} other {# günə}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Minimum {count} simvol tələb olunur",
-        "chars_remaining": "{count} simvol qalıb"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Bir dəfəyə ən çox {count, plural, one {# şəkil} other {# şəkil}} seçə bilərsən"
@@ -3532,7 +3532,7 @@
         "rate": "{s, plural, one {# saniyə} other {# saniyə}} üçün {n} Points"
       },
       "transfer": {
-        "powering_down_info": "Növbəti steyk çıxarması {days} gün sonradır, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} ilə {max, plural, one {# simvol} other {# simvol}} arasında"

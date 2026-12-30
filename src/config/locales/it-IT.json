@@ -106,8 +106,8 @@
     "login_to_see": "Logga per vedere",
     "savings": "Risparmi",
     "reputation": "Reputazione",
-    "following": "Seguito",
-    "havent_posted": "non hai ancora postato nulla"
+    "following": "Seguiti",
+    "havent_posted": "non ha ancora postato nulla"
   },
   "post_poll": {
     "choice_placeholder": "Opzione {number}",
@@ -250,17 +250,17 @@
     "copy": "copia il link",
     "copy-text": "copia testo",
     "open-thread": "apri thread",
-    "unpin-community": "Rimuovi dalla community",
+    "unpin-community": "Non fissare più nella community",
     "mute-post": "Silenzia post",
     "unmute-post": "Riattiva post",
     "mute": "Silenzia / Blocca",
-    "reblog": "condividi",
+    "reblog": "ricondividi",
     "undo-reblog": "annulla ricondivisione",
     "promote": "promuovi",
     "delete-post": "Elimina",
     "share": "condividi",
     "edit-history": "Cronologia modifiche",
-    "unpin-blog": "Rimuovi dal blog",
+    "unpin-blog": "Non fissare più sul blog",
     "report": "segnala",
     "reply": "rispondi",
     "bookmarks": "aggiungi ai preferiti",
@@ -269,7 +269,7 @@
     "boost": "potenzia",
     "pin-community": "Fissa nella community",
     "pin-reply": "Fissa il commento",
-    "unpin-reply": "Rimuovi il commento fissato"
+    "unpin-reply": "Non fissare più il commento"
   },
   "post_translate": {
     "banner_detected": "Questo post è in {lang}. Tradurlo in {target}?",
@@ -446,13 +446,13 @@
     "reply_on": "Nuova risposta su",
     "leaderboard_title": "Utenti Migliori",
     "delegations": "ha delegato",
-    "reply": "risposto a",
+    "reply": "ha risposto a",
     "older_then": "Mese scorso e precedenti",
     "leaderboard": "Classifica",
     "unvote": "ha votato negativamente",
     "activities": "Tutte",
     "rvotes": "Voti",
-    "follows": "Segue",
+    "follows": "Nuovi follower",
     "checkin": "Hai registrato la presenza per {count} giorno{suffix} questa settimana. Continua così!",
     "mention_on": "Nuova menzione su",
     "yesterday": "Ieri",
@@ -470,7 +470,7 @@
     "follow": "ha iniziato a seguirti",
     "notification": "Notifiche",
     "this_month": "Questo Mese",
-    "referral": "si è unito con il tuo referral, benvenuto",
+    "referral": "si è unito con il tuo referral, dagli il benvenuto",
     "account_update": "Il tuo account o profilo è stato aggiornato",
     "account_update_owner_key": "La tua owner key è stata modificata. Se non sei stato tu, proteggi subito il tuo account.",
     "account_update_active_key": "La tua active key è stata modificata. Se non sei stato tu, proteggi il tuo account.",
@@ -494,7 +494,7 @@
     "schedule_summary": "{executions} trasferimenti, ciascuno ogni {hours} ore"
   },
   "similar_entries": {
-    "title": "Leggi dopo"
+    "title": "Leggi anche"
   },
   "comments": {
     "read_more": "Carica altri commenti",
@@ -911,7 +911,7 @@
     "too_many_images": "Puoi selezionare fino a {count} immagini alla volta",
     "fail_follow": "Impossibile seguire!",
     "clear_user_alert": "Sei sicuro di voler cancellare tutti i dati utente?",
-    "cancel": "Cancella",
+    "cancel": "Annulla",
     "connection_success": "Connessione riuscita!",
     "rc_down": "Non hai abbastanza crediti di risorse per eseguire un'azione! \n\nPotenzia il tuo account per continuare a godere di questa esperienza. Vuoi farlo ora?",
     "rc_down_title": "Resource Credits insufficienti",
@@ -980,7 +980,7 @@
     "success_follow": "Seguito con successo!",
     "success_unmute": "Riattivazione riuscita!",
     "remove_all_alert": "Sei sicuro di voler rimuovere tutti gli elementi selezionati?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Ricondiviso!",
     "success_reblog_deleted": "Reblog rimosso!",
     "removed": "Rimosso",
     "copied": "Copiato!",
@@ -990,7 +990,7 @@
     "logging_out": "Disconnessione di {username}",
     "success": "Successo!",
     "something_wrong": "Qualcosa è andato storto",
-    "clear": "Cancellato",
+    "clear": "Cancella",
     "already_rebloged": "Lo hai già ribloggato!",
     "later": "Più tardi",
     "continue": "Continua",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token creato",
     "nft_delegate": "NFT delegato",
     "withdraw_to_saving": "Preleva dal salvadanaio",
-    "checkin_desc": "Accedere regolarmente ti farà ottenere 0.25 punti.",
-    "fill_transfer_from_savings": "Versamento eseguito",
+    "checkin_desc": "Fare il check-in regolarmente ti fa ottenere 0,25 punti.",
+    "fill_transfer_from_savings": "Prelievo dai risparmi eseguito",
     "activities": "Attività",
     "no_activities": "Ancora nessuna transazione",
     "activities_failed": "Impossibile caricare le transazioni. Trascina verso il basso per riprovare.",
     "tap_update": "Tocca per aggiornare",
     "mining_lottery": "Lotteria vinta",
-    "checkin": "Accesso",
+    "checkin": "Check-in",
     "tokens_transfer": "Token trasferiti",
     "outgoing_transfer_title": "Trasferimento/Regalo",
     "burned_title": "Utilizzo IA",
@@ -1426,7 +1426,7 @@
     "change": "Variazione",
     "convert": "Converti",
     "no_activity": "Nessuna attività recente",
-    "login_desc": "Quando accedi all'app la prima volta che guadagni 100 punti.",
+    "login_desc": "Quando accedi all’app per la prima volta guadagni 100 punti.",
     "staked": "In staking",
     "hbd": {
       "buy": "OTTIENI HBD",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "Preleva dai risparmi",
     "convert_request": "Richiesta di conversione",
     "cancel_transfer_from_savings": "Annulla trasferimento dal salvadanaio",
-    "comment_desc": "Ogni commento fatto ti aiuta a far crescere il tuo pubblico e a fare amicizia, ma ti fa anche guadagnare 5 punti.",
+    "comment_desc": "Ogni commento fatto ti aiuta a far crescere il tuo pubblico e a fare amicizia, ma ti fa anche guadagnare fino a 5 punti.",
     "reblog_title": "Punti per la condivisione",
     "power_up": "Verso il vesting",
     "transfer_to_saving": "Versa nel salvadanaio",
@@ -1665,7 +1665,7 @@
     "amount_information": "Trascina il cursore per regolare la quantità",
     "username_alert_detail": "Seleziona un nome utente diverso",
     "incoming_funds": "Fondi in arrivo",
-    "withdraw_accounts": "Preleva account",
+    "withdraw_accounts": "Account di prelievo",
     "save": "SALVA",
     "address_view": "Visualizza indirizzo",
     "withdraw_to_saving": "Versa nel Salvadanaio",
@@ -1693,7 +1693,7 @@
     "convert": "Converti HBD in HIVE",
     "auto_vests": "VESTS automatici",
     "vests": "VESTS",
-    "stop_information": "Sei sicuro di voler uscire?",
+    "stop_information": "Sei sicuro di voler interrompere?",
     "amount": "Importo",
     "memo_desc": "Questo memo è pubblico",
     "percent_information": "Informazioni percentuale",
@@ -1794,7 +1794,7 @@
     "rate": "Valuta",
     "dm-privacy-updated": "Impostazioni di privacy dei messaggi diretti aggiornate con successo",
     "dm-privacy-failed": "Impossibile aggiornare le impostazioni di privacy dei messaggi diretti",
-    "feedback_success": "Email inviata con successo",
+    "feedback_success": "Email aperta con successo",
     "push_notification": "Notifiche Push",
     "reset": "Reimposta",
     "set_pin": "Imposta PIN",
@@ -2468,7 +2468,7 @@
         "quests_done": "Missioni completate",
         "read": "Leggi",
         "remove_vote": "Rimuovi voto",
-        "seek": "Cerca",
+        "seek": "Avanza o torna indietro",
         "select_community": "Seleziona community",
         "selected_filters": "Filtri selezionati",
         "the_audio_could_not_be_loaded": "Impossibile caricare l’audio.",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Impossibile raggiungere il server HiveAuth. Riprova.",
       "unexpected_redirect": "Il server ha inviato un reindirizzamento imprevisto. Non è stato modificato nulla. Riprova più tardi.",
       "missing_key_hint": "Aggiungila in Impostazioni, Gestisci autorità (Importa privata), oppure accedi di nuovo con essa.",
-      "this_key_is_also": "Questa chiave è anche la chiave owner di questo account. Ecency non conserva una chiave che controlla il ruolo owner: assegna ai ruoli active e posting chiavi proprie, poi accedi con quelle.",
+      "this_key_is_also": "Questa chiave è anche la chiave owner di questo account. Ecency non conserva una chiave che controlla il ruolo owner: accedi con HiveSigner o HiveAuth, oppure assegna ai ruoli active e posting chiavi proprie e accedi con quelle.",
       "this_is_the_owner": "Questa è la chiave owner. Ecency non memorizza né usa mai la chiave owner: accedi con la tua password master, oppure con la chiave posting o active.",
       "this_password_only_matches": "Questa password corrisponde solo alla chiave owner dell’account. Ecency non memorizza né usa mai la chiave owner: accedi con la tua chiave posting o active.",
       "this_key_cannot_sign": "Questa chiave non può firmare da sola per l’account: l’account richiede più di una firma (il suo peso è sotto la soglia).",
@@ -3045,7 +3045,7 @@
       "set_backup": "Imposta un PIN come riserva per lo sblocco biometrico",
       "biometric_on_notice": "Il blocco con PIN è attivo. Sblocca con la biometria o con il PIN.",
       "offer_title": "Sblocca con la biometria",
-      "offer_body": "Apri Ecency con il volto o l’impronta. Hai impostato anche un PIN, che sblocca l’app quando la biometria non è disponibile.",
+      "offer_body": "Apri Ecency con il volto o l’impronta. Imposti anche un PIN, che sblocca l’app quando la biometria non è disponibile.",
       "offer_use": "Usa la biometria",
       "offer_use_pin": "Usa invece il PIN"
     },
@@ -3140,7 +3140,7 @@
       "fail": "Errore"
     },
     "delete_account": {
-      "sign_out_failed": "La tua richiesta è stata inviata, ma la disconnessione non è riuscita. Esci dal menu.",
+      "sign_out_failed": "La tua richiesta è stata inviata, ma la disconnessione non è riuscita. Effettua il logout dal menu.",
       "not_sent": "Impossibile inviare la tua richiesta di eliminazione. Riprova."
     },
     "chat_sheets": {
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Troppi invii precedenti sono ancora in verifica con la rete. Attendi che siano confermati prima di inviarne altri.",
-      "check_later": "La rete non lo ha confermato in tempo. Controlla il wallet o la cronologia prima di inviarlo di nuovo; l’app ricontrolla al prossimo avvio.",
+      "check_later": "La rete non lo ha confermato in tempo. Controlla il wallet o la cronologia prima di inviarlo di nuovo; l’app continua a controllare.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3488,28 +3488,28 @@
     "plurals": {
       "notification": {
         "monthly_posts": "Hai creato {count, plural, one {# post} many {# post} other {# post}} questo mese. Continua così!",
-        "checkin": "Hai registrato la presenza per {count, plural, one {# giorno} many {# giorno} other {# giorno}} questa settimana. Continua così!",
+        "checkin": "Hai registrato la presenza per {count, plural, one {# giorno} many {# giorni} other {# giorni}} questa settimana. Continua così!",
         "tags_bundle": "{count, plural, one {# nuovo post} many {# nuovi post} other {# nuovi post}} in #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# tentativo/i non riuscito/i} many {# tentativo/i non riuscito/i} other {# tentativo/i non riuscito/i}}"
+        "attempts_postfix": "{count, plural, one {# tentativo non riuscito} many {# tentativi non riusciti} other {# tentativi non riusciti}}"
       },
       "perks": {
-        "streak": "Serie di {n} giorni"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Consentito solo agli account più vecchi di {days} giorni",
-        "max_choices": "• Puoi selezionare fino a {choices} opzioni"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "{executions} trasferimenti rimanenti",
-        "schedule_summary": "{executions} trasferimenti, ciascuno ogni {hours} ore"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# trasferimento} many {# trasferimenti} other {# trasferimenti}}, {hours, plural, =24 {ogni giorno} =168 {ogni settimana} =731 {ogni mese} one {ogni ora} many {ogni # ore} other {ogni # ore}}"
       },
       "editor": {
         "short_content_hint": "Troppo breve per guadagnare punti ({n, plural, one {# carattere} many {# caratteri} other {# caratteri}} o meno, link esclusi)"
       },
       "chats": {
-        "people_joined": "{count} persone si sono unite",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "tra circa {count, plural, one {# minuto} many {# minuti} other {# minuti}}",
         "ban-remaining-hours": "tra circa {count, plural, one {# ora} many {# ore} other {# ore}}",
         "ban-remaining-days": "tra circa {count, plural, one {# giorno} many {# giorni} other {# giorni}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Sono richiesti almeno {count} caratteri",
-        "chars_remaining": "{count} caratteri rimanenti"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Puoi selezionare fino a {count, plural, one {# immagine} many {# immagini} other {# immagini}} alla volta"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points ogni {s, plural, one {# secondo} many {# secondi} other {# secondi}}"
       },
       "transfer": {
-        "powering_down_info": "Il prossimo prelievo è tra {days} giorni, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Tra {min} e {max, plural, one {# carattere} many {# caratteri} other {# caratteri}}"

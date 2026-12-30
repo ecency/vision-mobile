@@ -17,7 +17,7 @@
     "daily": "Zilnic",
     "weekly": "Săptămânal",
     "monthly": "Lunar",
-    "checkin": "Înregistrează-te",
+    "checkin": "Fă check-in",
     "post": "Publică o postare",
     "comment": "Lasă comentarii",
     "vote": "Curatoriază postări",
@@ -177,17 +177,17 @@
     "title": "Info redistribuire"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Setează un PIN nou",
     "attempts_postfix": "încercare(ări) eșuate",
     "message_reset_warning": "Datele utilizatorului vor fi șterse la următoarea încercare eșuată",
     "forgot_text": "Oh, am uitat...",
     "write_again": "Scrie din nou",
     "pin_not_matched": "PIN-urile nu se potrivesc. Te rugăm să încerci din nou.",
     "biometric_desc": "Scanează-ți amprenta pe scanerul dispozitivului pentru a continua",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Introdu PIN-ul pentru deblocare"
   },
   "community": {
-    "muted": "Dezactivat",
+    "muted": "Silențiat",
     "payout": "Plată",
     "details": "Detalii",
     "community": "comunitate",
@@ -253,7 +253,7 @@
     "unpin-community": "Anulează fixarea din comunitate",
     "mute-post": "Silențiază postarea",
     "unmute-post": "Anulează silențierea postării",
-    "mute": "Dezactivează / Blochează",
+    "mute": "Silențiază / Blochează",
     "reblog": "repostează",
     "undo-reblog": "anulează repostarea",
     "promote": "promovează",
@@ -329,7 +329,7 @@
     "trending": "În tendințe",
     "scroll_top": "Derulează în sus",
     "popup_postfix": "Postat",
-    "top": "Deasupra",
+    "top": "Top",
     "posts": "Post",
     "blog": "Blog",
     "communities": "Comunități",
@@ -899,11 +899,11 @@
     "not_logged_in": "Te rugăm să te conectezi mai întâi",
     "pin_not_set": "PIN-ul nu este setat",
     "connection_issues": "Serverul nu poate fi accesat, te rugăm să-ți verifici conexiunea și să încerci din nou.",
-    "success_mute": "Setează succesul pe silențios!",
+    "success_mute": "Silențiere reușită!",
     "no_internet": "Nu există conexiune!",
     "clear_alert": "Ești sigur că vrei să ștergi?",
     "success_favorite": "Adăugat la favorite!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Cod PIN invalid, te rugăm să verifici și să încerci din nou.",
     "move": "Mută",
     "remind_later": "Amintește-mi mai târziu",
     "success_subscribe": "Abonare reușită!",
@@ -977,10 +977,10 @@
     "thankyou": "Îți mulțumim!",
     "fail_subscribe": "Abonarea a eșuat!",
     "claim_failed": "Revendicarea recompenselor a eșuat, {message}",
-    "success_follow": "Urmărește succesul!",
-    "success_unmute": "Anulează modul silențios al succesului!",
+    "success_follow": "Acum urmărești!",
+    "success_unmute": "Silențiere anulată cu succes!",
     "remove_all_alert": "Sigur vrei să elimini toate elementele selectate?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Redistribuit!",
     "success_reblog_deleted": "Republicare eliminată!",
     "removed": "Şters",
     "copied": "Copiat!",
@@ -1005,14 +1005,14 @@
     "auth_method_hiveauth": "HiveAuth",
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Atenționare",
-    "success_unfollow": "Nu mai urmări succesul!",
+    "success_unfollow": "Nu mai urmărești!",
     "move_question": "Esti sigur că vrei să muți la schițe?"
   },
   "account_list": {
     "title": "Utilizatori"
   },
   "user": {
-    "mute": "DEZACTIVEAZĂ SUNETUL / BLOCHEAZĂ",
+    "mute": "SILENȚIAZĂ / BLOCHEAZĂ",
     "unmute": "ACTIVEAZĂ SUNETUL / DEBLOCHEAZĂ",
     "unfollow": "Anulează urmărirea",
     "add_to_favourites": "ADAUGĂ LA FAVORITE",
@@ -1309,9 +1309,9 @@
     "low_liquidity": "Lichiditate scăzută!",
     "promote": "Promovează",
     "undelegate_engine": "Anulează delegarea",
-    "total_hive_power": "Total staked",
+    "total_hive_power": "Total în staking",
     "checkin_extra_desc": "Utilizarea constantă a aplicației îți oferă șanse în plus pentru câștigarea de puncte. Fii cât mai activ și câștigă mai mult.",
-    "transfer_to_vesting": "Depune",
+    "transfer_to_vesting": "Stake",
     "tokens_unstakeStart": "Unstake început",
     "to": "Către",
     "nftmarket_changePrice": "Preț comandă modificat",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token creat",
     "nft_delegate": "NFT delegat",
     "withdraw_to_saving": "Retrage la economii",
-    "checkin_desc": "Logarea regulată îți aduce 0,25 puncte.",
+    "checkin_desc": "Check-in-ul regulat îți aduce 0,25 puncte.",
     "fill_transfer_from_savings": "Transfer de la economii efectuat",
     "activities": "Activități",
     "no_activities": "Nicio tranzacție încă",
     "activities_failed": "Tranzacțiile nu au putut fi încărcate. Trage în jos pentru a reîncerca.",
     "tap_update": "Atingeți pentru a actualiza",
     "mining_lottery": "Loterie câștigată",
-    "checkin": "Logare",
+    "checkin": "Check-in",
     "tokens_transfer": "Token-uri transferate",
     "outgoing_transfer_title": "Transfer/Cadou",
     "burned_title": "Utilizare AI",
@@ -1383,9 +1383,9 @@
     "amount_desc": "Sold",
     "market_sell": "Token-uri vândute",
     "nft_transferFee": "Taxă de transfer NFT",
-    "net_hive_power": "Net depus",
+    "net_hive_power": "Staking net",
     "delegation": "Delegare",
-    "fill_convert_request": "Acceptă cererea de conversie",
+    "fill_convert_request": "Conversie executată",
     "comment_title": "Puncte pentru comentariu",
     "btc": {
       "buy": "OBȚINE BTC",
@@ -1427,12 +1427,12 @@
     "convert": "Converteşte",
     "no_activity": "Nicio activitate recentă",
     "login_desc": "Când te conectezi la aplicație prima dată câștigi 100 de puncte.",
-    "staked": "Depus",
+    "staked": "În staking",
     "hbd": {
       "buy": "OBȚINE HBD",
       "title": "HBD"
     },
-    "stake_engine": "Depune",
+    "stake_engine": "Stake",
     "estimated_balance": "Sold estimat",
     "withdraw_savings": "Retrage din economii",
     "open_orders": "Comenzi deschise",
@@ -1448,7 +1448,7 @@
     "vote_title": "Puncte pentru vot",
     "nftmarket_buy": "Comandă cumpărată",
     "apr": "APR",
-    "vote_desc": "Votând oferi recompense altor creatori de conținut și le arăți aprecierea ta. De asemenea, câștigi 0.01 din valoarea votului în puncte.",
+    "vote_desc": "Votând oferi recompense altor creatori de conținut și le arăți aprecierea ta. De asemenea, câștigi până la 0,01 x ponderea votului în puncte.",
     "curation_reward": "Recompensă de curare",
     "nft_updateUrl": "URL NFT actualizat",
     "unstake_engine": "Retrage",
@@ -1520,7 +1520,7 @@
     "information": "Sigur doriți să continuați cu tranzacția?",
     "incoming_transfer_description": "",
     "transfer_token": "Transferă",
-    "stake": "Depune",
+    "stake": "Stake",
     "fill_order": "Completează ordinul",
     "vote_value": "Valoare vot",
     "nft_burn": "NFT ars",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "Retrage din economii",
     "convert_request": "Solicitare de conversie",
     "cancel_transfer_from_savings": "Anulează transferul din economii",
-    "comment_desc": "Fiecare comentariu te ajută să îți crești audiența și să îți faci prieteni. De asemenea, câștigi 5 puncte.",
+    "comment_desc": "Fiecare comentariu te ajută să îți crești audiența și să îți faci prieteni. De asemenea, câștigi până la 5 puncte.",
     "reblog_title": "Puncte pentru reblog",
     "power_up": "Către vesting",
     "transfer_to_saving": "Transferă la economii",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Serverul HiveAuth nu a putut fi contactat. Încearcă din nou.",
       "unexpected_redirect": "Serverul a trimis o redirecționare neașteptată. Nu s-a modificat nimic. Încearcă din nou mai târziu.",
       "missing_key_hint": "Adaug-o în Setări, Gestionare autorități (Importă cheie privată) sau autentifică-te din nou cu ea.",
-      "this_key_is_also": "Această cheie este și cheia owner a contului. Ecency nu păstrează o cheie care controlează rolul owner: dă rolurilor active și posting chei proprii, apoi autentifică-te cu ele.",
+      "this_key_is_also": "Această cheie este și cheia owner a contului. Ecency nu păstrează o cheie care controlează rolul owner: autentifică-te cu HiveSigner sau HiveAuth, ori dă rolurilor active și posting chei proprii și autentifică-te cu ele.",
       "this_is_the_owner": "Aceasta este cheia owner. Ecency nu stochează și nu folosește niciodată cheia owner: autentifică-te cu parola principală sau cu cheia posting ori active.",
       "this_password_only_matches": "Această parolă se potrivește doar cu cheia owner a contului. Ecency nu stochează și nu folosește niciodată cheia owner: autentifică-te cu cheia posting sau active.",
       "this_key_cannot_sign": "Această cheie nu poate semna singură pentru cont: contul necesită mai mult de o semnătură (ponderea sa este sub prag).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Prea multe trimiteri anterioare sunt încă verificate cu rețeaua. Așteaptă confirmarea lor înainte de a trimite altele.",
-      "check_later": "Rețeaua nu a confirmat la timp. Verifică portofelul sau istoricul înainte de a-l trimite din nou; aplicația verifică din nou la următoarea pornire.",
+      "check_later": "Rețeaua nu a confirmat la timp. Verifică portofelul sau istoricul înainte de a-l trimite din nou; aplicația continuă să verifice.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,29 +3487,29 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Ai creat {count, plural, one {# postare} few {# postare} other {# postare}} luna aceasta. Continuă tot așa!",
-        "checkin": "Te-ai înregistrat {count, plural, one {# zi} few {# zi} other {# zi}} săptămâna aceasta. Continuă tot așa!",
+        "monthly_posts": "Ai creat {count, plural, one {# postare} few {# postări} other {# de postări}} luna aceasta. Continuă tot așa!",
+        "checkin": "Ai făcut check-in {count, plural, one {# zi} few {# zile} other {# de zile}} săptămâna aceasta. Continuă tot așa!",
         "tags_bundle": "{count, plural, one {# postare nouă} few {# postări noi} other {# de postări noi}} în #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# încercare(ări) eșuate} few {# încercare(ări) eșuate} other {# încercare(ări) eșuate}}"
+        "attempts_postfix": "{count, plural, one {# încercare eșuată} few {# încercări eșuate} other {# de încercări eșuate}}"
       },
       "perks": {
-        "streak": "Serie de {n} zile"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Sunt permise doar conturile mai vechi de {days} zile",
-        "max_choices": "• Poți selecta până la {choices} opțiuni"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "{executions} transferuri rămase",
-        "schedule_summary": "{executions} transferuri, fiecare la {hours} ore"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# transfer} few {# transferuri} other {# de transferuri}}, {hours, plural, =24 {în fiecare zi} =168 {în fiecare săptămână} =731 {în fiecare lună} one {în fiecare oră} few {la fiecare # ore} other {la fiecare # de ore}}"
       },
       "editor": {
         "short_content_hint": "Prea scurt pentru a primi puncte ({n, plural, one {# caracter} few {# caractere} other {# de caractere}} sau mai puține, fără linkuri)"
       },
       "chats": {
-        "people_joined": "{count} persoane s-au alăturat",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "în aproximativ {count, plural, one {# minut} few {# minute} other {# de minute}}",
         "ban-remaining-hours": "în aproximativ {count, plural, one {# oră} few {# ore} other {# de ore}}",
         "ban-remaining-days": "în aproximativ {count, plural, one {# zi} few {# zile} other {# de zile}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Sunt necesare minimum {count} caractere",
-        "chars_remaining": "{count} caractere rămase"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Poți selecta cel mult {count, plural, one {# imagine} few {# imagini} other {# de imagini}} deodată"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points la {s, plural, one {# secundă} few {# secunde} other {# de secunde}}"
       },
       "transfer": {
-        "powering_down_info": "Următorul Power Down este în {days} zile, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Între {min} și {max, plural, one {# caracter} few {# caractere} other {# de caractere}}"

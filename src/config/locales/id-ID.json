@@ -179,7 +179,7 @@
   "pincode": {
     "set_new": "Atur pin baru",
     "attempts_postfix": "percobaan gagal",
-    "message_reset_warning": "Data pengguna akan dihapus pada percobaan berikutnya",
+    "message_reset_warning": "Data pengguna akan dihapus pada percobaan gagal berikutnya",
     "forgot_text": "Oh, saya lupa...",
     "write_again": "Menulis lagi",
     "pin_not_matched": "PIN tidak cocok, Tolong coba lagi.",
@@ -254,14 +254,14 @@
     "mute-post": "Bisukan postingan",
     "unmute-post": "Batalkan pembisuan postingan",
     "mute": "Bisukan / Blokir",
-    "reblog": "menampilkan kembali",
+    "reblog": "reblog",
     "undo-reblog": "batalkan reblog",
     "promote": "promosikan",
     "delete-post": "Hapus",
     "share": "bagikan",
     "edit-history": "Riwayat Penyuntingan",
     "unpin-blog": "Lepas sematan di blog",
-    "report": "laporan",
+    "report": "laporkan",
     "reply": "balas",
     "bookmarks": "tambah ke penanda",
     "translate": "Terjemahkan",
@@ -305,7 +305,7 @@
     "schedules": "Daftar jadwal",
     "communities": "Komunitas",
     "accounts": "Akun",
-    "bookmarks": "Tandai",
+    "bookmarks": "Markah",
     "create_a_new_account": "Buat akun baru",
     "gallery": "Album",
     "cancel": "Batal",
@@ -350,7 +350,7 @@
   },
   "snippets": {
     "btn_cancel": "Batalkan",
-    "placeholder_body": "Tambahkan cuplikan pada isi tulisin di sini...",
+    "placeholder_body": "Tambahkan isi cuplikan di sini...",
     "btn_close": "TUTUP",
     "title_add_snippet": "Tambahkan Cuplikan",
     "title_remove_confirmation": "Hapus Cuplikan",
@@ -439,17 +439,17 @@
     "monthly_posts": "Anda membuat {count} postingan{suffix} bulan ini. Pertahankan!",
     "replies": "Balasan",
     "vote": "memilih",
-    "reblogs": "Menampilkan kembali",
+    "reblogs": "Reblog",
     "bookmarks": "membalas konten yang di-bookmark",
     "noactivity": "Tidak ada aktivitas terbaru",
-    "transfer": "ditransfer",
+    "transfer": "mentransfer",
     "reply_on": "Balasan baru di",
     "leaderboard_title": "Pengguna Teratas",
-    "delegations": "didelegasikan",
-    "reply": "balas untuk",
+    "delegations": "mendelegasikan",
+    "reply": "membalas",
     "older_then": "Bulan Lalu & Sebelumnya",
     "leaderboard": "Papan Peringkat",
-    "unvote": "vote dibatalkan",
+    "unvote": "memberi downvote",
     "activities": "Semua",
     "rvotes": "Suara",
     "follows": "Mengikuti",
@@ -464,7 +464,7 @@
     "mentions": "Menyebutkan",
     "spin": "Waktunya untuk mendapatkan lebih banyak poin",
     "last_week": "Minggu lalu",
-    "recent": "Baru digunakan",
+    "recent": "Terbaru",
     "ignore": "mengabaikan anda",
     "blacklist": "memasukkan Anda ke daftar hitam",
     "follow": "mengikuti anda",
@@ -558,7 +558,7 @@
     "tags": "Tag (terpisah dengan spasi)",
     "enter_label_placeholder": "Label (Opsional)",
     "select_thumb": "Pilih Thumbnail Postingan",
-    "setting_reblog": "Tampilkan kembali",
+    "setting_reblog": "Reblog",
     "link_type_text": "Jenis Tautan",
     "draft_save_new": "Simpan sebagai konsep baru",
     "schedule_modal_title": "Jadwalkan Posting",
@@ -899,11 +899,11 @@
     "not_logged_in": "Silakan masuk terlebih dahulu",
     "pin_not_set": "PIN belum diatur",
     "connection_issues": "Server tidak dapat diakses, silakan periksa koneksi anda dan coba kembali.",
-    "success_mute": "Bisukan kesuksesan!",
+    "success_mute": "Berhasil dibisukan!",
     "no_internet": "Tidak ada koneksi!",
     "clear_alert": "Anda yakin ingin menghapus?",
     "success_favorite": "Favorit ditambahkan!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Kode PIN tidak valid, silakan periksa dan coba lagi.",
     "move": "Pindahkan",
     "remind_later": "Ingatkan nanti",
     "success_subscribe": "Langganan berhasil!",
@@ -953,7 +953,7 @@
     "qoutaExceeded": "Melebihi kuota unggahan",
     "unknow_error": "Terjadi kesalahan",
     "fetch_error": "Masalah koneksi, ubah server dan restart",
-    "checking": "Mememriksa...",
+    "checking": "Memeriksa...",
     "failed_to_open": "Gagal membuka sebuah tautan",
     "decrypt_fail_alert": "Status aplikasi rusak, harap masuk kembali untuk menyetel ulang status.",
     "something_wrong_reload": "Coba kembali?",
@@ -977,12 +977,12 @@
     "thankyou": "Terima Kasih!",
     "fail_subscribe": "Gagal berlangganan!",
     "claim_failed": "Gagal mengeklaim hadiah, {message}",
-    "success_follow": "Ikuti kesuksesan!",
-    "success_unmute": "Suarakan kesuksesan!",
+    "success_follow": "Berhasil mengikuti!",
+    "success_unmute": "Pembisuan berhasil dibatalkan!",
     "remove_all_alert": "Apakah Anda yakin ingin menghapus semua item yang dipilih?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Berhasil di-reblog!",
     "success_reblog_deleted": "Reblog dihapus!",
-    "removed": "Hapus",
+    "removed": "Dihapus",
     "copied": "Disalin!",
     "google_play_version": "Kami perhatikan bahwa perangkat Anda memiliki Google Play versi lama. Harap perbarui layanan Google Play dan coba lagi!",
     "connection_fail": "Koneksi gagal!",
@@ -1005,7 +1005,7 @@
     "auth_method_hiveauth": "HiveAuth",
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Peringatan",
-    "success_unfollow": "Berhenti mengikuti kesuksesan!",
+    "success_unfollow": "Berhasil berhenti mengikuti!",
     "move_question": "Apakah Anda yakin untuk pindah ke konsep?"
   },
   "account_list": {
@@ -1013,7 +1013,7 @@
   },
   "user": {
     "mute": "BISUKAN/BLOK",
-    "unmute": "HIDUPKAN/BUKA",
+    "unmute": "BATAL BISUKAN / BUKA BLOKIR",
     "unfollow": "Berhenti mengikuti",
     "add_to_favourites": "MASUKKAN KE FAVORIT",
     "remove_from_favourites": "HAPUS DARI FAVORIT",
@@ -1158,14 +1158,14 @@
     "auth_request_as_current": "{requester} ingin memasukkan Anda dengan akun Ecency Anda.\n\nHanya nama pengguna dan bukti masuk yang dibagikan. Tidak ada kunci yang keluar dari Ecency."
   },
   "payout": {
-    "breakdown": "Kerusakan",
+    "breakdown": "Rincian",
     "curation_payout": "Pembayaran Kurasi",
     "author_payout": "Pembayaran pencipta konten",
     "payout_date": "Pembayaran",
     "max_accepted": "Jumlah maksimum yang diterima",
     "beneficiaries": "Penerima manfaat",
     "potential_payout": "Potensi pembayaran",
-    "promoted": "Promosikan",
+    "promoted": "Dipromosikan",
     "warn_zero_payout": "Jumlah harus mencapai $ 0,02 untuk pembayaran"
   },
   "search": {
@@ -1329,7 +1329,7 @@
     "activities_failed": "Tidak dapat memuat transaksi. Tarik ke bawah untuk mencoba lagi.",
     "tap_update": "Ketuk untuk memperbarui",
     "mining_lottery": "Lotre Dimenangkan",
-    "checkin": "Masuk",
+    "checkin": "Check-in",
     "tokens_transfer": "Token Ditransfer",
     "outgoing_transfer_title": "Transfer/Pemberian",
     "burned_title": "Penggunaan AI",
@@ -1380,7 +1380,7 @@
     "last_updated": "Diperbarui {datetime}",
     "estimated_value": "Nilai perkiraan",
     "nftmarket_cancel": "Order Dibatalkan",
-    "amount_desc": "Keseimbangan",
+    "amount_desc": "Saldo",
     "market_sell": "Token Terjual",
     "nft_transferFee": "Biaya Transfer NFT",
     "net_hive_power": "Stake bersih",
@@ -1435,7 +1435,7 @@
     "stake_engine": "Stake",
     "estimated_balance": "Perkiraan Saldo",
     "withdraw_savings": "Tarik Tabungan",
-    "open_orders": "Membuka Pesanan",
+    "open_orders": "Order Terbuka",
     "nft_issue": "NFT Diterbitkan",
     "amount": "Jumlah",
     "market_buy": "Token Dibeli",
@@ -1541,7 +1541,7 @@
     "nft_updateOrgName": "Nama Organisasi NFT Diperbarui",
     "inactive_token": "Token relatif tidak aktif, beberapa fungsi mungkin terpengaruh.",
     "purchase_estm": "DAPATKAN POIN",
-    "escrow_approve": "Escrow Menyetujui",
+    "escrow_approve": "Persetujuan Escrow",
     "expires": "kadaluwarsa",
     "transaction_id": "ID Transaksi",
     "copy_transaction_id": "Salin tautan transaksi",
@@ -1555,7 +1555,7 @@
     "convert_request": "Permintaan Konversi",
     "cancel_transfer_from_savings": "Batalkan Dari Tabungan",
     "comment_desc": "Setiap komentar yang Anda buat membantu Anda untuk menumbuhkan audiens Anda dan juga memberi Anda hingga 5 poin.",
-    "reblog_title": "Poin untuk menampilkan kembali",
+    "reblog_title": "Poin untuk reblog",
     "power_up": "Untuk Menjamin",
     "transfer_to_saving": "Untuk Menyimpan",
     "transfer_engine": "Transfer",
@@ -1644,7 +1644,7 @@
     "delegat_detail_subhead": "Menuliskan jumlah baru HIVE Power yang didelegasikan ",
     "unstake_engine": "Lepas Stake Token",
     "withdraw_hive": "Tarik HIVE",
-    "amount_desc": "Keseimbangan",
+    "amount_desc": "Saldo",
     "account_detail_subhead": "Masukkan nama pengguna untuk mendelegasikan HIVE Power",
     "transfer_to_savings": "Transfer untuk Penyimpanan",
     "amount_hp": "Jumlah (HP)",
@@ -1714,7 +1714,7 @@
   },
   "login": {
     "cancel": "batal",
-    "signin_title": "Untuk mendapatkan semua manfaat dari menggunakan eSteem",
+    "signin_title": "Untuk mendapatkan semua manfaat dari menggunakan Ecency",
     "not_loggedin_alert_desc": "Silakan login terlebih dahulu",
     "signup_now": "Daftar sekarang!",
     "deep_login_alert_body": "Verifikasi login langsung menggunakan kode akses",
@@ -1776,7 +1776,7 @@
     "delete_account": "Hapus Akun",
     "theme": {
       "dark": "Gelap",
-      "light": "Ringan",
+      "light": "Terang",
       "system": "Pengaturan perangkat"
     },
     "color_theme": "Tampilan",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "Tidak dapat menjangkau server HiveAuth. Silakan coba lagi.",
       "unexpected_redirect": "Server mengirim pengalihan yang tidak terduga. Tidak ada yang diubah. Silakan coba lagi nanti.",
       "missing_key_hint": "Tambahkan di Pengaturan, Kelola Otoritas (Impor Privat), atau masuk lagi dengannya.",
-      "this_key_is_also": "Kunci ini juga merupakan kunci owner akun ini. Ecency tidak menyimpan kunci yang mengendalikan peran owner: beri peran active dan posting kunci tersendiri, lalu masuk dengan kunci itu.",
+      "this_key_is_also": "Kunci ini juga merupakan kunci owner akun ini. Ecency tidak menyimpan kunci yang mengendalikan peran owner: masuk dengan HiveSigner atau HiveAuth, atau beri peran active dan posting kunci tersendiri lalu masuk dengan kunci itu.",
       "this_is_the_owner": "Ini adalah kunci owner. Ecency tidak pernah menyimpan atau menggunakan kunci owner: masuk dengan kata sandi master, atau kunci posting atau active Anda.",
       "this_password_only_matches": "Kata sandi ini hanya cocok dengan kunci owner akun. Ecency tidak pernah menyimpan atau menggunakan kunci owner: masuk dengan kunci posting atau active Anda.",
       "this_key_cannot_sign": "Kunci ini tidak dapat menandatangani untuk akun sendirian: akun memerlukan lebih dari satu tanda tangan (bobotnya di bawah ambang batas).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Terlalu banyak pengiriman sebelumnya yang masih diperiksa dengan jaringan. Harap tunggu sampai terkonfirmasi sebelum mengirim lebih banyak.",
-      "check_later": "Jaringan tidak mengonfirmasi ini tepat waktu. Silakan periksa dompet atau riwayat Anda sebelum mengirimnya lagi; aplikasi memeriksa lagi saat dimulai berikutnya.",
+      "check_later": "Jaringan tidak mengonfirmasi ini tepat waktu. Silakan periksa dompet atau riwayat Anda sebelum mengirimnya lagi; aplikasi terus memeriksa.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, other {# percobaan gagal}}"
       },
       "perks": {
-        "streak": "Streak {n} hari"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Hanya akun yang lebih tua dari {days} hari diizinkan",
-        "max_choices": "• Anda dapat memilih hingga {choices} pilihan"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "Sisa {executions} transfer",
-        "schedule_summary": "{executions} transfer, masing-masing setiap {hours} jam"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {# transfer}}, {hours, plural, =24 {setiap hari} =168 {setiap minggu} =731 {setiap bulan} =1 {setiap jam} other {setiap # jam}}"
       },
       "editor": {
         "short_content_hint": "Terlalu pendek untuk mendapat poin ({n, plural, other {# karakter}} atau kurang, tautan tidak dihitung)"
       },
       "chats": {
-        "people_joined": "{count} orang bergabung",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "dalam sekitar {count, plural, other {# menit}}",
         "ban-remaining-hours": "dalam sekitar {count, plural, other {# jam}}",
         "ban-remaining-days": "dalam sekitar {count, plural, other {# hari}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Minimal {count} karakter diperlukan",
-        "chars_remaining": "{count} karakter tersisa"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Anda dapat memilih hingga {count, plural, other {# gambar}} sekaligus"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points per {s, plural, other {# detik}}"
       },
       "transfer": {
-        "powering_down_info": "Pelepasan stake berikutnya dalam {days} hari, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Antara {min} dan {max, plural, other {# karakter}}"

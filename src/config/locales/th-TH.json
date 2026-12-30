@@ -177,14 +177,14 @@
     "title": "ข้อมูลรีบล็อก"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "ตั้ง PIN ใหม่",
     "attempts_postfix": "ครั้งที่ล้มเหลว",
     "message_reset_warning": "ข้อมูลผู้ใช้จะถูกลบเมื่อพยายามล้มเหลวอีกครั้ง",
     "forgot_text": "โอ๊ะ ฉันลืมมัน...",
     "write_again": "เขียนอีกครั้ง",
     "pin_not_matched": "PIN ไม่ตรงกัน โปรดลองอีกครั้ง",
     "biometric_desc": "สแกนลายนิ้วมือของคุณบนเครื่องสแกนของอุปกรณ์เพื่อดำเนินการต่อ",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "ใส่ PIN เพื่อปลดล็อก"
   },
   "community": {
     "muted": "ปิดเสียงแล้ว",
@@ -330,7 +330,7 @@
     "scroll_top": "เลื่อนขึ้นบนสุด",
     "popup_postfix": "โพสต์แล้ว",
     "top": "ยอดนิยม",
-    "posts": "Post",
+    "posts": "โพสต์",
     "blog": "บล็อก",
     "communities": "ชุมชน",
     "hot": "ฮอต",
@@ -514,7 +514,7 @@
     "scheduled_for": "กำหนดเวลาไว้สำหรับ",
     "setting_thumb": "ตั้งภาพขนาดย่อ",
     "alert_init_body": "เปิดฉบับร่างล่าสุดหรือสร้างโพสต์ใหม่",
-    "reward_power_up": "ปักหลัก 100%",
+    "reward_power_up": "สเตค 100%",
     "open_gallery": "เปิดแกลเลอรี",
     "open_files": "เลือกจากไฟล์",
     "clipboard_no_image": "ไม่พบรูปภาพในคลิปบอร์ด",
@@ -580,7 +580,7 @@
     "label": "ป้ายกำกับ",
     "options": "ตัวเลือก",
     "limited_tags": "อนุญาตแท็กได้ 10 แท็กเท่านั้น โปรดลบบางส่วนออก",
-    "reward_default": "ปักหลัก 50%",
+    "reward_default": "สเตค 50%",
     "limited_firstchar": "แท็กต้องขึ้นต้นด้วยตัวอักษร",
     "video": "วิดีโอ",
     "scheduled_later": "ภายหลัง",
@@ -903,7 +903,7 @@
     "no_internet": "ไม่มีการเชื่อมต่อ!",
     "clear_alert": "คุณแน่ใจหรือไม่ว่าต้องการล้าง?",
     "success_favorite": "เพิ่มในรายการโปรดแล้ว!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "รหัส PIN ไม่ถูกต้อง โปรดตรวจสอบแล้วลองอีกครั้ง",
     "move": "ย้าย",
     "remind_later": "เตือนภายหลัง",
     "success_subscribe": "ติดตามสำเร็จ!",
@@ -961,7 +961,7 @@
     "invalid_response": "ไม่สามารถดำเนินการตามคำขอได้ โปรดลองอีกครั้งในภายหลัง",
     "permission_denied": "การอนุญาตถูกปฏิเสธ",
     "permission_text": "โปรดไปที่การตั้งค่าของโทรศัพท์แล้วเปลี่ยนการอนุญาตของแอป Ecency",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "คุณแน่ใจหรือไม่ว่าต้องการลบ?",
     "wallet_updating": "กำลังอัปเดตกระเป๋าเงิน โปรดลองอีกครั้งเมื่ออัปเดตเสร็จ",
     "open_settings": "เปิดการตั้งค่า",
     "notice": "แจ้งเตือน!",
@@ -980,7 +980,7 @@
     "success_follow": "ติดตามสำเร็จ!",
     "success_unmute": "เลิกปิดเสียงสำเร็จ!",
     "remove_all_alert": "คุณแน่ใจหรือไม่ว่าต้องการลบรายการที่เลือกทั้งหมด?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "รีบล็อกแล้ว!",
     "success_reblog_deleted": "ลบ Reblog แล้ว!",
     "removed": "ลบแล้ว",
     "copied": "คัดลอกแล้ว!",
@@ -2560,7 +2560,7 @@
       "op_token_operation": "การดำเนินการโทเค็น"
     },
     "notification": {
-      "amount_unknown": "ไม่มียอดเงิน",
+      "amount_unknown": "ไม่สามารถแสดงยอดเงินได้",
       "weekly_earnings_breakdown": "สัปดาห์นี้คุณได้ ${amount} - ${authorUsd} จากโพสต์ ${curationUsd} จากการคัดสรร",
       "weekly_earnings_total": "สัปดาห์นี้คุณได้ ${amount} จากโพสต์และการคัดสรร"
     },
@@ -2769,7 +2769,7 @@
     },
     "paid": {
       "check_again": "ตรวจสอบอีกครั้ง",
-      "give_up": "เลิกทำ",
+      "give_up": "ละทิ้ง",
       "unknown": "ยังไม่มีคำตอบ คำขออาจยังทำงานอยู่ ตรวจสอบอีกครั้งเพื่อดึงผลลัพธ์ จะไม่เรียกเก็บเงินซ้ำ",
       "pending": "คำขอของคุณยังอยู่ระหว่างประมวลผล ตรวจสอบอีกครั้งในอีกสักครู่ จะไม่เรียกเก็บเงินซ้ำ",
       "kept": "This is the result of your last request. It is already paid for, and waits here until you use it or ask for a new one.",
@@ -2807,11 +2807,11 @@
       "no_longer_free_cost": "การบันทึกนี้ไม่ฟรีอีกต่อไปในวันนี้ ค่าใช้จ่าย {cost} Points",
       "no_longer_free": "การบันทึกนี้ไม่ฟรีอีกต่อไปในวันนี้",
       "held_title": "Recording stopped",
-      "held_locked": "การบันทึกหยุดเมื่อ Ecency ล็อก ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือเลิกทำ",
-      "held_no_background": "การบันทึกหยุดเมื่อ Ecency ออกจากหน้าจอ (แสดงการแจ้งเตือนการบันทึกไม่ได้) ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือเลิกทำ",
-      "held_stopped": "การบันทึกถูกหยุดจากการแจ้งเตือน ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือเลิกทำ",
-      "held_focus_lost": "การบันทึกหยุดเพราะมีสายเรียกเข้าหรือเสียงจากแอปอื่น ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือเลิกทำ",
-      "held_interrupted": "การบันทึกหยุดเพราะแอปอื่นใช้ไมโครโฟน ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือเลิกทำ",
+      "held_locked": "การบันทึกหยุดเมื่อ Ecency ล็อก ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือละทิ้ง",
+      "held_no_background": "การบันทึกหยุดเมื่อ Ecency ออกจากหน้าจอ (แสดงการแจ้งเตือนการบันทึกไม่ได้) ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือละทิ้ง",
+      "held_stopped": "การบันทึกถูกหยุดจากการแจ้งเตือน ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือละทิ้ง",
+      "held_focus_lost": "การบันทึกหยุดเพราะมีสายเรียกเข้าหรือเสียงจากแอปอื่น ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือละทิ้ง",
+      "held_interrupted": "การบันทึกหยุดเพราะแอปอื่นใช้ไมโครโฟน ไม่มีการส่งอะไร แตะถอดเสียงเพื่อส่ง หรือละทิ้ง",
       "held_account": "Recording stopped when the account changed. Nothing was sent. Tap Transcribe to send it, or give it up.",
       "held_closed": "Recording stopped when this window closed. Nothing was sent. Tap Transcribe to send it, or give it up.",
       "unavailable": "อุปกรณ์นี้ไม่รองรับการบันทึก",
@@ -2827,7 +2827,7 @@
     "perks": {
       "quests_empty": "ยังไม่มีเควสต์ที่นี่ กลับมาดูใหม่เร็ว ๆ นี้",
       "freeze_confirm_title": "ปกป้องสตรีคของคุณ",
-      "spend_points_on_a": "ใช้ {price} Points กับการหยุดสตรีคไหม? จะถูกใช้เพื่อปกป้องสตรีคของคุณในวันที่คุณพลาด"
+      "spend_points_on_a": "ใช้ {price} Points ซื้อตัวแช่แข็งสตรีคไหม? จะถูกใช้เพื่อปกป้องสตรีคของคุณในวันที่คุณพลาด"
     },
     "pro": {
       "title": "Ecency Pro",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "เชื่อมต่อเซิร์ฟเวอร์ HiveAuth ไม่ได้ โปรดลองอีกครั้ง",
       "unexpected_redirect": "เซิร์ฟเวอร์ส่งการเปลี่ยนเส้นทางที่ไม่คาดคิด ไม่มีอะไรเปลี่ยนแปลง โปรดลองอีกครั้งภายหลัง",
       "missing_key_hint": "เพิ่มได้ที่ การตั้งค่า, จัดการสิทธิ์ (Import Private) หรือเข้าสู่ระบบอีกครั้งด้วยคีย์นั้น",
-      "this_key_is_also": "คีย์นี้เป็นคีย์ owner ของบัญชีนี้ด้วย Ecency ไม่เก็บคีย์ที่ควบคุมบทบาท owner ให้บทบาท active และ posting ของคุณมีคีย์ของตัวเอง แล้วเข้าสู่ระบบด้วยคีย์เหล่านั้น",
+      "this_key_is_also": "คีย์นี้เป็นคีย์ owner ของบัญชีนี้ด้วย Ecency ไม่เก็บคีย์ที่ควบคุมบทบาท owner ให้เข้าสู่ระบบด้วย HiveSigner หรือ HiveAuth หรือให้บทบาท active และ posting ของคุณมีคีย์ของตัวเอง แล้วเข้าสู่ระบบด้วยคีย์เหล่านั้น",
       "this_is_the_owner": "นี่คือคีย์ owner Ecency ไม่เก็บหรือใช้คีย์ owner เลย เข้าสู่ระบบด้วยรหัสผ่านหลัก หรือคีย์ posting หรือ active ของคุณ",
       "this_password_only_matches": "รหัสผ่านนี้ตรงกับคีย์ owner ของบัญชีเท่านั้น Ecency ไม่เก็บหรือใช้คีย์ owner เลย เข้าสู่ระบบด้วยคีย์ posting หรือ active ของคุณ",
       "this_key_cannot_sign": "คีย์นี้ลงนามแทนบัญชีเพียงลำพังไม่ได้ บัญชีต้องใช้มากกว่าหนึ่งลายเซ็น (น้ำหนักต่ำกว่าเกณฑ์)",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "การส่งก่อนหน้าหลายรายการยังตรวจสอบกับเครือข่ายอยู่ โปรดรอจนกว่าจะได้รับการยืนยันก่อนส่งเพิ่ม",
-      "check_later": "เครือข่ายไม่ได้ยืนยันรายการนี้ทันเวลา โปรดตรวจสอบกระเป๋าเงินหรือประวัติก่อนส่งอีกครั้ง แอปจะตรวจสอบอีกครั้งเมื่อเริ่มทำงานครั้งถัดไป",
+      "check_later": "เครือข่ายไม่ได้ยืนยันรายการนี้ทันเวลา โปรดตรวจสอบกระเป๋าเงินหรือประวัติก่อนส่งอีกครั้ง แอปยังคงตรวจสอบต่อไป",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, other {# ครั้งที่ล้มเหลว}}"
       },
       "perks": {
-        "streak": "สตรีค {n} วัน"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• อนุญาตเฉพาะบัญชีที่มีอายุมากกว่า {days} วันเท่านั้น",
-        "max_choices": "• คุณสามารถเลือกได้สูงสุด {choices} ตัวเลือก"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "เหลืออีก {executions} ครั้ง",
-        "schedule_summary": "{executions} การโอน แต่ละครั้งทุก {hours} ชั่วโมง"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {การโอน # ครั้ง}} {hours, plural, =24 {ทุกวัน} =168 {ทุกสัปดาห์} =731 {ทุกเดือน} =1 {ทุกชั่วโมง} other {ทุก # ชั่วโมง}}"
       },
       "editor": {
         "short_content_hint": "สั้นเกินไปที่จะได้รับ Points ({n, plural, other {# ตัวอักษร}}หรือน้อยกว่า ไม่รวมลิงก์)"
       },
       "chats": {
-        "people_joined": "{count} คนเข้าร่วม",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "ในอีกประมาณ {count, plural, other {# นาที}}",
         "ban-remaining-hours": "ในอีกประมาณ {count, plural, other {# ชั่วโมง}}",
         "ban-remaining-days": "ในอีกประมาณ {count, plural, other {# วัน}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "ต้องมีอย่างน้อย {count} ตัวอักษร",
-        "chars_remaining": "เหลืออีก {count} ตัวอักษร"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "คุณเลือกได้สูงสุด {count, plural, other {# รูปภาพ}}ต่อครั้ง"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points ต่อ {s, plural, other {# วินาที}}"
       },
       "transfer": {
-        "powering_down_info": "การเลิก Stake ครั้งถัดไปในอีก {days} วัน, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "ระหว่าง {min} ถึง {max, plural, other {# ตัวอักษร}}"

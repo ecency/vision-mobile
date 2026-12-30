@@ -17,7 +17,7 @@
     "daily": "Päivittäin",
     "weekly": "Viikoittain",
     "monthly": "Kuukausittain",
-    "checkin": "Kirjaudu sisään",
+    "checkin": "Kuittaa päivä",
     "post": "Julkaise julkaisu",
     "comment": "Jätä kommentteja",
     "vote": "Kuratoi julkaisuja",
@@ -64,7 +64,7 @@
     "item_wave": "Julkaise ensimmäinen Wavesi",
     "item_vote": "Äänestä Wavea, josta pidät",
     "item_reply": "Vastaa jollekulle",
-    "item_checkin": "Kirjaudu päivän tarkistukseen aloittaaksesi putkesi",
+    "item_checkin": "Kuittaa päivän käynti aloittaaksesi putkesi",
     "all_done_title": "Kaikki valmista 🎉",
     "all_done_subtitle": "Olet valmis. Jatka Wavejen julkaisemista!"
   },
@@ -124,7 +124,7 @@
     "wizard_choices": "Valinnat",
     "create_title": "Luo kysely",
     "voted": "äänesti",
-    "interpret_token": "Tulkitse Merkkien mukaan",
+    "interpret_token": "Tulkitse tokenien mukaan",
     "wizard_reset": "Tyhjennä kysely",
     "age_limit": "• {days} päivää vanhemmat tilit",
     "poll_not_ready": "Äänestys ei ole valmis, yritä pian uudelleen",
@@ -132,13 +132,13 @@
     "question_placeholder": "Tee kysymys...",
     "config_poll_interpretation": "Tulkinta",
     "hp": "HP",
-    "tokens": "Merkki - Hive Power",
+    "tokens": "Token - Hive Power",
     "community_restricted": "• Yhteisörajotteet: {communities}",
     "config_show_voters": "Näytä äänestäjät",
     "interpretation_token": "• {token}-pohjainen äänestystulkinta",
     "update_poll": "Päivitä kysely",
     "wizard_expand_config": "Näytä lisäasetukset",
-    "max_choices": "• Voit valita {choices}",
+    "max_choices": "• Voit valita enintään {choices} vaihtoehtoa",
     "config_age": "Minimi tilin ikä (päivää)",
     "config_hide_results": "Piilota tulokset ennen äänestystä",
     "add_choice": "Lisää vaihtoehto",
@@ -222,7 +222,7 @@
   "trade": {
     "swap_for": "Vaihdetaan {fromAmount}:sta {toAmount}:n",
     "fee": "Kulut",
-    "swap_pending_body": "Vaihtopyyntöjä voi olla vireillä, tarkista odottavat tilaukset valituista merkkien tiedoista",
+    "swap_pending_body": "Vaihtopyyntöjä voi olla vireillä, tarkista avoimet toimeksiannot valitun tokenin tiedoista",
     "swap_successful": "Vaihdettu onnistuneesti",
     "too-much-slippage": "Suosittelemme sinua vähentämään määrää paremman hinnoittelun vuoksi",
     "free": "Ilmainen",
@@ -447,9 +447,9 @@
     "leaderboard_title": "Parhaat käyttäjät",
     "delegations": "valtuutettu",
     "reply": "vastasi",
-    "older_then": "Kuukauden vanhat",
+    "older_then": "Viime kuu ja vanhemmat",
     "leaderboard": "Tulostaulukko",
-    "unvote": "äänestetty alas",
+    "unvote": "äänesti vastaan",
     "activities": "Kaikki",
     "rvotes": "Äänet",
     "follows": "Seuraajat",
@@ -567,11 +567,11 @@
     "alert_pub_edit_title": "Julkaistaan muokkauksia",
     "alert_pub_body": "Oletko varma?",
     "insert_link": "Lisää linkki",
-    "community_selected": "Yhteisön Valitsemat",
+    "community_selected": "Yhteisö valittu",
     "draft_save_fail": "Luonnosta ei kyetty tallentamaan",
     "scheduled_immediate": "Heti",
     "preview": "Esikatselu",
-    "limited_lastchar": "Tagi päättyy kirjaimeen tai numeroon",
+    "limited_lastchar": "Tagin täytyy päättyä kirjaimeen tai numeroon",
     "alert_btn_new": "Uusi julkaisu",
     "url": "URL",
     "plain": "Yksinkertainen",
@@ -606,7 +606,7 @@
     "title-action-dismiss": "Hylkää Äänestyspyyntö",
     "desc-voted": "Tukesi merkitsee meille paljon",
     "btn-later": "Muistuta myöhemmin",
-    "btn-ignore": "Aina",
+    "btn-ignore": "Pysyvästi",
     "title-voted": "Olemme kiitollisia!",
     "desc": "Kannata ehdotustamme äänestämällä, ole osa jatkuvaa pyrkimystämme parantaa Ecencyn käyttökokemusta."
   },
@@ -642,7 +642,7 @@
   },
   "chats": {
     "search_placeholder": "Hae kanavia tai käyttäjiä",
-    "unable_to_leave_channel": "Ei voitu liittyä kanavalle. Yritä uudelleen.",
+    "unable_to_leave_channel": "Kanavalta ei voitu poistua. Yritä uudelleen.",
     "dm_warning_title": "Uusi keskustelu – pysy turvassa",
     "subtitle": "Lähetä viestejä yhteisöillesi ja ystävillesi.",
     "pin": "Kiinnitä",
@@ -741,7 +741,7 @@
   },
   "free_estm": {
     "timer_text": "Seuraava vapaapyöritys",
-    "button": "RULLAATI RULLAA",
+    "button": "PYÖRÄYTÄ JA VOITA",
     "get_spin": "5 Pyöräytystä",
     "spin_right": "Pyörityksiä",
     "title": "Ilmaiset Pisteet"
@@ -751,7 +751,7 @@
   },
   "hiveauth": {
     "decrypt_fail": "Hiven auth-avaimen salauksen purkaminen epäonnistui",
-    "transaction_success": "Siirto onnistui",
+    "transaction_success": "Tapahtuma onnistui",
     "logging_in": "Kirjaudutaan sisään...",
     "title": "HiveAuth",
     "invalid_auth_type": "Virheellinen varmenteen tyyppi",
@@ -763,7 +763,7 @@
     "expired": "Hive auth-avain on vanhentunut, todenna uudelleen",
     "not_installed": "Hiven todennussovellusta ei ole asennettu",
     "initiating": "Aloitetaan...",
-    "transaction_fail": "Siirto epäonnistui"
+    "transaction_fail": "Tapahtuma epäonnistui"
   },
   "search_result": {
     "error": "Hakua ei voitu suorittaa. Yritä uudelleen",
@@ -892,7 +892,7 @@
     "invalid_pin": "Virheellinen PIN-koodi, tarkista ja yritä uudelleen",
     "already_logged": "Olet sisäänkirjautuneena, kokeile lisätä toinen tili",
     "invalid_username": "Väärä käyttäjänimi, tarkasta ja yritä uudelleen",
-    "invalid_credentials": "Riittämättömät valtuudet, varmista avain ja yritä uudelleen",
+    "invalid_credentials": "Virheelliset kirjautumistiedot, tarkista ja yritä uudelleen",
     "unknow_error": "Tuntematon virhe, ota yhteyttä support@ecency.com"
   },
   "alert": {
@@ -1042,7 +1042,7 @@
   },
   "report": {
     "confirm_report_title": "Vahvista ilmianto!",
-    "added": "Raportoitu kielteinen sisältö",
+    "added": "Raportoitu sopimaton sisältö",
     "failed": "Sisällön raportointi epäonnistui",
     "confirm_report_body": "Haluatko varmasti tehdä ilmiannon?"
   },
@@ -1123,7 +1123,7 @@
     "muted_downvoted": "Käyttäjien vastaäänestämä sisältö",
     "muted_low_trust": "Matalan maineen tili, jolla on vahvistamaton ulkoinen linkki",
     "muted_reveal": "Näytä napauttamalla",
-    "promoted": "Ylennetty",
+    "promoted": "Korostettu",
     "image_saved": "Tallennettu kuvagalleriaan",
     "words": "Sanaa",
     "reading": "Lukuaika",
@@ -1159,7 +1159,7 @@
   },
   "payout": {
     "breakdown": "Erittely",
-    "curation_payout": "Tarkastajan tulo",
+    "curation_payout": "Kuratointipalkkio",
     "author_payout": "Julkaisijan tulo",
     "payout_date": "Palkkio",
     "max_accepted": "Suurin sallittu",
@@ -1175,7 +1175,7 @@
   "qr": {
     "qr_scan": "QR-koodi",
     "detected_url": "Havaittu URL",
-    "invalid_key": "{key} vaaditaan siirron toteuttamiseksi",
+    "invalid_key": "{key}-avain vaaditaan tapahtuman suorittamiseksi",
     "approve": "Hyväksy",
     "multi_array_ops_aler_desct": "Ecency ei tue vielä useiden toimintojen vahvistamista",
     "unsupported_alert_desc": "Ecency-mobiilisovellus ei tue linkkiä",
@@ -1319,18 +1319,18 @@
     "estimated_amount": "Ääniarvo",
     "delegations": "Valtuutukset",
     "engine_title": "Hive Engine Merkit",
-    "tokens_create": "Merkki Luotu",
+    "tokens_create": "Token luotu",
     "nft_delegate": "Valtuutettuja NFT:tä",
     "withdraw_to_saving": "Kotiuta säästöihin",
-    "checkin_desc": "Säännöllisestä kirjautumisesta saat 0.25 pistettä.",
+    "checkin_desc": "Säännöllisestä päivän kuittauksesta saat 0,25 pistettä.",
     "fill_transfer_from_savings": "Säästöt Toteutettu",
     "activities": "Toiminnat",
     "no_activities": "Ei vielä tapahtumia",
     "activities_failed": "Tapahtumia ei voitu ladata. Yritä uudelleen vetämällä alas.",
     "tap_update": "Napsauta päivittääksesi",
     "mining_lottery": "Arvontavoitto",
-    "checkin": "Kirjautuminen",
-    "tokens_transfer": "Siirretyt Merkit",
+    "checkin": "Päivän kuittaus",
+    "tokens_transfer": "Tokenit siirretty",
     "outgoing_transfer_title": "Siirto/Lahjoitus",
     "burned_title": "Tekoälyn käyttö",
     "burned_description": "Tekoälyominaisuuteen käytetyt pisteet",
@@ -1339,7 +1339,7 @@
     "manage_assets": "Lisää / Poista Varoja",
     "selected_assets": "Valitut varat",
     "nft_setPropertyPermissions": "Ominaisuuden käyttöoikeudet asetettu NFT-symbolille",
-    "tokens_updateUrl": "Merkkien Päivityksen URL",
+    "tokens_updateUrl": "Tokenin URL päivitetty",
     "nft_setGroupBy": "Ryhmittele NFT-symbolin mukaan",
     "transfer_from_savings": "Säästöistä",
     "memo_desc": "Tämä muistio on julkinen",
@@ -1381,7 +1381,7 @@
     "estimated_value": "Arvioutu arvo",
     "nftmarket_cancel": "Tilaus Peruttu",
     "amount_desc": "Saldo",
-    "market_sell": "Merkkejä Myyty",
+    "market_sell": "Tokeneita myyty",
     "nft_transferFee": "NFT:n Siirtomaksu",
     "net_hive_power": "Panostettu yhteensä",
     "delegation": "Valtuutukset",
@@ -1392,8 +1392,8 @@
       "address": "VASTAANOTA",
       "title": "BTC"
     },
-    "tokens_updatePrecision": "Merkkien Päivityksen Tarkkuus",
-    "tokens_transferOwnership": "Merkkien Omistajuus Siirretty",
+    "tokens_updatePrecision": "Tokenin tarkkuus päivitetty",
+    "tokens_transferOwnership": "Tokenin omistajuus siirretty",
     "withdraw_vesting": "Poista panostus",
     "set_withdraw_vesting_route": "Nostotilit",
     "delegate_engine": "Valtuuta",
@@ -1403,7 +1403,7 @@
     "savinghive": {
       "title": "HIVE säästöt"
     },
-    "post_desc": "Voit tienata pisteitä julkaisemalla säännöllisesti. Julkaisusta saa 15 pistettä.",
+    "post_desc": "Voit tienata pisteitä julkaisemalla säännöllisesti. Julkaisemisesta saa enintään 15 pistettä.",
     "nft_undelegate": "Valtuutuksen Poistaminen Aloitettu NFT:lle",
     "escrow_dispute": "Escrow-riita",
     "market_expire": "Tilaus Vanhentunut",
@@ -1415,10 +1415,10 @@
     "tokens_undelegateStart": "Valtuutuksen Poisto Aloitettu",
     "undelegate": "Poista valtuutus",
     "pending_requests": "Odottavat pyynnöt",
-    "checkin_title": "Pisteitä sydämestä",
+    "checkin_title": "Pisteitä aktiivisuudesta",
     "fill_vesting_withdraw": "Panostuksen poisto suoritettu",
-    "tokens_issue": "Liikkeelle laskettuja Merkkejä",
-    "tokens_delegate": "Valtuutetut Merkit",
+    "tokens_issue": "Liikkeeseen lasketut tokenit",
+    "tokens_delegate": "Valtuutetut tokenit",
     "nft_addAuthorizedIssuingAccounts": "Valtuutetut Myöntäjätilit Lisätty NFT:n",
     "delegation_desc": "Lunasta päivittäin valtuutuspisteitä",
     "get_boost": "Hanki Tehostus",
@@ -1433,13 +1433,13 @@
       "title": "HBD"
     },
     "stake_engine": "Panosta",
-    "estimated_balance": "Arvioutu arvo",
+    "estimated_balance": "Arvioitu saldo",
     "withdraw_savings": "Kotiuta säästöistä",
     "open_orders": "Avoimet Tilaukset",
     "nft_issue": "Myönnetyt NFT:t",
     "amount": "Määrä",
-    "market_buy": "Ostetut Merkit",
-    "tokens_updateMetadata": "Merkkien Päivityksen Metatiedot",
+    "market_buy": "Ostetut tokenit",
+    "tokens_updateMetadata": "Tokenin metatiedot päivitetty",
     "login": "Kirjautuminen",
     "delegate_vesting_shares": "Valtuuta",
     "ecency_point_transfer": "Siirto",
@@ -1448,8 +1448,8 @@
     "vote_title": "Pisteitä äänistä",
     "nftmarket_buy": "Tilaus Ostettu",
     "apr": "Vuosikorko",
-    "vote_desc": "Äänestämällä palkitset muita luojia ja osoitat arvostusta, mutta saat myös 0.01 x äänipainopisteitä.",
-    "curation_reward": "Tarkastuspalkinto",
+    "vote_desc": "Äänestämällä palkitset muita luojia ja ansaitset itsekin takaisin enintään 0.01 x äänen painon verran pisteitä.",
+    "curation_reward": "Kuratointipalkkio",
     "nft_updateUrl": "NFT URL Päivitetty",
     "unstake_engine": "Poista panostus",
     "savinghbd": {
@@ -1467,10 +1467,10 @@
     "witnesses_proposeRound": "Todistajien Ehdottamisen Kierros",
     "next": "SEURAAVA",
     "points_activity": "Toiminta",
-    "swap_token": "Vaihda merkkejä",
+    "swap_token": "Vaihda token",
     "checkin_extra": "Palkkio",
-    "market_sellRemaining": "Jäljellä Olevat Merkit Siirretty (Myy)",
-    "tokens_transferFee": "Merkin Siirtomaksu",
+    "market_sellRemaining": "Jäljellä olevat tokenit siirretty (myynti)",
+    "tokens_transferFee": "Tokenin siirtomaksu",
     "claim_all": "Lunasta kaikki",
     "memo": "Muistio",
     "nft_setProperties": "NFT-symbolin ominaisuuksien määritys",
@@ -1482,8 +1482,8 @@
       "title": "HIVE"
     },
     "checkin_extra_title": "Käyttöbonus",
-    "tokens_unstakeDone": "Panostamattomat Merkit",
-    "inflation_issueNewTokens": "Myönnetyt Uudet BEE-merkit",
+    "tokens_unstakeDone": "Tokenien panostus purettu",
+    "inflation_issueNewTokens": "Uusia BEE-tokeneita laskettu liikkeeseen",
     "no_selected_assets": "Lisää saatavilla olevista",
     "nftmarket_sell": "Tilaus Listattu",
     "powering_down_hive_power": "Poistetaan ({subValue}) panostusta",
@@ -1502,7 +1502,7 @@
     "nft_create": "NFT Symboli Luotu",
     "delegation_title": "Valtuutuspalkkiot",
     "nft_updateName": "NFT:n Nimi Päivitetty",
-    "market_buyRemaining": "Jäljellä Olevat Merkit Siirretty (Osta)",
+    "market_buyRemaining": "Jäljellä olevat tokenit siirretty (osto)",
     "referral": "Suosittelu",
     "received_hive_power": "Saapuvat valtuutukset",
     "nft_enableDelegation": "Valtuutus Käytössä NFT:lle",
@@ -1511,17 +1511,17 @@
     "hivepegged_withdraw": "Nostettu HIVE",
     "recurrent_transfer": "Toistuva Siirto",
     "fill_recurrent_transfer": "Toistuva siirto tapahtui",
-    "delegations_in": "Valtuutukset",
+    "delegations_in": "Saapuvat valtuutukset",
     "withdraw_hive": "Kotiuta säästöihin",
     "reblog_desc": "Jaa haluamasi julkaisu ystävillesi ja saat pisteitä.",
-    "tokens_stake": "Panostetut Merkit",
+    "tokens_stake": "Panostetut tokenit",
     "community_reward": "Yhteisöpalkkio",
-    "scheduled_power_downs": "Ajastetut panostukset",
+    "scheduled_power_downs": "Ajastetut panostusten purut",
     "information": "Haluatko varmasti jatkaa tapahtumaa?",
     "incoming_transfer_description": "",
     "transfer_token": "Siirto",
     "stake": "Panos",
-    "fill_order": "Täytä hakemus",
+    "fill_order": "Toimeksiannon toteutus",
     "vote_value": "Ääniarvo",
     "nft_burn": "NFT Poltettu",
     "delegated_hive_power": "Menevät valtuutukset",
@@ -1534,10 +1534,10 @@
       "name": "Ecency pisteet",
       "title": "Pisteet"
     },
-    "tokens_transferFromContract": "Sopimuksesta siirretyt Merkit",
+    "tokens_transferFromContract": "Sopimuksesta siirretyt tokenit",
     "total_recurrent_transfers": "Toistuvat siirrot yhteensä",
     "address_label": "{symbol} Osoite",
-    "tokens_transferToContract": "Sopimukseen siirretyt Merkit",
+    "tokens_transferToContract": "Sopimukseen siirretyt tokenit",
     "nft_updateOrgName": "NFT-Organisaation Nimi Päivitetty",
     "inactive_token": "Merkki on suhteellisen toimimaton, saattaa vaikuttaa joihinkin toimintoihin.",
     "purchase_estm": "Lunasta pisteet",
@@ -1553,8 +1553,8 @@
     "author_reward": "Julkaisupalkinto",
     "withdraw_hbd": "Kotiuta säästöt",
     "convert_request": "Muunnospyyntö",
-    "cancel_transfer_from_savings": "Poista Säästöistä",
-    "comment_desc": "Jokainen kommenttisi helpottaa kasvattamaan yleisöäsi ja lisää kontakteja, lisäksi saat myös 5 pistettä.",
+    "cancel_transfer_from_savings": "Peruuta nosto säästöistä",
+    "comment_desc": "Jokainen kommenttisi auttaa kasvattamaan yleisöäsi, ja saat siitä enintään 5 pistettä.",
     "reblog_title": "Pisteitä jaosta",
     "power_up": "Ansaintaan",
     "transfer_to_saving": "Säästöihin",
@@ -1563,11 +1563,11 @@
       "name": "Hive Dollarit"
     },
     "claim_reward_balance": "Lunasta palkkio ",
-    "hivepegged_buy": "Tallennettu HIVE",
+    "hivepegged_buy": "Talletettu HIVE",
     "boost_account": "Tehosta",
     "savings_withdrawal": "Odottavat Nostot",
     "savings": "Säästöt",
-    "points": "Siirtopisteet",
+    "points": "Siirrä pisteitä",
     "nft_issueMultiple": "Myönnetty Useita NFT:tä",
     "receive": "Vastaanota",
     "comment_benefactor_reward": "Hyötyjäpalkkio"
@@ -1639,7 +1639,7 @@
     "steemconnect_title": "Hivesigner-siirto",
     "purchase_estm": "Osta pisteitä",
     "executions": "Suoritukset",
-    "too_many_usernames": "Alle 5 käyttäjänimeä sallittu.",
+    "too_many_usernames": "Enintään 5 käyttäjänimeä sallittu.",
     "recurrent_transfer": "Toistuva Siirto",
     "delegat_detail_subhead": "Uusi määrä korvaa aiemman HIVE Power -valtuutuksen ",
     "unstake_engine": "Poista merkkien panostus",
@@ -1655,7 +1655,7 @@
     "confirm_summary": "Valtuuta {hp} HP ({vests} VESTS) tilille @{delegator} tililtä @{delegatee} ",
     "confirm": "Vahvista valtuutus",
     "estimated_weekly": "Viikottainen arvio",
-    "review": "VAHVISTA",
+    "review": "TARKISTA",
     "transfer_to_vesting": "Panos",
     "percent": "Prosentti",
     "powering_down": "Poistetaan panostusta",
@@ -1691,7 +1691,7 @@
     "transfer_engine": "Siirrä Merkkejä",
     "powering_down_info": "Seuraavaan panostuksen poistoon on {days} päivää, {hp} HIVE",
     "convert": "Muunna HBD HIVEksi",
-    "auto_vests": "Automaattiset Ansainnat",
+    "auto_vests": "Auto Vests",
     "vests": "Annot",
     "stop_information": "Haluatko varmasti lopettaa?",
     "amount": "Määrä",
@@ -1751,7 +1751,7 @@
     "nsfw": {
       "always_hide": "Piilota aina",
       "always_show": "Näytä aina",
-      "always_warn": "Kysy aina"
+      "always_warn": "Varoita aina"
     },
     "server_fail": "Ei yhteyttä palvelimeen",
     "notification": {
@@ -1809,7 +1809,7 @@
     "image_server_nocdn": "Ecency Images (ei CDN:ää)",
     "nsfw_content": "NSFW",
     "default_footer": "Oletus Alatunniste",
-    "feedback_fail": "Sähköpostipalvelin alhaalla",
+    "feedback_fail": "Sähköpostisovellusta ei voitu avata",
     "reset_pin": "Nollaa Pin-koodi",
     "backup_keys_modal": {
       "reveal_public": "Paljasta Julkinen",
@@ -2757,7 +2757,7 @@
       "title": "Reaktiot"
     },
     "tip": {
-      "login_required": "Kirjaudu sisään lähettääksesi vinkkejä",
+      "login_required": "Kirjaudu sisään lähettääksesi tippejä",
       "max_decimals": "Enintään {n, plural, one {# desimaali} other {# desimaalia}}"
     },
     "trade": {
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth-palvelimeen ei saatu yhteyttä. Yritä uudelleen.",
       "unexpected_redirect": "Palvelin lähetti odottamattoman uudelleenohjauksen. Mitään ei muutettu. Yritä myöhemmin uudelleen.",
       "missing_key_hint": "Lisää se kohdassa Asetukset, Hallitse valtuutuksia (Tuo yksityinen) tai kirjaudu uudelleen sisään sillä.",
-      "this_key_is_also": "Tämä avain on myös tämän tilin owner-avain. Ecency ei säilytä avainta, joka hallitsee owner-roolia: anna active- ja posting-rooleillesi omat avaimet ja kirjaudu sitten sisään niillä.",
+      "this_key_is_also": "Tämä avain on myös tämän tilin owner-avain. Ecency ei säilytä avainta, joka hallitsee owner-roolia: kirjaudu sisään HiveSignerilla tai HiveAuthilla, tai anna active- ja posting-rooleillesi omat avaimet ja kirjaudu sisään niillä.",
       "this_is_the_owner": "Tämä on owner-avain. Ecency ei koskaan tallenna tai käytä owner-avainta: kirjaudu sisään pääsalasanallasi tai posting- tai active-avaimellasi.",
       "this_password_only_matches": "Tämä salasana vastaa vain tilin owner-avainta. Ecency ei koskaan tallenna tai käytä owner-avainta: kirjaudu sisään posting- tai active-avaimellasi.",
       "this_key_cannot_sign": "Tämä avain ei voi yksin allekirjoittaa tilin puolesta: tili tarvitsee useamman kuin yhden allekirjoituksen (sen paino on kynnysarvoa pienempi).",
@@ -3177,7 +3177,7 @@
       "missing_roles_title": "Joitakin avaimia ei lisätty",
       "cannot_post": "julkaista, äänestää tai kommentoida",
       "cannot_transfer": "lähettää siirtoja tai muuttaa tilin asetuksia",
-      "missing_roles": "Salasanasi ei enää vastaa tilin @{account} {missing}-avainta: sitä muutettiin tilillä salasanan asettamisen jälkeen. Tallennettuna tälle laitteelle: {kept}-avain. Kunnes lisäät {missing}-avaimen kohdassa {manageKeys} (Tuo yksityinen), tämä sovellus ei voi toimintoja \"{cannot}\" tilin @{account} avaimilla.",
+      "missing_roles": "Salasanasi ei enää vastaa tilin @{account} {missing}-avainta: sitä muutettiin tilillä salasanan asettamisen jälkeen. Tallennettuna tälle laitteelle: {kept}-avain. Kunnes lisäät {missing}-avaimen kohdassa {manageKeys} (Tuo yksityinen), tämä sovellus ei voi {cannot} tilin @{account} avaimilla.",
       "owner_key_not_kept_title": "Key not kept",
       "owner_key_not_kept": "@{account}'s key is also its owner key, so the app does not keep it. Sign in with HiveSigner or HiveAuth, or give the posting and active roles their own keys.",
       "not_imported_title": "Log in again as @{account}",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Liian monta aiempaa lähetystä tarkistetaan vielä verkossa. Odota, että ne on vahvistettu, ennen kuin lähetät lisää.",
-      "check_later": "Verkko ei vahvistanut tätä ajoissa. Tarkista lompakkosi tai historiasi ennen kuin lähetät sen uudelleen; sovellus tarkistaa uudelleen seuraavassa käynnistyksessä.",
+      "check_later": "Verkko ei vahvistanut tätä ajoissa. Tarkista lompakkosi tai historiasi ennen kuin lähetät sen uudelleen; sovellus jatkaa tarkistamista.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,29 +3487,29 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Loit {count, plural, one {# julkaisu} other {# julkaisu}} tässä kuussa. Hyvin tehty!",
-        "checkin": "Kirjauduit {count, plural, one {# päivä} other {# päivä}} tällä viikolla. Jatka samaan malliin!",
+        "monthly_posts": "Loit {count, plural, one {# julkaisun} other {# julkaisua}} tässä kuussa. Hyvin tehty!",
+        "checkin": "Kuittasit käynnin {count, plural, one {# päivänä} other {# päivänä}} tällä viikolla. Jatka samaan malliin!",
         "tags_bundle": "{count, plural, one {# uusi julkaisu} other {# uutta julkaisua}} tagilla #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# epäonnistuneet yritykset} other {# epäonnistuneet yritykset}}"
+        "attempts_postfix": "{count, plural, one {# epäonnistunut yritys} other {# epäonnistunutta yritystä}}"
       },
       "perks": {
-        "streak": "{n} päivän putki"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• {days} päivää vanhemmat tilit",
-        "max_choices": "• Voit valita {choices}"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• Voit valita enintään {choices, plural, one {# vaihtoehdon} other {# vaihtoehtoa}}"
       },
       "recurrent": {
-        "remaining_executions": "Jäljellä olevat {executions}-siirrot",
-        "schedule_summary": "{executions} siirtoa, kukin {hours} tunnin välein"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# siirto} other {# siirtoa}}, {hours, plural, =24 {joka päivä} =168 {joka viikko} =731 {joka kuukausi} one {joka tunti} other {# tunnin välein}}"
       },
       "editor": {
         "short_content_hint": "Liian lyhyt pisteiden ansaitsemiseen (enintään {n, plural, one {# merkki} other {# merkkiä}}, linkkejä ei lasketa)"
       },
       "chats": {
-        "people_joined": "{count} henkilöä liittyi",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "noin {count, plural, one {# minuutin} other {# minuutin}} kuluttua",
         "ban-remaining-hours": "noin {count, plural, one {# tunnin} other {# tunnin}} kuluttua",
         "ban-remaining-days": "noin {count, plural, one {# päivän} other {# päivän}} kuluttua"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Vähintään {count} merkkiä vaaditaan",
-        "chars_remaining": "{count} merkkiä jäljellä"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Voit valita kerralla enintään {count, plural, one {# kuvan} other {# kuvaa}}"
@@ -3532,7 +3532,7 @@
         "rate": "{n} pistettä / {s, plural, one {# sekunti} other {# sekuntia}}"
       },
       "transfer": {
-        "powering_down_info": "Seuraavaan panostuksen poistoon on {days} päivää, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min}–{max, plural, one {# merkki} other {# merkkiä}}"

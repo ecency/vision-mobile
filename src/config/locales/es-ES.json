@@ -17,7 +17,7 @@
     "daily": "Diariamente",
     "weekly": "Semanalmente",
     "monthly": "Mensual",
-    "checkin": "Registrarse",
+    "checkin": "Hacer check-in",
     "post": "Publicar una publicación",
     "comment": "Dejar comentarios",
     "vote": "Curar publicaciones",
@@ -31,7 +31,7 @@
     "promote_desc": "Obtén más atención a tu publicación",
     "account_boost": "Impulsar la cuenta",
     "account_boost_desc": "Optimizar cualquier cuenta",
-    "rc_topup": "Top de subida de RC",
+    "rc_topup": "Recargar RC",
     "rc_topup_desc": "Sigue publicando cuando tienes pocos Créditos de Recursos",
     "streak_freeze_owned": "{n} en reserva",
     "streak_freeze_buy": "Protege tu racha ({price} puntos)",
@@ -58,15 +58,15 @@
   },
   "waves_onboarding": {
     "title": "Comenzando",
-    "subtitle": "¿Nuevo aquí? Las olas son mensajes cortos y la forma más fácil de saltar.",
+    "subtitle": "¿Nuevo aquí? Las Waves son publicaciones cortas y la forma más fácil de empezar a participar.",
     "progress": "{completed}/{total}",
     "dismiss": "Descartar",
-    "item_wave": "Publica tu primera ola",
-    "item_vote": "Votar en una ola que te guste",
+    "item_wave": "Publica tu primera Wave",
+    "item_vote": "Vota una Wave que te guste",
     "item_reply": "Responder a alguien",
-    "item_checkin": "Regístrate para iniciar tu racha",
+    "item_checkin": "Haz check-in para iniciar tu racha",
     "all_done_title": "Todo hecho 🎉",
-    "all_done_subtitle": "Todo listo. ¡Mantén las olas viniendo!"
+    "all_done_subtitle": "Todo listo. ¡Sigue publicando Waves!"
   },
   "profile": {
     "havent_commented": "no has comentado nada aún",
@@ -80,17 +80,17 @@
     "wallet": "Monedero",
     "wallet_details": "Detalles del monedero",
     "comments": "Comentarios",
-    "waves": "Olas",
+    "waves": "Waves",
     "details": "Datos de perfil",
     "resource_credits": "Créditos de recursos",
     "voting_power": "Poder de voto",
     "follow_people": "Cuando sigas a otras personas, verás sus publicaciones aquí.",
     "hours": "horas",
-    "hive_power": "HIVE Estacado",
+    "hive_power": "HIVE en stake",
     "view_full": "VER PERFIL COMPLETO",
     "post": "Post",
     "day": "día",
-    "next_power_text": "Siguiente Retiro de Estaca en",
+    "next_power_text": "Próximo unstake en",
     "edit": {
       "website": "Página web",
       "about": "Acerca de",
@@ -107,7 +107,7 @@
     "savings": "Ahorros",
     "reputation": "Reputación",
     "following": "Siguiendo",
-    "havent_posted": "no has publicado nada aún"
+    "havent_posted": "no ha publicado nada aún"
   },
   "post_poll": {
     "choice_placeholder": "Opción {number}",
@@ -177,7 +177,7 @@
     "title": "Información de reblogueo"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Establecer nuevo PIN",
     "attempts_postfix": "intento(s) fallidos",
     "message_reset_warning": "Los datos del usuario serán borrados en el próximo intento fallido",
     "forgot_text": "Oh, me olvidé...",
@@ -259,11 +259,11 @@
     "promote": "promocionar",
     "delete-post": "Borrar",
     "share": "compartir",
-    "edit-history": "Editar historial",
+    "edit-history": "Historial de ediciones",
     "unpin-blog": "Desanclar del blog",
-    "report": "reporte",
+    "report": "reportar",
     "reply": "responder",
-    "bookmarks": "añadir a favoritos",
+    "bookmarks": "añadir a marcadores",
     "translate": "Traducir",
     "voice": "Voz",
     "boost": "impulsar",
@@ -329,7 +329,7 @@
     "trending": "Tendencias",
     "scroll_top": "Ir arriba",
     "popup_postfix": "Publicado",
-    "top": "Tendencia",
+    "top": "Top",
     "posts": "Post",
     "blog": "Blog",
     "communities": "Comunidades",
@@ -420,7 +420,7 @@
       "rvotes": "Votos",
       "follows": "Seguidores",
       "reblogs": "Reblogueos",
-      "transfers": "Transacciones",
+      "transfers": "Transferencias",
       "delegations": "Delegaciones",
       "nfavorites": "Favoritos",
       "tags": "Etiquetas",
@@ -440,13 +440,13 @@
     "replies": "Respuestas",
     "vote": "votado",
     "reblogs": "Reblogueos",
-    "bookmarks": "respondió a una publicación marcada como favorita",
+    "bookmarks": "respondió a contenido en tus marcadores",
     "noactivity": "Sin actividad reciente",
     "transfer": "transferido",
     "reply_on": "Nueva respuesta en",
     "leaderboard_title": "Mejores usuarios",
     "delegations": "delegado",
-    "reply": "respondido a",
+    "reply": "respondió a",
     "older_then": "Último Mes & Anteriores",
     "leaderboard": "Tabla de posiciones",
     "unvote": "ha votado en contra",
@@ -457,31 +457,31 @@
     "mention_on": "Nueva mención en",
     "yesterday": "Ayer",
     "mention": "te mencionó en",
-    "favorites": "crear nuevo post",
+    "favorites": "publicó un nuevo post",
     "tags": "publicó en #{tag}",
     "tags_bundle": "{count} publicaciones nuevas en #{tag}",
     "tags_title": "Nuevas publicaciones en una etiqueta que sigues",
     "mentions": "Menciones",
     "spin": "Es hora de ganar más puntos",
-    "last_week": "Última semana",
+    "last_week": "Semana pasada",
     "recent": "Reciente",
     "ignore": "te ignoró",
     "blacklist": "te añadió a la lista negra",
     "follow": "te siguió",
     "notification": "Notificaciones",
     "this_month": "Este mes",
-    "referral": "se unieron con tu enlace de referido, dales la bienvenida!",
+    "referral": "se unió con tu enlace de referido, ¡dale la bienvenida!",
     "account_update": "Tu cuenta o perfil han sido actualizados",
     "account_update_owner_key": "Tu clave de propietario fue cambiada. Si esto no lo hiciste tú, asegura tu cuenta inmediatamente.",
     "account_update_active_key": "Tu clave activa ha cambiado. Si no lo hiciste tú, asegura tu cuenta.",
     "account_update_posting_key": "Tu clave de publicación ha sido cambiada. Si no lo hiciste tú, asegura tu cuenta.",
     "account_update_owner_authority": "{accounts} obtuvo permisos de propietario sobre tu cuenta. Si no fuiste tú, protege tu cuenta de inmediato.",
-    "account_update_active_authority": "Se le ha otorgado a {accounts} autorización activa sobre tu cuenta. Si lo autorizaste tú, revoca dicha autorización.",
+    "account_update_active_authority": "Se le ha otorgado a {accounts} autorización activa sobre tu cuenta. Si no lo autorizaste tú, revoca dicha autorización.",
     "account_update_posting_authority": "{accounts} ahora puede publicar y votar en tu nombre. Si no has autorizado esto, revócalo.",
     "weekly_earnings": "Has ganado ${amount} esta semana{breakdown}",
     "payouts": "Pago recibido: ${amount}",
     "scheduled_published": "post programado publicado",
-    "scheduled_published_title": "Publicación programada",
+    "scheduled_published_title": "Publicación programada publicada",
     "scheduled_published_body": "Tu publicación programada ahora está en vivo, pulsa para verla"
   },
   "recurrent": {
@@ -514,7 +514,7 @@
     "scheduled_for": "Programada para",
     "setting_thumb": "Elegir Miniatura",
     "alert_init_body": "Abrir borrador reciente o Crear nueva publicación",
-    "reward_power_up": "Estacar 100%",
+    "reward_power_up": "Stake 100%",
     "open_gallery": "Abrir galería",
     "open_files": "Elegir de Archivos",
     "clipboard_no_image": "No se encontró imagen en el portapapeles",
@@ -580,7 +580,7 @@
     "label": "Etiqueta",
     "options": "Opciones",
     "limited_tags": "Sólo 10 etiquetas permitidas, remueve algunas",
-    "reward_default": "Estacar 50%",
+    "reward_default": "Stake 50%",
     "limited_firstchar": "Debe empezar con una letra",
     "video": "Vídeo",
     "scheduled_later": "Más tarde",
@@ -621,7 +621,7 @@
     "title": "Obtener Puntos",
     "next": "SIGUIENTE",
     "points_purchase_success": "Compra de puntos exitosa",
-    "confirm_purchase_summary": "Comprando {points} por {username} a {price}",
+    "confirm_purchase_summary": "Comprando {points} para {username} a {price}",
     "confirm_purchase": "Confirmar compra @{username}"
   },
   "leaderboard": {
@@ -903,7 +903,7 @@
     "no_internet": "¡Sin conexión!",
     "clear_alert": "¿Está seguro de que desea eliminar?",
     "success_favorite": "Añadido a favoritos!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "Código PIN no válido, compruébalo e inténtalo de nuevo.",
     "move": "Mover",
     "remind_later": "Recordar Más Tarde",
     "success_subscribe": "¡Suscrito con éxito!",
@@ -991,7 +991,7 @@
     "success": "Conseguido!",
     "something_wrong": "Algo salió mal",
     "clear": "Limpiar",
-    "already_rebloged": "Ya has sido reblogueado!",
+    "already_rebloged": "¡Ya lo has reblogueado!",
     "later": "Más tarde",
     "continue": "Continuar",
     "auth_expired": "Su sesión ha caducado. Por favor verifique su inicio de sesión para confirmar el acceso a su cuenta.",
@@ -1013,7 +1013,7 @@
   },
   "user": {
     "mute": "SILENCIAR / BLOQUEAR",
-    "unmute": "NO SILENCIAR / DESBLOQUEAR",
+    "unmute": "DEJAR DE SILENCIAR / DESBLOQUEAR",
     "unfollow": "Dejar de seguir",
     "add_to_favourites": "AÑADIR A FAVORITOS",
     "remove_from_favourites": "ELIMINAR DE FAVORITOS",
@@ -1140,11 +1140,11 @@
   },
   "refer": {
     "earned": "Puntos ganados",
-    "delegate_hp": "HP Delegando",
+    "delegate_hp": "Delegar HP",
     "empty_text": "Refiera a tus seres queridos hoy y gana puntos gratis",
     "refer_earn": "Referir y Ganar",
     "not_rewarded": "Recompensa de referido pendiente",
-    "rewarded": "Puntos de referencia recompensados",
+    "rewarded": "Puntos de referido otorgados",
     "pending": "Puntos pendientes",
     "refer": "Referir"
   },
@@ -1158,7 +1158,7 @@
     "auth_request_as_current": "{requester} quiere iniciar tu sesión con tu cuenta de Ecency.\n\nSolo se comparten tu nombre de usuario y una prueba de inicio de sesión. Ninguna clave sale de Ecency."
   },
   "payout": {
-    "breakdown": "Intermedio",
+    "breakdown": "Desglose",
     "curation_payout": "Pago de Curación",
     "author_payout": "Pago de Autor",
     "payout_date": "Pago",
@@ -1222,7 +1222,7 @@
   "register": {
     "username": "Elige un nombre de usuario",
     "title_description": "Una cuenta para administrar todo",
-    "form_description": "Al registrarte, estás de acuerdo con nuestros Términos de servicio &amp; Política de privacidad",
+    "form_description": "Al registrarte, estás de acuerdo con nuestros Términos de servicio y Política de privacidad",
     "registering": "Registrando tu cuenta...",
     "title": "Registrarse",
     "button": "Registrarse",
@@ -1235,9 +1235,9 @@
     "validation": {
       "username_exists": "El nombre de usuario ya existe, intenta uno diferente",
       "username_length_error": "La longitud debe estar entre 3 y 16 símbolos",
-      "username_contains_symbols_error": "Sólo debe contener letras, números, símbolos",
+      "username_contains_symbols_error": "Solo debe contener letras, números y guiones",
       "username_no_ascii_first_letter_error": "Debe empezar con una letra",
-      "username_contains_double_hyphens": "No debe contener Signos de Puntuación dobles",
+      "username_contains_double_hyphens": "No debe contener guiones dobles",
       "username_resembles_exchange": "Este nombre de usuario es demasiado similar al de una cuenta de intercambio de criptomonedas y podría confundir a otros. Por favor, elige un nombre más original.",
       "username_restricted_prefix": "No se permiten nombres de usuario que comiencen con «uid» seguido de números, ya que se utilizan habitualmente para suplantar la identidad de otras personas. Por favor, elija un nombre diferente.",
       "username_contains_underscore": "No debe contener subrayado"
@@ -1302,17 +1302,17 @@
     "address_unavailable": "La información de la dirección no está disponible para este activo.",
     "reblog": "Reblogueo",
     "memo_placeholder": "Escribe tus notas aquí",
-    "tokens_cancelUnstake": "Retiro de estaca cancelada",
+    "tokens_cancelUnstake": "Unstake cancelado",
     "last_updated_placeholder": "--:--:--",
     "transfer_to_savings": "A ahorros",
     "tokens_enableDelegation": "Delegación habilitada",
     "low_liquidity": "¡Baja liquidez!",
     "promote": "Promocionar",
     "undelegate_engine": "Retirar delegación",
-    "total_hive_power": "Estaca total",
+    "total_hive_power": "Stake total",
     "checkin_extra_desc": "El uso consistente de la aplicación te otorga más posibilidades de generar puntos, se más activo y gana mucho más.",
-    "transfer_to_vesting": "Estaca",
-    "tokens_unstakeStart": "Comenzado retiro de estaca",
+    "transfer_to_vesting": "Hacer stake",
+    "tokens_unstakeStart": "Unstake iniciado",
     "to": "Para",
     "nftmarket_changePrice": "Precio del pedido cambiado",
     "nft_updatePropertyDefinition": "Definición de la propiedad actualizada para NFT",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token creado",
     "nft_delegate": "NFT Delegado",
     "withdraw_to_saving": "Retirar Ahorros",
-    "checkin_desc": "Estar al tanto regularmente te da 0,25 puntos.",
+    "checkin_desc": "Hacer check-in con regularidad te da 0,25 puntos.",
     "fill_transfer_from_savings": "Ahorros ejecutados",
     "activities": "Actividades",
     "no_activities": "Aún no hay transacciones",
     "activities_failed": "No se pudieron cargar las transacciones. Desliza hacia abajo para reintentar.",
     "tap_update": "Toca para actualizar",
     "mining_lottery": "Lotería ganada",
-    "checkin": "Registrarse",
+    "checkin": "Check-in",
     "tokens_transfer": "Tokens Transferidos",
     "outgoing_transfer_title": "Transferir/Regalar",
     "burned_title": "Uso de IA",
@@ -1358,13 +1358,13 @@
     "monthly_summary": "Resumen mensual",
     "daily_summary": "Resumen diario",
     "current_balance": "Actual",
-    "year_change": "Cambio de año",
-    "year_min": "Año Mínimo",
-    "year_max": "Año Máximo",
+    "year_change": "Variación anual",
+    "year_min": "Mínimo anual",
+    "year_max": "Máximo anual",
     "granularity_yearly": "Anual",
     "granularity_monthly": "Mensual",
     "granularity_daily": "Diariamente",
-    "month_change": "Cambio de mes",
+    "month_change": "Variación mensual",
     "month_min": "Mínimo del mes",
     "month_max": "Máximo del mes",
     "day_change": "Cambio diario",
@@ -1373,7 +1373,7 @@
     "showChart": "Mostrar tabla de precios",
     "hideChart": "Ocultar gráfico de precios",
     "openAnalytics": "Abrir análisis de balance",
-    "tokens_enableStaking": "Estaca Activada",
+    "tokens_enableStaking": "Staking activado",
     "nft_addProperty": "Propiedad añadida a NFT",
     "nft_updateMetadata": "Metadatos NFT actualizados",
     "login_title": "Puntos por iniciar sesión",
@@ -1383,9 +1383,9 @@
     "amount_desc": "Saldo",
     "market_sell": "Tokens vendidos",
     "nft_transferFee": "Tarifa de transferencia NFT",
-    "net_hive_power": "Neto en estaca",
+    "net_hive_power": "Stake neto",
     "delegation": "Delegación",
-    "fill_convert_request": "Convertir ejecutados",
+    "fill_convert_request": "Conversión ejecutada",
     "comment_title": "Puntos por comentar",
     "btc": {
       "buy": "OBTENER BTC",
@@ -1394,7 +1394,7 @@
     },
     "tokens_updatePrecision": "Actualización de precisión de Tokens",
     "tokens_transferOwnership": "Dueño de Token Transferido",
-    "withdraw_vesting": "Retirar de Estaca",
+    "withdraw_vesting": "Unstake",
     "set_withdraw_vesting_route": "Cuentas de Retiro",
     "delegate_engine": "Delegar",
     "market_close": "Orden cerrada",
@@ -1416,7 +1416,7 @@
     "undelegate": "Retirar delegación",
     "pending_requests": "Solicitudes pendientes",
     "checkin_title": "Puntos por latido",
-    "fill_vesting_withdraw": "Retiro de Estaca realizado",
+    "fill_vesting_withdraw": "Unstake realizado",
     "tokens_issue": "Tokens emitidos",
     "tokens_delegate": "Tokens Delegados",
     "nft_addAuthorizedIssuingAccounts": "Cuentas de emisión autorizadas añadidas a NFT",
@@ -1427,12 +1427,12 @@
     "convert": "Convertir",
     "no_activity": "Sin actividad reciente",
     "login_desc": "Cuando inicias sesión en la aplicación por primera vez ganas 100 puntos.",
-    "staked": "En Estaca",
+    "staked": "En stake",
     "hbd": {
       "buy": "OBTENER HBD",
       "title": "HBD"
     },
-    "stake_engine": "Estaca",
+    "stake_engine": "Hacer stake",
     "estimated_balance": "Saldo estimado",
     "withdraw_savings": "Retirar ahorros",
     "open_orders": "Órdenes abiertas",
@@ -1441,17 +1441,17 @@
     "market_buy": "Tokens comprados",
     "tokens_updateMetadata": "Actualizar metadatos de Tokens",
     "login": "Iniciar sesión",
-    "delegate_vesting_shares": "Delegado",
+    "delegate_vesting_shares": "Delegar",
     "ecency_point_transfer": "Transferir",
     "comment": "Comentario",
-    "power_down": "Retirar de Estaca",
+    "power_down": "Unstake",
     "vote_title": "Puntos por votar",
     "nftmarket_buy": "Orden comprada",
     "apr": "APR",
-    "vote_desc": "Al votar das recompensas a otros creadores y muestras tu aprecio, pero también generas de vuelta hasta 0.01 puntos acorde al peso de tu voto.",
+    "vote_desc": "Al votar das recompensas a otros creadores y muestras tu aprecio, y además recuperas hasta 0,01 x el peso de tu voto en puntos.",
     "curation_reward": "Recompensa de curación",
     "nft_updateUrl": "URL NFT actualizada",
-    "unstake_engine": "Retirar de Estaca",
+    "unstake_engine": "Unstake",
     "savinghbd": {
       "title": "Ahorros HBD"
     },
@@ -1482,11 +1482,11 @@
       "title": "HIVE"
     },
     "checkin_extra_title": "Bono de uso",
-    "tokens_unstakeDone": "Tokens no estacados",
+    "tokens_unstakeDone": "Tokens retirados del stake",
     "inflation_issueNewTokens": "Nuevas fichas BEE emitidas",
     "no_selected_assets": "Añadir desde disponible",
     "nftmarket_sell": "Orden listada",
-    "powering_down_hive_power": "Retirando de Estaca ({subValue})",
+    "powering_down_hive_power": "Unstake en curso ({subValue})",
     "referral_desc": "Invita a tus amigos y consigue puntos",
     "nft_updateProductName": "Nombre del producto NFT actualizado",
     "updating": "Actualizando...",
@@ -1506,7 +1506,7 @@
     "referral": "Referido",
     "received_hive_power": "Delegaciones entrantes",
     "nft_enableDelegation": "Delegación habilitada para NFT",
-    "unstake": "Retirar de Estaca",
+    "unstake": "Unstake",
     "steemconnect_title": "Transferencia en Hivesigner",
     "hivepegged_withdraw": "HIVE Retirado",
     "recurrent_transfer": "Transferencia recurrente",
@@ -1514,13 +1514,13 @@
     "delegations_in": "Delegaciones recibidas",
     "withdraw_hive": "Retirar ahorros",
     "reblog_desc": "Comparte una publicación que te guste con tus amigos y gana puntos.",
-    "tokens_stake": "Tokens Estacados",
+    "tokens_stake": "Tokens puestos en stake",
     "community_reward": "Recompensas de comunidad",
-    "scheduled_power_downs": "Retiros de Estaca Programados",
+    "scheduled_power_downs": "Unstakes programados",
     "information": "¿Estás seguro de continuar con la transacción?",
     "incoming_transfer_description": "",
     "transfer_token": "Transferir",
-    "stake": "Estaca",
+    "stake": "Hacer stake",
     "fill_order": "Completar orden",
     "vote_value": "Valor del voto",
     "nft_burn": "NFT Quemado",
@@ -1633,8 +1633,8 @@
     "scan_qr_recipient": "Escanea un código QR del destinatario",
     "schedule": "Programar",
     "select_token": "Seleccionar Token",
-    "powering_down_subheading": "Actualmente, estás retirando de Estaca.",
-    "power_down": "Retirar de Estaca",
+    "powering_down_subheading": "Actualmente estás haciendo unstake.",
+    "power_down": "Unstake",
     "recurrence_placeholder": "Elegir recurrencia",
     "steemconnect_title": "Transferencia en Hivesigner",
     "purchase_estm": "Puntos de compra",
@@ -1656,9 +1656,9 @@
     "confirm": "Confirmar Delegación",
     "estimated_weekly": "Estimado Semanal",
     "review": "REVISIÓN",
-    "transfer_to_vesting": "Estaca",
+    "transfer_to_vesting": "Hacer stake",
     "percent": "Porcentaje",
-    "powering_down": "Retirando de Estaca",
+    "powering_down": "Unstake en curso",
     "invalid_amount": "Cantidad no válida",
     "next": "SIGUIENTE",
     "recurrence": "Recurrencia",
@@ -1689,7 +1689,7 @@
     "memo_placeholder": "Escribe tus notas aquí",
     "amount_select_description": "Introduzca la cantidad dentro del saldo máximo disponible {suffix}",
     "transfer_engine": "Transferir Token",
-    "powering_down_info": "El siguiente apagado es en {days} días, {hp} HIVE",
+    "powering_down_info": "El próximo unstake es en {days} días, {hp} HIVE",
     "convert": "Convertir HBD a HIVE",
     "auto_vests": "Auto Vests",
     "vests": "Vests",
@@ -1699,7 +1699,7 @@
     "percent_information": "Información del porcentaje",
     "account_select_title": "Detalles de Cuenta",
     "username_alert": "¡Error de nombre de usuario!",
-    "convert_desc": "La conversión toma 3.5 días y el precio NO recomendado SI HBD es mayor que $1",
+    "convert_desc": "La conversión tarda 3,5 días y NO se recomienda SI el precio de HBD es superior a $1",
     "delegate_engine": "Delegar Token",
     "confirm_summary_para": "Esto sobrescribirá tu delegación anterior de {prev} HP a este usuario.",
     "points": "Transferir puntos",
@@ -1841,7 +1841,7 @@
     "send": "Enviar propina",
     "currency": "Token",
     "amount": "Cantidad",
-    "send_tip_to": "Soporte @{author}",
+    "send_tip_to": "Apoya a @{author}",
     "invalid_amount": "Por favor, introduzca una cantidad válida",
     "confirm_title": "Confirmar Propina",
     "error": "No se pudo enviar la propina",
@@ -1894,8 +1894,8 @@
     "description": "Esta operación requiere la autoridad {authority}. Elige cómo firmar:",
     "key_placeholder": "Introduzca la clave privada activa o la contraseña maestra",
     "sign_button": "Firmar",
-    "hivesigner_button": "Iniciar Sesión con HiveSigner",
-    "hiveauth_button": "Iniciar sesión con HiveAuth / Llavero",
+    "hivesigner_button": "Firmar con HiveSigner",
+    "hiveauth_button": "Firmar con HiveAuth / Keychain",
     "cancel": "Cancelar",
     "invalid_key": "Clave privada o contraseña inválida",
     "key_mismatch": "La clave no coincide con la autoridad activa de la cuenta",
@@ -1918,7 +1918,7 @@
     "title": "Comartir con...",
     "blog_post": "Artículo de Blog",
     "blog_post_desc": "Crear una entrada de blog completa en el editor",
-    "wave": "Ola",
+    "wave": "Wave",
     "wave_desc": "Compartir una actualización rápida"
   },
   "newsletter": {
@@ -2161,10 +2161,10 @@
       "profile_tab": "Recap"
     },
     "rc_delegation": {
-      "menu_item": "RC DELEGADO",
-      "confirm_title": "RC Delegado",
-      "title": "RC Delegado a @{username}",
-      "intro": "Los créditos de recursos (RC) son lo que una cuenta gasta para votar, comentar, publicar y enviar mensajes. Delegar algunos de los tuyos permite que @{username} haga más. Se firma con tu clave de publicación y puedes cambiarla o eliminarla cuando quieras.",
+      "menu_item": "DELEGAR RC",
+      "confirm_title": "Delegar RC",
+      "title": "Delegar RC a @{username}",
+      "intro": "Los créditos de recursos (RC) son lo que una cuenta gasta para votar, comentar, publicar y enviar. Delegar algunos de los tuyos permite que @{username} haga más. La delegación se firma con tu clave de publicación y puedes cambiarla o eliminarla cuando quieras.",
       "available": "Puedes delegar hasta {amount} mil millones de RC",
       "current": "Delegado a @{username} ahora: {amount} mil millones RC",
       "amount_label": "Cantidad en miles de millones de RC",
@@ -2468,7 +2468,7 @@
         "quests_done": "Misiones completadas",
         "read": "Leer",
         "remove_vote": "Quitar voto",
-        "seek": "Buscar",
+        "seek": "Avanzar o retroceder",
         "select_community": "Seleccionar comunidad",
         "selected_filters": "Filtros seleccionados",
         "the_audio_could_not_be_loaded": "No se pudo cargar el audio.",
@@ -2761,7 +2761,7 @@
       "max_decimals": "Máximo {n, plural, one {# decimal} many {# decimales} other {# decimales}}"
     },
     "trade": {
-      "swap_summary": "{fromAmount} para {toAmount}",
+      "swap_summary": "{fromAmount} por {toAmount}",
       "swap_pending": "Swap pending"
     },
     "recurrent": {
@@ -2792,7 +2792,7 @@
       "replace": "Replace"
     },
     "post_actions": {
-      "already_bookmarked": "Ya está en tus favoritos",
+      "already_bookmarked": "Ya está en tus marcadores",
       "busy": "Espera, hay otra acción en curso",
       "not_a_community_post": "No es una publicación de comunidad.",
       "parent_post_not_found": "Publicación original no encontrada",
@@ -2860,7 +2860,7 @@
       "blog_not_pro": "La membresía Ecency Pro es requerida para reclamar un blog gratis.",
       "blog_unavailable": "El hosting del blog no está disponible en este momento. Inténtalo de nuevo más tarde.",
       "blog_failed": "No se pudo reclamar tu blog. Por favor, inténtalo de nuevo.",
-      "blog_login": "Por favor, regístrate de nuevo para reclamar tu blog."
+      "blog_login": "Vuelve a iniciar sesión para reclamar tu blog."
     },
     "editor": {
       "saving_draft": "Guardando borrador...",
@@ -2892,12 +2892,12 @@
       "could_not_reach_the": "No se pudo conectar con el servidor de HiveAuth. Inténtalo de nuevo.",
       "unexpected_redirect": "El servidor envió una redirección inesperada. No se cambió nada. Inténtalo de nuevo más tarde.",
       "missing_key_hint": "Añádela en Ajustes, Gestionar autoridades (Importar privada), o inicia sesión de nuevo con ella.",
-      "this_key_is_also": "Esta clave también es la clave de propietario de esta cuenta. Ecency no conserva una clave que controle el rol de propietario: da a tus roles activo y de publicación claves propias y luego inicia sesión con ellas.",
+      "this_key_is_also": "Esta clave también es la clave de propietario de esta cuenta. Ecency no conserva una clave que controle el rol de propietario: inicia sesión con HiveSigner o HiveAuth, o da a tus roles activo y de publicación claves propias e inicia sesión con ellas.",
       "this_is_the_owner": "Esta es la clave de propietario. Ecency nunca guarda ni usa la clave de propietario: inicia sesión con tu contraseña maestra o con tu clave de publicación o activa.",
       "this_password_only_matches": "Esta contraseña solo coincide con la clave de propietario de la cuenta. Ecency nunca guarda ni usa la clave de propietario: inicia sesión con tu clave de publicación o activa.",
       "this_key_cannot_sign": "Esta clave no puede firmar sola por la cuenta: la cuenta necesita más de una firma (su peso está por debajo del umbral).",
       "public_key_given": "Esta es tu clave pública. Pega la clave privada (empieza por 5) o tu contraseña maestra.",
-      "memo_key_only": "La clave de notas no se puede usar para iniciar sesión. Usa tu clave de publicación, tu clave activa o tu contraseña maestra.",
+      "memo_key_only": "La clave memo no se puede usar para iniciar sesión. Usa tu clave de publicación, tu clave activa o tu contraseña maestra.",
       "network_message": "Error de red. Comprueba tu conexión e inténtalo de nuevo.",
       "network_error_this_may": "Error de red. Puede que ya se haya completado; reintentar es seguro y no publicará dos veces."
     },
@@ -2961,7 +2961,7 @@
       "not_supported": "Ecency aún no puede firmar esta operación en esta versión.",
       "key_request_refused_title": "Clave de publicación no compartida",
       "key_request_retired": "Una aplicación fuera de Ecency ({scheme}) solicitó tu clave de publicación. Ecency ya no comparte claves con otras aplicaciones: inicie sesión en esa aplicación con HiveSigner o HiveAuth en su lugar.",
-      "key_request_content": "Un enlace en un post, un chat o una página web solicitada por su clave de publicación. Ecency nunca comparte una clave con un enlace de contenido.",
+      "key_request_content": "Un enlace en una publicación, un chat o una página web pidió tu clave de publicación. Ecency nunca comparte una clave con un enlace que venga de un contenido.",
       "grant_title": "Sign in to {app}",
       "grant_message": "{app} wants to sign in as @{username}. It will be able to post, comment and vote for this account through HiveSigner. No key leaves Ecency.",
       "grant_account": "Account",
@@ -3045,7 +3045,7 @@
       "set_backup": "Establece un PIN como respaldo del desbloqueo biométrico",
       "biometric_on_notice": "El bloqueo por PIN está activado. Desbloquea con biometría o con tu PIN.",
       "offer_title": "Desbloquear con biometría",
-      "offer_body": "Abre Ecency con tu cara o huella. También estableciste un PIN, que desbloquea la aplicación cuando la biometría no está disponible.",
+      "offer_body": "Abre Ecency con tu cara o huella. También estableces un PIN, que desbloquea la aplicación cuando la biometría no está disponible.",
       "offer_use": "Usar biometría",
       "offer_use_pin": "Usar PIN en su lugar"
     },
@@ -3054,7 +3054,7 @@
       "role_owner": "propietario",
       "role_active": "activa",
       "role_posting": "publicación",
-      "role_memo": "notas"
+      "role_memo": "memo"
     },
     "editor_extras": {
       "short_reply_hint": "Las respuestas de 25 caracteres o menos no ganan puntos (los enlaces no cuentan)",
@@ -3106,7 +3106,7 @@
       "category_transfers": "Transferencias",
       "category_market": "Órdenes de mercado",
       "category_interest": "Intereses",
-      "category_stake": "Operaciones de estaca",
+      "category_stake": "Operaciones de stake",
       "category_rewards": "Recompensas",
       "point_type_checkin": "Latidos",
       "point_type_login": "Inicio de sesión",
@@ -3124,7 +3124,7 @@
     },
     "profile_wallet": {
       "hive": "Hive",
-      "next_power_down": "La próxima retirada de estaca es en {hours, plural, one {# hora} many {# horas} other {# horas}}",
+      "next_power_down": "El próximo unstake es en {hours, plural, one {# hora} many {# horas} other {# horas}}",
       "account_not_found": "Cuenta no encontrada"
     },
     "wave_compose": {
@@ -3179,12 +3179,12 @@
       "cannot_transfer": "enviar transferencias o cambiar ajustes de la cuenta",
       "missing_roles": "Tu contraseña ya no coincide con la clave {missing} de @{account}: se cambió en la cuenta desde que se estableció la contraseña. Guardada en este dispositivo: la clave {kept}. Hasta que añadas la clave {missing} en {manageKeys} (Importar privada), esta aplicación no puede {cannot} con las claves de @{account}.",
       "owner_key_not_kept_title": "Clave no guardada",
-      "owner_key_not_kept": "La clave de @{account} también es su clave propietaria, por lo que la aplicación no la guarda. Inicia sesión con HiveSigner o HiveAuth, o da sus propias claves a los roles activos y publicaciones.",
+      "owner_key_not_kept": "La clave de @{account} también es su clave de propietario, por lo que la aplicación no la guarda. Inicia sesión con HiveSigner o HiveAuth, o da claves propias a los roles de publicación y activo.",
       "not_imported_title": "Iniciar sesión de nuevo como @{account}",
       "not_imported": "Ecency no pudo traer @{account} de la versión anterior de la aplicación: No se almacenó ninguna clave que pudiera usar. Inicia sesión de nuevo para usar @{account} aquí."
     },
     "dapp_browser": {
-      "lasting_permission": "Esto da permiso duradero a {app} para publicar, votar y comentar como tú cuenta.",
+      "lasting_permission": "Esto da a {app} permiso duradero para publicar, votar y comentar en tu nombre.",
       "message_from": "Mensaje de {host}",
       "home_title": "Inicio",
       "loading_title": "Cargando...",
@@ -3225,7 +3225,7 @@
       "delete_replies": "Esto no se puede eliminar porque tiene respuestas.",
       "title_too_long": "El título es demasiado largo para Hive: 255 bytes como máximo, y el emoji y muchas letras toman 2 a 4 bytes cada uno. Acortarlo y vuelve a publicar.",
       "title_bytes": "El título es demasiado largo para Hive: {size} bytes, se permite como máximo {max}. Los emoji y muchas letras toman de 2 a 4 bytes cada uno; acórtalo y vuelve a publicar.",
-      "body_empty": "El mensaje está vacío. Escribe algo y pública de nuevo.",
+      "body_empty": "La publicación está vacía. Escribe algo y publícala de nuevo.",
       "not_utf8": "El texto contiene un carácter que Hive no puede almacenar, generalmente un emoji dañado o un símbolo copiado de otro sitio. Elimínelo e inténtelo de nuevo.",
       "invalid_json": "Hive rechazó los detalles de la publicación (etiquetas, enlaces o imágenes) por considerarlos inválidos. Inténtalo de nuevo y, si el problema persiste, envíanos el código de error.",
       "beneficiaries_refused": "Hive rechazó la lista de beneficiarios. Verifique las cuentas que contiene e inténtelo de nuevo.",
@@ -3243,7 +3243,7 @@
       "hive_signer_expired": "Tu sesión de HiveSigner ha caducado o ha sido revocada. Inicia sesión de nuevo con HiveSigner e inténtalo otra vez.",
       "wallet_refused": "Tu aplicación de billetera rechazó esto: {reason}",
       "refused_with": "La red Hive rechazó esto: {reason}",
-      "too_large": "Este archivo es demasiado grande para publicarlo: {size} KB, y Hive permite un máximo de {max} KB. Redúzcalo e inténtelo de nuevo."
+      "too_large": "Esto es demasiado grande para publicarlo: {size} KB, y Hive permite un máximo de {max} KB. Acórtalo e inténtalo de nuevo."
     },
     "broadcast_errors": {
       "network_error_please_check": "Error de red. Comprueba tu conexión e inténtalo de nuevo.",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Demasiados envíos anteriores aún se están comprobando con la red. Espera a que se confirmen antes de enviar más.",
-      "check_later": "La red no lo confirmó a tiempo. Comprueba tu cartera o el historial antes de volver a enviarlo; la aplicación lo comprobará de nuevo en su próximo inicio.",
+      "check_later": "La red no lo confirmó a tiempo. Comprueba tu cartera o el historial antes de volver a enviarlo; la aplicación sigue comprobándolo.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,15 +3487,15 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "Has creado {count, plural, one {# publicación} many {# publicación} other {# publicación}} este mes. ¡Sigue así!",
-        "checkin": "Has comprobado {count, plural, one {# día} many {# día} other {# día}} esta semana. ¡Sigue así!",
+        "monthly_posts": "Has creado {count, plural, one {# publicación} many {# publicaciones} other {# publicaciones}} este mes. ¡Sigue así!",
+        "checkin": "Has hecho check-in {count, plural, one {# día} many {# días} other {# días}} esta semana. ¡Sigue así!",
         "tags_bundle": "{count, plural, one {# publicación nueva} many {# publicaciones nuevas} other {# publicaciones nuevas}} en #{tag}"
       },
       "pincode": {
-        "attempts_postfix": "{count, plural, one {# intento(s) fallidos} many {# intento(s) fallidos} other {# intento(s) fallidos}}"
+        "attempts_postfix": "{count, plural, one {# intento fallido} many {# intentos fallidos} other {# intentos fallidos}}"
       },
       "perks": {
-        "streak": "Racha de {n} días"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
         "age_limit": "• Solo se permiten cuentas mayores a {days, plural, one {# día} other {# días}}",
@@ -3503,13 +3503,13 @@
       },
       "recurrent": {
         "remaining_executions": "{executions, plural, one {Queda # transferencia} other {Quedan # transferencias}}",
-        "schedule_summary": "{executions, plural, one {# transferencia} other {# transferencias}}, {hours, plural, =24 {cada día} =168 {cada semana} one {cada hora} other {cada # horas}}"
+        "schedule_summary": "{executions, plural, one {# transferencia} many {# transferencias} other {# transferencias}}, {hours, plural, =24 {cada día} =168 {cada semana} =731 {cada mes} one {cada hora} many {cada # horas} other {cada # horas}}"
       },
       "editor": {
         "short_content_hint": "Demasiado corto para ganar puntos ({n, plural, one {# carácter} many {# caracteres} other {# caracteres}} o menos, sin contar enlaces)"
       },
       "chats": {
-        "people_joined": "{count} personas se unieron",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "en unos {count, plural, one {# minuto} many {# minutos} other {# minutos}}",
         "ban-remaining-hours": "en unas {count, plural, one {# hora} many {# horas} other {# horas}}",
         "ban-remaining-days": "en unos {count, plural, one {# día} many {# días} other {# días}}"
@@ -3522,7 +3522,7 @@
       },
       "ai_assist": {
         "min_chars": "Mínimo {count, plural, one {# carácter} other {# caracteres}}",
-        "chars_remaining": "{count} caracteres restantes"
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Puedes seleccionar hasta {count, plural, one {# imagen} many {# imágenes} other {# imágenes}} a la vez"
@@ -3532,7 +3532,7 @@
         "rate": "{n} puntos por {s, plural, one {# segundo} many {# segundos} other {# segundos}}"
       },
       "transfer": {
-        "powering_down_info": "El próximo apagado es en {days, plural, one {# día} other {# días}}, {hp} HIVE"
+        "powering_down_info": "El próximo unstake es en {days, plural, one {# día} many {# días} other {# días}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Entre {min} y {max, plural, one {# carácter} many {# caracteres} other {# caracteres}}"

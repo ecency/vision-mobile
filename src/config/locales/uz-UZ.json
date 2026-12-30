@@ -177,17 +177,17 @@
     "title": "Qayta blog haqida ma'lumot"
   },
   "pincode": {
-    "set_new": "Set new pin",
+    "set_new": "Yangi PIN o‘rnatish",
     "attempts_postfix": "muvaffaqiyatsiz urinish(lar)",
     "message_reset_warning": "Keyingi muvaffaqiyatsiz urinishda foydalanuvchi ma'lumotlari o'chib ketadi",
     "forgot_text": "Esimdan chiqdi...",
     "write_again": "Yana yozing",
     "pin_not_matched": "PIN kodlar bir-biriga mos kelmadi. Qaytadan kiriting.",
     "biometric_desc": "Davom etish uchun qurilma skaneri yordamida barmoq izingizni skanerlang",
-    "enter_text": "Enter pin to unlock"
+    "enter_text": "Qulfni ochish uchun PIN kodni kiriting"
   },
   "community": {
-    "muted": "O'chirilgan",
+    "muted": "Ovozsiz qilingan",
     "payout": "To'lov",
     "details": "Tafsilotlar",
     "community": "guruh",
@@ -250,7 +250,7 @@
     "copy": "linkni nusxalash",
     "copy-text": "matnni nusxalash",
     "open-thread": "muhokamani ochish",
-    "unpin-community": "Guruhdan olish",
+    "unpin-community": "Guruhdagi qadashni bekor qilish",
     "mute-post": "Postni ovozsiz qilish",
     "unmute-post": "Postni ovozsizlikdan chiqarish",
     "mute": "Ovozsiz qilish / Bloklash",
@@ -260,7 +260,7 @@
     "delete-post": "O'chirish",
     "share": "bo‘lishish",
     "edit-history": "Tarixni Tahrirlash",
-    "unpin-blog": "Blogdan olish",
+    "unpin-blog": "Blogdagi qadashni bekor qilish",
     "report": "xabar berish",
     "reply": "javob berish",
     "bookmarks": "saqlanganlarga qo'shish",
@@ -329,7 +329,7 @@
     "trending": "Mashhur",
     "scroll_top": "Yuqoriga aylantiring",
     "popup_postfix": "Nashr qilingan",
-    "top": "Trendda",
+    "top": "Eng yaxshi",
     "posts": "Post",
     "blog": "Blog",
     "communities": "Guruhlar",
@@ -431,7 +431,7 @@
       "weekly_earnings": "Haftalik daromad"
     },
     "this_week": "Shu hafta",
-    "reblog": "qayta bloglandi",
+    "reblog": "qayta blogladi",
     "unfollow": "sizni kuzatishni to'xtatdi",
     "epoint": "Ballar",
     "reply_body": "Suhbatni davom ettirish uchun bosing...",
@@ -442,10 +442,10 @@
     "reblogs": "Qayta bloglanganlar",
     "bookmarks": "xatcho'pga olingan kontentga javob berdi",
     "noactivity": "Hech narsa mavjud emas",
-    "transfer": "uzatildi",
+    "transfer": "o‘tkazdi",
     "reply_on": "Yangi javob",
     "leaderboard_title": "Eng aktiv foydalanuvchilar",
-    "delegations": "delegatsiyalandi",
+    "delegations": "delegatsiya qildi",
     "reply": "javob berdi",
     "older_then": "O'tgan oy va undan eski",
     "leaderboard": "Sardorlar ro'yhati",
@@ -454,7 +454,7 @@
     "rvotes": "Ovozlar",
     "follows": "Kuzatishlar",
     "checkin": "Siz bu hafta {count} kun{suffix} belgilab o'tdingiz. Shu zaylda davom eting!",
-    "mention_on": "Yangi eslatma",
+    "mention_on": "Yangi tilga olish",
     "yesterday": "Kecha",
     "mention": "eslatib o'tdi",
     "favorites": "yangi post yaratdi",
@@ -465,10 +465,10 @@
     "spin": "Ko'proq ball ishlash vaqti",
     "last_week": "O'tgan hafta",
     "recent": "Yaqinda",
-    "ignore": "sizni rad etdi",
+    "ignore": "sizni e'tiborsiz qoldirdi",
     "blacklist": "sizni qora ro‘yxatga qo‘shdi",
     "follow": "sizni kuzatdi",
-    "notification": "E'lonlar",
+    "notification": "Bildirishnomalar",
     "this_month": "Shu Oy",
     "referral": "sizning taklif ssilkangiz orqali qo'shildi, uni kutib oling",
     "account_update": "Hisobingiz yoki profilingiz yangilandi",
@@ -568,7 +568,7 @@
     "alert_pub_body": "Aminmisiz?",
     "insert_link": "Ssilka Kiritish",
     "community_selected": "Hamjamiyat tanlandi",
-    "draft_save_fail": "Qoralamaga Saqlandi",
+    "draft_save_fail": "Qoralamani saqlab bo‘lmadi",
     "scheduled_immediate": "Darhol",
     "preview": "Ko'rish",
     "limited_lastchar": "Teg harf yoki raqam bilan tugashi kerak",
@@ -899,14 +899,14 @@
     "not_logged_in": "Iltimos avval tizimga kiring",
     "pin_not_set": "PIN o'rnatilmagan",
     "connection_issues": "Serverga ulanish imkonsiz, ulanishingizni tekshiring va qaytadan urinib ko‘ring.",
-    "success_mute": "Muvaffaqiyatli o'chirish!",
+    "success_mute": "Muvaffaqiyatli ovozsiz qilindi!",
     "no_internet": "Ulanish yo'q!",
     "clear_alert": "Haqiqatan ham o'chirmoqchimisiz?",
     "success_favorite": "Sevimlilarga qo'shildi!",
-    "invalid_pincode": "Invalid pin code, please check and try again.",
+    "invalid_pincode": "PIN kod noto‘g‘ri, tekshiring va qayta urinib ko‘ring.",
     "move": "Ko‘chirish",
     "remind_later": "Keyinroq eslatish",
-    "success_subscribe": "Muvaffaqiyatli obuna bo'ling!",
+    "success_subscribe": "Muvaffaqiyatli obuna bo‘lindi!",
     "payloadTooLarge": "Fayl hajmi juda katta, oʻlchamini oʻzgartiring yoki kichikroq rasmni yuklang",
     "too_many_images": "Bir vaqtda ko‘pi bilan {count} ta rasm tanlashingiz mumkin",
     "fail_follow": "Obuna boʻlmadi!",
@@ -961,7 +961,7 @@
     "invalid_response": "So‘rovni amalga oshirib bo‘lmadi, keyinroq qayta urinib ko‘ring.",
     "permission_denied": "Ruxsat berilmadi",
     "permission_text": "Iltimos, telefon sozlamalariga o'ting va Ecency ilovasiga berilgan ruxsatlarini o'zgartiring.",
-    "remove_alert": "Are you sure want to remove?",
+    "remove_alert": "Haqiqatan ham olib tashlamoqchimisiz?",
     "wallet_updating": "Hamyonni yangilash davom etmoqda, yangilash tugallangach, qayta urinib ko‘ring",
     "open_settings": "Sozlamalarni ochish",
     "notice": "Diqqat!",
@@ -978,11 +978,11 @@
     "fail_subscribe": "Obuna boʻlmadi!",
     "claim_failed": "Mukofotlarni olib bo‘lmadi, {message}",
     "success_follow": "Muvaffaqiyatli obuna!",
-    "success_unmute": "Muvaffaqiyatli yoqish!",
+    "success_unmute": "Ovozsizlikdan muvaffaqiyatli chiqarildi!",
     "remove_all_alert": "Tanlangan barcha elementlarni olib tashlamoqchimisiz?",
-    "success_rebloged": "Rebloged!",
+    "success_rebloged": "Qayta bloglandi!",
     "success_reblog_deleted": "Qayta nashr olib tashlandi!",
-    "removed": "O'chirish",
+    "removed": "Olib tashlandi",
     "copied": "Nusxalandi!",
     "google_play_version": "Qurilmangizda Google Playning eski versiyasi bor. Iltimos, Google Play xizmatlarini yangilang va qaytadan urinib ko'ring!",
     "connection_fail": "Ulanishda xatolik yuz berdi!",
@@ -1006,14 +1006,14 @@
     "auth_method_hivesigner": "HiveSigner",
     "warning": "Ogohlantirish",
     "success_unfollow": "Kuzatishdan to'xtatildi!",
-    "move_question": "Haqiqatan ham qoralamalarga oʻtmoqchimisiz?"
+    "move_question": "Haqiqatan ham qoralamalarga ko‘chirmoqchimisiz?"
   },
   "account_list": {
     "title": "Foydalanuvchilar"
   },
   "user": {
-    "mute": "O'CHIRISH/BLOKLASH",
-    "unmute": "YOQISH/BLOKDAN OCHISH",
+    "mute": "OVOZSIZ QILISH / BLOKLASH",
+    "unmute": "OVOZSIZLIKDAN CHIQARISH / BLOKDAN CHIQARISH",
     "unfollow": "Kuzatishni to'xtatish",
     "add_to_favourites": "SEVIMLILARGA QO'SHISH",
     "remove_from_favourites": "SEVIMLILARDAN O'CHIRISH",
@@ -1041,7 +1041,7 @@
     "pending": "Kutilmoqda"
   },
   "report": {
-    "confirm_report_title": "Xabarni tasdiqlash!",
+    "confirm_report_title": "Shikoyatni tasdiqlang!",
     "added": "Nomaqbul kontent haqida xabar berilgan",
     "failed": "Kontent haqida shikoyat qilib bo‘lmadi",
     "confirm_report_body": "Haqiqatan ham xabar berishni xohlaysizmi?"
@@ -1117,8 +1117,8 @@
     "reblog_alert": "Qayta nashr qilmoqchimisiz?",
     "posted_by": "{appname} orqali {username} tomonidan joylandi ",
     "save_to_local": "Qurilmaga yuklab oling",
-    "muted": "Qoidabuzarlik tufayli kontent o‘chirilgan",
-    "community_muted": "Hamjamiyat qoidalarini buzgani uchun kontent o‘chirilgan",
+    "muted": "Qoidabuzarlik tufayli kontent yashirilgan",
+    "community_muted": "Hamjamiyat qoidalarini buzgani uchun kontent yashirilgan",
     "muted_low_reputation": "Obro‘si past hisobdan kontent",
     "muted_downvoted": "Foydalanuvchilar qarshi ovoz bergan kontent",
     "muted_low_trust": "Tasdiqlanmagan tashqi havolali past obro‘li hisob",
@@ -1143,7 +1143,7 @@
     "delegate_hp": "HPni delegatsiyalash",
     "empty_text": "Hoziroq yaqinlaringizga taklif qiling va bepul ball oling",
     "refer_earn": "Taklif qiling & Daromad oling",
-    "not_rewarded": "Taklif mukofoti",
+    "not_rewarded": "Taklif mukofoti kutilmoqda",
     "rewarded": "Taklif qilganlik uchun mukofot",
     "pending": "Kutilayotgan ballar",
     "refer": "Taklif qilish"
@@ -1184,7 +1184,7 @@
     "multi_array_ops_alert": "Amal Ecency tomonidan qo‘llab-quvvatlanmaydi",
     "invalid_op": "Noto‘g‘ri amal ma’lumotlari",
     "transaction_failed": "Tranzaksiya amalga oshmadi!",
-    "unsupported_alert_title": "Noto'g'ri URL!",
+    "unsupported_alert_title": "Qo‘llab-quvvatlanmaydigan URL!",
     "cancel": "Bekor qilish",
     "confirmTransaction": "Tranzaksiyani tasdiqlash",
     "invalid_amount_desc": "To‘g‘ri formatda haqiqiy miqdor kiriting",
@@ -1222,7 +1222,7 @@
   "register": {
     "username": "Foydalanuvchi nomini tanlang",
     "title_description": "Hamma narsani boshqarish uchun bitta akkaunt",
-    "form_description": "Tizimga kirish orqali siz Xizmat shartlari va Maxfiylik siyosatimizga rozilik bildirasiz.",
+    "form_description": "Ro‘yxatdan o‘tish orqali siz Xizmat shartlari va Maxfiylik siyosatimizga rozilik bildirasiz.",
     "registering": "Hisobingiz ro‘yxatdan o‘tkazilmoqda...",
     "title": "Ro‘yxatdan o‘tish",
     "button": "Ro‘yxatdan o‘tish",
@@ -1313,7 +1313,7 @@
     "checkin_extra_desc": "Ilovadan doimiy foydalanish sizga ko'proq ball to'plash, faolroq bo'lish va ko'proq pul ishlash uchun qo'shimcha imkoniyatlar beradi.",
     "transfer_to_vesting": "Staking",
     "tokens_unstakeStart": "Staking yechish boshlandi",
-    "to": "Ga",
+    "to": "Kimga",
     "nftmarket_changePrice": "Buyurtma narxi o‘zgartirildi",
     "nft_updatePropertyDefinition": "NFT uchun xususiyat ta’rifi yangilandi",
     "estimated_amount": "Ovoz kuchi",
@@ -1322,14 +1322,14 @@
     "tokens_create": "Token yaratildi",
     "nft_delegate": "NFT delegatsiya qilindi",
     "withdraw_to_saving": "J'amg'armadan yechib olish",
-    "checkin_desc": "Doimiy aktiv bo'lish sizga 0.25 ball beradi.",
-    "fill_transfer_from_savings": "Jamg'arma Saqlandi",
+    "checkin_desc": "Muntazam check-in sizga 0.25 ball beradi.",
+    "fill_transfer_from_savings": "Jamg‘armadan yechib olish bajarildi",
     "activities": "Faoliyatlar",
     "no_activities": "Hozircha tranzaksiyalar yo‘q",
     "activities_failed": "Tranzaksiyalar yuklanmadi. Qayta urinish uchun pastga torting.",
     "tap_update": "Yangilash uchun bosing",
     "mining_lottery": "Lotereya yutildi",
-    "checkin": "Kirish",
+    "checkin": "Check-in",
     "tokens_transfer": "Tokenlar o‘tkazildi",
     "outgoing_transfer_title": "O‘tkazma/Sovg‘a",
     "burned_title": "Sun‘iy intellekt ishlatilishi",
@@ -1376,7 +1376,7 @@
     "tokens_enableStaking": "Staking yoqildi",
     "nft_addProperty": "NFT’ga xususiyat qo‘shildi",
     "nft_updateMetadata": "NFT metama’lumotlari yangilandi",
-    "login_title": "Ro'yxatdan o'tish uchun ball",
+    "login_title": "Kirish uchun ball",
     "last_updated": "{datetime} da yangilandi",
     "estimated_value": "Taxminiy qiymat",
     "nftmarket_cancel": "Buyurtma bekor qilindi",
@@ -1405,7 +1405,7 @@
     },
     "post_desc": "Doimiy post yaratish orqali siz ballarga ega bo'lasiz. Har bir post uchun 15 ball.",
     "nft_undelegate": "NFT uchun delegatsiyani bekor qilish boshlandi",
-    "escrow_dispute": "Depozit bahsi",
+    "escrow_dispute": "Depozit nizosi",
     "market_expire": "Buyurtma muddati tugadi",
     "boost": "Boost",
     "dropdown_transfer": "O‘tkazma",
@@ -1425,7 +1425,7 @@
     "post": "Post",
     "change": "O'zgartirish",
     "convert": "Konvertatsiya qilish",
-    "no_activity": "Hech narsa mavjud emas",
+    "no_activity": "Yaqinda faoliyat bo‘lmagan",
     "login_desc": "Ilovaga birinchi marta kirganingizda 100 ball olasiz.",
     "staked": "Staking qilingan",
     "hbd": {
@@ -1435,7 +1435,7 @@
     "stake_engine": "Staking",
     "estimated_balance": "Taxminiy balans",
     "withdraw_savings": "J'amg'armadan yechib olish",
-    "open_orders": "Buyurtmalarni ochish",
+    "open_orders": "Ochiq buyurtmalar",
     "nft_issue": "NFT chiqarildi",
     "amount": "Miqdor",
     "market_buy": "Tokenlar sotib olindi",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "O'tkazma",
     "stake": "Staking",
-    "fill_order": "Buyurtmani to'ldirish",
+    "fill_order": "Buyurtma bajarildi",
     "vote_value": "Ovoz kuchi",
     "nft_burn": "NFT yoqib yuborildi",
     "delegated_hive_power": "Chiquvchi delegatsiyalar",
@@ -1650,7 +1650,7 @@
     "amount_hp": "Miqdori (HP)",
     "information": "Tranzaksiya davom etsinmi?",
     "to_placeholder": "Foydalanuvchi nomi",
-    "from": "Dan",
+    "from": "Kimdan",
     "transfer_token": "O'tkazma",
     "confirm_summary": "@{delegatee} dan @{delegator} ga {hp} HP ({vests} VESTS) delegatsiyalash ",
     "confirm": "Delegatsiyani Tasdiqlash",
@@ -1665,14 +1665,14 @@
     "amount_information": "Miqdorni belgilash uchun slayderni torting",
     "username_alert_detail": "Iltimos, boshqa foydalanuvchi nomini tanlang",
     "incoming_funds": "Kiruvchi mablag'lar",
-    "withdraw_accounts": "Yechib olish foydalanuchilari",
+    "withdraw_accounts": "Yechib olish hisoblari",
     "save": "SAQLASH",
     "address_view": "Manzilni ko‘rish",
     "withdraw_to_saving": "J'amg'armadan yechib olish",
     "power_down_amount_subhead": "Power Down qilish uchun Hive Power miqdorini kiriting",
     "destination_accounts": "Qabul qiluvchi akkauntlar",
     "invalid_amount_desc": "Yaroqli miqdorni kiriting",
-    "to": "Ga",
+    "to": "Kimga",
     "sc_power_down_error": "Hivesigner orqali kirish uchun bu xususiyat hali amalga oshirilmagan",
     "power_down_amount_head": "Yechib olish summasi",
     "memo": "Eslatma",
@@ -1680,7 +1680,7 @@
     "delete_recurrent_transfer": "Takroriy o'tkazmani o'chirish ",
     "withdraw_hbd": "Hive Dollarn yechib olish",
     "executions_placeholder": "Takrorlar soni",
-    "already_delegated": "Allaqachon ga delegatsiyalangan ",
+    "already_delegated": "Allaqachon delegatsiya qilingan: ",
     "delegat_detail_head": "Delegatsiya tafsilotlari",
     "new_amount": "Yangi miqdor",
     "account_select_description": "Mablag'larga oid amallar qaytarib bo'lmaydi, foydalanuvchi nomi to'g'riligiga ishonch hosil qiling",
@@ -1760,7 +1760,7 @@
       "tags": "Teglar",
       "reblog": "Qayta bloglash",
       "favorite": "Sevimlilar",
-      "mention": "Eslatma",
+      "mention": "Tilga olish",
       "delegations": "Delegatsiyalar",
       "transfers": "O'tkazmalar",
       "vote": "Ovoz berish",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth serveriga ulanib bo‘lmadi. Qayta urinib ko‘ring.",
       "unexpected_redirect": "Server kutilmagan yo‘naltirish yubordi. Hech narsa o‘zgarmadi. Keyinroq qayta urinib ko‘ring.",
       "missing_key_hint": "Uni Sozlamalar, Vakolatlarni boshqarish (Maxfiy kalitni import qilish) bo‘limida qo‘shing yoki u bilan qayta tizimga kiring.",
-      "this_key_is_also": "Bu kalit shu bilan birga hisobning egasi kaliti. Ecency egasi rolini boshqaradigan kalitni saqlamaydi: faol va posting rollariga o‘z kalitlaringizni bering, so‘ng ular bilan tizimga kiring.",
+      "this_key_is_also": "Bu kalit shu bilan birga hisobning egasi kaliti. Ecency egasi rolini boshqaradigan kalitni saqlamaydi: HiveSigner yoki HiveAuth orqali tizimga kiring yoki faol va posting rollariga alohida kalitlar berib, ular bilan tizimga kiring.",
       "this_is_the_owner": "Bu egasi kaliti. Ecency egasi kalitini hech qachon saqlamaydi yoki ishlatmaydi: asosiy parol bilan yoki posting yoki faol kalit bilan tizimga kiring.",
       "this_password_only_matches": "Bu parol faqat hisobning egasi kaliti bilan mos keladi. Ecency egasi kalitini hech qachon saqlamaydi yoki ishlatmaydi: posting yoki faol kalit bilan tizimga kiring.",
       "this_key_cannot_sign": "Bu kalit hisob uchun yolg‘iz imzolay olmaydi: hisobga bir nechta imzo kerak (uning og‘irligi chegaradan past).",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "Oldingi ko‘p yuborishlar hali tarmoq bilan tekshirilmoqda. Ko‘proq yuborishdan oldin ularning tasdiqlanishini kuting.",
-      "check_later": "Tarmoq buni o‘z vaqtida tasdiqlamadi. Qayta yuborishdan oldin hamyon yoki tarixni tekshiring; ilova keyingi ishga tushganda yana tekshiradi.",
+      "check_later": "Tarmoq buni o‘z vaqtida tasdiqlamadi. Qayta yuborishdan oldin hamyon yoki tarixni tekshiring; ilova tekshirishda davom etadi.",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# muvaffaqiyatsiz urinish(lar)} other {# muvaffaqiyatsiz urinish(lar)}}"
       },
       "perks": {
-        "streak": "{n} kunlik seriya"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Faqat {days} kundan eski hisoblar uchun ruxsat berilgan",
-        "max_choices": "• Siz {choices} tagacha variant tanlashingiz mumkin"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "Qolgan {executions} ta o'tkazma",
-        "schedule_summary": "{executions} ta o‘tkazma, har biri har {hours} soatda"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, one {# ta o‘tkazma} other {# ta o‘tkazma}}, {hours, plural, =24 {har kuni} =168 {har hafta} =731 {har oyda} one {har soatda} other {har # soatda}}"
       },
       "editor": {
         "short_content_hint": "Points ishlash uchun juda qisqa ({n, plural, one {# ta belgi} other {# ta belgi}} yoki undan kam, havolalar hisobga olinmaydi)"
       },
       "chats": {
-        "people_joined": "{count} kishi qo'shildi",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "taxminan {count, plural, one {# daqiqadan} other {# daqiqadan}} keyin",
         "ban-remaining-hours": "taxminan {count, plural, one {# soatdan} other {# soatdan}} keyin",
         "ban-remaining-days": "taxminan {count, plural, one {# kundan} other {# kundan}} keyin"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Kamida {count} ta belgi talab qilinadi",
-        "chars_remaining": "{count} ta belgi qoldi"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Bir vaqtda ko‘pi bilan {count, plural, one {# ta rasm} other {# ta rasm}} tanlashingiz mumkin"
@@ -3532,7 +3532,7 @@
         "rate": "{s, plural, one {# soniya} other {# soniya}} uchun {n} Points"
       },
       "transfer": {
-        "powering_down_info": "Keyingi staking bekor qilish {days} kundan keyin, {hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} va {max, plural, one {# belgi} other {# belgi}} orasida"

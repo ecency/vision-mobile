@@ -329,7 +329,7 @@
     "trending": "热门",
     "scroll_top": "回到顶部",
     "popup_postfix": "已发布",
-    "top": "顶部",
+    "top": "最佳",
     "posts": "文章",
     "blog": "博客",
     "communities": "社区",
@@ -456,7 +456,7 @@
     "checkin": "你本周签到了 {count} 天{suffix}。继续加油！",
     "mention_on": "有人@您",
     "yesterday": "昨天",
-    "mention": "被提及，在",
+    "mention": "提及了您，在",
     "favorites": "发布了新帖子",
     "tags": "在 #{tag} 发布了帖子",
     "tags_bundle": "#{tag} 有 {count} 条新帖子",
@@ -741,7 +741,7 @@
   },
   "free_estm": {
     "timer_text": "下次转盘抽奖机会出现在",
-    "button": "赢取转盘抽奖",
+    "button": "转盘赢奖",
     "get_spin": "5 个 转盘抽奖机会",
     "spin_right": "转盘抽奖机会还剩",
     "title": "免费积分"
@@ -1159,7 +1159,7 @@
   },
   "payout": {
     "breakdown": "明细",
-    "curation_payout": "审查收益",
+    "curation_payout": "策展收益",
     "author_payout": "作者收益",
     "payout_date": "收益",
     "max_accepted": "最高接受",
@@ -1310,7 +1310,7 @@
     "promote": "推广",
     "undelegate_engine": "取消委托",
     "total_hive_power": "总质押",
-    "checkin_extra_desc": "持续使用 eSteem 应用，您就有额外机会获得更多的 esteem 点数(ESTM)，越活跃，赚得越多。",
+    "checkin_extra_desc": "持续使用应用，您就有额外机会获得更多 Points，越活跃，赚得越多。",
     "transfer_to_vesting": "质押",
     "tokens_unstakeStart": "已开始解除质押",
     "to": "至",
@@ -1322,7 +1322,7 @@
     "tokens_create": "代币已创建",
     "nft_delegate": "NFT 已委托",
     "withdraw_to_saving": "提现到储蓄",
-    "checkin_desc": "定时签到奖励您 0.25 个 esteem 点数(ESTM)。",
+    "checkin_desc": "定时签到奖励您 0.25 个 Points。",
     "fill_transfer_from_savings": "储蓄已执行",
     "activities": "动态",
     "no_activities": "暂无交易",
@@ -1403,7 +1403,7 @@
     "savinghive": {
       "title": "Hive 转入储蓄户口"
     },
-    "post_desc": "您可以通过定期发布来赚取点数。定期发布,奖励您多达 15 个 ESTEEM 点数(ESTM)。",
+    "post_desc": "您可以通过定期发布来赚取 Points。发布帖子最多奖励您 15 个 Points。",
     "nft_undelegate": "已开始 NFT 取消委托",
     "escrow_dispute": "托管争议",
     "market_expire": "订单已过期",
@@ -1426,7 +1426,7 @@
     "change": "变化",
     "convert": "转换",
     "no_activity": "近期无活动",
-    "login_desc": "当您首次登录 esteem 应用程序时，您能赚取100 个esteem 点数(ESTM)。",
+    "login_desc": "当您首次登录应用时，您能赚取 100 个 Points。",
     "staked": "已质押",
     "hbd": {
       "buy": "获取 HBD",
@@ -1448,7 +1448,7 @@
     "vote_title": "投票的点数",
     "nftmarket_buy": "订单已买入",
     "apr": "年化收益率",
-    "vote_desc": "通过投票，您给其他创作者带来奖励的同时，您能赚取多达投票权重 0.01倍的 esteem 点数(ESTM)。",
+    "vote_desc": "通过投票，您给其他创作者带来奖励的同时，最多还能赚回 0.01 × 投票权重的 Points。",
     "curation_reward": "审查奖励",
     "nft_updateUrl": "NFT URL 已更新",
     "unstake_engine": "解除质押",
@@ -1513,7 +1513,7 @@
     "fill_recurrent_transfer": "已执行定期转账",
     "delegations_in": "委托入",
     "withdraw_hive": "提取储蓄",
-    "reblog_desc": "  分享您喜欢的帖子给您的朋友，并赚取  esteem 点数(ESTM)。",
+    "reblog_desc": "分享您喜欢的帖子给您的朋友，并赚取 Points。",
     "tokens_stake": "代币已质押",
     "community_reward": "社区奖励",
     "scheduled_power_downs": "已计划的解除质押",
@@ -1554,7 +1554,7 @@
     "withdraw_hbd": "提取储蓄",
     "convert_request": "兑换请求",
     "cancel_transfer_from_savings": "取消储蓄转出",
-    "comment_desc": "您的每一条评论，都有助于你增加受众和建立友谊，也能帮您赚取 多达 5 个 ESTEEM 点数(ESTM)。",
+    "comment_desc": "您的每一条评论都有助于增加受众，也能帮您赚取最多 5 个 Points。",
     "reblog_title": "转发的点数",
     "power_up": "转为质押",
     "transfer_to_saving": "转为储蓄",
@@ -1666,7 +1666,7 @@
     "username_alert_detail": "请选择其他用户名",
     "incoming_funds": "转入资金",
     "withdraw_accounts": "提取账户",
-    "save": "储蓄",
+    "save": "保存",
     "address_view": "查看地址",
     "withdraw_to_saving": "提现到储蓄",
     "power_down_amount_subhead": "输入要解除质押的 Hive Power 金额",
@@ -1691,7 +1691,7 @@
     "transfer_engine": "转账代币",
     "powering_down_info": "下次解除质押将在 {days} 天后，{hp} HIVE",
     "convert": "将HBD转换为HIVE",
-    "auto_vests": "自动转 Steem Power(SP)",
+    "auto_vests": "自动转 Hive Power",
     "vests": "Vests",
     "stop_information": "您确定要停止吗？",
     "amount": "数量",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "无法连接 HiveAuth 服务器。请重试。",
       "unexpected_redirect": "服务器返回了意外的重定向。未做任何更改。请稍后重试。",
       "missing_key_hint": "请在“设置”的“管理权限”（导入私钥）中添加，或用它重新登录。",
-      "this_key_is_also": "此密钥同时也是该账户的 owner 密钥。Ecency 不会保存控制 owner 角色的密钥：请为 active 和 posting 角色设置各自独立的密钥，然后用它们登录。",
+      "this_key_is_also": "此密钥同时也是该账户的 owner 密钥。Ecency 不会保存控制 owner 角色的密钥：请使用 HiveSigner 或 HiveAuth 登录，或为 active 和 posting 角色设置各自独立的密钥，然后用它们登录。",
       "this_is_the_owner": "这是 owner 密钥。Ecency 从不存储或使用 owner 密钥：请用主密码，或用 posting 或 active 密钥登录。",
       "this_password_only_matches": "此密码仅匹配该账户的 owner 密钥。Ecency 从不存储或使用 owner 密钥：请用 posting 或 active 密钥登录。",
       "this_key_cannot_sign": "此密钥无法单独为该账户签名：该账户需要多个签名（其权重低于阈值）。",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "有太多较早的转账仍在向网络确认中。请等它们确认后再继续发送。",
-      "check_later": "网络未能及时确认此操作。重新发送前请先查看你的钱包或历史记录；应用会在下次启动时再次检查。",
+      "check_later": "网络未能及时确认此操作。重新发送前请先查看你的钱包或历史记录；应用会继续检查。",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, other {# 次失败尝试}}"
       },
       "perks": {
-        "streak": "连续 {n} 天"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• 仅允许注册超过 {days} 天的账户",
-        "max_choices": "• 你最多可选择 {choices} 个选项"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "剩余 {executions} 次转账",
-        "schedule_summary": "{executions} 笔转账，每 {hours} 小时一次"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {# 笔转账}}，{hours, plural, =24 {每天} =168 {每周} =731 {每月} =1 {每小时} other {每 # 小时}}一次"
       },
       "editor": {
         "short_content_hint": "内容太短，无法获得积分（{n, plural, other {# 个字符}}及以下，不含链接）"
       },
       "chats": {
-        "people_joined": "{count} 人已加入",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "约 {count, plural, other {# 分钟}}后",
         "ban-remaining-hours": "约 {count, plural, other {# 小时}}后",
         "ban-remaining-days": "约 {count, plural, other {# 天}}后"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "至少需要 {count} 个字符",
-        "chars_remaining": "剩余 {count} 个字符"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "一次最多可选择 {count, plural, other {# 张图片}}"
@@ -3532,7 +3532,7 @@
         "rate": "每 {s, plural, other {# 秒}} {n} Points"
       },
       "transfer": {
-        "powering_down_info": "下次解除质押将在 {days} 天后，{hp} HIVE"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min} 至 {max, plural, other {# 个字符}}"

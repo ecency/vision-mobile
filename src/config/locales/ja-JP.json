@@ -93,7 +93,7 @@
     "next_power_text": "次のアンステークまで",
     "edit": {
       "website": "ウェブサイト",
-      "about": "このアプリについて",
+      "about": "自己紹介",
       "display_name": "表示名",
       "cover_img": "カバー画像",
       "profile_img": "プロフィール画像",
@@ -446,7 +446,7 @@
     "reply_on": "新しい返信",
     "leaderboard_title": "トップユーザー",
     "delegations": "が委任しました",
-    "reply": "返信",
+    "reply": "が返信しました",
     "older_then": "先月以前",
     "leaderboard": "ランキング",
     "unvote": "がダウンボートしました",
@@ -456,7 +456,7 @@
     "checkin": "今週 {count} 日チェックインしました。この調子で続けましょう！",
     "mention_on": "新しいメンション",
     "yesterday": "昨日",
-    "mention": "話題にされました",
+    "mention": "があなたをメンションしました",
     "favorites": "が新しい投稿をしました",
     "tags": "が #{tag} に投稿しました",
     "tags_bundle": "#{tag} に新しい投稿が {count} 件あります",
@@ -1323,7 +1323,7 @@
     "nft_delegate": "NFT を委任しました",
     "withdraw_to_saving": "貯蓄口座を引出す",
     "checkin_desc": "定期的にチェックインすると0.25ポイント貰えます。",
-    "fill_transfer_from_savings": "貯蓄口座への送金が完了",
+    "fill_transfer_from_savings": "貯蓄口座からの引き出しが完了",
     "activities": "アクティビティ",
     "no_activities": "取引はまだありません",
     "activities_failed": "取引を読み込めませんでした。下に引いて再試行してください。",
@@ -1405,7 +1405,7 @@
     },
     "post_desc": "定期的に投稿することでポイントを獲得できます。投稿すると最高で15ポイントもらえます。",
     "nft_undelegate": "NFT の委任解除を開始しました",
-    "escrow_dispute": "エスクロー阻止",
+    "escrow_dispute": "エスクロー異議申し立て",
     "market_expire": "注文が期限切れになりました",
     "boost": "ブースト",
     "dropdown_transfer": "送金",
@@ -1521,7 +1521,7 @@
     "incoming_transfer_description": "",
     "transfer_token": "送金",
     "stake": "ステーク",
-    "fill_order": "注文の入力",
+    "fill_order": "注文の約定",
     "vote_value": "投票価値",
     "nft_burn": "NFT をバーンしました",
     "delegated_hive_power": "送信した委任",
@@ -2892,7 +2892,7 @@
       "could_not_reach_the": "HiveAuth サーバーに接続できませんでした。もう一度お試しください。",
       "unexpected_redirect": "サーバーが予期しないリダイレクトを返しました。何も変更されていません。後でもう一度お試しください。",
       "missing_key_hint": "設定の「権限を管理」（秘密鍵をインポート）から追加するか、その鍵で再度サインインしてください。",
-      "this_key_is_also": "この鍵はこのアカウントのオーナーキーでもあります。Ecency はオーナーロールを制御する鍵を保存しません。アクティブとポスティングのロールに専用の鍵を設定し、それでサインインしてください。",
+      "this_key_is_also": "この鍵はこのアカウントのオーナーキーでもあります。Ecency はオーナーロールを制御する鍵を保存しません。HiveSigner または HiveAuth でサインインするか、アクティブとポスティングのロールに専用の鍵を設定し、それでサインインしてください。",
       "this_is_the_owner": "これはオーナーキーです。Ecency はオーナーキーを保存・使用しません。マスターパスワード、またはポスティングキーかアクティブキーでサインインしてください。",
       "this_password_only_matches": "このパスワードはアカウントのオーナーキーにのみ一致します。Ecency はオーナーキーを保存・使用しません。ポスティングキーかアクティブキーでサインインしてください。",
       "this_key_cannot_sign": "この鍵だけではアカウントに署名できません。このアカウントには複数の署名が必要です（重みがしきい値を下回っています）。",
@@ -3415,7 +3415,7 @@
     },
     "wallet_sends": {
       "journal_full": "ネットワークで確認中の送信が多すぎます。確認が完了するまでお待ちいただき、その後で送信してください。",
-      "check_later": "ネットワークが時間内に確認できませんでした。もう一度送信する前にウォレットまたは履歴を確認してください。アプリは次回起動時に再確認します。",
+      "check_later": "ネットワークが時間内に確認できませんでした。もう一度送信する前にウォレットまたは履歴を確認してください。アプリは引き続き確認します。",
       "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
       "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
@@ -3487,29 +3487,29 @@
     },
     "plurals": {
       "notification": {
-        "monthly_posts": "今月 {count} 件の投稿を作成しました。この調子で続けましょう！",
-        "checkin": "今週 {count} 日チェックインしました。この調子で続けましょう！",
+        "monthly_posts": "You created {count, plural, one {# post} other {# posts}} this month. Keep it up!",
+        "checkin": "You checked in {count, plural, one {# day} other {# days}} this week. Keep it up!",
         "tags_bundle": "#{tag} に{count, plural, other {新しい投稿が # 件}}あります"
       },
       "pincode": {
         "attempts_postfix": "{count, plural, other {# 回失敗}}"
       },
       "perks": {
-        "streak": "{n}日連続"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• {days}日以上経過したアカウントのみ許可",
-        "max_choices": "• 最大 {choices} 件の選択肢を選べます"
+        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
+        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
       },
       "recurrent": {
-        "remaining_executions": "残り {executions} 回の送金",
-        "schedule_summary": "{executions}回の送金（それぞれ{hours}時間ごと）"
+        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "schedule_summary": "{executions, plural, other {#回の送金}}（{hours, plural, =24 {毎日} =168 {毎週} =731 {毎月} =1 {1時間ごと} other {#時間ごと}}）"
       },
       "editor": {
         "short_content_hint": "短すぎるためポイントは獲得できません（{n, plural, other {# 文字}}以下、リンクを除く）"
       },
       "chats": {
-        "people_joined": "{count} 人が参加しました",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "約{count, plural, other {# 分}}後",
         "ban-remaining-hours": "約{count, plural, other {# 時間}}後",
         "ban-remaining-days": "約{count, plural, other {# 日}}後"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "最低 {count} 文字必要です",
-        "chars_remaining": "残り {count} 文字"
+        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "一度に選択できる画像は{count, plural, other {# 枚}}までです"
@@ -3532,7 +3532,7 @@
         "rate": "{s, plural, other {# 秒}}あたり {n} Points"
       },
       "transfer": {
-        "powering_down_info": "次回のアンステークは {days} 日後、{hp} HIVE です"
+        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "{min}～{max, plural, other {# 文字}}"
