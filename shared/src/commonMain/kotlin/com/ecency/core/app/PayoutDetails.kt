@@ -71,9 +71,12 @@ object PayoutDetails {
         return out
     }
 
-    /** RN's breakdown: printed HBD, HIVE and HP of the pending payout, one per line, 3 decimals, zero lines left out. */
+    /**
+     * RN's breakdown: printed HBD, HIVE and HP of the pending payout, one per line, 3 decimals, zero lines left out.
+     * A [percentHbd] of 0 is a 100% Power Up post, paid in HP alone; RN (payoutDetailsContent) read it as "not set".
+     */
     fun breakdown(pending: Double, percentHbd: Int, props: PayoutProps): String {
-        val percentHbdShare = (if (percentHbd == 0) 10_000 else percentHbd) / 20_000.0
+        val percentHbdShare = percentHbd / 20_000.0
         val hbd = pending * percentHbdShare
         val pricePerHive = props.base / props.quote
         val hp = (pending - hbd) / pricePerHive

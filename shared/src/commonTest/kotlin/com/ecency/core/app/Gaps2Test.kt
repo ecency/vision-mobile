@@ -85,8 +85,26 @@ class PayoutDetailsTest {
     @Test
     fun aLowPrintRateMovesPartOfTheHbdIntoHive() {
         assertEquals("0.375 HBD\n1.500 HIVE\n3.000 HP", PayoutDetails.breakdown(1.5, 10000, PayoutProps(0.25, 1.0, 5000.0)))
-        val p = PayoutProps(0.25, 1.0, 10000.0)
-        assertEquals(PayoutDetails.breakdown(1.5, 10000, p), PayoutDetails.breakdown(1.5, 0, p), "RN: percent_hbd || 10000")
+    }
+
+    /** RN read the 0 of a 100% Power Up post as "not set" and promised half of it in HBD. */
+    @Test
+    fun aFullPowerUpPostIsPaidInHiveAlone() {
+        for (rate in listOf(10000.0, 5000.0)) assertEquals("6.000 HP", PayoutDetails.breakdown(1.5, 0, PayoutProps(0.25, 1.0, rate)))
+        assertEquals("0.375 HBD\n4.500 HP", PayoutDetails.breakdown(1.5, 5000, PayoutProps(0.25, 1.0, 10000.0)))
+    }
+
+    /** Only a post that does not say how it is paid is taken as half and half, the chain's own default. */
+    @Test
+    fun aPostWithoutItsShareOfHbdIsPaidHalfInHbd() {
+        fun percent(more: String) = com.ecency.core.api.model.Post.fromJson(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"author":"alice","permlink":"p"$more}"""), observer = "",
+        )!!.percentHbd
+        assertEquals(10000, percent(""))
+        assertEquals(10000, percent(""","percent_hbd":null"""))
+        assertEquals(0, percent(""","percent_hbd":0"""))
+        assertEquals(5000, percent(""","percent_hbd":5000"""))
+        assertEquals(10000, com.ecency.core.api.model.Post(author = "alice", permlink = "p").percentHbd)
     }
 
     @Test
