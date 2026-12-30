@@ -469,15 +469,19 @@ struct CommunityMembersScreen: View {
                     if state.saving.contains(member.account) {
                         ProgressView()
                     } else {
-                        Button { pick = RolePick(account: member.account, current: member.role) } label: {
-                            Text(member.roleLabel).scaledFont(12, weight: .bold)
-                                .foregroundStyle(member.editable ? theme.accentText : theme.secondary)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(theme.lightBackground))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(member.editable ? theme.accent : Color.clear))
+                        let role = Text(member.roleLabel).scaledFont(12, weight: .bold)
+                            .foregroundStyle(member.editable ? theme.accentText : theme.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(theme.lightBackground))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(member.editable ? theme.accent : Color.clear))
+                        Group {
+                            // text where nobody here can change it: a button that is off fades
+                            if member.editable {
+                                Button { pick = RolePick(account: member.account, current: member.role) } label: { role }.buttonStyle(.plain)
+                            } else {
+                                role
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!member.editable)
                         .accessibilityIdentifier("role-\(member.account)")
                     }
                 }
