@@ -332,15 +332,15 @@ class PointActivitiesTest {
     }
 
     @Test
-    fun aReblogAndItsUndoReportAReblogEach() = runTest {
+    fun aReblogReportsOneAndItsUndoNothing() = runTest {
         val app = app()
         val post = com.ecency.core.api.model.Post("someone", "root")
         app.env.postActions.select(PostMenuItem.REBLOG, post)
         ensure(app)
         app.env.postActions.select(PostMenuItem.UNDO_REBLOG, post)
         ensure(app)
-        assertEquals(listOf(130, 130), app.types())
-        assertEquals(2, app.txs().toSet().size)
+        assertEquals(2, app.broadcasts().size)
+        assertEquals(listOf(130), app.types())
     }
 
     @Test

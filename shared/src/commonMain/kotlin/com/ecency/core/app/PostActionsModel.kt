@@ -449,8 +449,8 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
 
     private suspend fun reblog(user: String, post: Post, undo: Boolean) {
         try {
-            // SDK useReblog reports 130 for an undo too (RN parity; the server decides what earns)
-            broadcast(user, PostActionOps.reblog(user, post.author, post.permlink, undo), PointActivity.REBLOG)
+            // SDK useReblog: an undo is no activity
+            broadcast(user, PostActionOps.reblog(user, post.author, post.permlink, undo), PointActivity.REBLOG.takeIf { !undo })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
