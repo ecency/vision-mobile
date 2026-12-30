@@ -36,11 +36,14 @@ interface DraftStorage {
     /** Null removes the entry. */
     fun write(account: String, slot: String, value: String?)
 
-    /** Removes everything kept for [account]: its drafts, reply drafts, edit recovery copies and capture temp files. */
+    /** Removes everything kept for [account]: its drafts, reply drafts, edit recovery copies. Fails when some of it stayed. */
     fun clear(account: String)
 
-    /** Removes every account's entries (the wipe after a third wrong PIN, "forgot PIN", logging every account out). */
-    fun clearAll()
+    /**
+     * Removes every account's entries (the wipe after a third wrong PIN, "forgot PIN", logging every account out) but those
+     * of [except], who signed in since. Fails when some of them stayed.
+     */
+    fun clearAll(except: Set<String>)
 }
 
 class InMemoryDraftStorage : DraftStorage {
@@ -58,7 +61,9 @@ class InMemoryDraftStorage : DraftStorage {
         values.keys.filter { it.startsWith("draft/$account/") }.forEach { values.remove(it) }
     }
 
-    override fun clearAll() = values.clear()
+    override fun clearAll(except: Set<String>) {
+        values.keys.removeAll { key -> except.none { key.startsWith("draft/$it/") } }
+    }
 }
 
 /**
@@ -368,19 +373,20 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** The wipe: every account's drafts go. False as for [clear]. */
     suspend fun clearAll(): Boolean {
         departed(null)
-        return bounded(EVERYBODY) { storage.clearAll() }
+        // nobody, unless someone signed in while it waited for its turn
+        return bounded(EVERYBODY) { storage.clearAll(back) }
     }
 
     /**
      * Deletes what an earlier sign-out or wipe could not: at the start, and before an account signs in. The drafts of
-     * [signedIn], the accounts of this device, stay.
+     * [signedIn], the accounts of this device, stay, and so do those of who signs in while this runs.
      */
     suspend fun finishClears(signedIn: List<String>) {
         for (who in left()) when {
             // it signed in while this ran
             who !in left() -> Unit
-            who in signedIn || (who == EVERYBODY && signedIn.isNotEmpty()) -> settled(who)
-            who == EVERYBODY -> clearAll()
+            who == EVERYBODY -> bounded(who) { storage.clearAll(signedIn.toSet() + back) }
+            who in signedIn -> settled(who)
             else -> clear(who)
         }
     }
@@ -388,7 +394,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** The accounts that left and whose drafts may still be here, [EVERYBODY] after a wipe. */
     private fun left(): List<String> = prefs().names(LEFT)
 
-    private fun settled(vararg who: String) = prefs().putNames(LEFT, left() - who.toSet())
+    private fun settled(who: String) = prefs().putNames(LEFT, left() - who)
 
     private val gate = Mutex()
 
@@ -397,6 +403,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** After a wipe every account counts as gone, except the ones that signed in since ([back]). */
     @Volatile private var allGone = false
 
+    /** Who signed in since the start or the last wipe and did not leave again. */
     @Volatile private var back: Set<String> = emptySet()
 
     /**
@@ -416,8 +423,8 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
     /** [account] signed in (again): its drafts are kept from here on. */
     fun returned(account: String) {
         gone = gone - account
-        if (allGone) back = back + account
-        settled(account, EVERYBODY)
+        back = back + account
+        settled(account)
     }
 
     internal fun hasLeft(account: String): Boolean = account in gone || (allGone && account !in back)
@@ -430,7 +437,7 @@ class LocalDrafts(private val storage: DraftStorage, private val dispatchers: Ap
      * noted until it is done, also over the end of the app.
      */
     private suspend fun bounded(who: String, block: () -> Unit): Boolean {
-        prefs().putNames(LEFT, if (who == EVERYBODY) listOf(who) else left() + who)
+        prefs().putNames(LEFT, if (who == EVERYBODY) listOf(who) else (left() + who).distinct())
         val work = clears.async { gate.withLock { runCatching(block).isSuccess } }
         val done = withTimeoutOrNull(CLEAR_BOUND_MILLIS) { work.await() } ?: false
         if (done) settled(who)

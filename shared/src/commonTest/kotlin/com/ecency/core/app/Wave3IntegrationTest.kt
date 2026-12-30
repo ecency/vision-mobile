@@ -48,7 +48,7 @@ class Wave3IntegrationTest {
         override fun read(account: String, slot: String) = inner.read(account, slot)
         override fun write(account: String, slot: String, value: String?) = inner.write(account, slot, value)
         override fun clear(account: String) = if (broken) throw IllegalStateException("disk") else inner.clear(account)
-        override fun clearAll() = if (broken) throw IllegalStateException("disk") else inner.clearAll()
+        override fun clearAll(except: Set<String>) = if (broken) throw IllegalStateException("disk") else inner.clearAll(except)
     }
 
     /** Preferences whose writes fail (a full or read-only disk): the push model's pending mark cannot be written. */

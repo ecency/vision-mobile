@@ -967,7 +967,7 @@ class AppEnvironment(
         override fun read(account: String, slot: String) = draftStorage.read(account, slot)
         override fun write(account: String, slot: String, value: String?) = draftStorage.write(account, slot, value)
         override fun clear(account: String) = draftStorage.clear(account)
-        override fun clearAll() = draftStorage.clearAll()
+        override fun clearAll(except: Set<String>) = draftStorage.clearAll(except)
     }, dispatchers) { prefs } }
 
     /** The image host transport; refuses everything until an app sets one ([create] sets Ktor's). */

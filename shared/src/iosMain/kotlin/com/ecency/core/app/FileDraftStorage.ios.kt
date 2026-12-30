@@ -69,12 +69,26 @@ class FileDraftStorage(private val directory: String) : DraftStorage {
         if (!ok) throw IllegalStateException("could not store the draft")
     }
 
-    override fun clear(account: String) {
-        NSFileManager.defaultManager.removeItemAtPath(folder(account), error = null)
+    override fun clear(account: String) = delete(listOf(folder(account)))
+
+    override fun clearAll(except: Set<String>) {
+        val kept = except.map(::hash)
+        val manager = NSFileManager.defaultManager
+        val folders = manager.contentsOfDirectoryAtPath(directory, error = null)
+            // it is there and cannot be listed: nothing says who is in it
+            ?: if (manager.fileExistsAtPath(directory)) throw IllegalStateException(COULD_NOT_DELETE) else emptyList<Any?>()
+        delete(folders.map { it as String }.filter { it !in kept }.map { "$directory/$it" })
     }
 
-    override fun clearAll() {
-        NSFileManager.defaultManager.removeItemAtPath(directory, error = null)
+    /** Deletes each of [paths], also after one that stayed; fails for that one. */
+    private fun delete(paths: List<String>) {
+        val manager = NSFileManager.defaultManager
+        val stayed = paths.count { !manager.removeItemAtPath(it, error = null) && manager.fileExistsAtPath(it) }
+        check(stayed == 0) { COULD_NOT_DELETE }
+    }
+
+    private companion object {
+        const val COULD_NOT_DELETE = "could not delete the drafts"
     }
 }
 

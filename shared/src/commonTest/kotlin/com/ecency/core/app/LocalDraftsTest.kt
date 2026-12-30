@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -39,9 +40,9 @@ class LocalDraftsTest {
             disk.clear(account)
         }
 
-        override fun clearAll() {
+        override fun clearAll(except: Set<String>) {
             check(!stuck)
-            disk.clearAll()
+            disk.clearAll(except)
         }
     }
 
@@ -66,7 +67,7 @@ class LocalDraftsTest {
         assertTrue(drafts.save(alice, slot, LocalDraft(body = "first", updated = 1)), "the list went in at the second try")
         assertEquals(listOf("first"), drafts.unsynced(alice).map { it.draft.body })
 
-        disk.clearAll()
+        disk.clearAll(emptySet())
         listRefusals = 2
         assertFalse(drafts.save(alice, slot, LocalDraft(body = "second", updated = 2)), "refused twice")
         assertEquals("second", drafts.load(alice, slot)?.body, "the text is on the device all the same")
@@ -103,7 +104,7 @@ class LocalDraftsTest {
         assertEquals(setOf(alice), writers())
 
         // the same after a wipe
-        disk.clearAll()
+        disk.clearAll(emptySet())
         stuck = true
         wiped.env.resetAfterWipe()
         wiped.env.session.loginWithKey(bob, AppTestKeys.PASSWORD)
@@ -146,5 +147,53 @@ class LocalDraftsTest {
             testScheduler.advanceUntilIdle()
             assertEquals(emptySet(), writers(), "at the next start: $nextStart")
         }
+    }
+
+    /** Refused again while the next account signs in: what the others left goes at a later start, what that one writes stays. */
+    @Test
+    fun whatAWipeCouldNotDeleteGoesAlsoAfterSomeoneSignedIn() = runTest {
+        val app = start(alice)
+        app.write(alice)
+        stuck = true
+        app.env.resetAfterWipe()
+        app.env.session.loginWithKey(bob, AppTestKeys.PASSWORD)
+        testScheduler.advanceUntilIdle()
+        app.write(bob)
+        assertEquals(setOf(alice, bob), writers())
+        stuck = false
+        start(bob)
+        assertEquals(setOf(bob), writers())
+        // done: nothing more is deleted at the start after that
+        disk.write(alice, LocalDrafts.NEW_POST, "of a later sign-in")
+        start(bob)
+        assertEquals(setOf(alice, bob), writers())
+    }
+
+    /** The wipe's own delete still waits for its turn while somebody signs in and writes. */
+    @Test
+    fun aWipeThatWaitsForItsTurnLeavesWhatWasWrittenSince() = runTest {
+        val app = start(alice)
+        app.write(alice)
+        launch { app.env.localDrafts.clearAll() }
+        launch {
+            app.env.localDrafts.returned(bob)
+            disk.write(bob, LocalDrafts.NEW_POST, "written since")
+        }
+        testScheduler.advanceUntilIdle()
+        assertEquals(setOf(bob), writers())
+    }
+
+    /** The delete runs late, when somebody has signed in and written. */
+    @Test
+    fun aWipeThatIsDeletedLateLeavesWhatWasWrittenSince() = runTest {
+        val app = start(alice)
+        app.write(alice)
+        stuck = true
+        app.env.resetAfterWipe()
+        stuck = false
+        app.env.localDrafts.returned(bob)
+        app.write(bob)
+        app.env.localDrafts.finishClears(emptyList())
+        assertEquals(setOf(bob), writers())
     }
 }

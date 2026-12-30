@@ -2674,7 +2674,7 @@ class EditorModelTest {
             inner.write(account, slot, value)
         }
         override fun clear(account: String) = inner.clear(account)
-        override fun clearAll() = inner.clearAll()
+        override fun clearAll(except: Set<String>) = inner.clearAll(except)
     }
 
     /** Greptile and CodeRabbit on #3759: a read that fails when the editor shows again is no deleted draft: nothing is cleared. */
