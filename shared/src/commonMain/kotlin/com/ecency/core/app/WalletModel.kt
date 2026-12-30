@@ -230,7 +230,7 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
         scope.launch {
             val ok = try {
                 when {
-                    symbol == "POINTS" -> claimPoints(user)
+                    symbol == "POINTS" -> if (claimPoints(user)) true else return@launch finishClaimedElsewhere(user, symbol, key, claimed)
                     item.layer == AssetLayer.ENGINE -> broadcast(user, WalletOps.ops(listOf(WalletOps.engineClaim(user, listOf(symbol)))), KeyRole.POSTING)
                     else -> {
                         val account = api.account(user) ?: throw IllegalStateException("account not found")
@@ -332,11 +332,10 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
     /** The chain refused a claim because its rewards were already claimed ([ErrorKind.NOTHING_TO_CLAIM]). */
     private class ClaimedAlready : Exception()
 
-    /** RN POINTS claim: a 406 or a failure is checked against a fresh portfolio (pending 0 counts as claimed). */
+    /** RN POINTS claim: a failure is checked against a fresh portfolio (pending 0 counts as claimed). False: none were waiting. */
     private suspend fun claimPoints(user: String): Boolean {
         return try {
             api.claimPoints(user)
-            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -190,6 +190,28 @@ class WalletModelsTest {
         assertNull(w.env.wallet.current.rows.first { it.symbol == "HP" }.pendingText)
     }
 
+    /** Points claimed in another app meanwhile: nothing was claimed here, so nothing says so, and the wallet is read again. */
+    @Test
+    fun pointsClaimedElsewhereAreNotCalledClaimed() = runTest {
+        val w = world(this)
+        w.http["/private-api/points-claim"] = { HttpResult(406, """{"message":"No points to claim"}""") }
+        w.env.wallet.start()
+        testScheduler.advanceUntilIdle()
+        val reads = { w.app.authBackend.sent.count { it.url.endsWith("portfolio-v2") } }
+        val before = reads()
+        w.http["/wallet-api/portfolio-v2"] = {
+            HttpResult(200, WalletWorld.PORTFOLIO.replaceFirst("\"pendingRewards\":0.75", "\"pendingRewards\":0").replaceFirst("\"balance\":1500.5", "\"balance\":1501.25"))
+        }
+        w.env.wallet.claim("POINTS")
+        testScheduler.advanceUntilIdle()
+        assertNull(w.app.env.ui.current.toast)
+        assertTrue(reads() > before, "the wallet is read again")
+        val points = w.env.wallet.current.rows.first { it.symbol == "POINTS" }
+        assertEquals("1,501.250", points.balanceText)
+        assertNull(points.pendingText)
+        assertFalse(points.claiming)
+    }
+
     /**
      * Sentry ECENCY-MOBILE-3V2, 3VH, 3VD, 3V3, 3VP: the account read still showed the reward (a node behind the chain,
      * or a claim on the web between the read and the send), and the chain refused the claim with "Cannot claim that

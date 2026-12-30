@@ -404,11 +404,13 @@ class WalletApi(
             PointTransaction(o["id"].asLong() ?: return@rowsOrThrow null, o.int("type") ?: 0, o.str("amount").orEmpty(), o.str("sender"), o.str("receiver"), o.str("memo"), o.str("created").orEmpty())
         }.distinctBy { it.id to it.created }
 
-    /** `POST /private-api/points-claim {code}` (claims the unclaimed points). A 406 answers with a body. */
+    /** `POST /private-api/points-claim {code}` (claims the unclaimed points). False on a 406: none were waiting (SDK useClaimPoints). */
     @Throws(Exception::class)
-    suspend fun claimPoints(username: String) {
+    suspend fun claimPoints(username: String): Boolean {
         val result = privateApi.post("points-claim", username)
-        if (result.status !in 200..299 && result.status != 406) throw result.failure(SafeJson.parseOrNull(result.body).obj()?.str("message") ?: "HTTP ${result.status}")
+        if (result.status == 406) return false
+        if (result.status !in 200..299) throw result.failure(SafeJson.parseOrNull(result.body).obj()?.str("message") ?: "HTTP ${result.status}")
+        return true
     }
 
     /** `POST /private-api/boost-plus-price {code}` or `rc-delegation-price`: `[{duration, price}]`. */
