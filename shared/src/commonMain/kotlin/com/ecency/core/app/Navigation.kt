@@ -963,6 +963,15 @@ object ContentLinks {
             ?.let { AppScreen.Profile(it, if (parts.size == 3) "recap/${parts[2]}" else "recap") }
     }
 
+    /** The wave [url] names (ecency.com/waves/<author>/<permlink>), or the reply in its fragment; null for any other link. */
+    fun wave(url: String): com.ecency.core.render.blocks.LinkTarget.Post? {
+        val rest = com.ecency.core.render.blocks.SafeTarget.httpUrl(url)?.substringAfter("://") ?: return null
+        val parts = rest.substringBefore('?').substringBefore('#').split('/').filter { it.isNotEmpty() }
+        if (parts.size != 4 || parts[0].substringBefore(':').lowercase() !in HOSTS || parts[1].lowercase() != "waves") return null
+        return com.ecency.core.render.blocks.SafeTarget.comment(url)
+            ?: com.ecency.core.render.blocks.SafeTarget.post(parts[2].removePrefix("@").lowercase(), parts[3])
+    }
+
     /**
      * The screen [url] stands for, or null. A reply its fragment names (`/@alice/post#@bob/re-post`, RN postUrlParser)
      * opens instead of the post above it.
@@ -988,13 +997,7 @@ object ContentLinks {
         // a `text` query opens the composer there (WavesService.openLink). Ecency's own pages only.
         if (parts.firstOrNull()?.lowercase() == "waves") {
             if (!firstParty) return null
-            com.ecency.core.api.search.PostUrlParser.parse(safe)?.let { p ->
-                val author = p.author
-                val permlink = p.permlink
-                if (parts.size == 3 && author != null && permlink != null) {
-                    return com.ecency.core.render.blocks.SafeTarget.post(author, permlink)?.let { NavEntry.from(LinkRouter.route(it)) }
-                }
-            }
+            wave(safe)?.let { return NavEntry.from(LinkRouter.route(it)) }
             return if (com.ecency.core.api.waves.Waves.composeText(safe) != null) NavEntry.tab(AppTab.WAVES) else null
         }
         // #3753: /chats is the Chats tab, /chats/<channel id> that conversation on it (RN had no chat link). Ecency's

@@ -23,6 +23,11 @@ final class NavigationDecisionTests: XCTestCase {
                        .browser(URL(string: "https://peakd.com/@alice/recap/2026")!))
     }
 
+    func testAWavesAddressInABodyOpensTheWave() {
+        XCTAssertEqual(NavDecision.from(LinkTargetExternal(url: "https://ecency.com/waves/alice/wave-2026")),
+                       .push(.post(author: "alice", permlink: "wave-2026")))
+    }
+
     func testAnInPostJumpPushesNothingAndAnotherPostsFragmentOpensThatPost() {
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "deutsch", post: nil)), .nothing)
         XCTAssertEqual(NavDecision.from(LinkTargetAnchor(id: "sec", post: LinkTargetPost(author: "bob", permlink: "other"))),

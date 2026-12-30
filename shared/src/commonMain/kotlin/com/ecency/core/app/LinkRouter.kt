@@ -90,6 +90,8 @@ object LinkRouter {
         val scheme = u.substringBefore("://").lowercase()
         // an Ecency recap page in a body (the renderer leaves it an outside link): the profile's Recap tab, #3811
         ContentLinks.recapScreen(u)?.let { return Route.Screen(it) }
+        // RN parseWavesUrl: render-helper leaves a wave's address an outside link as well
+        ContentLinks.wave(u)?.let { return route(it) }
         // the login link of the account e-mail: the link model refuses it from content
         if (AuthLinks.isAppLogin(u)) return Route.AppLink(u)
         return if (scheme == "http" || scheme == "https") Route.ExternalBrowser(u) else unsafe("link")

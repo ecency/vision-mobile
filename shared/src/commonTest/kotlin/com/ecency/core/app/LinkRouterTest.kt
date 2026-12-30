@@ -39,6 +39,23 @@ class LinkRouterTest {
         assertEquals(FeedSource.Account("alice", AccountPostsSort.BLOG), LinkRouter.profileFeed("alice"))
     }
 
+    private fun targets(body: String) = BlockBuilder.build(RenderHelper().renderPostBody(body, forApp = true))
+        .filterIsInstance<Block.Paragraph>().flatMap { it.inlines }.filterIsInstance<Inline.Link>().map { it.target }
+
+    /** RN postInteractionHandler parseWavesUrl: the wave's thread, not the browser. */
+    @Test
+    fun aWavesAddressInABodyOpensTheWave() {
+        val url = "https://ecency.com/waves/alice/wave-2026"
+        assertEquals<List<Route>>(List(2) { Route.Post("alice", "wave-2026") }, targets("[a wave]($url)\n\n$url").map(LinkRouter::route))
+        for (same in listOf("https://www.ecency.com/waves/alice/wave-2026/", "http://ecency.com/waves/alice/wave-2026?referral=bob", "https://ecency.com/waves/Alice/wave-2026#replies")) {
+            assertEquals(Route.Post("alice", "wave-2026"), LinkRouter.route(LinkTarget.External(same)), same)
+        }
+        assertEquals(Route.Post("bob", "re-wave"), LinkRouter.route(LinkTarget.External("$url#@bob/re-wave")), "the reply the address names")
+        for (other in listOf("https://ecency.com/waves", "https://ecency.com/waves/alice", "https://ecency.com/waves/alice/wave/x", "https://evil.example/waves/alice/wave-2026")) {
+            assertEquals(Route.ExternalBrowser(other), LinkRouter.route(LinkTarget.External(other)), other)
+        }
+    }
+
     @Test
     fun maliciousTargetsAreUnsupported() {
         val bad = listOf(
