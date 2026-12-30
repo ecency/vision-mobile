@@ -3503,7 +3503,7 @@
       },
       "recurrent": {
         "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
-        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, {hours, plural, =24 {every day} =168 {every week} one {every hour} other {every # hours}}"
+        "schedule_summary": "{executions, plural, one {# transfer} other {# transfers}}, {hours, plural, =24 {every day} =168 {every week} =731 {every month} one {every hour} other {every # hours}}"
       },
       "editor": {
         "short_content_hint": "Too short to earn points ({n, plural, one {# character} other {# characters}} or fewer, links excluded)"

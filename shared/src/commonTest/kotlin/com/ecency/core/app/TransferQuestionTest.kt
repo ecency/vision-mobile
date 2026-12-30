@@ -65,8 +65,8 @@ class TransferQuestionTest {
 
     @Test
     fun aScheduleIsSaidInWords() {
-        val said = listOf("1", "24", "48", "168").map { RecurrentCopy.scheduleSummary("2", it).substringAfter(", ") }
-        assertEquals(listOf("every hour", "every day", "every 48 hours", "every week"), said)
+        val said = listOf("1", "24", "48", "168", Recurrence.MONTHLY.hours.toString()).map { RecurrentCopy.scheduleSummary("2", it).substringAfter(", ") }
+        assertEquals(listOf("every hour", "every day", "every 48 hours", "every week", "every month"), said)
     }
 
     @Test
