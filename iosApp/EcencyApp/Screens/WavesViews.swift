@@ -1007,6 +1007,14 @@ struct ReelView: View {
                 }
             } else if playing, let web = playback as? ShortPlaybackWeb, let url = URL(string: web.url) {
                 EmbedWebView(url: url).accessibilityIdentifier("reel-web")
+            } else if state.isCovered(item: item) {
+                // as in the lists ("Always warn"): neither its picture nor its video until the reader wants it
+                Button { model.reveal(key: item.key) } label: {
+                    Text(UiCopy.shared.NSFW_TAP_TO_REVEAL).scaledFont(16, relativeTo: .callout).foregroundStyle(.white).multilineTextAlignment(.center)
+                        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reel-nsfw")
             } else {
                 if let thumb = item.thumbnailUrl, let url = URL(string: thumb) {
                     // through the app's image loader (the proxy's Accept header, README "Image formats")

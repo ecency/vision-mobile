@@ -111,16 +111,20 @@ internal object WaveItems {
         }
     }
 
+    /** The card of [entry]'s [post], a wave's or a reel's. Runs on [AppDispatchers.render]. */
+    suspend fun card(env: AppEnvironment, entry: WaveEntry, post: Post, user: String?, promoted: Boolean, nsfwWarn: Boolean): PostCard {
+        if (entry.flaggedNsfw) env.mutedReveals.markFlaggedWave(post.key)
+        return Cards.of(post, env.renderer, user, env.localVotes.get(post.key), env.proxyBase, promoted = promoted, nsfwWarn = nsfwWarn)
+            // a wave the API flagged is covered like a tagged one ([WaveNsfw])
+            .let { if (nsfwWarn && entry.flaggedNsfw && !it.isNsfw) it.copy(isNsfw = true) else it }
+    }
+
     /** Runs on [AppDispatchers.render]. */
     suspend fun build(env: AppEnvironment, entry: WaveEntry, user: String?, promoted: Boolean, local: Boolean, nsfwWarn: Boolean): WaveItem {
         val post = post(entry)
-        val card = Cards.of(post, env.renderer, user, env.localVotes.get(post.key), env.proxyBase, promoted = promoted, nsfwWarn = nsfwWarn)
-            // a wave the API flagged is covered like a tagged one ([WaveNsfw])
-            .let { if (nsfwWarn && entry.flaggedNsfw && !it.isNsfw) it.copy(isNsfw = true) else it }
-        if (entry.flaggedNsfw) env.mutedReveals.markFlaggedWave(post.key)
         return WaveItem(
             post = post,
-            card = card,
+            card = card(env, entry, post, user, promoted, nsfwWarn),
             blocks = env.renderBody(post, wave = true),
             host = entry.host.ifEmpty { post.parentAuthor.orEmpty() },
             isPromoted = promoted,
@@ -720,10 +724,9 @@ class WavesTabsModel internal constructor(private val env: AppEnvironment) :
 /**
  * A wave the waves API flagged as explicit ([WaveEntry.flaggedNsfw]) under the viewer's NSFW setting (RN #3586):
  * "Always show" shows it, "Always warn" keeps it in the list with its media covered and a per-wave reveal
- * ([WaveItems.build] marks its card NSFW; the text stays readable), "Always hide" leaves it out. RN `utils/waveNsfw` hides it under "Always
+ * ([WaveItems.card] marks its card NSFW; the text stays readable), "Always hide" leaves it out. RN `utils/waveNsfw` hides it under "Always
  * warn" too (it had no cover). The viewer's own wave is never left out (missing from their own profile it would
- * read as lost). The shared feeds never carry one; this matters for an author's waves (the profile tab) and
- * promoted waves.
+ * read as lost). It holds for every waves list and for the reels ([ShortsState.isCovered]).
  */
 object WaveNsfw {
     fun isHidden(entry: WaveEntry, mode: NsfwMode, viewer: String?): Boolean =

@@ -467,7 +467,9 @@ final class FakeRestHttp: NSObject, AuthHttp {
             if url.contains("cursor=") { return "[]" }
             return "[" + (["clip-one", "clip-two", "clip-three"].enumerated().map { i, p in
                 wave(author: i == 1 ? "spike-bob" : "spike-carol", permlink: p, body: "Short number \(i + 1) https://play.3speak.tv/embed?v=spike-carol/\(p)",
-                     extra: #","video":{"platform":"3speak","author":"spike-carol","permlink":"\#(p)","embed_url":"https://play.3speak.tv/embed?v=spike-carol/\#(p)","thumbnail_url":null,"duration_secs":20}"#)
+                     extra: #","video":{"platform":"3speak","author":"spike-carol","permlink":"\#(p)","embed_url":"https://play.3speak.tv/embed?v=spike-carol/\#(p)","thumbnail_url":null,"duration_secs":20}"#
+                         // the second one is marked as explicit: covered until it is tapped
+                         + (i == 1 ? #","nsfw":true"# : ""))
             } + DemoRetry.shared.moreOfAPage(size: 20)).joined(separator: ",") + "]"
         }
         if url.contains("/private-api/waves/feed") {

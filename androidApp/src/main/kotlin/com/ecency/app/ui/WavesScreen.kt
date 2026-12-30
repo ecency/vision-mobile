@@ -947,6 +947,11 @@ private fun ReelView(env: AppEnvironment, item: ShortItem, state: ShortsState, m
                 ) { Text(if (state.muted) ReadingUiCopy.UNMUTE else ReadingUiCopy.MUTE, color = Color.White, fontSize = 10.sp) }
             }
             playing && playback is ShortPlayback.Web -> PlayerWebView(playback.url, Modifier.fillMaxSize().testTag("reel:web"))
+            // as in the lists ("Always warn"): neither its picture nor its video until the reader wants it
+            state.isCovered(item) -> Box(
+                Modifier.fillMaxSize().clickable(role = Role.Button) { model.reveal(item.key) }.padding(24.dp).testTag("reel:nsfw"),
+                contentAlignment = Alignment.Center,
+            ) { Text(UiCopy.NSFW_TAP_TO_REVEAL, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center) }
             else -> {
                 item.thumbnailUrl?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
                 if (!playing) Glyph(AppIcon.PLAY, Color.White, 56.dp, Modifier.align(Alignment.Center), description = ReadingUiCopy.PAUSED, filled = true)

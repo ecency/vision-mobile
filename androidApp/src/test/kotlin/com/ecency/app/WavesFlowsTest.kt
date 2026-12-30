@@ -76,6 +76,9 @@ class WavesFlowsTest {
     /** The answer for the page after the reels' first one; null: there is none. */
     @Volatile private var nextReels: HttpResult? = null
 
+    /** What the waves API says of the first reel besides its row. */
+    @Volatile private var firstReel = ""
+
     /** A full page has 20 rows; those without a video are no reels. */
     private fun noReels(ids: IntRange) = ids.map { row("frank", "n$it") }
 
@@ -95,7 +98,7 @@ class WavesFlowsTest {
             "/waves/shorts" in url && "cursor=" in url -> nextReels ?: HttpResult(200, "[]")
             "/waves/shorts" in url -> {
                 val rest = if (nextReels == null) emptyList() else noReels(3..20)
-                HttpResult(200, (listOf(row("carol", "s1", video = true), row("dave", "s2", video = true)) + rest).joinToString(",", "[", "]"))
+                HttpResult(200, (listOf(row("carol", "s1", video = true).dropLast(1) + "$firstReel}", row("dave", "s2", video = true)) + rest).joinToString(",", "[", "]"))
             }
             "api/embed" in url -> HttpResult(200, """{"videoUrl":"https://play.3speak.tv/hls?u=${url.substringAfterLast('/')}"}""")
             "trending/tags" in url -> HttpResult(200, """[{"tag":"art","posts":3}]""")
@@ -700,6 +703,21 @@ class WavesFlowsTest {
         click("retry")
         compose.await("the last reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s2") }
         assertFalse(exists("retry"))
+    }
+
+    /** "Always warn", the default: a reel its author marked as explicit shows neither picture nor video until it is tapped. */
+    @Test
+    fun anExplicitReelIsCoveredUntilItIsTapped() {
+        firstReel = ""","nsfw":true"""
+        openReels()
+        waitFor("reel:nsfw")
+        compose.waitForIdle()
+        assertTrue(playing.isEmpty())
+        assertEquals("no stream is asked for", 0, wavesRequests.count { "api/embed" in it })
+        assertTrue("who it is from shows", exists("reel:author"))
+        compose.onNodeWithTag("reel:nsfw").assert(hasText(com.ecency.core.app.UiCopy.NSFW_TAP_TO_REVEAL)).performClick()
+        compose.await("the reel plays") { playing.toList() == listOf("https://play.3speak.tv/hls?u=v-s1") }
+        assertFalse(exists("reel:nsfw"))
     }
 
     // ---- the system ends the app while a wave is being written ----

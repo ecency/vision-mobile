@@ -1976,6 +1976,68 @@ class WavesModelsTest {
         shorts.close()
     }
 
+    /** "Always warn", the default: a reel marked as explicit has no player and asks for no stream until its reader wants it. */
+    @Test
+    fun anExplicitReelIsCoveredUntilItIsRevealed() = runTest {
+        val backend = Backend()
+        val tagged = short("a", "s1").replace("\"tags\":[\"waves\"]", "\"tags\":[\"waves\",\"NSFW\"]")
+        val flagged = short("b", "s2").dropLast(1) + ""","nsfw":true}"""
+        backend.shorts = { "[$tagged,$flagged,${short("c", "s3")}]" }
+        val app = app(backend)
+        val keys = listOf(PostKey("a", "s1"), PostKey("b", "s2"), PostKey("c", "s3"))
+        fun reels() = ShortsModel(app.env).also {
+            it.start()
+            it.setFocused(true)
+            testScheduler.runCurrent()
+        }
+        fun ShortsModel.see(key: PostKey) {
+            setActive(key)
+            testScheduler.runCurrent()
+        }
+        val shorts = reels()
+        // a reel in view is looked after every minute: closed, or a failed check never ends the test
+        try {
+            assertEquals(keys, shorts.current.items.map { it.key })
+            assertEquals(listOf(true, true, false), shorts.current.items.map(shorts.current::isCovered))
+            shorts.see(keys[0])
+            assertNull(shorts.current.playingKey)
+            assertEquals(0, backend.sent.count { "api/embed" in it })
+            shorts.reveal(keys[0])
+            testScheduler.runCurrent()
+            assertFalse(shorts.current.isCovered(shorts.current.items[0]))
+            assertEquals(keys[0], shorts.current.playingKey)
+            assertEquals(1, backend.sent.count { "api/embed" in it })
+            // revealed for itself only, and in the lists too; a reveal there counts here
+            shorts.see(keys[1])
+            assertNull(shorts.current.playingKey)
+            assertTrue(app.env.mutedReveals.isRevealed(keys[0]))
+            app.env.mutedReveals.reveal(keys[1])
+            testScheduler.runCurrent()
+            assertEquals(keys[1], shorts.current.playingKey)
+            shorts.see(keys[2])
+            assertEquals(keys[2], shorts.current.playingKey)
+            // not on screen: nothing plays, covered or not
+            shorts.setFocused(false)
+            assertNull(shorts.current.playingKey)
+        } finally {
+            shorts.close()
+        }
+
+        val fresh = app(backend)
+        fresh.env.prefs.putString(NsfwMode.PREFS_KEY, NsfwMode.SHOW.value)
+        val open = ShortsModel(fresh.env)
+        open.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(open.current.items.none(open.current::isCovered))
+        open.close()
+        fresh.env.prefs.putString(NsfwMode.PREFS_KEY, NsfwMode.HIDE.value)
+        val hidden = ShortsModel(fresh.env)
+        hidden.start()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(keys[2]), hidden.current.items.map { it.key })
+        hidden.close()
+    }
+
     @Test
     fun anUnsafeStreamIsNeverHandedToThePlayer() = runTest {
         val backend = Backend()

@@ -1204,11 +1204,19 @@ data class ShortsState(
     val playback: Map<PostKey, ShortPlayback> = emptyMap(),
     /** RN's mute button, kept for the session. */
     val muted: Boolean = false,
+    /** The covered posts the reader chose to see ([MutedReveals]). */
+    val revealed: Set<PostKey> = emptySet(),
 ) {
-    /** The one reel that plays right now, or null: nothing plays off screen. */
-    val playingKey: PostKey? get() = activeKey.takeIf { focused }
+    /** The one reel that plays right now, or null: nothing plays off screen, nor behind its cover. */
+    val playingKey: PostKey? get() = activeKey?.takeIf { key -> focused && items.none { it.key == key && isCovered(it) } }
 
     fun playbackOf(key: PostKey): ShortPlayback = playback[key] ?: ShortPlayback.Loading
+
+    /**
+     * An explicit reel under "Always warn": "NSFW Tap to reveal" is in place of its picture and its video, as in the
+     * waves lists (RN's reels know no such setting).
+     */
+    fun isCovered(item: ShortItem): Boolean = item.card.isNsfw && item.key !in revealed
 
     /** A page follows the last reel: the next ones are on their way, or did not load. */
     val hasMorePage: Boolean get() = items.isNotEmpty() && (isLoadingMore || error != null)
@@ -1272,8 +1280,9 @@ object ShortCaption {
 
 /**
  * The Shorts reels (RN wavesReelsView over useShortsQuery): waves that embed a 3Speak video, from
- * `waves/shorts`, with RN's visibility filter. Exactly one reel may play, [ShortsState.playingKey]: the one in
- * view while the tab is focused. The stream of a reel is resolved when it becomes active.
+ * `waves/shorts`, with RN's visibility filter and the NSFW setting of the waves lists. Exactly one reel may play,
+ * [ShortsState.playingKey]: the one in view while the tab is focused, unless it is covered. The stream of a reel is
+ * resolved when it becomes active, and that of a covered one when it is revealed.
  *
  * Like the waves lists it belongs to the account that loaded it and starts empty after an account change.
  */
@@ -1289,6 +1298,12 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
     fun post(key: PostKey): Post? = current.items.firstOrNull { it.key == key }?.post
 
     init {
+        scope.launch {
+            env.mutedReveals.keys.collect { keys ->
+                setState { it.copy(revealed = keys) }
+                current.playingKey?.let(::resolve)
+            }
+        }
         scope.launch {
             var previous = env.localVotes.state.value
             env.localVotes.state.drop(1).collect { local ->
@@ -1313,7 +1328,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
                         job = null
                         pager = null
                         resolving.clear()
-                        setState { ShortsState(focused = it.focused, muted = it.muted) }
+                        setState { ShortsState(focused = it.focused, muted = it.muted, revealed = it.revealed) }
                         if (started) load(reset = true, refreshing = false)
                     }
                     is AppEvent.AuthorMuted, AppEvent.MutesLoaded ->
@@ -1388,6 +1403,9 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
         if (key != null && current.focused) resolve(key)
     }
 
+    /** A tap on a covered reel: it is shown here and in the lists, for this session. */
+    fun reveal(key: PostKey) = env.mutedReveals.reveal(key)
+
     fun toggleMute() = setState { it.copy(muted = !it.muted) }
 
     /** The platform player could not play [key]'s stream: RN falls back to 3Speak's web player. */
@@ -1399,7 +1417,7 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
     private fun web(item: ShortItem): ShortPlayback = ShortPlayback.Web(WavesApi.threeSpeakWatchUrl(item.video.author, item.video.permlink))
 
     private fun resolve(key: PostKey) {
-        val item = current.items.firstOrNull { it.key == key } ?: return
+        val item = current.items.firstOrNull { it.key == key }?.takeUnless(current::isCovered) ?: return
         if (current.playback[key].let { it != null && it != ShortPlayback.Loading } || !resolving.add(key)) return
         val startedIn = generation
         scope.launch {
@@ -1416,22 +1434,26 @@ class ShortsModel internal constructor(private val env: AppEnvironment) : StateM
     private suspend fun visible(entries: List<WaveEntry>): List<WaveEntry> {
         val bots = env.botAuthors()
         val nsfw = NsfwMode.of(env.prefs)
+        val viewer = env.session.current.username
         return entries.filter { e ->
             e.video != null && e.post.author !in env.mutedAuthors && !e.post.isMuted && e.post.author !in bots &&
-                (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(e.post))
+                !WaveNsfw.isHidden(e, nsfw, viewer) && (nsfw != NsfwMode.HIDE || !NsfwMode.isNsfw(e.post))
         }
     }
 
-    private suspend fun build(entries: List<WaveEntry>, user: String?): List<ShortItem> = dispatchers.rows(entries.distinctBy { it.post.key }, "shorts.item") { e ->
-        e.video?.let { video ->
-            val post = WaveItems.post(e)
-            ShortItem(
-                post = post,
-                card = Cards.of(post, env.renderer, user, env.localVotes.get(post.key), env.proxyBase),
-                video = video,
-                caption = ShortCaption.of(post.title, post.body),
-                thumbnailUrl = SafeTarget.proxify(video.thumbnailUrl, env.proxyBase),
-            )
+    private suspend fun build(entries: List<WaveEntry>, user: String?): List<ShortItem> {
+        val warn = NsfwMode.of(env.prefs) == NsfwMode.WARN
+        return dispatchers.rows(entries.distinctBy { it.post.key }, "shorts.item") { e ->
+            e.video?.let { video ->
+                val post = WaveItems.post(e)
+                ShortItem(
+                    post = post,
+                    card = WaveItems.card(env, e, post, user, promoted = false, nsfwWarn = warn),
+                    video = video,
+                    caption = ShortCaption.of(post.title, post.body),
+                    thumbnailUrl = SafeTarget.proxify(video.thumbnailUrl, env.proxyBase),
+                )
+            }
         }
     }
 

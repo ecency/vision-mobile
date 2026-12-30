@@ -228,7 +228,8 @@ object DemoAuthServices {
             path.startsWith("waves/shorts") -> HttpResult(
                 200,
                 if ("cursor=" in path) "[]"
-                else (listOf(demoWave("spike-carol", "clip-one", "A synthetic short", video = true)) + DemoRetry.moreOfAPage(20)).joinToString(",", "[", "]"),
+                // the second one is marked as explicit: covered until it is tapped
+                else (listOf(demoWave("spike-carol", "clip-one", "A synthetic short", video = true), demoWave("spike-bob", "clip-two", "Another synthetic short", video = true).dropLast(1) + ""","nsfw":true}""") + DemoRetry.moreOfAPage(20)).joinToString(",", "[", "]"),
             )
             path.startsWith("waves/feed") -> HttpResult(
                 200,
