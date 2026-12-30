@@ -793,6 +793,29 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** The same for a favourite. */
+    @Test
+    fun aFavouriteThatIsGoneAlreadyIsRemoved() = runTest {
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            when {
+                r.url.contains("/private-api/favorites?format=wrapped") -> HttpResult(200, """[{"_id":"f1","account":"dave","timestamp":2}]""")
+                r.url.endsWith("/private-api/favorites-delete") -> HttpResult(404, "{}")
+                r.url.contains("?format=wrapped") -> HttpResult(200, "[]")
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(1)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.removeFavorite(model.current.favorites.items.single())
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), model.current.favorites.items)
+        assertEquals(com.ecency.core.l10n.L.alert.success, app.env.ui.current.toast?.text)
+        model.close()
+    }
+
     /** Asked for and left at once: the bookmark goes, and the user reads it. */
     @Test
     fun aBookmarkIsRemovedWhenTheScreenIsLeftAtOnce() = runTest {
