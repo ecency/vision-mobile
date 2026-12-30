@@ -44,7 +44,7 @@ object ShareIntents {
         return Shared(texts, images)
     }
 
-    /** A shared image may be read: another app's content provider only. */
+    /** A shared image, or a file picked for a page, may be read: another app's content provider only. */
     fun acceptable(context: Context, uri: Uri): Boolean {
         if (uri.scheme?.lowercase() != "content") return false
         // the provider as Android looks it up: without the user of the phone it belongs to

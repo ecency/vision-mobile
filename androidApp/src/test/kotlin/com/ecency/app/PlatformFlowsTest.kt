@@ -2,6 +2,9 @@ package com.ecency.app
 
 import android.content.Intent
 import android.net.Uri
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,6 +33,7 @@ import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import com.ecency.app.ui.AppHost
 import com.ecency.app.ui.DappWeb
+import com.ecency.app.ui.DappWebViews
 import com.ecency.app.ui.EcencyApp
 import com.ecency.app.ui.Navigator
 import com.ecency.app.ui.QrDecoder
@@ -586,6 +590,156 @@ class PlatformFlowsTest {
     fun aFramesMessageNeverReachesTheModel() {
         assertNull(DappWeb.mainFrameMessage(isMainFrame = false, data = "{}"))
         assertEquals("{}", DappWeb.mainFrameMessage(isMainFrame = true, data = "{}"))
+    }
+
+    // ---- a page's file button ----
+
+    /** What a page's `<input type=file>` asks for. */
+    private class FileInput(private val accept: List<String> = emptyList(), private val mode: Int = MODE_OPEN) : WebChromeClient.FileChooserParams() {
+        override fun getMode() = mode
+        override fun getAcceptTypes() = accept.toTypedArray()
+        override fun isCaptureEnabled() = false
+        override fun getTitle(): CharSequence? = null
+        override fun getFilenameHint(): String? = null
+        override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT)
+    }
+
+    /** Every answer a page's file button got: the files, null for none. */
+    private class FileAnswers : ValueCallback<Array<Uri>> {
+        val got = mutableListOf<List<Uri>?>()
+        override fun onReceiveValue(value: Array<Uri>?) { got += value?.toList() }
+    }
+
+    private fun openPage(): WebView {
+        push(AppScreen.DappBrowser("https://dapp.example/"))
+        waitFor("dappPage")
+        return navigator.top.peek<DappWebViews>("webviews")!!.get(browser().current.activeTabId)!!
+    }
+
+    private fun choose(web: WebView, input: FileInput, answers: FileAnswers): Boolean {
+        var taken = false
+        compose.runOnUiThread { taken = Shadows.shadowOf(web).webChromeClient!!.onShowFileChooser(web, answers, input) }
+        settle()
+        return taken
+    }
+
+    private fun picker(): Intent? = Shadows.shadowOf(compose.activity).nextStartedActivityForResult?.intent
+
+    private fun pick(picker: Intent, result: Intent?) {
+        val code = if (result == null) android.app.Activity.RESULT_CANCELED else android.app.Activity.RESULT_OK
+        compose.runOnUiThread { Shadows.shadowOf(compose.activity).receiveResult(picker, code, result) }
+        settle()
+    }
+
+    @Test
+    fun aPagesFileButtonOpensThePhonesPicker() {
+        launchSignedIn()
+        val web = openPage()
+        Shadows.shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("pdf", "application/pdf")
+        val answers = FileAnswers()
+        assertTrue("the page's file button does something", choose(web, FileInput(listOf("image/*", ".PDF")), answers))
+        val picker = picker()!!
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+        assertTrue(Intent.CATEGORY_OPENABLE in picker.categories)
+        assertEquals(listOf("image/*", "application/pdf"), picker.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)!!.toList())
+        assertFalse(picker.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertTrue("nothing yet", answers.got.isEmpty())
+        val photo = Uri.parse("content://docs.example/1")
+        pick(picker, Intent().setData(photo))
+        assertEquals(listOf<List<Uri>?>(listOf(photo)), answers.got)
+        // a kind the phone does not know, or none: every file can be chosen
+        for (accept in listOf(listOf("image/*", ".unheard"), listOf(""), emptyList())) {
+            assertTrue(choose(web, FileInput(accept), FileAnswers()))
+            assertNull("$accept", picker()!!.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
+        }
+    }
+
+    /** A page reads what the user picked in another app's files, never what this app keeps. */
+    @Test
+    fun aPageNeverReadsTheAppsOwnFiles() {
+        launchSignedIn()
+        val web = openPage()
+        val answers = FileAnswers()
+        assertTrue(choose(web, FileInput(mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE), answers))
+        val picker = picker()!!
+        assertTrue(picker.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        val own = "${compose.activity.packageName}.editorfiles"
+        val first = Uri.parse("content://docs.example/1")
+        val second = Uri.parse("content://docs.example/2")
+        val clip = android.content.ClipData.newRawUri("", first)
+        for (u in listOf("content://$own/camera/x.jpg", "file:///data/data/x/shared_prefs/a.xml")) clip.addItem(android.content.ClipData.Item(Uri.parse(u)))
+        clip.addItem(android.content.ClipData.Item(second))
+        pick(picker, Intent().apply { clipData = clip })
+        assertEquals(listOf<List<Uri>?>(listOf(first, second)), answers.got)
+    }
+
+    /** The web view opens no other chooser until this one is answered, and takes one answer only. */
+    @Test
+    fun everyFileButtonIsAnsweredOnce() {
+        launchSignedIn()
+        val web = openPage()
+        val cancelled = FileAnswers()
+        assertTrue(choose(web, FileInput(), cancelled))
+        pick(picker()!!, null)
+        assertEquals(listOf<List<Uri>?>(null), cancelled.got)
+        // the page asked again before an answer came: the older one hears "none", the pick goes to the newer
+        val older = FileAnswers()
+        val newer = FileAnswers()
+        assertTrue(choose(web, FileInput(), older))
+        assertTrue(choose(web, FileInput(), newer))
+        assertEquals(listOf<List<Uri>?>(null), older.got)
+        assertTrue(newer.got.isEmpty())
+        // the page closed while the picker was up
+        compose.runOnUiThread { browser().home() }
+        settle()
+        assertEquals(listOf<List<Uri>?>(null), newer.got)
+        pick(picker()!!, Intent().setData(Uri.parse("content://docs.example/1")))
+        assertEquals(1, older.got.size)
+        assertEquals(1, newer.got.size)
+    }
+
+    /** What the app does not take is left to the web view, which answers "none" itself: no answer of the app then. */
+    @Test
+    fun aFileButtonTheAppDoesNotTakeIsLeftToTheWebView() {
+        launchSignedIn()
+        val web = openPage()
+        val answers = FileAnswers()
+        assertFalse("nothing is saved for a page", choose(web, FileInput(mode = WebChromeClient.FileChooserParams.MODE_SAVE), answers))
+        val model = browser()
+        compose.runOnUiThread {
+            model.bridgeMessage(
+                model.current.activeTabId, "https://dapp.example", true,
+                """{"name":"swRequest_hive","request_id":4,"data":{"type":"vote","username":"tester","author":"alice","permlink":"trending-one","weight":10000}}""",
+                Page().reply,
+            )
+        }
+        waitFor("bridgeConfirm")
+        assertFalse("never over the request to sign", choose(web, FileInput(), answers))
+        compose.runOnUiThread { model.reject(model.current.prompt!!.id) }
+        settle()
+        assertNull(picker())
+        // a phone without a document picker
+        Shadows.shadowOf(compose.activity.application).checkActivities(true)
+        assertFalse(choose(web, FileInput(), answers))
+        assertTrue(answers.got.isEmpty())
+    }
+
+    /** The app locked while the picker was open: the page still gets its file. */
+    @Test
+    fun aFileChosenWhileTheBrowserWasNotShownReachesThePage() {
+        launchSignedIn()
+        val web = openPage()
+        val answers = FileAnswers()
+        assertTrue(choose(web, FileInput(), answers))
+        val picker = picker()!!
+        push(AppScreen.Explore)
+        waitFor("dapp:PeakD")
+        val file = Uri.parse("content://docs.example/1")
+        pick(picker, Intent().setData(file))
+        compose.runOnUiThread { navigator.pop() }
+        waitFor("dappPage")
+        settle()
+        assertEquals(listOf<List<Uri>?>(listOf(file)), answers.got)
     }
 
     // ---- QR ----
