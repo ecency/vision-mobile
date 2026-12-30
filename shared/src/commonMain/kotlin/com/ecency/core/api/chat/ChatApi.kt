@@ -4,6 +4,8 @@ import com.ecency.core.api.EcencyHttpException
 import com.ecency.core.api.EcencyRestApi
 import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.obj
+import com.ecency.core.api.rpc.HttpDate
+import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.auth.AuthHttp
 import com.ecency.core.auth.AuthHttpRequest
 import com.ecency.core.auth.ClientIdentity
@@ -18,6 +20,9 @@ import kotlinx.serialization.json.put
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+
+/** The answer to a join: the channel when the server sends it, and the server's time then ([at], to the second; null when it names none). */
+class ChatJoined(val channel: ChatChannel?, val at: Long?)
 
 /**
  * A refused chat request. [message] is what the RN client shows (src/config/chatApi.ts interceptor): the body's
@@ -145,7 +150,10 @@ class ChatApi(
     }
 
     @Throws(Exception::class)
-    suspend fun join(token: String, channelId: String): ChatChannel? = ChatChannel.parse(send("POST", "${channel(channelId)}/join", token))
+    suspend fun join(token: String, channelId: String): ChatJoined {
+        val answer = exchange("POST", "${channel(channelId)}/join", token)
+        return ChatJoined(ChatChannel.parse(SafeJson.parseReplyOrNull(answer.body)), answer.headers["date"]?.let(HttpDate::parseMillis))
+    }
 
     @Throws(Exception::class)
     suspend fun setFavorite(token: String, channelId: String, favorite: Boolean): ChatChannel? =
@@ -287,6 +295,13 @@ class ChatApi(
 
     /** [send], and [read] of its answer where answers are parsed: a list is as long as its text. */
     private suspend fun <T> send(method: String, path: String, token: String?, body: JsonObject? = null, read: (JsonElement?) -> T): T {
+        val result = exchange(method, path, token, body)
+        if (result.body.isBlank()) return read(null)
+        return withContext(parseOn) { read(SafeJson.parseReplyOrNull(result.body)) }
+    }
+
+    /** One call as it was answered; a refusal throws with the server's words. */
+    private suspend fun exchange(method: String, path: String, token: String?, body: JsonObject? = null): HttpResult {
         if (!trusted) throw ChatApiException(0, "Chat is not available in this build.")
         val headers = buildMap {
             put("Content-Type", "application/json")
@@ -300,8 +315,7 @@ class ChatApi(
             throw EcencyHttpException.ofSendFailure(e)
         }
         if (result.status !in 200..299) throw ChatApiException.of(result.status, result.body)
-        if (result.body.isBlank()) return read(null)
-        return withContext(parseOn) { read(SafeJson.parseReplyOrNull(result.body)) }
+        return result
     }
 
     companion object {

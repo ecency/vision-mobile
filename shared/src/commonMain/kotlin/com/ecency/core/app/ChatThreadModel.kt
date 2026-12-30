@@ -463,7 +463,7 @@ class ChatThreadModel internal constructor(
             if (joinsByItself && nothingRead && current.join == null) {
                 if (e.status !in setOf(401, 403, 404)) throw e
                 val joined = env.chat.call(u) { env.chat.api.join(it.token, channelId) }
-                page(joined?.id ?: channelId)
+                page(joined.channel?.id ?: channelId)
             } else {
                 if (e.status !in setOf(403, 404) || !e.serverText) throw e
                 if (user != null) askToJoin()
@@ -996,7 +996,7 @@ class ChatThreadModel internal constructor(
         setState { it.copy(join = ChatJoin.JOINING, isLoading = false, isRefreshing = false, error = null) }
         write {
             var answer: ChatApiException? = null
-            try {
+            val joined = try {
                 env.chat.call(u) {
                     try {
                         env.chat.api.join(it.token, channelId)
@@ -1038,7 +1038,8 @@ class ChatThreadModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 ErrorReports.quiet(e, "chatThread.markRead")
-                env.chat.oweRead(u, visit, channelId, env.nowMillis())
+                // read until the join, by the chat's clock: the phone's may be off, and nothing after it was seen
+                joined.at?.let { env.chat.oweRead(u, visit, channelId, it) }
             }
             env.chat.refreshUnread()
         }

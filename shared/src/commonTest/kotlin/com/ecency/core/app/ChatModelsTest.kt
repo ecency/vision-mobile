@@ -2116,6 +2116,29 @@ class ChatThreadTest {
         }
     }
 
+    /** Until when a channel was read is the chat's time: a phone whose clock is ahead or behind counts nothing else as read. */
+    @Test
+    fun whatCameAfterAJoinStaysUnreadWhateverThePhonesClock() = runTest {
+        for (serverAhead in listOf(-3_600_000L, 0L, 3_600_000L)) for (newer in listOf(false, true)) {
+            val what = "ahead by $serverAhead, newer message: $newer"
+            val f = ChatFixture(this)
+            f.serverAhead = serverAhead
+            f.start()
+            f.before = { r -> if (r.url.endsWith("/view")) HttpResult(502, "") else null }
+            val m = openedByLink(f)
+            m.join()
+            m.close()
+            f.run(5_000)
+            assertEquals("POST channels/ch-public/join", changes(f).first(), what)
+            if (newer) f.chat.incoming("ch-public", "nobody has seen this")
+            f.before = null
+            val asked = changes(f).size
+            f.env.chat.onForeground()
+            f.run(1_000)
+            assertEquals(if (newer) emptyList() else listOf("POST channels/ch-public/view"), changes(f).drop(asked), what)
+        }
+    }
+
     /** To mark a conversation as read counts for all of it: with a message nobody has seen yet it stays unread. */
     @Test
     fun aConversationWithNewerMessagesIsNotMarkedAsReadLater() = runTest {
