@@ -128,6 +128,7 @@ class WavesFlowsTest {
 
     @Before
     fun setUp() {
+        clearFileProviderRoots()
         SingletonImageLoader.setUnsafe { ctx ->
             ImageLoader.Builder(ctx).components {
                 add(object : Interceptor {
