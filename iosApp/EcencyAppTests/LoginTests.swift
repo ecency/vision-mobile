@@ -1,3 +1,4 @@
+import Combine
 import EcencyCore
 import SwiftUI
 import WebKit
@@ -84,6 +85,41 @@ final class LoginTests: XCTestCase {
         form.open = false
         await waitUntil { prompts.current.prompt == .accountNotice }
         XCTAssertEqual(prompts.current.prompt, .accountNotice)
+    }
+
+    private struct WordsHost: View {
+        @ObservedObject var form: Form
+        @ObservedObject var tool: Form
+        let words: Bool
+        var body: some View {
+            Color.clear.themedSheet(isPresented: $form.open) {
+                SwiftUI.Text("a form").themedSheet(isPresented: $tool.open) { SwiftUI.Text("a tool over it").holdsSheet(words) }
+            }
+        }
+    }
+
+    /// A tapped link or notification shows in front of a sheet that a screen opened, with the sheet over it, unless one of
+    /// them holds typed words.
+    func testWhatArrivesFromOutsideTakesThePlaceOfAScreensSheetWithoutWords() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for words in [false, true] {
+            let form = Form(), tool = Form()
+            tool.open = false
+            let giveWay = PassthroughSubject<Void, Never>()
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: WordsHost(form: form, tool: tool, words: words).environment(\.sheetsGiveWay, giveWay))
+            window.rootViewController = host
+            window.isHidden = false
+            defer { window.isHidden = true }
+            await waitUntil { host.presentedViewController?.viewIfLoaded?.window != nil }
+            tool.open = true
+            await waitUntil { host.presentedViewController?.presentedViewController?.viewIfLoaded?.window != nil }
+            XCTAssertNotNil(host.presentedViewController?.presentedViewController)
+            giveWay.send()
+            XCTAssertEqual(form.open, words)
+            if !words { await waitUntil { host.presentedViewController == nil } }
+            XCTAssertEqual(host.presentedViewController != nil, words)
+        }
     }
 
     /// The wallet comes up by itself for a request while the app is in front. For one that came behind the wallet it waits

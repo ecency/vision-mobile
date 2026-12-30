@@ -1059,7 +1059,7 @@ struct EditorScreen: View {
         case .dictation: DictationSheet(work.hold { Observed(env.dictationModel(editor: model), ownsModel: true) })
         case .video: VideoUploadSheet(video: video)
         case .aiImage: AiImageSheet(work.hold { Observed(env.aiImageModel(editor: model), ownsModel: true) })
-        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea()
+        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea().holdsSheet()
         }
     }
 }
@@ -1120,6 +1120,7 @@ private struct LinkSheet: View {
         }
         // a Form cannot be measured (#3728)
         .presentationDetents([.large])
+        .holdsSheet(!form.value.label.isEmpty || !form.value.url.isEmpty)
     }
 }
 
@@ -1198,6 +1199,7 @@ private struct SnippetsSheet: View {
                         }
                     }
                 }
+                .holdsSheet(!form.value.title.isEmpty || !form.value.text.isEmpty)
             }
             .alert(EditorUiCopy.shared.DELETE_SNIPPET, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
                 Button(UiCopy.shared.CANCEL, role: .cancel) { deleting = nil }
@@ -1303,6 +1305,7 @@ struct PollSheet: View {
             .navigationTitle(EditorUiCopy.shared.CREATE_A_POLL).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() } } }
         }
+        .holdsSheet(!form.value.title.isEmpty || form.value.choices.contains { !$0.isEmpty })
     }
 }
 
@@ -1429,6 +1432,7 @@ private struct OptionsSheet: View {
                 Button(UiCopy.shared.SAVE_CAPS) { if !templateName.trimmingCharacters(in: .whitespaces).isEmpty { model.saveAsTemplate(name: templateName) } }
             }
         }
+        .holdsSheet(!account.isEmpty || !percent.isEmpty || templateShown)
     }
 
     private func row(_ account: String, weight: Int32, removable: Bool) -> some View {

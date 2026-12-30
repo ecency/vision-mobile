@@ -546,6 +546,7 @@ struct WavesPickerSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(UiCopy.shared.DONE) { dismiss() }.accessibilityIdentifier("waves-picker-done") } }
         }
         .fittedDetents()
+        .holdsSheet(!input.isEmpty)
     }
 
     private func submit() {
@@ -811,6 +812,8 @@ struct WaveComposerSheet: View {
         // a text editor that fills the sheet cannot be measured (#3728)
         .presentationDetents([.large])
         .interactiveDismissDisabled(state.isSending)
+        .holdsSheet(!text.isEmpty || state.imageUrl != nil || state.isAttaching || state.canRetryImage || state.poll != nil
+            || state.videoEmbedUrl != nil || state.isVideoUploading || state.isSending || pendingSource != nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("wave-composer")
         .themedSheet(item: $aiSheet, onDismiss: {
@@ -1349,7 +1352,7 @@ struct ImageAttachPickers: ViewModifier {
                 }
                 switch which {
                 case .photos: PhotoPicker(limit: 1, onResults: results, onPicked: picked).ignoresSafeArea()
-                case .camera: CameraPicker(onResults: results, onPicked: picked).ignoresSafeArea()
+                case .camera: CameraPicker(onResults: results, onPicked: picked).ignoresSafeArea().holdsSheet()
                 }
             }
             // an unsupported file is said by the importer; nothing picked ends the attach

@@ -316,6 +316,7 @@ struct DappBrowserScreen: View {
             BridgeConfirmSheet(prompt: item.prompt, questions: app.env.questions, onConfirm: { model.confirm(id: item.id) }, onReject: { model.reject(id: item.id) })
                 .id(item.id)
                 .fittedDetents()
+                .holdsSheet()
         }
         .overlay {
             if state.working {
@@ -779,7 +780,7 @@ struct ShareSheetHost: View {
         Color.clear.frame(width: 0, height: 0).allowsHitTesting(false)
             .themedSheet(isPresented: Binding(get: { share.state.choosing }, set: { if !$0 && share.state.choosing { model.choose(target: nil) } })) {
                 // RN's short sheet; it grows (and scrolls) with large text
-                ShareChooserSheet { model.choose(target: $0) }.fittedDetents()
+                ShareChooserSheet { model.choose(target: $0) }.fittedDetents().holdsSheet()
             }
             .onChange(of: share.state.navigation as? NSObject) { _, _ in follow(share.state.navigation) }
     }

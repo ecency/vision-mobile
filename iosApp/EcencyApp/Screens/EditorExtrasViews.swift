@@ -271,6 +271,7 @@ struct AiAssistSheet: View {
             Button(UiCopy.shared.CANCEL, role: .cancel) { model.dismissReplace() }
         } message: { Text(AiAssistModel.companion.REPLACE_BODY) }
         .onAppear { model.start() }
+        .holdsSheet(state.unsent)
         .accessibilityIdentifier("ai-assist-sheet")
     }
 }
@@ -394,6 +395,7 @@ struct AiImageSheet: View {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .onAppear { model.start() }
+        .holdsSheet(!state.prompt.isEmpty || state.running || state.unresolved || state.resultUrl != nil)
         .accessibilityIdentifier("ai-image-sheet")
     }
 }
@@ -474,6 +476,7 @@ struct DictationSheet: View {
             // the system's microphone prompt, on the first Record
             if ask { IosDictationRecorder.requestPermission { granted in model.permissionAnswered(granted: granted) } }
         }
+        .holdsSheet(state.unsent)
         .accessibilityIdentifier("dictation-sheet")
     }
 }
@@ -625,10 +628,11 @@ struct VideoUploadSheet: View {
         }
         .fittedDetents()
         .interactiveDismissDisabled(state.uploading)
+        .holdsSheet(state.uploading || state.leavingLosesIt)
         .themedSheet(item: $picker) { which in
             switch which {
             case .library: VideoPicker { libraryClosed() }.ignoresSafeArea()
-            case .camera: VideoCameraPicker { url in picker = nil; picked(url, nil, recorded: true, asked: model.asked) }.ignoresSafeArea()
+            case .camera: VideoCameraPicker { url in picker = nil; picked(url, nil, recorded: true, asked: model.asked) }.ignoresSafeArea().holdsSheet()
             case .thumbnail:
                 // RN _handleOpenImagePicker: prepared like any upload (no metadata, 1920 px), then the signed image upload
                 PhotoPicker(limit: 1, onResults: { _ in picker = nil }, onPicked: { pickedThumb($0) }).ignoresSafeArea()

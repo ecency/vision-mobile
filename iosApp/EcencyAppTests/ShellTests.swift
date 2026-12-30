@@ -394,13 +394,13 @@ final class ShellTests: XCTestCase {
         for kept in [AppSheet.login, .register(""), .tip(PostKey(author: "alice", permlink: "a-post"))] {
             app.resetNavigation()
             app.sheet = kept
-            if case .tip = kept { app.sheetHeld = true }
+            if case .tip = kept { app.sheetHolds.hold(true, by: ObjectIdentifier(self)) }
             app.handle(url: post)
             XCTAssertEqual(app.sheet?.id, kept.id)
             XCTAssertTrue(app.nav.top is AppScreenPost)
         }
         app.sheet = .customiseFilters
-        XCTAssertFalse(app.sheetHeld, "it belonged to the sheet before")
+        XCTAssertFalse(app.sheetHolds.held, "it belonged to the sheet before")
     }
 
     func testSwitchingAccountsDropsScreensOfThePreviousOne() throws {

@@ -266,6 +266,7 @@ struct SearchFiltersSheet: View {
             .padding(16)
         }
         .background(theme.background)
+        .holdsSheet(filters != initial)
     }
 
     @ViewBuilder private func field(_ label: String, _ placeholder: String, _ text: Binding<String>, _ id: String) -> some View {

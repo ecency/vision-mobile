@@ -1,3 +1,4 @@
+import Combine
 import EcencyCore
 import SwiftUI
 
@@ -341,6 +342,8 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
     let isPresented: Binding<Bool>?
     let item: Binding<Item?>?
     let fullScreen: Bool
+    /// Of the app's one sheet, which `AppContainer.giveWay` closes itself.
+    var holds: SheetHolds?
     let onDismiss: (() -> Void)?
     let presented: (Item?) -> Presented
     @Environment(\.appTheme) private var theme
@@ -349,7 +352,12 @@ private struct ThemedPresentation<Item: Identifiable, Presented: View>: ViewModi
         presented(item).environment(\.appTheme, theme)
             // also for the sheet's own alerts, which drew their buttons in the light theme's blue in the dark one
             .tint(theme.rootTint)
-            .presentationBackground(theme.background).modifier(SaysItIsOpen())
+            .presentationBackground(theme.background).modifier(SaysItIsOpen(rootHolds: holds, close: close))
+    }
+
+    private func close() {
+        isPresented?.wrappedValue = false
+        item?.wrappedValue = nil
     }
 
     func body(content: Content) -> some View {
@@ -382,13 +390,22 @@ extension EnvironmentValues {
 }
 
 /// Every sheet counts while it is open: a prompt that opens by itself would close it, so it waits (shared
-/// `RootPromptRule`; what someone tapped outside the app follows `AppContainer.giveWay`).
+/// `RootPromptRule`). For what someone tapped outside the app it closes, unless it is held (`AppContainer.giveWay`); a
+/// sheet over another one goes and stays with that one.
 private struct SaysItIsOpen: ViewModifier {
+    let rootHolds: SheetHolds?
+    let close: () -> Void
     @StateObject private var open = OpenSheet()
+    @StateObject private var ownHolds = SheetHolds()
     @Environment(\.sheetOwner) private var owner
+    @Environment(\.sheetsGiveWay) private var giveWay
+    /// Those of the sheet this one is over.
+    @Environment(\.sheetHolds) private var outerHolds
 
     func body(content: Content) -> some View {
-        content.onAppear { open.appears(owner) }.onDisappear { open.goes() }
+        content.environment(\.sheetHolds, outerHolds ?? rootHolds ?? ownHolds)
+            .onAppear { open.appears(owner) }.onDisappear { open.goes() }
+            .onReceive(giveWay) { if outerHolds == nil, rootHolds == nil, !ownHolds.held { close() } }
     }
 }
 
@@ -411,6 +428,69 @@ final class OpenSheet: ObservableObject {
     deinit { goes() }
 }
 
+/// What in a sheet, or in one over it, must not go with it: words nobody sent, a picture, a payment, a question that
+/// waits for its answer (`holdsSheet`).
+final class SheetHolds: ObservableObject {
+    private var holders = Set<ObjectIdentifier>()
+
+    var held: Bool { !holders.isEmpty }
+
+    func hold(_ held: Bool, by holder: ObjectIdentifier) {
+        if held { holders.insert(holder) } else { holders.remove(holder) }
+    }
+
+    func clear() { holders.removeAll() }
+}
+
+private struct SheetHoldsKey: EnvironmentKey {
+    static let defaultValue: SheetHolds? = nil
+}
+
+private struct SheetsGiveWayKey: EnvironmentKey {
+    static let defaultValue = PassthroughSubject<Void, Never>()
+}
+
+extension EnvironmentValues {
+    /// Of the sheet a view is in; nil on the app's own screens.
+    fileprivate var sheetHolds: SheetHolds? {
+        get { self[SheetHoldsKey.self] }
+        set { self[SheetHoldsKey.self] = newValue }
+    }
+
+    /// `AppContainer.sheetsGiveWay`.
+    var sheetsGiveWay: PassthroughSubject<Void, Never> {
+        get { self[SheetsGiveWayKey.self] }
+        set { self[SheetsGiveWayKey.self] = newValue }
+    }
+}
+
+/// What one view holds; it lets go with the view.
+private final class SheetHolder: ObservableObject {
+    private weak var sheet: SheetHolds?
+
+    func hold(_ held: Bool, _ sheet: SheetHolds?) {
+        self.sheet = sheet
+        sheet?.hold(held, by: ObjectIdentifier(self))
+    }
+
+    deinit { sheet?.hold(false, by: ObjectIdentifier(self)) }
+}
+
+private struct HoldsSheet: ViewModifier {
+    let held: Bool
+    @StateObject private var holder = SheetHolder()
+    @Environment(\.sheetHolds) private var sheet
+
+    func body(content: Content) -> some View {
+        content.onChange(of: held, initial: true) { _, held in holder.hold(held, sheet) }
+    }
+}
+
+extension View {
+    /// While [held], the sheet this view is in stays in front of what someone opens from outside the app.
+    func holdsSheet(_ held: Bool = true) -> some View { modifier(HoldsSheet(held: held)) }
+}
+
 /// `isPresented` presentations carry no item.
 private struct NoItem: Identifiable { var id: Int { 0 } }
 
@@ -420,10 +500,10 @@ extension View {
         modifier(ThemedPresentation<NoItem, C>(isPresented: isPresented, item: nil, fullScreen: false, onDismiss: onDismiss) { _ in content() })
     }
 
-    /// `.sheet(item:)` on the theme background.
-    func themedSheet<Item: Identifiable, C: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+    /// `.sheet(item:)` on the theme background. [holds]: only the app's one sheet.
+    func themedSheet<Item: Identifiable, C: View>(item: Binding<Item?>, holds: SheetHolds? = nil, onDismiss: (() -> Void)? = nil,
                                                   @ViewBuilder content: @escaping (Item) -> C) -> some View {
-        modifier(ThemedPresentation<Item, C?>(isPresented: nil, item: item, fullScreen: false, onDismiss: onDismiss) { $0.map(content) })
+        modifier(ThemedPresentation<Item, C?>(isPresented: nil, item: item, fullScreen: false, holds: holds, onDismiss: onDismiss) { $0.map(content) })
     }
 
     /// `.fullScreenCover(isPresented:)` on the theme background.

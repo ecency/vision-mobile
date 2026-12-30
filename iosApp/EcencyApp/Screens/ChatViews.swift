@@ -545,6 +545,7 @@ struct RenameGroupSheet: View {
         .fittedDetents()
         .onChange(of: s.saved) { _, saved in if saved != nil { dismiss() } }
         .accessibilityElement(children: .contain)
+        .holdsSheet(!s.unchanged || s.saving)
         .accessibilityIdentifier("rename-sheet")
     }
 }
@@ -631,6 +632,7 @@ struct NewGroupSheet: View {
         .presentationDetents([.large])
         .onChange(of: s.createdChannelId) { _, id in if let id { onCreated(id) } }
         .accessibilityElement(children: .contain)
+        .holdsSheet(!s.selected.isEmpty || !s.term.isEmpty || s.creating)
         .accessibilityIdentifier("new-group-sheet")
     }
 }

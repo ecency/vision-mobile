@@ -579,6 +579,7 @@ struct RoleSheet: View {
                 .accessibilityIdentifier("role-option-\(role.value)")
             }
         }
+        .holdsSheet(!state.input.isEmpty)
     }
 }
 

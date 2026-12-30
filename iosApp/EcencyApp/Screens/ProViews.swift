@@ -141,6 +141,7 @@ struct ProSheet: View {
                 }
             }
         }
+        .holdsSheet(s.buying || s.activating || s.blogFormOpen)
         .accessibilityIdentifier("pro-sheet")
         .alert(s.alert?.title ?? "", isPresented: Binding(get: { observed.state.alert != nil }, set: { if !$0 { model.dismissAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.dismissAlert() }.accessibilityIdentifier("pro-alert-ok")

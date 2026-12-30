@@ -21,7 +21,7 @@ struct OwnerKeySheetHost: View {
         Color.clear.frame(width: 0, height: 0).allowsHitTesting(false)
             // a sheet that closes because it is not its turn any more (the app locks) was not put off: nothing is asked then
             .themedSheet(item: Binding(get: { asked }, set: { if $0 == nil, let id = asked?.id { model.later(id: id) } })) { question in
-                OwnerKeySheet(question: question, state: keys.state, model: model)
+                OwnerKeySheet(question: question, state: keys.state, model: model).holdsSheet()
             }
     }
 }

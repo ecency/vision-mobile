@@ -42,7 +42,7 @@ struct RootView: View {
         .environmentObject(app.lock)
         .environment(\.postLinkCards, app.linkCards)
             .environment(\.speakThumbnailModels, { [env = app.env] url in env.speakThumbnailModel(embedUrl: url) })
-        .themedSheet(item: $app.sheet, onDismiss: {
+        .themedSheet(item: $app.sheet, holds: app.sheetHolds, onDismiss: {
             // a sheet asked for another one (accounts, then sign-in): show it once this one is gone
             if let next = app.nextSheet {
                 app.nextSheet = nil
@@ -79,7 +79,6 @@ struct RootView: View {
                 case let .delegateRc(name): RcDelegateSheet(to: name, env: app.env)
                 }
             }
-            .environment(\.holdSheet, { [weak app] held in app?.sheetHeld = held })
             .environmentObject(app)
             .environmentObject(app.session)
             .environmentObject(app.votes)
@@ -232,31 +231,4 @@ struct MenuFailureAlert: ViewModifier {
             Text(actions.state.alert?.message ?? "")
         }
     }
-}
-
-// MARK: Sheets that stay in front
-
-private struct HoldSheetKey: EnvironmentKey {
-    static let defaultValue: (Bool) -> Void = { _ in }
-}
-
-extension EnvironmentValues {
-    /// How a sheet over the app says that it holds what must not go with it (`AppContainer.giveWay`).
-    var holdSheet: (Bool) -> Void {
-        get { self[HoldSheetKey.self] }
-        set { self[HoldSheetKey.self] = newValue }
-    }
-}
-
-private struct HoldsSheet: ViewModifier {
-    let held: Bool
-    @Environment(\.holdSheet) private var hold
-
-    func body(content: Content) -> some View {
-        content.onChange(of: held, initial: true) { _, held in hold(held) }
-    }
-}
-
-extension View {
-    func holdsSheet(_ held: Bool) -> some View { modifier(HoldsSheet(held: held)) }
 }

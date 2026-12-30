@@ -270,7 +270,7 @@ final class AppContainer: ObservableObject {
     }
     @Published var sheet: AppSheet? {
         didSet {
-            if oldValue?.id != sheet?.id { sheetHeld = false }
+            if oldValue?.id != sheet?.id { sheetHolds.clear() }
             // the login sheet closed and nobody signed in: a share link's text, and a link's screen, that waited for that login go
             if oldValue?.id == "login", sheet?.id != "login", !env.session.current.isLoggedIn {
                 env.waves.dropComposeText()
@@ -279,19 +279,22 @@ final class AppContainer: ObservableObject {
         }
     }
     @Published var alert: AppAlert?
-    /// The open sheet holds a text nobody sent or a payment (`holdsSheet`): what arrives from outside leaves it in front.
-    var sheetHeld = false
+    /// Whether [sheet] holds a text nobody sent or a payment (`holdsSheet`): what arrives from outside leaves it in front.
+    let sheetHolds = SheetHolds()
+    /// Asks the sheets that a screen opened itself, which only that screen can close (`themedSheet`).
+    let sheetsGiveWay = PassthroughSubject<Void, Never>()
 
     /// Something from outside (a notification, a link, a widget, a share) opens a screen: the sheet that would hide it
     /// closes, but not one that is held, nor a sign-in under way. A prompt that opens by itself closes none: it waits
     /// (`RootPromptRule`; README "What may close an open sheet").
     func giveWay() {
+        sheetsGiveWay.send()
         linkSheet = nil
         confirm = nil
         confirmLogout = false
         switch sheet {
         case .login, .register: break
-        default: if !sheetHeld { sheet = nil }
+        default: if !sheetHolds.held { sheet = nil }
         }
     }
 
@@ -794,7 +797,6 @@ final class AppContainer: ObservableObject {
             openAfterAccountsLoaded(entry)
             return
         }
-        env.waves.openLink(url: url.absoluteString) // ecency.com/waves?text=...: the composer opens with the text
         if let entry = ContentLinks.shared.entry(url: url.absoluteString) {
             openAfterAccountsLoaded(entry)
         } else if let page = ContentLinks.shared.browserFallback(url: url.absoluteString), let pageURL = URL(string: page) {
@@ -803,6 +805,8 @@ final class AppContainer: ObservableObject {
             giveWay()
             if sheet == nil { sheetURL(pageURL) } else { nextSheet = .browser(pageURL) }
         }
+        // ecency.com/waves?text=...: the composer opens with the text, after what was open gave way
+        env.waves.openLink(url: url.absoluteString)
     }
 
     /// The entry waiting for the accounts (a cold start link); the newest wins.

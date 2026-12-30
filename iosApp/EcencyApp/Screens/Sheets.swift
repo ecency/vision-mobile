@@ -152,7 +152,7 @@ struct ReplyComposer: View {
                     .environment(\.appTheme, theme)
             }
         }
-        .holdsSheet(state.unsent || !text.isEmpty || aiSheet != nil || pendingSource != nil)
+        .holdsSheet(state.unsent || !text.isEmpty || pendingSource != nil)
         .onAppear {
             focused = true
             checkClipboard()

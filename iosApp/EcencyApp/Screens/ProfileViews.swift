@@ -961,7 +961,7 @@ struct ProfileEditScreen: View {
                 }
             }
             if pick.camera {
-                CameraPicker(onPicked: picked).ignoresSafeArea()
+                CameraPicker(onPicked: picked).ignoresSafeArea().holdsSheet()
             } else {
                 PhotoPicker(limit: 1, onPicked: picked).ignoresSafeArea()
             }
