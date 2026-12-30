@@ -4655,6 +4655,14 @@ class EditorModelTest {
         uploads.launch { }
         testScheduler.advanceUntilIdle()
         assertTrue(m.current.canSubmit)
+        // the iPhone reads its pictures itself, two at a time here
+        val readings = List(2) { uploads.reading() }
+        assertFalse(m.current.canSubmit)
+        readings[0].close()
+        readings[0].close()
+        assertFalse(m.current.canSubmit, "the other one is not there yet")
+        readings[1].close()
+        assertTrue(m.current.canSubmit)
     }
 
     @Test

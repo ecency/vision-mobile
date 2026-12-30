@@ -542,11 +542,14 @@ struct EditorScreen: View {
         guard (app.nav.stack.last ?? app.nav.pane.last)?.id == item else { return }
         guard !state.loading, model.args.kind == EditorKind.theNewPost, let shared = env.share.takeForEditor(owner: state.owner) else { return }
         if !shared.text.isEmpty { model.insertSnippet(text: shared.text) }
+        guard !shared.images.isEmpty else { return }
+        let reading = uploader.reading()
+        defer { reading.close() }
         var images: [PickedImage] = []
         for (index, handle) in shared.images.enumerated() {
             if let image = await ShareInbox.prepare(handle, index: index) { images.append(image) }
         }
-        if !shared.images.isEmpty { work.upload(images) }
+        work.upload(images)
     }
 
     private func content(_ state: EditorState) -> some View {
@@ -659,7 +662,7 @@ struct EditorScreen: View {
         }
         #endif
         // "Choose from Files": the shared importer (allowed image types only, prepared without metadata)
-        .mediaFileImporter(surface: filesSurface, onImages: onFilesPicked)
+        .mediaFileImporter(surface: filesSurface, onImages: onFilesPicked, onReading: uploader.reading)
     }
 
     /// The Files importer's surface: the editor's while "Choose from Files" is open.
@@ -1040,17 +1043,18 @@ struct EditorScreen: View {
                 onPaste: {
                     sheet = nil
                     guard let image = UIPasteboard.general.image else { env.ui.toast(text: EditorUiCopy.shared.CLIPBOARD_NO_IMAGE); return }
+                    let reading = uploader.reading()
                     Task.detached(priority: .userInitiated) {
                         let picked = image.jpegData(compressionQuality: 0.95).flatMap { EditorImages.prepare(data: $0, name: nil, index: 0) }
-                        await MainActor.run { work.upload(picked.map { [$0] } ?? []) }
+                        await MainActor.run { work.upload(picked.map { [$0] } ?? []); reading.close() }
                     }
                 },
                 onInsert: { urls in uploader.insert(urls: urls); sheet = nil },
                 onAdd: { sheet = .addPhotos }
             )
-        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0) }).ignoresSafeArea()
+        case .photos: PhotoPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0) }).ignoresSafeArea()
         // RN uploads gallery "+": the picked images only join the gallery, and the gallery comes back to show them
-        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea()
+        case .addPhotos: PhotoPicker(onResults: { _ in work.sheet = .uploads }, onReading: uploader.reading, onPicked: { work.upload($0, insert: false) }).ignoresSafeArea()
         case .translate:
             ComposeTranslateSheet(work.hold { Observed(env.composeTranslateModel(editor: model, appLanguage: app.readerLanguage), ownsModel: true) })
         // the AI hub: the image generator and dictation take its place, each as it opened from the toolbar before
@@ -1059,7 +1063,7 @@ struct EditorScreen: View {
         case .dictation: DictationSheet(work.hold { Observed(env.dictationModel(editor: model), ownsModel: true) })
         case .video: VideoUploadSheet(video: video)
         case .aiImage: AiImageSheet(work.hold { Observed(env.aiImageModel(editor: model), ownsModel: true) })
-        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea().holdsSheet()
+        case .camera: CameraPicker(onResults: { _ in work.sheet = nil }, onReading: uploader.reading, onPicked: { work.upload($0, taken: true) }).ignoresSafeArea().holdsSheet()
         }
     }
 }

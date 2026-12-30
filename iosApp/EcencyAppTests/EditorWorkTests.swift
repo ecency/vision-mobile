@@ -110,6 +110,25 @@ final class EditorWorkTests: XCTestCase {
         again.close()
     }
 
+    /// From the moment it was chosen, as for the upload that follows: the post would go out without it (Android: `UploadsModel.launch`).
+    func testAPostWaitsForAPictureThatIsStillBeingRead() throws {
+        start()
+        let (_, work) = try openEditor()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }.pngData()).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var waited: Int32?
+        MediaFileImporter.finish(.editor, urls: [file], onImages: { _, images in
+            XCTAssertEqual(images.count, 1)
+            waited = work.model.current.uploading
+        }, onVideo: { _, _ in }, onReading: work.uploader.reading)
+        XCTAssertEqual(work.model.current.uploading, 1)
+        let end = Date().addingTimeInterval(10)
+        while work.model.current.uploading > 0, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(waited, 1, "until it was handed over")
+        XCTAssertEqual(work.model.current.uploading, 0)
+    }
+
     func testTheOpenSheetAndWhatItHoldsStayUnderTheLock() throws {
         start()
         let (_, work) = try openEditor()

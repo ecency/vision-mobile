@@ -556,6 +556,15 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
         }
     }
 
+    /**
+     * [launch] for the iPhone, whose pickers read the chosen files themselves: the post waits until the returned
+     * [Closeable] is closed.
+     */
+    fun reading(): Closeable {
+        editor?.uploadsChanged(1)
+        return Closeable(Job().also { job -> job.invokeOnCompletion { editor?.uploadsChanged(-1) } })
+    }
+
     private fun dispatch(items: List<MediaInsert>) {
         val model = editor ?: return
         // RN prepareInsertDispatch: uploads of other batches that still own a placeholder must not be touched
