@@ -250,7 +250,7 @@ class HiveApi(val client: HiveRpcClient) {
         return result.arr().orEmpty().mapNotNull(Profile::fromJson)
     }
 
-    /** `bridge.get_relationship_between_accounts` [observer, target]; all false when the node answers null. */
+    /** `bridge.get_relationship_between_accounts` [observer, target]. An answer that is no object says nothing: it is none. */
     @Throws(EcencyException::class, CancellationException::class)
     suspend fun relationship(observer: String, target: String): Relationship = Relationship.fromJson(
         client.call(
@@ -259,6 +259,7 @@ class HiveApi(val client: HiveRpcClient) {
                 add(JsonPrimitive(observer))
                 add(JsonPrimitive(target))
             },
+            validate = { it is JsonObject },
         ),
     )
 

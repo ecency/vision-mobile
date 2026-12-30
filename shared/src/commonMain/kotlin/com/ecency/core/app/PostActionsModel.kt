@@ -6,6 +6,7 @@ import com.ecency.core.api.json.SafeJson
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.model.PostKey
 import com.ecency.core.api.model.PostMetadata
+import com.ecency.core.api.model.Relationship
 import com.ecency.core.api.model.obj
 import com.ecency.core.api.rebloggedBy
 import com.ecency.core.hive.ChainTime
@@ -470,7 +471,10 @@ class PostActionsModel internal constructor(private val env: AppEnvironment) :
 
     private suspend fun ignore(user: String, author: String) {
         try {
-            broadcast(user, PostActionOps.ignore(user, author))
+            env.relations.inTurn(user, author) {
+                broadcast(user, PostActionOps.ignore(user, author))
+                env.relations.changed(user, author, Relationship(ignores = true))
+            }
             // the account changed while signing: this result belongs to the previous one (no list, no toast)
             if (me != user) return
             env.setAuthorMuted(author, true)

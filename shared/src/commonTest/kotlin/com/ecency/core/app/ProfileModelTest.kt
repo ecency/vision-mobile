@@ -638,6 +638,141 @@ class ProfileModelTest {
         model.close()
     }
 
+    /** The follow state the operation sets. */
+    private fun Sent.what(): List<String> =
+        Json.parseToJsonElement(with(ProfileFixtures) { ops() }).jsonArray.single().jsonArray[1].jsonObject["json"]!!.jsonPrimitive.content
+            .let { Json.parseToJsonElement(it) }.jsonArray[1].jsonObject["what"]!!.jsonArray.map { it.jsonPrimitive.content }
+
+    /** Taking a follow or a mute back leaves the other one, which another device may have set since the profile was read. */
+    @Test
+    fun anUnfollowLeavesAMuteAndAnUnmuteLeavesAFollow() = runTest {
+        var follows = true
+        val app = app(rpc = { req ->
+            if (req.method == "bridge.get_relationship_between_accounts") FakeTransport.result(req, """{"follows":$follows,"ignores":${!follows}}""") else null
+        })
+        with(ProfileFixtures) { signIn(app) }
+        fun TestScope.opened() = app.env.profileModel("alice", "").also { it.start(); testScheduler.advanceUntilIdle() }
+
+        val followed = opened()
+        assertTrue(followed.current.isFollowing)
+        follows = false // muted on the website meanwhile
+        followed.toggleFollow()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ignore"), app.broadcasts().last().what())
+        assertFalse(followed.current.isFollowing)
+        assertTrue(followed.current.isMuted)
+        assertTrue("alice" in app.env.mutedAuthors)
+        followed.close()
+
+        app.monotonic += 60_000
+        val muted = opened()
+        assertTrue(muted.current.isMuted)
+        follows = true // followed on the website meanwhile
+        muted.toggleMute()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("blog"), app.broadcasts().last().what())
+        assertTrue(muted.current.isFollowing)
+        assertFalse(muted.current.isMuted)
+        muted.close()
+    }
+
+    /** The two that depend on the relation send nothing while it cannot be read; a follow and a mute need no answer. */
+    @Test
+    fun anUnfollowWithoutAnAnswerSendsNothing() = runTest {
+        var down = false
+        val app = app(rpc = { req -> if (down && req.method == "bridge.get_relationship_between_accounts") HttpResult(503, "down") else null })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        down = true
+        model.toggleFollow()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty())
+        assertNotNull(model.current.alert)
+        assertTrue(model.current.isFollowing, "as it was")
+        assertFalse(model.current.busy)
+        model.toggleMute()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("ignore"), app.broadcasts().single().what())
+        model.close()
+    }
+
+    /** An empty answer says nothing of a mute: the unfollow does not take it back. */
+    @Test
+    fun anUnfollowNeedsAnAnswerThatSaysSomething() = runTest {
+        var empty = false
+        val app = app(rpc = { req -> if (empty && req.method == "bridge.get_relationship_between_accounts") FakeTransport.result(req, "null") else null })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        empty = true
+        model.toggleFollow()
+        testScheduler.advanceUntilIdle()
+        assertTrue(app.broadcasts().isEmpty())
+        assertNotNull(model.current.alert)
+        model.close()
+    }
+
+    /** From a post's menu and on the profile, at the same moment: one goes after the other, so the mute stays. */
+    @Test
+    fun aMuteAndAnUnfollowAtOnceKeepTheMute() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.isFollowing)
+        app.env.postActions.select(PostMenuItem.MUTE, com.ecency.core.api.model.Post("alice", "one"))
+        model.toggleFollow()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(listOf("ignore"), listOf("ignore")), app.broadcasts().map { it.what() })
+        assertTrue(model.current.isMuted)
+        assertTrue("alice" in app.env.mutedAuthors)
+        model.close()
+    }
+
+    /** A signature handed to another app may never be answered: the next change waits for it, but not for ever. */
+    @Test
+    fun aChangeWithoutAnAnswerHoldsTheNextOneBackForSomeSecondsOnly() = runTest {
+        val relations = app().env.relations
+        val silent = launch { relations.inTurn("bob", "alice") { kotlinx.coroutines.awaitCancellation() } }
+        val order = mutableListOf<String>()
+        launch { relations.inTurn("bob", "alice") { order += "second" } }
+        launch { relations.inTurn("bob", "alice") { order += "third" } }
+        launch { relations.inTurn("bob", "carol") { order += "another account" } }
+        testScheduler.advanceTimeBy(14_999)
+        assertEquals(listOf("another account"), order)
+        testScheduler.advanceTimeBy(10)
+        assertEquals(listOf("another account", "second", "third"), order)
+        silent.cancel()
+    }
+
+    /** Muted from a post's menu a moment ago: the node still says "followed", the profile does not, and an unmute follows nobody. */
+    @Test
+    fun aRelationJustChangedHereIsNotTakenFromANodeThatIsBehind() = runTest {
+        val app = app()
+        with(ProfileFixtures) { signIn(app) }
+        app.env.postActions.select(PostMenuItem.MUTE, com.ecency.core.api.model.Post("alice", "one"))
+        testScheduler.advanceUntilIdle()
+        val model = app.env.profileModel("alice", "")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.isMuted)
+        assertFalse(model.current.isFollowing)
+        app.monotonic += 14_999
+        model.toggleMute()
+        testScheduler.advanceUntilIdle()
+        assertEquals(emptyList(), app.broadcasts().last().what())
+        // later the node's answer counts again
+        app.monotonic += 15_000
+        model.refresh()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.isFollowing)
+        model.close()
+    }
+
     @Test
     fun muteAndUnmuteFromTheProfileUpdateTheSharedIgnoreListAndOpenFeeds() = runTest {
         val app = app(rpc = { req ->
@@ -699,6 +834,7 @@ class ProfileModelTest {
         assertEquals("Mute success!", leave { it.toggleMute() })
         with(ProfileFixtures) { assertTrue(app.broadcasts().single().ops().contains("""\"what\":[\"ignore\"]""")) }
         assertTrue("alice" in app.env.mutedAuthors, "open lists drop the author")
+        app.monotonic += 60_000 // the node says "followed" by then
         assertEquals("Unfollow success!", leave { it.toggleFollow() })
         assertEquals(2, app.broadcasts().size)
         assertEquals("Success!", leave { it.toggleFavorite() })
@@ -981,7 +1117,8 @@ class ProfileModelTest {
         assertTrue(m.current.isFollowing, "still followed")
         assertTrue(m.current.isFavorite, "still a favourite")
         assertEquals(11, m.current.header!!.followers)
-        // the next read shows what the server has
+        // a later read shows what the server has
+        app.monotonic += 60_000
         m.refresh()
         testScheduler.advanceUntilIdle()
         assertFalse(m.current.isFollowing || m.current.isFavorite)
