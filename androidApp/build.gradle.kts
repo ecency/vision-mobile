@@ -237,6 +237,9 @@ android {
             it.maxHeapSize = "3g"
             it.setForkEvery(40)
             it.jvmArgs("-XX:ErrorFile=$crashDir/hs_err_pid%p.log")
+            // The abort comes from Robolectric's native library and writes no crash report: the last exceptions of the
+            // process say why it could not load a class then (a few MB per process, the oldest lines dropped)
+            it.jvmArgs("-Xlog:exceptions=info:file=$crashDir/exceptions-%p.log:uptime,tid:filecount=2,filesize=2m")
             // HotSpot writes the report only into a folder that exists
             it.doFirst { crashDir.mkdirs() }
             // Issue #3793: a failure printed only its first line, and a flake that a rerun does not repeat lost the

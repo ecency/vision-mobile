@@ -61,7 +61,7 @@ jobs:
       # A test JVM that dies natively (exit 134, #3769) leaves its crash report and results here, also when the second
       # run passed
       - name: Upload test JVM crash reports
-        if: always() && steps.changes.outputs.app == 'true'
+        if: (failure() || hashFiles('androidApp/build/test-crash/died/**') != '') && steps.changes.outputs.app == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-jvm-crash
