@@ -174,8 +174,11 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
     private var asks: List<BookOrder> = emptyList()
     private var lowestAsk: Double? = null
 
-    /** By how much the chain's clock is ahead of the phone's when that one is wrong, as a node last told; null until one did. */
-    private var clockOffset: Long? = null
+    /**
+     * By how much the chain's time is ahead of [SecurityConfig.monotonicMillis], as a node last told; null until one did. Not
+     * of the phone's time, which may be set between that and the swap.
+     */
+    private var chainAhead: Long? = null
 
     /** The order id of the last swap sent. */
     private var lastOrder = 0L
@@ -192,8 +195,8 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             user = env.session.current.username
             balance()
             while (isActive) {
-                // each time: the phone's clock may be set while the form is open
-                launch { env.api.broadcaster.chainClock()?.let { clockOffset = it } }
+                // each time: the read before may have failed
+                launch { env.api.broadcaster.chainClock()?.let { chainAhead = env.nowMillis() + it - env.security.monotonicMillis() } }
                 loadBook()
                 delay(BOOK_REFRESH_MILLIS)
             }
@@ -296,7 +299,7 @@ class TradeModel internal constructor(private val env: AppEnvironment, fund: Str
             // 28 days ahead of it
             WalletOps.limitOrderCreate(
                 owner, prompt.amountToSell, prompt.minToReceive, false,
-                ChainTime.fromEpochSeconds((now + (clockOffset ?: 0)) / 1000 + EXPIRATION_SECONDS), order,
+                ChainTime.fromEpochSeconds((chainAhead?.let { env.security.monotonicMillis() + it } ?: now) / 1000 + EXPIRATION_SECONDS), order,
             )
         } catch (e: Exception) {
             setState { it.copy(prompt = TradePrompt.Alert(TradeCopy.SWAP_FAILED, AppError.from(e, "trade.swap").text)) }
