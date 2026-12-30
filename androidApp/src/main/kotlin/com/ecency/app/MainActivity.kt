@@ -848,6 +848,8 @@ class MainActivity : FragmentActivity() {
         if (BuildConfig.DEBUG && savedInstanceState == null) intent.getStringExtra("video")?.let { navigator.sheets.video = com.ecency.core.app.Route.VideoPlayer(com.ecency.core.app.VideoBox.url(it)) }
         // a recording belongs to the account that made it: with any account change an untaken one is deleted
         lifecycleScope.launch { env.events.collect { if (it is com.ecency.core.app.AppEvent.SessionChanged || it is com.ecency.core.app.AppEvent.DataWiped) videoCaptures.discard() } }
+        // built again after the time away: the first frame is the lock already
+        env.appLock.lockIfAwayTooLong()
         setContent { EcencyApp(env, host, navigator) }
         // a link that launched the app; a recreation (rotation) must not handle it twice
         if (savedInstanceState == null) {

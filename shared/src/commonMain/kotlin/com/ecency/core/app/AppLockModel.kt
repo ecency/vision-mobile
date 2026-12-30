@@ -264,8 +264,16 @@ class AppLockModel internal constructor(private val env: AppEnvironment) :
         env.questions.waitAgain()
         // after a long trip the screens refresh quietly (README "Foreground refresh")
         env.freshness.onForeground()
-        val since = backgroundedAt ?: return
+        lockIfAwayTooLong()
         backgroundedAt = null
+    }
+
+    /**
+     * What [onForeground] does about the lock, for a window that is built again on the way back (Android): it tells its
+     * return only once its first content is composed. The time away goes on: the window may be built in the background.
+     */
+    fun lockIfAwayTooLong() {
+        val since = backgroundedAt ?: return
         val away = config.monotonicMillis() - since
         if (away < 0 || away >= config.lockTimeoutMillis) lockIfEnabled()
     }

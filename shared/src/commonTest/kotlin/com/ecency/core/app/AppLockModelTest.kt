@@ -146,6 +146,34 @@ class AppLockModelTest {
         assertTrue(lock.current.isLocked)
     }
 
+    /** A window built again asks before its first frame; that is not the return yet, so the time away goes on. */
+    @Test
+    fun aWindowBuiltWhileAwayLocksInTimeAndDoesNotStopTheClock() = runTest {
+        val app = app()
+        val lock = started(app)
+        type(lock, "1234")
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked, "never away")
+        lock.onBackground()
+        app.monotonic += 30_000
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked, "a short trip")
+        app.monotonic += 30_000
+        lock.onForeground()
+        assertTrue(lock.current.isLocked, "a minute in all")
+        type(lock, "1234")
+        lock.onBackground()
+        app.monotonic += 60_000
+        lock.lockIfAwayTooLong()
+        assertTrue(lock.current.hidesContent, "at once")
+        // the return that follows asks no second time
+        lock.onForeground()
+        testScheduler.advanceUntilIdle()
+        type(lock, "1234")
+        lock.lockIfAwayTooLong()
+        assertFalse(lock.current.isLocked)
+    }
+
     @Test
     fun relockReplacesAnOpenSettingsFlow() = runTest {
         val app = app()
