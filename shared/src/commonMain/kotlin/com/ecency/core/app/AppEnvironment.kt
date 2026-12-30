@@ -364,8 +364,8 @@ class AppEnvironment(
         // a session renewal in flight is voided before the wipe too (RN bumps before and after a removal)
         PinLock(vault.vault, security.pinIterations).also { lock ->
             lock.beforeWipe = { accounts.accountsWiped() }
-            // the RN copies of the keys, tokens and PINs go with the wipe, not only at the next start's migration
-            lock.afterWipe = { legacy?.storage?.let { com.ecency.core.legacy.LegacyCleanup.scrub(it) } }
+            // the RN copies of the keys, tokens and PINs go with the wipe, and its names and texts, not only at the next start's migration
+            lock.afterWipe = { legacy?.storage?.let { com.ecency.core.legacy.LegacyCleanup.wipe(it) } }
         }
     }
 

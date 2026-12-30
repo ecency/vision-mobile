@@ -678,6 +678,27 @@ class AppLockModelTest {
         assertTrue(KeyVault(third.store).legacyImported())
     }
 
+    /** The third wrong PIN: nothing of the old app says whose phone it was. */
+    @Test
+    fun theWipeTakesTheOldAppsNamesAndTextsToo() = runTest {
+        val rn = MapLegacyStorage(
+            mapOf(
+                "persist:root" to LegacyFixtures.PERSIST_ROOT, "user" to LegacyFixtures.USERS,
+                "draft" to """[{"username":"spike-master","body":"an old text"}]""", "REACT_QUERY_OFFLINE_CACHE" to """{"clientState":{"queries":[]}}""",
+            ),
+        )
+        val app = legacyApp(storage = rn)
+        app.env.session.start()
+        val lock = started(app)
+        assertTrue(lock.current.isLocked)
+        repeat(PinLock.MAX_ATTEMPTS) { type(lock, "0000") }
+        assertTrue(KeyVault(app.store).accounts().isEmpty())
+        assertEquals(setOf("persist:root"), rn.values.keys)
+        assertFalse("spike-" in rn.values.getValue("persist:root"))
+        // the phone's own settings are no one's
+        assertTrue("en-US" in rn.values.getValue("persist:root"))
+    }
+
     @Test
     fun signingOutTheLastAccountTurnsTheLockOff() = runTest {
         val app = app()

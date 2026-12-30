@@ -136,6 +136,9 @@ object LegacyMigration {
         } catch (_: LegacyImportError) {
             false // unreadable right now; the next run retries
         }
+        // what a sign-out could not take, or did not yet (one from before the import, or from an earlier version);
+        // whoever is signed in again has theirs until the next one
+        if (removed.isNotEmpty()) forgetTraces(vault, storage) { removed - names(vault, TRACELESS).orEmpty() - vault.usernames().toSet() }
         return report.copy(rnSecretsRemoved = scrubbed)
     }
 
@@ -144,7 +147,7 @@ object LegacyMigration {
      * kept. False when it cannot be done now: the next run tries again.
      */
     private fun cleanAfterWipe(vault: KeyVault, storage: LegacyStorage): Boolean = try {
-        LegacyCleanup.scrub(storage).also { vault.markCleaned() }
+        LegacyCleanup.wipe(storage).also { vault.markCleaned() }
     } catch (e: Exception) {
         com.ecency.core.app.ErrorReports.quiet(e, "legacy.cleanAfterWipe")
         false
@@ -268,6 +271,25 @@ object LegacyMigration {
         }
         val scrubbed = runCatching { storage?.let { LegacyCleanup.forget(it, names.toSet()) } }
         if (scrubbed.isFailure && pending.isFailure) recorded.exceptionOrNull()?.let { throw it }
+        storage?.let { forgetTraces(vault, it) { names.toSet() } }
+    }
+
+    /**
+     * What else the RN app kept of the accounts [ofWhom] ([LegacyCleanup.forgetTraces]): never before the import is
+     * done, which reads the same storage, and a refusal stops neither the sign-out nor the start. The next start makes up for it.
+     */
+    private fun forgetTraces(vault: KeyVault, storage: LegacyStorage, ofWhom: () -> Set<String>) {
+        try {
+            val gone = ofWhom()
+            if (gone.isEmpty() || !vault.legacyImported()) return
+            LegacyCleanup.forgetTraces(storage, gone)
+            vault.store.withLock {
+                val before = names(vault, TRACELESS).orEmpty()
+                if (!before.containsAll(gone)) writeNames(vault, TRACELESS, before + gone)
+            }
+        } catch (e: Exception) {
+            com.ecency.core.app.ErrorReports.quiet(e, "legacy.forgetTraces")
+        }
     }
 
     /**
@@ -317,6 +339,9 @@ object LegacyMigration {
     private const val KEPT = "legacy.kept"
     private const val REMOVED = "legacy.removed"
     private const val REMOVED_PENDING = "legacy.removed.pending"
+
+    /** The accounts of [REMOVED] of which nothing is left in the RN storage. */
+    private const val TRACELESS = "legacy.traceless"
 
     /** [REMOVED] with the names a sign-out could only write to [REMOVED_PENDING]; null when either cannot be read. */
     private fun removedNames(vault: KeyVault): Set<String>? {
