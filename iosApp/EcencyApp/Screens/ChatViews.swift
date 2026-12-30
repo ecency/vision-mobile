@@ -1457,7 +1457,7 @@ struct ChatComposer: View {
                             .flipsForRightToLeftLayoutDirection(true)
                     }
                     .frame(width: 44, height: 44)
-                    .background(Circle().fill(s.canSend || s.sending ? theme.accent : theme.accent.opacity(0.4)))
+                    .background(Circle().fill(s.canSend || s.sending ? theme.accent : theme.icon))
                     .animation(motion.fade(), value: s.canSend)
                 }
                 .disabled(!s.canSend)
