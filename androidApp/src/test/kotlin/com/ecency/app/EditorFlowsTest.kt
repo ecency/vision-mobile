@@ -1617,6 +1617,26 @@ class EditorFlowsTest {
         assertTrue(model().current.body.contains("![](https://images.example/one.jpg)"))
     }
 
+    @Test
+    fun aSnippetThatIsNotSavedStaysInItsWindow() {
+        launchSignedIn()
+        openEditor()
+        compose.onNodeWithTag("toolSnippets").performClick()
+        waitFor("snippet:Footer")
+        tap("snippetAdd")
+        compose.onNodeWithTag("snippetTitle").performTextInput("Greeting")
+        compose.onNodeWithTag("snippetBody").performTextInput("Hello from here")
+        apiDown = true
+        tap("snippetSave")
+        waitUntil { api.any { it.first == "fragments-add" } }
+        settle()
+        assertTrue("the text is still there", exists("snippetBody", "Hello from here"))
+        apiDown = false
+        tap("snippetSave")
+        waitUntil { !exists("snippetBody") }
+        assertEquals(2, api.count { it.first == "fragments-add" && "Hello from here" in it.second })
+    }
+
     /** Only an account that has none reads "No Snippets Found" or "Nothing here": a list that did not load says so, with Retry. */
     @Test
     fun snippetsAndDraftsThatDidNotLoadSaySo() {

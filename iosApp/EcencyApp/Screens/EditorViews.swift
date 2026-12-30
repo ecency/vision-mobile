@@ -1191,18 +1191,22 @@ private struct SnippetsSheet: View {
             .themedSheet(isPresented: $form.value.shown) {
                 NavigationStack {
                     ThemedForm {
-                        TextField(EditorUiCopy.shared.SNIPPET_TITLE, text: $form.value.title, axis: .vertical).accessibilityIdentifier("snippet-title")
-                        TextField(EditorUiCopy.shared.ADD_SNIPPET_BODY_HERE, text: $form.value.text, axis: .vertical).lineLimit(5...).accessibilityIdentifier("snippet-body")
+                        TextField(EditorUiCopy.shared.SNIPPET_TITLE, text: $form.value.title, axis: .vertical).disabled(state.saving).accessibilityIdentifier("snippet-title")
+                        TextField(EditorUiCopy.shared.ADD_SNIPPET_BODY_HERE, text: $form.value.text, axis: .vertical).lineLimit(5...).disabled(state.saving).accessibilityIdentifier("snippet-body")
                         if incomplete { Text(EditorUiCopy.shared.SNIPPET_INCOMPLETE).font(.footnote).foregroundStyle(theme.dangerText).announces(EditorUiCopy.shared.SNIPPET_INCOMPLETE, debounce: true) }
                     }
                     .navigationTitle(form.value.id == nil ? EditorUiCopy.shared.ADD_SNIPPET : EditorUiCopy.shared.EDIT_SNIPPET).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE_CAPS) { form.value.shown = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE_CAPS) { form.value.shown = false }.disabled(state.saving) }
                         ToolbarItem(placement: .confirmationAction) {
-                            Button(UiCopy.shared.SAVE_CAPS) { if model.save(id: form.value.id, title: String(form.value.title.prefix(250)), body: form.value.text) { form.value.shown = false } else { incomplete = true } }.accessibilityIdentifier("snippet-save")
+                            // open until the server has the text: a save that failed would lose it
+                            Button(UiCopy.shared.SAVE_CAPS) {
+                                incomplete = !model.save(id: form.value.id, title: String(form.value.title.prefix(250)), body: form.value.text) { form.value.shown = false }
+                            }.disabled(state.saving).accessibilityIdentifier("snippet-save")
                         }
                     }
                 }
+                .interactiveDismissDisabled(state.saving)
                 .holdsSheet(!form.value.title.isEmpty || !form.value.text.isEmpty)
             }
             .alert(EditorUiCopy.shared.DELETE_SNIPPET, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {

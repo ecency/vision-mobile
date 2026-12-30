@@ -767,6 +767,8 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
 data class SnippetsState(
     val snippets: List<Snippet> = emptyList(),
+    /** A snippet is on its way to the server: its window stays, with the text ([SnippetsModel.save]). */
+    val saving: Boolean = false,
     val loading: Boolean = false,
     val loaded: Boolean = false,
     val endReached: Boolean = false,
@@ -816,24 +818,33 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
         }
     }
 
-    /** Add ([id] null) or edit. False when the title or body is empty ("Please add title and body for snippet"). */
-    fun save(id: String?, title: String, body: String): Boolean {
+    /**
+     * Add ([id] null) or edit. False when the title or body is empty ("Please add title and body for snippet"). The
+     * window closes with [onSaved], once the server took the text: after a save that failed it is only there (RN closed
+     * the window with the tap, and the text was gone).
+     */
+    fun save(id: String?, title: String, body: String, onSaved: () -> Unit): Boolean {
         val user = env.session.current.username ?: return false
         if (title.isEmpty() || body.isEmpty()) return false
-        // shown at once, as RN's optimistic update
-        setState { s ->
-            val item = Snippet(id ?: "", title, body)
-            s.copy(snippets = if (id != null) s.snippets.map { if (it.id == id) item else it } else listOf(item) + s.snippets)
-        }
+        if (current.saving) return true
+        setState { it.copy(saving = true) }
         scope.launch {
-            try {
+            val saved = try {
                 if (id != null) env.editorApi.updateSnippet(user, id, title, body) else env.editorApi.addSnippet(user, title, body)
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ErrorReports.handled(e, "snippets.save")
                 env.ui.toast(L.snippets.messageFailed)
+                false
             }
+            setState { s ->
+                val item = Snippet(id ?: "", title, body)
+                val list = if (!saved) s.snippets else if (id != null) s.snippets.map { if (it.id == id) item else it } else listOf(item) + s.snippets
+                s.copy(snippets = list, saving = false)
+            }
+            if (saved) onSaved()
             refresh()
         }
         return true

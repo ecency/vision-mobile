@@ -4294,6 +4294,35 @@ class EditorModelTest {
         m.close()
     }
 
+    /** A snippet's window closes with the server's yes: until then, and after a save that failed, its text is only there. */
+    @Test
+    fun aSnippetIsSavedOnlyOnceTheServerTookIt() = runTest {
+        val w = World(this)
+        val snippets = w.app.env.snippetsModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        val answer = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if ("fragments-add" in r.url) answer.await() }
+        var saved = 0
+        assertTrue(snippets.save(null, "Footer", "Thanks") { saved++ })
+        testScheduler.runCurrent()
+        assertEquals(0, saved, "not before the answer")
+        assertTrue(snippets.current.saving)
+        assertTrue(snippets.save(null, "Footer", "Thanks") { saved++ })
+        answer.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, saved)
+        assertEquals(1, w.api.count { it.first == "fragments-add" }, "a second tap sends nothing")
+        assertFalse(snippets.current.saving)
+        w.apiDown = true
+        assertTrue(snippets.save("f1", "Footer", "Thanks a lot") { saved++ })
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, saved, "refused: the window stays with the text")
+        assertEquals("Failed to save snippet", w.toasts().single())
+        assertFalse(snippets.current.saving)
+        assertFalse(snippets.save(null, "", "Thanks") { saved++ }, "a title is missing")
+        snippets.close()
+    }
+
     /**
      * #3782 review: the drafts list pages as it scrolls and stops for a failed load until Retry; each list stops only
      * for its own failure, so schedules that fail never stop older drafts from loading.

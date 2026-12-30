@@ -915,6 +915,10 @@ private fun SnippetsSheet(model: SnippetsModel, form: OpenSheet, onPick: (String
         editing = snippet
         adding = snippet == null
     }
+    fun close() {
+        adding = false
+        editing = null
+    }
     var deleting by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.background) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().testTag("snippetsSheet")) {
@@ -945,18 +949,19 @@ private fun SnippetsSheet(model: SnippetsModel, form: OpenSheet, onPick: (String
     if (adding || editing != null) {
         var incomplete by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { adding = false; editing = null }, title = { Text(if (editing != null) EditorUiCopy.EDIT_SNIPPET else EditorUiCopy.ADD_SNIPPET) },
+            // stays until the server has the text: a save that failed would lose it
+            onDismissRequest = { if (!state.saving) close() }, title = { Text(if (editing != null) EditorUiCopy.EDIT_SNIPPET else EditorUiCopy.ADD_SNIPPET) },
             text = {
                 Column {
-                    OutlinedTextField(title, { title = it.take(250) }, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
-                    OutlinedTextField(body, { body = it }, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
+                    OutlinedTextField(title, { title = it.take(250) }, enabled = !state.saving, placeholder = { Text(EditorUiCopy.SNIPPET_TITLE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().testTag("snippetTitle"))
+                    OutlinedTextField(body, { body = it }, enabled = !state.saving, placeholder = { Text(EditorUiCopy.ADD_SNIPPET_BODY_HERE) }, keyboardOptions = ProseKeyboard, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(top = 8.dp).testTag("snippetBody"))
                     if (incomplete) Text(EditorUiCopy.SNIPPET_INCOMPLETE, color = colors.redText, fontSize = 12.sp)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { if (model.save(editing?.id, title, body)) { adding = false; editing = null } else incomplete = true }, modifier = Modifier.testTag("snippetSave")) { Text(UiCopy.SAVE_CAPS) }
+                TextButton(onClick = { incomplete = !model.save(editing?.id, title, body, ::close) }, enabled = !state.saving, modifier = Modifier.testTag("snippetSave")) { Text(UiCopy.SAVE_CAPS) }
             },
-            dismissButton = { TextButton(onClick = { adding = false; editing = null }) { Text(UiCopy.CLOSE_CAPS) } },
+            dismissButton = { TextButton(onClick = ::close, enabled = !state.saving) { Text(UiCopy.CLOSE_CAPS) } },
         )
     }
     deleting?.let { id ->

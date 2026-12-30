@@ -1276,6 +1276,7 @@ node --no-warnings native/tools/golden/generate-editor.mjs native/shared/src/com
 #### Snippets
 
 - List (one that did not load says so, with Retry), add, edit, delete, insert at the selection. The caret ends after the inserted snippet (and after a link from the insert link sheet), so the next insert, such as a gallery image, goes in after it. RN's applySnippet left it selected and the next insert replaced it. `EditorModelTest.aSnippetOrALinkLeavesTheCaretAfterItAndTheNextInsertKeepsIt`, iOS `EditorUITests.testSnippetsAndGalleryImagesGoInAtTheCaret`.
+- The window of a new or edited snippet closes once the server has it. A save that fails says so and leaves the window open with its text (RN closed it with the tap, and the text was gone). `EditorModelTest.aSnippetIsSavedOnlyOnceTheServerTookIt`, `EditorFlowsTest.aSnippetThatIsNotSavedStaysInItsWindow`.
 
 ### Paid AI features: the money rules
 
