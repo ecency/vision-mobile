@@ -131,7 +131,7 @@ final class OwnerKeyUITests: XCTestCase {
     /// That pad can end in a wipe. The lock screen, which anybody may read, says nothing of a key.
     func testThePinPadOverTheSheetNamesTheKeyAWipeTakes() {
         let app = launch("asked", ["-lockDemo", "YES"])
-        let goes = NSPredicate(format: "label CONTAINS 'Still stored here: the owner key of @spike-alice. It goes too, for good.'")
+        let goes = NSPredicate(format: "label CONTAINS 'Still stored here: the owner key of @spike-alice, or the one before it. It goes too, for good.'")
         func forgotten(names: Bool, _ place: String) {
             XCTAssertTrue(app.buttons["pin-forgot"].waitForExistence(timeout: 20), place)
             app.buttons["pin-forgot"].tap()
@@ -181,7 +181,7 @@ final class OwnerKeyUITests: XCTestCase {
         isAsked(app, "asked")
         app.buttons["owner-key-later"].tap()
         isGone(app.buttons["owner-key-later"], "put off")
-        let warning = NSPredicate(format: "label CONTAINS 'Still stored here: the owner key of @spike-alice.'")
+        let warning = NSPredicate(format: "label CONTAINS 'Still stored here: the owner key of @spike-alice, or the one before it.'")
         // by its title: the side menu is an alert too, for the test
         func warns(_ place: String, _ title: String = "Are you sure you want to logout?") {
             let alert = app.alerts[title]

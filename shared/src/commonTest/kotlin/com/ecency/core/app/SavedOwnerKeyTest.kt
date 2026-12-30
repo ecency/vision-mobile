@@ -213,11 +213,42 @@ class SavedOwnerKeyTest {
         val rn = oldStorage(entry(alice, "ownerKey", mapOf("ownerKey" to wif(alice, KeyRole.OWNER), "accessToken" to "t")))
         val app = start(rn)
         assertEquals(OwnerKeyKind.FROM_RN, assertNotNull(app.question, "the user is asked").kind)
-        assertTrue("the owner key of @spike-alice" in app.env.ownerKeys.logoutMessage(null, listOf(alice)).orEmpty())
+        assertTrue("owner key of @spike-alice" in app.env.ownerKeys.logoutMessage(null, listOf(alice)).orEmpty())
         assertEquals(alice, nextStart(rn, app).question?.account, "until they answer")
         saveAndRemove(app)
         assertGone(rn)
         assertNull(nextStart(rn, app).question)
+    }
+
+    /** The owner key was changed since the sign-in to the old app. The key from then is the account's active key all the same. */
+    @Test
+    fun aKeyTheOldAppFiledAsTheOwnerKeyStaysWhenItIsTheActiveKey() = runTest {
+        val active = wif(alice, KeyRole.ACTIVE)
+        val rn = oldStorage(entry(alice, "ownerKey", mapOf("ownerKey" to active, "accessToken" to "t")))
+        val app = start(rn)
+        assertEquals(active, app.stored().activeKey)
+        assertEquals(listOf(active), app.stored().privateKeys)
+        assertNull(app.question)
+        assertNull(app.env.accountNotices.current.notice, "the account can sign")
+        assertEquals(setOf(KeyRole.ACTIVE), app.env.session.current.accounts.single().storedKeys)
+        assertEquals(emptyList(), rn.entries(), "the vault holds all of it")
+        assertEquals(listOf(active), nextStart(rn, app).stored().privateKeys)
+    }
+
+    /** The old entry has a password and not every key it gives. The password goes with the saved owner key, the account's other keys stay. */
+    @Test
+    fun theOtherKeysOfAPasswordThatGoesStay() = runTest {
+        val secrets = mapOf("masterKey" to AppTestKeys.PASSWORD, "postingKey" to wif(alice, KeyRole.POSTING), "ownerKey" to wif(alice, KeyRole.OWNER))
+        val rn = oldStorage(entry(alice, "masterKey", secrets, lost = setOf("postingKey")))
+        val app = start(rn)
+        app.env.session.loginWithKey(alice, wif(alice, KeyRole.POSTING))
+        testScheduler.advanceUntilIdle()
+        assertEquals(wif(alice, KeyRole.POSTING), app.stored().postingKey)
+        saveAndRemove(app)
+        assertGone(rn)
+        assertNull(app.question)
+        assertEquals(listOf(KeyRole.POSTING, KeyRole.ACTIVE, KeyRole.MEMO).map { wif(alice, it) }, app.stored().privateKeys)
+        assertEquals(emptyList(), app.stored().keysToCheck)
     }
 
     /** The old entry gave nothing to sign in with. Its owner key is asked about as soon as its user signed in again, not only at the next start. */

@@ -7,7 +7,11 @@ import com.ecency.core.api.clientWith
 import com.ecency.core.api.rpc.HiveRpcClient
 import com.ecency.core.api.rpc.HttpResult
 import com.ecency.core.app.AppTestKeys
+import com.ecency.core.hive.KeyRole
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +31,25 @@ class ChainAuthoritiesTest {
         val confirmed = RpcChainAccounts(client).confirmedAuthorities("alice")
         assertEquals("alice", confirmed?.username)
         assertFalse(NODES[0] in transport.sent.map { it.node }, "a node known to be down is not asked ahead of healthy ones")
+    }
+
+    /** A key is thrown away on this answer, so it takes two whole ones that name the same keys for every role. */
+    @Test
+    fun theConfirmedReadTakesTwoWholeRowsThatAgreeOnEveryRole() = runTest {
+        val whole = AppTestKeys.accountJson("alice")
+        val stranger = AppTestKeys.pub("bob", KeyRole.OWNER)
+        val roles = mapOf("owner" to KeyRole.OWNER, "active" to KeyRole.ACTIVE, "posting" to KeyRole.POSTING, "memo_key" to KeyRole.MEMO)
+        for ((field, role) in roles) {
+            suspend fun read(odd: String): ChainAuthorities? {
+                val transport = FakeTransport { req -> FakeTransport.result(req, "[" + (if (req.node == NODES[0]) odd else whole) + "]") }
+                return RpcChainAccounts(clientWith(transport)).confirmedAuthorities("alice")
+            }
+            val other = whole.replace(AppTestKeys.pub("alice", role), stranger)
+            assertTrue(assertFailsWith<UnconfirmedChainRead>(field) { read(other) }.disagree, field)
+            // a row without the role is passed over: the two others agree
+            val without = JsonObject(Json.parseToJsonElement(whole).jsonObject - field).toString()
+            assertEquals(listOf(AppTestKeys.pub("alice", role)), read(without)?.keysFor(role), field)
+        }
     }
 
     /** The account as [node] tells it: the names of its posting apps, or null for a server that is down. */

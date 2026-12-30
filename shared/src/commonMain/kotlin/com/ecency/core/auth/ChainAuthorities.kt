@@ -120,10 +120,10 @@ fun interface ChainAccounts {
     suspend fun authorities(username: String): ChainAuthorities?
 
     /**
-     * The authorities as two different nodes agree on them (their owner keys and accounts), for a decision that deletes a
-     * stored key: one node's answer is never enough. Null when both say the account does not exist. Throws
-     * [UnconfirmedChainRead] when fewer than two nodes answered or they disagree. [ChainAuthorities.lastOwnerUpdate] is the
-     * later of the two.
+     * The authorities as two different nodes agree on them (the keys of every role, and the owner accounts), for a decision
+     * that deletes a stored key: one node's answer is never enough, and a row that leaves out a role is no answer. Null when
+     * both say the account does not exist. Throws [UnconfirmedChainRead] when fewer than two nodes answered or they disagree.
+     * [ChainAuthorities.lastOwnerUpdate] is the later of the two.
      */
     @Throws(Exception::class)
     suspend fun confirmedAuthorities(username: String): ChainAuthorities? = throw UnconfirmedChainRead(username)
@@ -165,13 +165,13 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
     override suspend fun confirmedAuthorities(username: String): ChainAuthorities? {
         val answers = mutableListOf<ChainAuthorities?>()
         askHosts(username) { row ->
-            answers += ChainAuthorities.fromJson(row)
+            if (row == null || namesEveryRole(row)) answers += ChainAuthorities.fromJson(row)
             answers.size == 2
         }
         if (answers.size < 2) throw UnconfirmedChainRead(username)
         val (first, second) = answers
-        fun owner(of: ChainAuthorities?) = of?.let { it.owner.toSet() to it.ownerAccounts.toSet() }
-        if (owner(first) != owner(second)) throw UnconfirmedChainRead(username, disagree = true)
+        fun said(of: ChainAuthorities?) = of?.let { listOf(it.weights, it.thresholds, it.memo, it.ownerAccounts.toSet()) }
+        if (said(first) != said(second)) throw UnconfirmedChainRead(username, disagree = true)
         val updates = listOfNotNull(first?.lastOwnerUpdate, second?.lastOwnerUpdate)
         return first?.copy(lastOwnerUpdate = updates.takeIf { it.size == 2 }?.max())
     }
@@ -225,6 +225,11 @@ class RpcChainAccounts(private val client: HiveRpcClient) : ChainAccounts {
             if (enough(result)) return
         }
     }
+
+    /** A key of a role that is missing or unreadable would pass for one the account does not have. */
+    private fun namesEveryRole(row: JsonObject): Boolean =
+        listOf("owner", "active", "posting").all { ((row[it] as? JsonObject)?.get("key_auths") as? JsonArray)?.size == ChainAuthorities.keysOf(row[it]).size } &&
+            !(row["memo_key"] as? JsonPrimitive)?.contentOrNull.isNullOrEmpty()
 
     private fun row(result: JsonElement, username: String): JsonObject? =
         (result as? JsonArray).orEmpty().filterIsInstance<JsonObject>().firstOrNull { (it["name"] as? JsonPrimitive)?.contentOrNull == username }

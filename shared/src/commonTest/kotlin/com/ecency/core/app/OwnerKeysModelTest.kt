@@ -41,6 +41,10 @@ class OwnerKeysModelTest {
 
     private var postingKey: (user: String) -> String = ::pub
 
+    /** The active keys [node] gives for an account; null: its row has no active authority. */
+    private var activeKeys: (node: String, user: String) -> List<String>? = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) }
+    private var activeThreshold = 1
+
     /** When the owner authority changed last, as the account's row says; the chain's clock stands at [HEAD]. */
     private var ownerChanged = "1970-01-01T00:00:00"
 
@@ -50,9 +54,9 @@ class OwnerKeysModelTest {
     /** Accounts on the owner authority. */
     private var ownerAccounts: List<String> = emptyList()
 
-    private fun auth(keys: List<String>, accounts: List<String> = emptyList()): String {
+    private fun auth(keys: List<String>, accounts: List<String> = emptyList(), threshold: Int = 1): String {
         fun rows(of: List<String>) = of.joinToString(",") { "[\"$it\",1]" }
-        return """{"weight_threshold":1,"account_auths":[${rows(accounts)}],"key_auths":[${rows(keys)}]}"""
+        return """{"weight_threshold":$threshold,"account_auths":[${rows(accounts)}],"key_auths":[${rows(keys)}]}"""
     }
 
     private fun TestScope.app(): TestApp = TestApp(this) { req ->
@@ -63,7 +67,7 @@ class OwnerKeysModelTest {
                 """[{"id":1,"account":"$user","previous_owner_authority":${auth(keys)},"last_valid_time":"$ownerChanged"}]"""
             }
             "condenser_api.get_accounts" -> user?.let { ownerKeys(req.node, it) }?.let { owners ->
-                """[{"name":"$user","owner":${auth(owners, ownerAccounts)},"active":${auth(listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)))},""" +
+                """[{"name":"$user","owner":${auth(owners, ownerAccounts)},"active":${activeKeys(req.node, user)?.let { auth(it, threshold = activeThreshold) }},""" +
                     """"posting":${auth(listOf(postingKey(user)))},"memo_key":"${AppTestKeys.pub(user, KeyRole.MEMO)}","last_owner_update":"$ownerChanged"}]"""
             }
             else -> null
@@ -364,7 +368,7 @@ class OwnerKeysModelTest {
         confirm(app)
         assertEquals(key(alice), app.stored().postingKey, "the account got an owner key of its own")
         assertNull(app.keys.current.question)
-        assertEquals("Nothing was removed: this key is no longer the owner key of @spike-alice, and the app still uses it.", app.env.ui.current.toast?.text)
+        assertEquals("Nothing was removed: this key is no longer the owner key of @spike-alice.", app.env.ui.current.toast?.text)
         assertNull(app.notice)
         assertNull(app.toCheck)
     }
@@ -485,7 +489,7 @@ class OwnerKeysModelTest {
         assertFalse(asked.isUrgent, "nearly everybody with a password sees it once")
         assertEquals(L.native.ownerKey.removeBodyUnused(account = alice), OwnerKeyCopy.removeBody(asked))
         assertEquals(ownerOf(alice), show(app))
-        assertEquals("Still stored here: the owner key of @spike-alice. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
+        assertEquals("Still stored here: the owner key of @spike-alice, or the one before it. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
     }
 
     @Test
@@ -529,7 +533,7 @@ class OwnerKeysModelTest {
         next.keys.later(next.asked().id)
         gate.complete(Unit)
         idle()
-        assertTrue("the owner keys of @spike-alice and @spike-bob." in next.keys.logoutMessage(null, listOf(alice, bob)).orEmpty(), "both are known")
+        assertTrue("the owner keys of @spike-alice and @spike-bob," in next.keys.logoutMessage(null, listOf(alice, bob)).orEmpty(), "both are known")
         assertNull(next.keys.current.question)
         // a sign-out that was called off asks about its account all the same
         assertTrue(next.keys.askAgain(listOf(bob)))
@@ -594,7 +598,7 @@ class OwnerKeysModelTest {
             OwnerKeyCopy.body(asked),
         )
         assertTrue(asked.isUrgent)
-        assertEquals("Still stored here: the owner key of @spike-alice. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
+        assertEquals("Still stored here: the owner key of @spike-alice, or the one before it. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
         // no node answers: the same question in the same words
         val answers = ownerKeys
         ownerKeys = { _, _ -> null }
@@ -617,6 +621,7 @@ class OwnerKeysModelTest {
         ownerKeys = separate
         ownerChanged = "2026-12-26T12:00:00"
         formerOwners = { _, user -> listOf(AppTestKeys.pub(user, KeyRole.MEMO)) }
+        postingKey = { AppTestKeys.pub(it, KeyRole.MEMO) }
         val app = started { it.outOfUse(alice) }
         assertEquals(emptyList(), app.stored().keysToCheck)
         assertNull(app.keys.current.question)
@@ -648,6 +653,11 @@ class OwnerKeysModelTest {
             assertNull(app.keys.current.question)
             assertEquals(alice, app.toCheck, "looked at again at the next start")
         }
+        // two answer and list nothing, beside a change that is a few days old: that cannot be right
+        formerOwners = { _, _ -> emptyList() }
+        val nothing = started { it.keptByRn(alice) }
+        assertEquals(listOf(ownerOf(alice)), nothing.stored().keysToCheck)
+        assertEquals(alice, nothing.toCheck)
         // two answer and one of them lists it: enough to keep it and to ask
         formerOwners = { node, user -> if (node == NODES[1]) listOf(AppTestKeys.pub(user, KeyRole.OWNER)) else emptyList() }
         val app = started { it.keptByRn(alice) }
@@ -655,11 +665,139 @@ class OwnerKeysModelTest {
         assertEquals(alice, app.asked().account)
     }
 
+    /** [user]'s active key is stored and in no use, as when the old app filed it as the owner key it was then. */
+    private fun TestApp.activeKeyOutOfUse(user: String, change: VaultAccount.() -> VaultAccount = { this }) =
+        KeyVault(store).run { save(account(user)!!.copy(keysToCheck = listOf(activeOf(user)), keptByRn = true).change()) }
+
+    private fun activeOf(user: String) = AppTestKeys.wif(user, KeyRole.ACTIVE)
+
+    /** The account's own key for a role that has none here is put to use, whatever the account signs in with. */
+    @Test
+    fun aKeyOutOfUseThatIsTheAccountsActiveKeyTakesItsPlace() = runTest {
+        ownerKeys = separate
+        for (type in listOf(AuthType.POSTING_KEY, AuthType.HIVE_SIGNER, AuthType.HIVE_AUTH)) {
+            val app = started { it.activeKeyOutOfUse(alice) { copy(authType = type) } }
+            val stored = app.stored()
+            assertEquals(listOf(key(alice), activeOf(alice), null), stored.run { listOf(postingKey, activeKey, memoKey) }, "$type")
+            assertEquals(emptyList(), stored.keysToCheck, "$type")
+            assertEquals(type, stored.authType)
+            assertTrue(KeyRole.ACTIVE in app.env.session.current.accounts.single().storedKeys, "$type: the session shows it")
+            assertNull(app.keys.current.question, "$type")
+            assertNull(app.keys.logoutMessage(null, listOf(alice)), "$type")
+            assertNull(app.toCheck, "$type")
+        }
+    }
+
+    /** Another key is in its place, or it does not sign alone: it stays, its user is asked, and only what is true is said. */
+    @Test
+    fun aKeyOfTheAccountThatTheAppCannotUseStaysAndIsAskedAbout() = runTest {
+        ownerKeys = separate
+        val fresh = PrivateKey.fromSeed("ecency-native-owner-keys-test-fresh").toWif()
+        for (isTaken in listOf(true, false)) {
+            activeThreshold = if (isTaken) 1 else 2
+            val inUse = fresh.takeIf { isTaken }
+            val app = started { it.activeKeyOutOfUse(alice) { copy(activeKey = inUse) } }
+            assertEquals(inUse to listOf(activeOf(alice)), app.stored().run { activeKey to keysToCheck })
+            val asked = app.asked()
+            assertEquals("Save this key", OwnerKeyCopy.title(asked))
+            assertEquals("This key still belongs to @spike-alice on Hive, but the app does not use it.", OwnerKeyCopy.body(asked))
+            assertFalse(asked.isUrgent)
+            assertEquals(BackupKeysCopy.COPY_WARNING, OwnerKeyCopy.warnBeforeCopy(asked))
+            assertEquals("This key of @spike-alice cannot be shown here again: remove it only if you saved it outside of Ecency.", OwnerKeyCopy.removeBody(asked))
+            assertEquals("A key of @spike-alice that is stored here and that the app does not use goes too, for good.", app.keys.logoutMessage(null, listOf(alice)))
+            assertEquals(StoredOwnerKey.NONE, app.keys.stored(app.stored(), emptyList()), "it is not the owner key")
+            assertEquals(asked.kind, nextStart(app).asked().kind, "until its user answers")
+            assertEquals(activeOf(alice), show(app))
+            confirm(app)
+            assertEquals(listOf(key(alice), inUse, null), app.stored().run { listOf(postingKey, activeKey, memoKey) }, "only the saved key goes")
+            assertEquals(emptyList(), app.stored().keysToCheck)
+            assertNull(app.keys.logoutMessage(null, listOf(alice)))
+            assertNull(app.toCheck)
+        }
+    }
+
+    /** A key goes by itself only when two nodes say of every role that it is not one of its keys. */
+    @Test
+    fun aRoleThatNobodyCanSayForSureKeepsEveryKey() = runTest {
+        ownerKeys = separate
+        val two = listOf(AppTestKeys.pub(alice, KeyRole.MEMO))
+        val doubts: List<(String, String) -> List<String>?> = listOf(
+            { node, user -> if (node == NODES[0]) two else listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) },
+            { node, user -> if (node == NODES[1]) two else listOf(AppTestKeys.pub(user, KeyRole.ACTIVE)) },
+            { _, _ -> null },
+        )
+        for ((n, doubt) in doubts.withIndex()) {
+            activeKeys = doubt
+            val app = started { it.activeKeyOutOfUse(alice) }
+            assertEquals(listOf(activeOf(alice)), app.stored().keysToCheck, "$n")
+            assertEquals(alice, app.toCheck, "$n: looked at again at the next start")
+        }
+        activeKeys = { _, _ -> two }
+        val app = started { it.activeKeyOutOfUse(alice) }
+        assertEquals(emptyList(), app.stored().keysToCheck, "two nodes agree that it is no key of the account")
+        assertNull(app.keys.current.question)
+    }
+
+    /** The account signs with the key that was its owner key until lately: it is named, and stays as long as it signs. */
+    @Test
+    fun aFormerOwnerKeyInUseIsNamedAndNotOfferedToGo() = runTest {
+        ownerKeys = separate
+        ownerChanged = "2026-12-26T12:00:00"
+        formerOwners = { _, user -> listOf(pub(user)) }
+        val app = started()
+        val asked = app.asked()
+        assertEquals(L.native.ownerKey.replacedBody(account = alice), OwnerKeyCopy.body(asked))
+        assertTrue("@spike-alice" in app.keys.logoutMessage(null, listOf(alice)).orEmpty())
+        assertEquals(key(alice), show(app))
+        assertFalse(app.keys.current.canRemove, "the account signs with it")
+        app.keys.askRemove()
+        assertFalse(app.keys.current.removeAsks)
+        app.keys.later(asked.id)
+        assertTrue("@spike-alice" in app.keys.logoutMessage(null, listOf(alice)).orEmpty())
+        assertEquals(key(alice), app.stored().postingKey)
+        // another key takes its place: now it can go
+        val next = nextStart(app)
+        signInWithAnotherKey(next)
+        idle()
+        assertEquals(OwnerKeyKind.REPLACED, next.asked().kind)
+        show(next)
+        confirm(next)
+        assertEquals(emptyList(), next.stored().keysToCheck)
+        assertNull(next.keys.current.question)
+    }
+
+    /** Nobody can say yet whether it was the owner key: looked at again at the next start, and only then. */
+    @Test
+    fun aKeyInUseIsLookedAtAgainWhenItsPastIsNotKnown() = runTest {
+        ownerKeys = separate
+        ownerChanged = "2026-12-26T12:00:00"
+        formerOwners = { _, _ -> null }
+        val app = started()
+        assertNull(app.keys.current.question)
+        assertEquals(alice, app.toCheck)
+        formerOwners = { _, user -> listOf(pub(user)) }
+        assertEquals(alice, nextStart(app).asked().account)
+    }
+
+    /** Nearly every account: its owner key is old, so one read of it is enough. */
+    @Test
+    fun anOwnerKeyThatWasNotReplacedLatelyCostsNoOtherRead() = runTest {
+        ownerKeys = separate
+        for (changed in listOf("1970-01-01T00:00:00", "2019-03-01T12:00:00")) {
+            ownerChanged = changed
+            val app = started()
+            assertNull(app.toCheck, changed)
+            assertEquals(1, app.transport.sent.count { it.method == "condenser_api.get_accounts" }, changed)
+            for (method in listOf("condenser_api.get_owner_history", "condenser_api.get_dynamic_global_properties")) assertEquals(0, app.transport.sent.count { it.method == method }, "$changed $method")
+        }
+    }
+
     /** An owner authority of accounts only (no key can be it) answers the question about every stored key. */
     @Test
     fun anOwnerAuthorityWithoutAnyKeyOfItsOwnSettlesTheAccount() = runTest {
         ownerKeys = { _, _ -> emptyList() }
         ownerAccounts = listOf("spike-carol")
+        postingKey = { AppTestKeys.pub(it, KeyRole.MEMO) }
         val app = started { it.outOfUse(alice) }
         assertNull(app.keys.current.question)
         assertEquals(emptyList(), app.stored().keysToCheck)
@@ -919,13 +1057,13 @@ class OwnerKeysModelTest {
     @Test
     fun aSignOutSaysThatTheKeyGoesToo() = runTest {
         val app = started(alice, bob)
-        val warning = "Still stored here: the owner key of @spike-alice. It goes too, for good. Save it first."
+        val warning = "Still stored here: the owner key of @spike-alice, or the one before it. It goes too, for good. Save it first."
         assertEquals(warning, app.keys.logoutMessage(null, listOf(alice)))
         app.keys.later(app.asked().id)
         idle()
         assertEquals("Log out?\n\n$warning", app.keys.logoutMessage("Log out?", listOf(alice)), "also after a Later, under what the dialog says anyway")
         assertEquals(
-            "Still stored here: the owner keys of @spike-alice and @spike-bob. They go too, for good. Save them first.",
+            "Still stored here: the owner keys of @spike-alice and @spike-bob, or the ones before them. They go too, for good. Save them first.",
             app.keys.logoutMessage(null, listOf(alice, bob)),
         )
         app.env.session.logout(alice)
@@ -956,12 +1094,12 @@ class OwnerKeysModelTest {
         ownerKeys = { _, user -> if (user == bob) listOf(pub(user)) else null }
         app.keys.check(bob)
         idle()
-        val known = "Still stored here: the owner key of @spike-bob. It goes too, for good. Save it first."
+        val known = "Still stored here: the owner key of @spike-bob, or the one before it. It goes too, for good. Save it first."
         assertEquals("$known\n\n$maybe", app.keys.logoutMessage(null, listOf(alice, bob)))
         ownerKeys = { _, user -> listOf(pub(user)) }
         app.keys.check(alice)
         idle()
-        assertTrue("the owner keys of @spike-bob and @spike-alice." in app.keys.logoutMessage(null, listOf(alice, bob)).orEmpty())
+        assertTrue("the owner keys of @spike-bob and @spike-alice," in app.keys.logoutMessage(null, listOf(alice, bob)).orEmpty())
 
         ownerKeys = { _, _ -> null }
         val next = nextStart(app)
@@ -999,7 +1137,7 @@ class OwnerKeysModelTest {
         KeyVault(app.store).run { save(account(alice)!!.copy(keysToCheck = listOf(AppTestKeys.wif(alice, KeyRole.MEMO)))) }
         app.keys.check(alice)
         idle()
-        assertEquals("Still stored here: the owner key of @spike-alice. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
+        assertEquals("Still stored here: the owner key of @spike-alice, or the one before it. It goes too, for good. Save it first.", app.keys.logoutMessage(null, listOf(alice)))
     }
 
     /** "Save it first", says the sign-out: called off, the question that was put off is there again. */
@@ -1073,7 +1211,7 @@ class OwnerKeysModelTest {
         }
         lockScreenNamesNothing("at the start")
         type(app)
-        val goes = "Still stored here: the owner keys of @spike-alice and @spike-bob. They go too, for good. Go on only if they are saved somewhere else."
+        val goes = "Still stored here: the owner keys of @spike-alice and @spike-bob, or the ones before them. They go too, for good. Go on only if they are saved somewhere else."
 
         app.keys.show()
         idle()

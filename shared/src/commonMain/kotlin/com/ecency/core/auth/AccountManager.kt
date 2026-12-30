@@ -376,14 +376,21 @@ class AccountManager(
     }
 
     /**
-     * [useless] are private keys that only waited to be checked ([VaultAccount.keysToCheck]) and, as two nodes agree, are of
-     * no use to [username]: they go. Returns the account as it is stored then, null when it is not.
+     * What two nodes agree on about the private keys of [username] that waited to be checked ([VaultAccount.keysToCheck]): the
+     * [useless] go, and one that [signs] for a role that has no key here takes that place. The others stay as they are.
+     * Returns the account as it is stored then, null when it is not.
      */
     @Throws(Exception::class)
-    internal suspend fun dropChecked(username: String, useless: List<String>): VaultAccount? = mutex.withLock {
+    internal suspend fun settleChecked(username: String, useless: List<String>, signs: (KeyRole, String) -> Boolean): VaultAccount? = mutex.withLock {
         db {
             val stored = account(username) ?: return@db null
-            stored.copy(keysToCheck = stored.keysToCheck - useless.toSet()).also { if (it != stored) save(it) }
+            fun key(role: KeyRole, here: String?) = if (here.isNullOrEmpty()) stored.keysToCheck.firstOrNull { signs(role, it) } else here
+            val next = stored.copy(
+                postingKey = key(KeyRole.POSTING, stored.postingKey), activeKey = key(KeyRole.ACTIVE, stored.activeKey), memoKey = key(KeyRole.MEMO, stored.memoKey),
+                keysToCheck = stored.keysToCheck - useless.toSet(),
+            ).keeping(emptyList())
+            if (next != stored) save(next)
+            next
         }
     }
 
@@ -393,21 +400,28 @@ class AccountManager(
      * Returns the roles that lost it, empty when it was in no use, or not there. Throws when it was not removed.
      */
     @Throws(Exception::class)
-    internal suspend fun removeKey(username: String, publicKey: String): Set<KeyRole> = mutex.withLock {
-        db {
-            val stored = account(username) ?: return@db emptySet()
-            val keys = stored.privateKeys.filter { PrivateKey.publicKeyOf(it) == publicKey }.ifEmpty { return@db emptySet() }
-            val next = keys.fold(stored, VaultAccount::without).copy(savedOwnerKeys = (stored.savedOwnerKeys + publicKey).distinct())
-            save(next)
-            try {
-                forgetOwnerKeys(next)
-            } catch (e: Exception) {
-                // refused as well, the next start goes on with the removal: its user has the key and said yes
-                runCatching { save(stored) }
-                throw e
+    internal suspend fun removeKey(username: String, publicKey: String): Set<KeyRole> {
+        var brought = false
+        val roles = mutex.withLock {
+            db {
+                val stored = account(username) ?: return@db emptySet()
+                val keys = stored.privateKeys.filter { PrivateKey.publicKeyOf(it) == publicKey }.ifEmpty { return@db emptySet() }
+                val next = keys.fold(stored, VaultAccount::without).copy(savedOwnerKeys = (stored.savedOwnerKeys + publicKey).distinct())
+                save(next)
+                try {
+                    forgetOwnerKeys(next)
+                } catch (e: Exception) {
+                    // refused as well, the next start goes on with the removal: its user has the key and said yes
+                    runCatching { save(stored) }
+                    throw e
+                }
+                brought = account(username)?.keysToCheck.orEmpty().size > next.keysToCheck.size
+                AccountSummary.of(stored, null).storedKeys - AccountSummary.of(next, null).storedKeys
             }
-            AccountSummary.of(stored, null).storedKeys - AccountSummary.of(next, null).storedKeys
         }
+        // the other keys of a password that went with it
+        if (brought) onKeysToCheck(username)
+        return roles
     }
 
     // ---- switching and sign-out ----

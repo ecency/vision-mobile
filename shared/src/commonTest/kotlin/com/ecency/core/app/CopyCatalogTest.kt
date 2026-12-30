@@ -42,15 +42,16 @@ class CopyCatalogTest {
         "AccountNoticeCopy.noSigningKey" to { AccountNoticeCopy.noSigningKey("7") },
         "AccountNoticeCopy.MISSING_ROLES_TITLE" to { AccountNoticeCopy.MISSING_ROLES_TITLE },
         "AccountNoticeCopy.OWNER_KEY_NOT_KEPT_TITLE" to { AccountNoticeCopy.OWNER_KEY_NOT_KEPT_TITLE },
-        "OwnerKeyCopy.TITLE" to { OwnerKeyCopy.TITLE },
         "OwnerKeyCopy.SHOW" to { OwnerKeyCopy.SHOW },
         "OwnerKeyCopy.HIDE" to { OwnerKeyCopy.HIDE },
-        "OwnerKeyCopy.COPY_WARNING" to { OwnerKeyCopy.COPY_WARNING },
         "OwnerKeyCopy.SAVED" to { OwnerKeyCopy.SAVED },
         "OwnerKeyCopy.REMOVE_TITLE" to { OwnerKeyCopy.REMOVE_TITLE },
         "OwnerKeyCopy.REMOVE" to { OwnerKeyCopy.REMOVE },
     ) + OwnerKeyKind.entries.map { OwnerKeyQuestion(1, "7", it) }.flatMap { question ->
         listOf(
+            "OwnerKeyCopy.title(${question.kind})" to { OwnerKeyCopy.title(question) },
+            "OwnerKeyCopy.warnBeforeCopy(${question.kind})" to { OwnerKeyCopy.warnBeforeCopy(question) },
+            "OwnerKeyCopy.shownKey(${question.kind})" to { OwnerKeyCopy.shownKey(question) },
             "OwnerKeyCopy.body(${question.kind})" to { OwnerKeyCopy.body(question) },
             "OwnerKeyCopy.note(${question.kind})" to { OwnerKeyCopy.note(question) },
             "OwnerKeyCopy.removeBody(${question.kind})" to { OwnerKeyCopy.removeBody(question) },

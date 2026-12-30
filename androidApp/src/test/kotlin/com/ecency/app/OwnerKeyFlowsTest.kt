@@ -63,13 +63,17 @@ class OwnerKeyFlowsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    /** The accounts' owner key when it is one of its own. */
+    private var ownOwnerKey: String? = null
+
     private val node = TestNode().apply {
         extra = { method, req ->
             // each account has the one key, in every role
             val pub = key.publicKey().toString()
-            val auth = """{"weight_threshold":1,"account_auths":[],"key_auths":[["$pub",1]]}"""
+            fun auth(pub: String) = """{"weight_threshold":1,"account_auths":[],"key_auths":[["$pub",1]]}"""
+            val auth = auth(pub)
             val asked = if (method == "condenser_api.get_accounts") listOf("tester", "other").filter { "\"$it\"" in req.toString() } else emptyList()
-            asked.takeIf { it.isNotEmpty() }?.joinToString(",", "[", "]") { """{"name":"$it","owner":$auth,"active":$auth,"posting":$auth,"memo_key":"$pub"}""" }
+            asked.takeIf { it.isNotEmpty() }?.joinToString(",", "[", "]") { """{"name":"$it","owner":${auth(ownOwnerKey ?: pub)},"active":$auth,"posting":$auth,"memo_key":"$pub","last_owner_update":"1970-01-01T00:00:00"}""" }
         }
     }
     private val env by lazy { node.env() }
@@ -251,6 +255,31 @@ class OwnerKeyFlowsTest {
         assertFalse("no key in use went", exists("accountNotice:KEY_SHARED_WITH_OWNER"))
     }
 
+    /** No owner key, but one the account still has on Hive while the app signs with another: nothing calls it an owner key. */
+    @Test
+    fun aKeyTheAppDoesNotUseIsAskedAboutAsWhatItIs() {
+        val inUse = PrivateKey.fromSeed("ecency-native-owner-key-flows-in-use")
+        ownOwnerKey = PrivateKey.fromSeed("ecency-native-owner-key-flows-owner").publicKey().toString()
+        launch(stored = { VaultAccount(it, AuthType.POSTING_KEY, postingKey = inUse.toWif(), activeKey = inUse.toWif(), memoKey = inUse.toWif(), accessToken = "access-$it", keysToCheck = listOf(node.key.toWif())) })
+        waitFor("ownerKeySheet")
+        assertEquals("Save this key", text("ownerKeyTitle"))
+        assertEquals("This key still belongs to @tester on Hive, but the app does not use it.", text("ownerKeyBody"))
+        assertEquals("not in red", look("ownerKeyBody"), look("ownerKeyNote"))
+        show()
+        val spoken = compose.onNodeWithTag("ownerKeyValue", useUnmergedTree = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)
+        assertEquals(listOf("@tester, private key shown"), spoken)
+        tap("ownerKeyCopy")
+        waitFor("ownerKeyCopyWarning")
+        assertFalse(text("ownerKeyCopyWarning"), "whole account" in text("ownerKeyCopyWarning"))
+        compose.onNodeWithTag("ownerKeyCopyConfirm").performClick()
+        tap("ownerKeySaved")
+        waitFor("ownerKeyRemoveBody")
+        assertFalse(text("ownerKeyRemoveBody"), "owner key" in text("ownerKeyRemoveBody"))
+        compose.onNodeWithTag("ownerKeyRemoveConfirm").performClick()
+        until("removed") { !exists("ownerKeySheet") }
+        assertEquals(inUse.toWif() to emptyList<String>(), KeyVault(node.store).account("tester")!!.run { activeKey to keysToCheck })
+    }
+
     @Test
     fun aKeyInUseIsAskedAboutInRed() {
         launch()
@@ -334,7 +363,7 @@ class OwnerKeyFlowsTest {
         waitFor("ownerKeySheet")
         tap("ownerKeyShow")
         until("the PIN pad") { env.appLock.current.isVerifying && exists("pinScreen") }
-        val goes = "Still stored here: the owner key of @tester. It goes too, for good."
+        val goes = "Still stored here: the owner key of @tester, or the one before it. It goes too, for good."
         assertTrue(forgotten(), goes in forgotten())
         assertFalse(goes in text("pinMessage"))
         type("4321")
@@ -388,7 +417,7 @@ class OwnerKeyFlowsTest {
         }
         later("the start")
         fun assertWarns(where: String, cancel: String) {
-            until(where) { compose.onAllNodes(hasText("Still stored here: the owner key of @tester.", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            until(where) { compose.onAllNodes(hasText("Still stored here: the owner key of @tester, or the one before it.", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("only once it was called off", exists("ownerKeySheet"))
             compose.onNodeWithTag(cancel).performClick()
             until("$where closed") { !exists(cancel) }

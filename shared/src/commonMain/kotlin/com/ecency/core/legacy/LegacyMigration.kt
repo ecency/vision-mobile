@@ -273,7 +273,8 @@ object LegacyMigration {
     /**
      * The user of [account] saved its [VaultAccount.savedOwnerKeys] and removed them here: the RN storage lets go of them too,
      * and of a password that gives one, wherever they open. What does not open stays, and so does everything else of the
-     * account. It throws when the storage refuses it; the next run then goes on ([finishForgetting]).
+     * account: the other keys such a password gives come along to be checked first, as far as they are not here. It throws when
+     * the storage refuses it; the next run then goes on ([finishForgetting]).
      */
     @Throws(LegacyImportError::class, SecureStoreException::class)
     internal fun forgetKeys(vault: KeyVault, storage: LegacyStorage, pinKey: String, defaultPin: String?, account: VaultAccount) {
@@ -285,9 +286,17 @@ object LegacyMigration {
         LegacyCleanup.forget(storage, account.username) { value ->
             known.getOrPut(value) {
                 val plain = pins.firstNotNullOfOrNull { LegacyImporter.decryptStamped(value, it) } ?: value
-                opensTo(plain, account.username, account.savedOwnerKeys)
+                opensTo(plain, account.username, account.savedOwnerKeys).also { goes -> if (goes) bringOtherKeys(vault, account.username, plain) }
             }
         }
+    }
+
+    /** [password] goes with its owner key: the posting, active and memo keys it gives [name] may be nowhere else. */
+    private fun bringOtherKeys(vault: KeyVault, name: String, password: String) {
+        if (PrivateKey.publicKeyOf(password) != null) return // a key, which gives no other
+        val here = vault.account(name) ?: return
+        val next = here.keeping(VaultAccount(name, authType = null).withKeysDerivedFrom(password).keysInUse.filter { PrivateKey.publicKeyOf(it) !in here.savedOwnerKeys })
+        if (next != here) vault.save(next)
     }
 
     /** [forgetKeys] for whoever has an entry left: the app may have ended before it was done, or a field opens only now. */
