@@ -816,6 +816,58 @@ class SocialModelsTest {
         model.close()
     }
 
+    /** The lists page by offset: a removed row moved the rest up, so the next page must not skip as many others. */
+    @Test
+    fun nothingIsMissingFurtherDownAfterRowsWereRemoved() = runTest {
+        val rows = BookmarksTab.entries.associateWith { (1..45).toMutableList() }
+        fun tab(url: String) = if ("/favorite-tags" in url) BookmarksTab.TAGS else if ("/favorites" in url) BookmarksTab.FAVORITES else BookmarksTab.BOOKMARKS
+        val app = TestApp(this, handler = ProfileFixtures.chain())
+        app.authBackend.privateApi = ProfileFixtures.ecency(extra = { r ->
+            val list = rows.getValue(tab(r.url))
+            when {
+                "-delete" in r.url -> {
+                    val body = ProfileFixtures.body(r)
+                    val gone = listOf("id", "account", "tag").firstNotNullOf { body[it] }.jsonPrimitive.content.removePrefix("t").toInt()
+                    list -= gone
+                    HttpResult(200, "{}")
+                }
+                "format=wrapped" in r.url -> {
+                    val offset = r.url.substringAfter("offset=").substringBefore('&').toInt()
+                    val page = list.drop(offset).take(20).joinToString(",") { """{"_id":"$it","author":"a","permlink":"p$it","account":"$it","tag":"t$it","timestamp":${100 - it}}""" }
+                    HttpResult(200, """{"data":[$page],"pagination":{"total":${list.size},"limit":20,"offset":$offset,"has_next":${offset + 20 < list.size}}}""")
+                }
+                else -> null
+            }
+        })
+        with(ProfileFixtures) { signIn(app) }
+        val model = app.env.bookmarksModel(0)
+        model.start()
+        testScheduler.advanceUntilIdle()
+        fun shown(tab: BookmarksTab) = when (tab) {
+            BookmarksTab.BOOKMARKS -> model.current.bookmarks.items.map { it.id.toInt() }
+            BookmarksTab.FAVORITES -> model.current.favorites.items.map { it.account.toInt() }
+            BookmarksTab.TAGS -> model.current.tags.items.map { it.tag.removePrefix("t").toInt() }
+        }
+        fun remove(tab: BookmarksTab, count: Int) = when (tab) {
+            BookmarksTab.BOOKMARKS -> model.current.bookmarks.items.take(count).forEach(model::removeBookmark)
+            BookmarksTab.FAVORITES -> model.current.favorites.items.take(count).forEach(model::removeFavorite)
+            BookmarksTab.TAGS -> model.current.tags.items.take(count).forEach(model::removeTag)
+        }
+        for (tab in BookmarksTab.entries) {
+            remove(tab, 2)
+            testScheduler.advanceUntilIdle()
+            model.loadMore(tab)
+            testScheduler.advanceUntilIdle()
+            assertEquals((3..40).toList(), shown(tab), "$tab")
+            // everything shown goes: what is behind comes by itself, never "nothing here"
+            remove(tab, 40)
+            testScheduler.advanceUntilIdle()
+            assertEquals((41..45).toList(), shown(tab), "$tab")
+            assertFalse(model.current.isEmpty(tab), "$tab")
+        }
+        model.close()
+    }
+
     /** Asked for and left at once: the bookmark goes, and the user reads it. */
     @Test
     fun aBookmarkIsRemovedWhenTheScreenIsLeftAtOnce() = runTest {

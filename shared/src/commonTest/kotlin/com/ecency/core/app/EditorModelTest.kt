@@ -137,6 +137,7 @@ class EditorModelTest {
         /** While true the lists answer 20 rows from the offset asked for, as the server pages them. */
         var paged = false
         val images = mutableListOf<JsonObject>()
+        val snippets = mutableListOf<JsonObject>()
 
         /** While set, the read of a post (`bridge.get_post`) waits for it. */
         var postGate: CompletableDeferred<Unit>? = null
@@ -207,12 +208,13 @@ class EditorModelTest {
             fun row(rows: MutableList<JsonObject>) = rows.removeAll { it["_id"]!!.jsonPrimitive.content == body["id"]!!.jsonPrimitive.content }
             return when {
                 paged && "offset=" in path -> {
-                    val rows = if (path.startsWith("drafts?")) drafts else if (path.startsWith("schedules?")) schedules else images
+                    val rows = if (path.startsWith("drafts?")) drafts else if (path.startsWith("schedules?")) schedules else if (path.startsWith("fragments?")) snippets else images
                     val offset = path.substringAfter("offset=").substringBefore("&").toInt()
                     val page = rows.drop(offset).take(20)
                     HttpResult(200, """{"data":${JsonArray(page)},"pagination":{"total":${rows.size},"limit":20,"offset":$offset,"has_next":${offset + 20 < rows.size}}}""")
                 }
                 paged && path == "images-delete" -> HttpResult(200, "{}").also { row(images) }
+                paged && path == "fragments-delete" -> HttpResult(200, "{}").also { row(snippets) }
                 path.startsWith("drafts?") && repeatingPages ->
                     HttpResult(200, """{"data":${JsonArray(drafts)},"pagination":{"total":99,"limit":20,"offset":0,"has_next":true}}""")
                 path.startsWith("schedules?") && repeatingPages ->
@@ -4355,6 +4357,26 @@ class EditorModelTest {
             testScheduler.advanceUntilIdle()
         }
         assertEquals((1..45).map { "r$it" } - "r1" - "r5", gallery.current.images.map { it.id })
+        m.close()
+    }
+
+    @Test
+    fun noSnippetIsMissingFurtherDownAfterSomeWereDeleted() = runTest {
+        val w = World(this)
+        w.paged = true
+        w.snippets += rows(45)
+        val m = w.app.env.snippetsModel().also { it.start() }
+        testScheduler.advanceUntilIdle()
+        listOf("r1", "r2").forEach(m::delete)
+        testScheduler.advanceUntilIdle()
+        m.loadMore()
+        testScheduler.advanceUntilIdle()
+        assertEquals((3..42).map { "r$it" }, m.current.snippets.map { it.id })
+        // everything shown goes: what is behind comes by itself, never "no snippets"
+        m.current.snippets.forEach { m.delete(it.id) }
+        testScheduler.advanceUntilIdle()
+        assertEquals((43..45).map { "r$it" }, m.current.snippets.map { it.id })
+        assertFalse(m.current.showsEmpty)
         m.close()
     }
 

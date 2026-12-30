@@ -7,6 +7,8 @@ import com.ecency.core.api.ecency.WrappedPage
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
 /** RN bookmarks screen tabs, in order. */
@@ -77,6 +79,9 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
     private val jobs = mutableMapOf<BookmarksTab, Job>()
     private val nextPages = BookmarksTab.entries.associateWith { NextPage(scope) { loadMore(it) } }
 
+    /** Pages and removals of a list, one after the other: a removal moves the place of the next page ([removed]). */
+    private val turns = BookmarksTab.entries.associateWith { Mutex() }
+
     fun select(index: Int) {
         if (index in BookmarksTab.entries.indices) setState { it.copy(selected = index) }
     }
@@ -103,24 +108,27 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
     /** [below]: the wait shows below the rows. */
     private fun load(tab: BookmarksTab, reset: Boolean, below: Boolean = !reset) {
         jobs[tab]?.cancel()
-        val offset = if (reset) 0 else (current.list(tab).nextOffset ?: return)
-        update(tab) { it.copy(isLoading = !below, isLoadingMore = below, error = null, nextOffset = if (reset) null else offset) }
+        if (!reset && !current.list(tab).hasMore) return
+        update(tab) { it.copy(isLoading = !below, isLoadingMore = below, error = null, nextOffset = if (reset) null else it.nextOffset) }
         jobs[tab] = scope.launch {
             try {
                 env.session.awaitLoaded()
                 val user = env.session.current.username ?: throw AppException(AppError(ErrorKind.AUTH, L.native.bookmarks.pleaseSignInFirst, false))
-                when (tab) {
-                    BookmarksTab.BOOKMARKS -> {
-                        val page = env.accountApi.bookmarks(user, offset)
-                        setState { s -> s.copy(bookmarks = merge(s.bookmarks, page, reset, ::bookmarkKey) { it.sortedByDescending { b -> b.timestamp } }) }
-                    }
-                    BookmarksTab.FAVORITES -> {
-                        val page = env.accountApi.favorites(user, offset)
-                        setState { s -> s.copy(favorites = merge(s.favorites, page, reset, { it.account }) { it.sortedByDescending { f -> f.timestamp } }) }
-                    }
-                    BookmarksTab.TAGS -> {
-                        val page = env.accountApi.favoriteTags(user, offset)
-                        setState { s -> s.copy(tags = merge(s.tags, page, reset, { it.tag }) { it }) }
+                turns.getValue(tab).withLock {
+                    val offset = if (reset) 0 else current.list(tab).nextOffset ?: 0
+                    when (tab) {
+                        BookmarksTab.BOOKMARKS -> {
+                            val page = env.accountApi.bookmarks(user, offset)
+                            setState { s -> s.copy(bookmarks = merge(s.bookmarks, page, reset, ::bookmarkKey) { it.sortedByDescending { b -> b.timestamp } }) }
+                        }
+                        BookmarksTab.FAVORITES -> {
+                            val page = env.accountApi.favorites(user, offset)
+                            setState { s -> s.copy(favorites = merge(s.favorites, page, reset, { it.account }) { it.sortedByDescending { f -> f.timestamp } }) }
+                        }
+                        BookmarksTab.TAGS -> {
+                            val page = env.accountApi.favoriteTags(user, offset)
+                            setState { s -> s.copy(tags = merge(s.tags, page, reset, { it.tag }) { it }) }
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -155,33 +163,39 @@ class BookmarksModel internal constructor(private val env: AppEnvironment, initi
     fun removeBookmark(bookmark: Bookmark) {
         // the API deletes by id: a row without one cannot be removed (and must not take other id-less rows with it)
         if (bookmark.id.isEmpty()) return
-        remove(L.alert.success) { user ->
+        remove(BookmarksTab.BOOKMARKS, L.alert.success) { user ->
             env.accountApi.deleteBookmark(user, bookmark.id)
             val key = bookmarkKey(bookmark)
-            setState { s -> s.copy(bookmarks = s.bookmarks.copy(items = s.bookmarks.items.filter { bookmarkKey(it) != key })) }
+            setState { s -> s.copy(bookmarks = removed(s.bookmarks) { bookmarkKey(it) == key }) }
         }
     }
 
     /** One bookmark row: its id, else the post (the same key the paging dedupe uses). */
     private fun bookmarkKey(b: Bookmark): String = b.id.ifEmpty { "${b.author}/${b.permlink}" }
 
-    fun removeFavorite(favorite: Favorite) = remove(L.alert.success) { user ->
+    fun removeFavorite(favorite: Favorite) = remove(BookmarksTab.FAVORITES, L.alert.success) { user ->
         env.accountApi.deleteFavorite(user, favorite.account)
-        setState { s -> s.copy(favorites = s.favorites.copy(items = s.favorites.items.filter { it.account != favorite.account })) }
+        setState { s -> s.copy(favorites = removed(s.favorites) { it.account == favorite.account }) }
     }
 
-    fun removeTag(tag: FavoriteTag) = remove(L.favoriteTags.removed) { user ->
+    fun removeTag(tag: FavoriteTag) = remove(BookmarksTab.TAGS, L.favoriteTags.removed) { user ->
         env.accountApi.deleteFavoriteTag(user, tag.tag)
-        setState { s -> s.copy(tags = s.tags.copy(items = s.tags.items.filter { it.tag != tag.tag })) }
+        setState { s -> s.copy(tags = removed(s.tags) { it.tag == tag.tag }) }
     }
+
+    /** [list] without a row the server has dropped: every row behind it moved up by one there, the next page too (SDK nextOffset). */
+    private fun <T> removed(list: PagedList<T>, isIt: (T) -> Boolean): PagedList<T> =
+        list.copy(items = list.items.filterNot(isIt), nextOffset = list.nextOffset?.let { (it - 1).coerceAtLeast(0) })
 
     /** RN mutation hooks: "Success!" (or the tag message) when it went through, "Fail!" otherwise; also once the screen is left. */
-    private fun remove(success: String, block: suspend (String) -> Unit) {
+    private fun remove(tab: BookmarksTab, success: String, block: suspend (String) -> Unit) {
         val user = env.session.current.username ?: return
         finish(env) {
             try {
-                block(user)
+                turns.getValue(tab).withLock { block(user) }
                 tell(env, user, success)
+                // every row shown was removed and there are more: none is left whose end would ask for them
+                if (current.list(tab).let { it.items.isEmpty() && it.hasMore } && jobs[tab]?.isActive != true) load(tab, reset = false, below = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -786,14 +786,14 @@ data class SnippetsState(
     val showsError: Boolean get() = loaded && error != null
 
     /** The account has no snippets. */
-    val showsEmpty: Boolean get() = loaded && error == null && snippets.isEmpty()
+    val showsEmpty: Boolean get() = loaded && error == null && snippets.isEmpty() && endReached
 
     /** More pages to load; not while an error shows (its retry starts over). */
     val showsLoadMore: Boolean get() = loaded && !endReached && !showsError
 }
 
 class SnippetsModel internal constructor(private val env: AppEnvironment) : StateModel<SnippetsState>(SnippetsState(), env.dispatchers) {
-    private var next: Int? = 0
+    private val pages = PageCursor()
     private var job: Job? = null
 
     fun start() {
@@ -802,7 +802,7 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
 
     fun refresh() {
         job?.cancel()
-        next = 0
+        pages.reset()
         load(reset = true)
     }
 
@@ -811,13 +811,15 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
     private fun load(reset: Boolean) {
         val user = env.session.current.username ?: return
         if (job?.isActive == true) return
-        val offset = next ?: return
+        if (pages.next == null) return
         setState { it.copy(loading = true) }
         job = scope.launch {
             try {
-                val page = env.editorApi.snippets(user, offset)
-                next = page.nextOffset
-                setState { s -> s.copy(snippets = ((if (reset) emptyList() else s.snippets) + page.items).distinctBy { it.id }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null) }
+                pages.turn.withLock {
+                    val page = env.editorApi.snippets(user, pages.next ?: 0)
+                    pages.next = page.nextOffset
+                    setState { s -> s.copy(snippets = ((if (reset) emptyList() else s.snippets) + page.items).distinctBy { it.id }, loading = false, loaded = true, endReached = page.nextOffset == null, error = null) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -863,8 +865,12 @@ class SnippetsModel internal constructor(private val env: AppEnvironment) : Stat
         val user = env.session.current.username ?: return
         scope.launch {
             try {
-                env.editorApi.deleteSnippet(user, id)
-                setState { it.copy(snippets = it.snippets.filter { s -> s.id != id }) }
+                pages.turn.withLock {
+                    env.editorApi.deleteSnippet(user, id)
+                    pages.deleted()
+                    setState { it.copy(snippets = it.snippets.filter { s -> s.id != id }) }
+                }
+                if (current.snippets.isEmpty() && !current.endReached) loadMore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
