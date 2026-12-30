@@ -70,7 +70,7 @@ final class ShellTests: XCTestCase {
     }
 
     /// A card's options open for the entry its list holds, whatever its age: nothing is read, nothing is waited for.
-    func testACardsMenuOpensAtOnceForTheListsPost() async throws {
+    func testACardsMenuOpensAtOnceForTheListsPost() throws {
         let feed = Observed(env.feedModel(source: FeedSourceRanked(sort: .trending, tag: "")), ownsModel: true)
         let model = feed.model as! FeedModel
         model.start()
