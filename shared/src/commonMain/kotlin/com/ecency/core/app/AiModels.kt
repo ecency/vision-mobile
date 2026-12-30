@@ -86,6 +86,8 @@ internal class PaidFlow<T>(
      * unfinished intent is never replaced: its key is bound to what was asked the first time.
      */
     suspend fun ask(payload: () -> JsonObject, onPending: () -> Unit = {}): PaidOutcome<T> {
+        // the payer switched away while the price was read: nothing goes out, so nothing is left whose answer could be asked for
+        if ((intent == null || intent?.held != null) && !ownerSignedIn()) return PaidOutcome.Refused(PaidCalls.ACCOUNT_CHANGED)
         val current = intent?.let { if (it.held == null) it else asked(it) } ?: env.paidIntents.begin(owner, kind, scope(), payload()).let { (created, ok) ->
             stored = ok
             intent = created

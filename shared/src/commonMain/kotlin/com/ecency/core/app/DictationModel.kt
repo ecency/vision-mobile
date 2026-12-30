@@ -385,7 +385,7 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             s.phase == DictationPhase.RECORDING -> stop()
             // asked for as it is, and never charged anew
             s.retry == DictationState.Retry.CHECK -> if (!s.busy) submit()
-            // points are spent for the account that recorded, unlocked
+            // points are spent for the account that recorded, unlocked ([submit])
             s.retry != null -> if (!s.busy && (flow?.intent?.held == null || maySend())) submitAsShown()
             else -> record()
         }
@@ -459,21 +459,27 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
             waits(if (env.appLock.current.hidesContent) HeldReason.LOCKED else HeldReason.ACCOUNT, elapsed)
             return
         }
+        // the button named the cost of the seconds on screen: the last part of one may begin another unit
+        val shown = current.estimatedCost
         setState { it.copy(seconds = ((elapsed + 999) / 1000).toInt()) }
-        submitAsShown()
+        submitAsShown(shown)
     }
 
-    /** Sends the clip that was kept, unless it costs more by now than the button said ([ShownPrice]): then it waits for another tap. */
-    private fun submitAsShown() {
+    /**
+     * Sends the clip that was kept, if it costs no more than the button said, [shown] ([ShownPrice]). Else, and when the
+     * button could not name a cost (null), the button says it now and waits for another tap.
+     */
+    private fun submitAsShown(shown: Double? = current.estimatedCost) {
         val owner = current.owner ?: return
-        val shown = current.estimatedCost
-        if (shown == null || !price.isOld) return submit()
+        val isKnown = shown != null && !price.isOld
+        if (isKnown && current.estimatedCost == shown) return submit()
         setState { it.copy(phase = DictationPhase.TRANSCRIBING, alert = null) }
         scope.launch {
-            val read = refresh(owner)
-            val rose = ShownPrice.rose(shown, current.estimatedCost ?: shown, read, unread = L.dictation.priceError) { L.native.dictation.noLongerFreeCost(cost = it) }
+            val read = isKnown || refresh(owner)
+            val rose = if (shown == null) L.dictation.priceError.takeIf { !read }
+            else ShownPrice.rose(shown, current.estimatedCost ?: shown, read, unread = L.dictation.priceError) { L.native.dictation.noLongerFreeCost(cost = it) }
             setState { it.copy(phase = DictationPhase.IDLE) }
-            if (rose == null) return@launch submit()
+            if (rose == null && shown != null) return@launch submit()
             val waiting = flow?.intent?.takeIf { it.held != null }
             // known not to be free: that text is shown again after a restart
             if (waiting != null && read && shown == 0.0) flow?.hold(waiting.payload, HeldReason.COST.code)
@@ -504,6 +510,8 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
         val r = recorder ?: return
         val clip = request.payload.str("clip") ?: return
         if (current.phase == DictationPhase.TRANSCRIBING) return
+        // only asked about: it may have been charged already
+        val isCheck = request.held == null && current.retry == DictationState.Retry.CHECK
         setState { it.copy(phase = DictationPhase.TRANSCRIBING, retry = it.retry.takeIf { request.held == null }, alert = null) }
         scope.launch {
             if (request.held != null) {
@@ -515,6 +523,13 @@ class DictationModel internal constructor(private val env: AppEnvironment, priva
                     setState { it.copy(phase = DictationPhase.IDLE, seconds = 0, alert = NOT_READ) }
                     return@launch
                 }
+            }
+            // the price and the clip were read before this: the app may be locked by now, or another account signed in
+            if (!isCheck && !maySend()) {
+                val isLocked = env.appLock.current.hidesContent
+                if (request.held != null) waits(if (isLocked) HeldReason.LOCKED else HeldReason.ACCOUNT, request.payload.long("duration_ms") ?: 0)
+                else setState { it.copy(phase = DictationPhase.IDLE, alert = PaidCopy.otherAccount(f.owner).takeIf { !isLocked }) }
+                return@launch
             }
             price.expire()
             val outcome = f.ask(payload = { request.payload }, onPending = { setState { it.copy(notice = PaidCopy.PENDING) } })

@@ -8,6 +8,7 @@ import com.ecency.core.secure.AuthType
 import com.ecency.core.secure.KeyVault
 import com.ecency.core.secure.PinLock
 import com.ecency.core.secure.VaultAccount
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -574,6 +575,121 @@ class DictationModelTest {
         w.idle()
         assertEquals(4, w.uploads.size)
         assertEquals(1, w.uploads.takeLast(2).map { w.field(it, "idempotency_key") }.toSet().size)
+    }
+
+    /** The clock passed into the next unit between the last look at it and the tap: the button named one unit less. */
+    @Test
+    fun aClipThatEndsInTheNextUnitWaitsForAYesToItsCost() = world { w ->
+        val m = w.sheet(w.editor())
+        w.idle()
+        m.main()
+        w.pass(30_000)
+        assertEquals("Stop (15 Points)", m.current.mainLabel)
+        w.app.monotonic += 100
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty(), "nobody said yes to a second unit")
+        assertEquals("This costs more now: 30 POINTS.", m.current.alert)
+        assertEquals("Transcribe (30 Points)", m.current.mainLabel)
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size)
+        assertEquals("30100", w.field(w.uploads[0], "duration_ms"))
+    }
+
+    /** The price is read again at Stop, which takes a moment: nothing is paid for behind the lock or for somebody else. */
+    @Test
+    fun aClipWaitsWhenTheAppLocksOrTheAccountChangesWhileItsPriceIsRead() = world { w ->
+        for (locks in listOf(true, false)) {
+            val m = w.sheet(w.editor())
+            w.idle()
+            w.app.monotonic += 5 * 60_000
+            m.main()
+            w.pass(3_000)
+            val price = CompletableDeferred<Unit>()
+            w.app.authBackend.gate = { r -> if (r.url.endsWith("ai-transcribe-price")) price.await() }
+            m.main()
+            testScheduler.runCurrent()
+            assertEquals(DictationPhase.TRANSCRIBING, m.current.phase)
+            if (locks) w.app.env.appLock.lockIfEnabled() else w.app.env.session.switchTo(other)
+            testScheduler.runCurrent()
+            price.complete(Unit)
+            w.app.authBackend.gate = null
+            w.idle()
+            assertTrue(w.uploads.isEmpty(), "locks: $locks")
+            assertEquals(DictationState.Retry.CONFIRM, m.current.retry, "it was never sent")
+            assertEquals(if (locks) DictationModel.HELD_LOCKED else DictationModel.HELD_ACCOUNT, m.current.alert)
+            assertEquals(1, w.recorder.files.size)
+            if (locks) w.unlock() else w.app.env.session.switchTo(user)
+            w.idle()
+            assertEquals("Transcribe (15 Points)", m.current.mainLabel)
+            m.main()
+            w.idle()
+            assertEquals(1, w.uploads.size)
+            w.uploads.clear()
+        }
+    }
+
+    /** A clip the server refused uncharged is paid for only when it goes through: another account's tap never sends it, and its button stays what it was. */
+    @Test
+    fun aRefusedClipIsNotSentForAnotherAccount() = world { w ->
+        val m = w.sheet(w.editor())
+        w.idle()
+        w.answers += { HttpResult(429, """{"error":"rate_limited"}""") }
+        m.main()
+        w.pass(1_000)
+        m.main()
+        w.idle()
+        assertEquals(DictationState.Retry.TRY, m.current.retry)
+        w.app.env.session.switchTo(other)
+        w.idle()
+        w.app.monotonic += 5 * 60_000
+        for (n in 1..2) {
+            m.clearAlert()
+            m.main()
+            w.idle()
+            assertEquals(1, w.uploads.size)
+            assertEquals(PaidCopy.otherAccount(user), m.current.alert)
+            assertEquals(DictationState.Retry.TRY, m.current.retry, "nothing was charged for it, so nothing is there to check")
+        }
+        w.app.env.session.switchTo(user)
+        w.idle()
+        m.main()
+        w.idle()
+        assertEquals(2, w.uploads.size)
+    }
+
+    /** The price could not be read when the sheet opened: a tap reads it, and only the next one, on a button with the cost, sends. */
+    @Test
+    fun aWaitingClipWithoutAKnownPriceShowsItBeforeItIsSent() = world { w ->
+        val editor = w.editor()
+        w.sheet(editor).run {
+            main()
+            w.pass(2_000)
+            close()
+        }
+        w.idle()
+        w.priceDown = true
+        val m = w.sheet(editor)
+        w.idle()
+        assertEquals("Transcribe", m.current.mainLabel)
+        m.clearAlert()
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty(), "nobody saw what it costs")
+        assertEquals("Could not load transcription pricing.", m.current.alert)
+        assertEquals(DictationState.Retry.CONFIRM, m.current.retry, "the button tries again")
+        assertEquals(1, w.recorder.files.size)
+        w.priceDown = false
+        m.clearAlert()
+        m.main()
+        w.idle()
+        assertTrue(w.uploads.isEmpty())
+        assertNull(m.current.alert)
+        assertEquals("Transcribe (15 Points)", m.current.mainLabel)
+        m.main()
+        w.idle()
+        assertEquals(1, w.uploads.size)
     }
 
     @Test

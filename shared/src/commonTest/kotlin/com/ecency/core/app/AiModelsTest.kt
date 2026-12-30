@@ -966,6 +966,31 @@ class AiModelsTest {
         assertEquals("Improved text", m.current.result?.output)
     }
 
+    /** The account changed before the run went out: nothing was asked, so nothing is there to check, and the next tap is a run at the price on the button. */
+    @Test
+    fun aRunThatNeverWentOutLeavesNothingToCheck() = runTest {
+        val w = World(this)
+        val editor = w.editor()
+        val m = w.assist(editor)
+        val image = w.image(editor)
+        w.app.monotonic += 5 * 60_000
+        val price = CompletableDeferred<Unit>()
+        w.app.authBackend.gate = { r -> if (r.url.endsWith("-price")) price.await() }
+        m.submit()
+        image.generate()
+        testScheduler.runCurrent()
+        assertTrue(m.current.running && image.current.running, "the price is read again")
+        w.app.env.session.switchTo(other)
+        testScheduler.runCurrent()
+        price.complete(Unit)
+        w.idle()
+        assertEquals(emptyList(), w.paid)
+        assertEquals(PaidCopy.otherAccount(user) to PaidCopy.otherAccount(user), m.current.alert to image.current.alert)
+        assertFalse(m.current.unresolved)
+        assertFalse(image.current.unresolved)
+        for (kind in listOf(AiAssistModel.KIND, AiImageModel.KIND)) assertNull(w.app.env.paidIntents.load(user, kind, "new"), kind)
+    }
+
     @Test
     fun anAssistAnswerThatArrivesAfterASwitchIsKeptForTheOwner() = runTest {
         val w = World(this)
