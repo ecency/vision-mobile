@@ -518,6 +518,49 @@ class ProTest {
         m.close()
     }
 
+    /** The public list is a copy that may be old: somebody it lacks is offered Pro as new only by their own status, or when that cannot be read. */
+    @Test
+    fun aMemberThePublicListLacksIsNotOfferedProBeforeTheirOwnStatusAnswers() = runTest {
+        for (isMember in listOf(true, false)) for (fails in listOf(true, false)) {
+            roster.clear()
+            if (isMember) roster += alice
+            oldList = emptySet()
+            val r = rig()
+            val own = kotlinx.coroutines.CompletableDeferred<Unit>()
+            r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points")) own.await() }
+            val m = r.env.proModel()
+            m.start()
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.showBuy, "member: $isMember, fails: $fails")
+            assertEquals(ProCopy.CARD_PLAIN, m.current.cardText)
+            assertTrue(m.current.isLoading)
+            statusDown = fails
+            own.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(m.current.isLoading)
+            assertFalse(m.current.loadFailed, "the list answered")
+            assertTrue(m.current.showBuy)
+            assertEquals(if (isMember && !fails) "Extend by 12 months for $19.99" else "Get Pro for $19.99 a year", m.current.buyLabel)
+            statusDown = false
+            m.close()
+        }
+    }
+
+    /** Whom the list names is a member at once. */
+    @Test
+    fun aMemberOnThePublicListNeedsNoOtherAnswer() = runTest {
+        roster += alice
+        val r = rig()
+        val own = kotlinx.coroutines.CompletableDeferred<Unit>()
+        r.app.authBackend.gate = { req -> if (req.url.endsWith("/private-api/points")) own.await() }
+        val m = pro(r)
+        assertEquals("Extend by 12 months for $19.99", m.current.buyLabel)
+        assertTrue(m.current.showBuy)
+        own.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        m.close()
+    }
+
     /** A payment no membership came of within a day: the app stops saying that it is activating, over a restart too. */
     @Test
     fun aPaymentOlderThanADayIsGivenUp() = runTest {

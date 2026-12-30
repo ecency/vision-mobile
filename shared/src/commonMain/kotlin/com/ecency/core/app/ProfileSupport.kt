@@ -41,7 +41,7 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
     private var reads = 0
     private val landed = mutableMapOf<String, Int>()
 
-    /** Emits when [isPro], [isKnown] or [endsAt] may say something else. */
+    /** Emits when [isPro], [isMemberKnown] or [endsAt] may say something else. */
     internal val changes: Flow<Unit> = combine(state, mutableLoaded, ends) { _, _, _ -> }
 
     /** When the last read failed (0: none), so a failure is not retried by every row that appears. */
@@ -68,8 +68,11 @@ class ProMembersModel internal constructor(private val env: AppEnvironment) : St
 
     fun isPro(username: String): Boolean = username.lowercase() in current
 
-    /** Whether the list or the account's own status said if [username] is a member. */
-    internal fun isKnown(username: String): Boolean = loaded || username.lowercase() in ends.value
+    /**
+     * Whether it is known if [username] is a member: from the account's own status, or because the list names it. That the
+     * list lacks it counts only when its own status could not be read ([ownFailed]): the list may be an old copy.
+     */
+    internal fun isMemberKnown(username: String, ownFailed: Boolean): Boolean = username.lowercase() in ends.value || isPro(username) || ownFailed && loaded
 
     /** When [username]'s membership ends, by its own status. */
     internal fun endsAt(username: String): Long? = ends.value[username.lowercase()]

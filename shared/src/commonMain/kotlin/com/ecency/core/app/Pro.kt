@@ -53,9 +53,9 @@ data class ProState(
     val account: String? = null,
     /** A member by the badge's list or by its own status ([ProMembersModel]). */
     val member: Boolean = false,
-    /** One of the two answered. Until then nothing is offered: a member would buy as if it were none. */
+    /** Known from the two ([ProMembersModel.isMemberKnown]). Until then nothing is offered: a member would buy as if it were none. */
     val memberKnown: Boolean = false,
-    /** Neither answered, in any of the tries. */
+    /** The account's own status did not answer, in any of the tries. */
     val memberFailed: Boolean = false,
     /** The store's localized price of [PurchaseSkus.PRO]; null until known or when the store does not sell it. */
     val price: String? = null,
@@ -276,7 +276,7 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
         val p = env.proPurchases.of(s.account)
         s.copy(
             member = s.account != null && env.proMembers.isPro(s.account),
-            memberKnown = s.account == null || env.proMembers.isKnown(s.account),
+            memberKnown = s.account == null || env.proMembers.isMemberKnown(s.account, ownFailed = s.memberFailed),
             expiresMillis = s.account?.let(env.proMembers::endsAt),
             buying = PurchaseSkus.PRO in env.purchases.current.busy,
             purchased = p?.progress == ProProgress.DELIVERED,
@@ -317,7 +317,9 @@ class ProModel internal constructor(private val env: AppEnvironment) : StateMode
                     if (attempt < MEMBERSHIP_TRIES) delay(MEMBERSHIP_RETRY_MILLIS)
                 }
             }
-            if (current.account == account) setState { it.copy(memberFailed = true) }
+            if (current.account != account) return@launch
+            setState { it.copy(memberFailed = true) }
+            sync()
         }
     }
 
