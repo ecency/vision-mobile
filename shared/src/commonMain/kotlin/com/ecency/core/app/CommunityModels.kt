@@ -361,7 +361,12 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
     private var team: List<com.ecency.core.api.community.TeamMember> = emptyList()
     private var subscribers: List<Subscriber> = emptyList()
     private var cursor: String? = null
-    private var patched: Map<String, String> = emptyMap()
+
+    /** A role given here, and when: [patched] holds it over the roster until a read shows it, or for a minute. */
+    private class GivenRole(val role: String, val at: Long)
+
+    private var given: Map<String, GivenRole> = emptyMap()
+    private val patched: Map<String, String> get() = given.mapValues { it.value.role }
     private var job: Job? = null
     private val nextPage = NextPage(scope) { if (current.error == null) loadMore() }
 
@@ -427,7 +432,7 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
                     return@finish
                 }
                 env.communities.setRole(name, account, role.value, asUser = me)
-                patched = patched + (account to role.value)
+                given = given + (account to GivenRole(role.value, env.security.monotonicMillis()))
                 tell(env, me, CommunityCopy.SUCCESSFUL)
                 setState { it.copy(saving = it.saving - account) }
                 rebuild()
@@ -466,10 +471,20 @@ class CommunityMembersModel(private val env: AppEnvironment, val name: String, t
             } catch (e: Exception) {
                 failure = failure ?: AppError.from(e, "communityMembers.load")
             }
-            if (refresh) patched = emptyMap()
+            if (failure == null) forgetShown()
             setState { it.copy(loading = false, refreshing = false, error = failure) }
             rebuild()
         }
+    }
+
+    /**
+     * The roster was read: a role given here that it shows counts no longer over the next one (somebody else's change), nor
+     * one it still does not show after a minute. A roster that could not be read says nothing about them.
+     */
+    private fun forgetShown() {
+        val read = subscribers.associate { it.account to it.role } + team.associate { it.account to it.role }
+        val now = env.security.monotonicMillis()
+        given = given.filter { (account, it) -> read[account]?.ifEmpty { "guest" } != it.role && now - it.at <= RecentPostChanges.KEPT_MILLIS }
     }
 
     private fun rebuild() {

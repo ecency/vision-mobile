@@ -1611,6 +1611,32 @@ class FeedxTest {
         assertEquals(com.ecency.core.l10n.L.favoriteTags.added, app.env.ui.current.toast?.text)
     }
 
+    /** The tag's screen shows again and asks again: what was followed a moment ago does not look unfollowed when that fails. */
+    @Test
+    fun aFollowedTagStaysFollowedWhenItCannotBeAskedAgain() = runTest {
+        var down = false
+        val app = TestApp(this, handler = reads())
+        app.authBackend.rest = { r ->
+            when {
+                r.url.endsWith("/private-api/favorite-tags-check") -> if (down) HttpResult(502, "") else HttpResult(200, "false")
+                r.url.endsWith("/private-api/favorite-tags-add") -> HttpResult(200, "{}")
+                else -> null
+            }
+        }
+        signedIn(app)
+        val model = app.env.tagFollowModel("photography")
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.toggle()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.following)
+        down = true
+        model.start()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.current.following && !model.current.busy, "${model.current}")
+        model.close()
+    }
+
     /** The row belongs to the account that reads: it comes once the session is known and asks again for the next account. */
     @Test
     fun theTagFollowRowKeepsToTheAccountThatReads() = runTest {

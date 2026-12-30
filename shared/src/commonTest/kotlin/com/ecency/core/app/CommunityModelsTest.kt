@@ -366,6 +366,50 @@ class CommunityModelsTest {
         model.close()
     }
 
+    /** A role given here stays when the roster cannot be read again, and while hivemind is behind; what it shows counts after that. */
+    @Test
+    fun aRoleGivenHereStaysUntilTheRosterShowsIt() = runTest {
+        val node = CommunityNode()
+        val answers = node.handler()
+        var down: String? = null
+        val app = TestApp(this, handler = { req -> if (req.method == down) HttpResult(500, "down") else answers(req) })
+        signedIn(app)
+        val model = CommunityMembersModel(app.env, "hive-100001", "Test Square")
+        fun role() = model.current.members.first { it.account == "spike-alice" }.role
+        fun refresh() {
+            model.refresh()
+            testScheduler.advanceUntilIdle()
+        }
+        model.start()
+        testScheduler.advanceUntilIdle()
+        model.setRole("spike-alice", CommunityRole.MUTED)
+        testScheduler.advanceUntilIdle()
+        for (failing in listOf("bridge.get_community", "bridge.list_subscribers")) {
+            down = failing
+            refresh()
+            assertNotNull(model.current.failed, failing)
+            assertEquals(CommunityRole.MUTED, role(), failing)
+        }
+        down = null
+        refresh()
+        assertNull(model.current.failed)
+        assertEquals(CommunityRole.MUTED, role(), "hivemind is behind")
+        // it caught up: the next change is somebody else's
+        val before = node.subscribers
+        node.subscribers = before.replace(""""spike-alice","guest"""", """"spike-alice","muted"""")
+        refresh()
+        node.subscribers = before.replace(""""spike-alice","guest"""", """"spike-alice","member"""")
+        refresh()
+        assertEquals(CommunityRole.MEMBER, role())
+        // and what it still does not show after a minute did not count
+        model.setRole("spike-alice", CommunityRole.MUTED)
+        testScheduler.advanceUntilIdle()
+        app.monotonic += 61_000
+        refresh()
+        assertEquals(CommunityRole.MEMBER, role())
+        model.close()
+    }
+
     /** Going back right after the tap: the change is still made and said, wherever the moderator is by then. */
     @Test
     fun aRoleChangeGoesThroughWhenTheMembersAreLeftAtOnce() = runTest {
