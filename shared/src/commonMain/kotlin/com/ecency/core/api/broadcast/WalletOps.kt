@@ -39,8 +39,9 @@ object WalletOps {
 
     fun ops(list: List<Operation>): JsonArray = JsonArray(list.map(OperationJson::encode))
 
-    /** SDK buildMultiTransferOps split: whitespace or commas, empties dropped. */
-    fun recipients(destinations: String): List<String> = destinations.trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+    /** SDK buildMultiTransferOps split: whitespace or commas, empties dropped. A name copied with its @ is that name (the chain has none with one). */
+    fun recipients(destinations: String): List<String> =
+        destinations.trim().split(Regex("[\\s,]+")).map { it.removePrefix("@") }.filter { it.isNotEmpty() }
 
     private fun asset(value: String): Asset = try {
         Asset.parse(value)

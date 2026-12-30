@@ -1067,6 +1067,49 @@ class WalletModelsTest {
         assertEquals(WalletCopy.SUCCESSFUL, w.env.ui.current.toast?.text)
     }
 
+    /** A name copied from a post or a chat comes with its @. */
+    @Test
+    fun namesWithAnAtSignAreTheSameNamesInEveryTransfer() = runTest {
+        suspend fun ops(screen: AppScreen.Transfer, names: String): List<String> {
+            val w = world(this)
+            w.http["/private-api/points"] = { HttpResult(200, """{"points":"50.000","unclaimed_points":"0"}""") }
+            w.http["/private-api/engine-api"] = { req ->
+                if (req.body!!.contains("\"balances\"")) HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"LEO","balance":"3.500","stake":"0"}]}""")
+                else HttpResult(200, """{"result":[{"symbol":"LEO","name":"Leo","precision":3}]}""")
+            }
+            val m = transfer(w, screen)
+            m.setRecipient(names)
+            testScheduler.advanceUntilIdle()
+            assertTrue(m.current.recipientValid, "$names ${screen.fund}")
+            m.setAmount("1")
+            assertTrue(m.current.nextEnabled, "$names ${screen.fund}")
+            m.next()
+            assertIs<TransferPrompt.Confirm>(m.current.prompt)
+            m.confirm()
+            testScheduler.advanceUntilIdle()
+            return w.broadcastOpsJson()
+        }
+        fun hive(to: String) = """["transfer",{"from":"spike-voter","to":"$to","amount":"1.000 HIVE","memo":""}]"""
+        assertEquals(listOf(hive("spike-bob")), ops(AppScreen.Transfer("transfer", "HIVE", "hive"), "@spike-bob"))
+        assertEquals(listOf(hive("spike-bob"), hive("spike-carol")), ops(AppScreen.Transfer("transfer", "HIVE", "hive"), "@Spike-bob, @ @spike-carol"))
+        assertTrue("\\\"to\\\":\\\"spike-bob\\\"" in ops(AppScreen.Transfer("transfer", "LEO", "engine"), "@spike-bob").single())
+        assertTrue("\\\"receiver\\\":\\\"spike-bob\\\"" in ops(AppScreen.Transfer("ecency_point_transfer", "POINT", "points"), "@spike-bob").single())
+    }
+
+    /** The list of known scam accounts and the suggestions read the name without its @ too. */
+    @Test
+    fun aNameWithAnAtSignIsLookedUpAsTheNameItIs() = runTest {
+        val w = world(this)
+        val m = transfer(w, AppScreen.Transfer("transfer", "HIVE", "hive"))
+        m.setRecipient("@spike-scam")
+        testScheduler.advanceUntilIdle()
+        assertTrue(m.current.badActor)
+        m.setRecipient("@spike-bo")
+        testScheduler.advanceUntilIdle()
+        assertFalse(m.current.recipientValid)
+        assertEquals(listOf("spike-bob", "spike-bobby"), m.current.suggestions)
+    }
+
     @Test
     fun lowLiquidityCountsEveryRecipient() = runTest {
         val w = world(this)
