@@ -1987,6 +1987,201 @@
     "owner_admin_only": "Solo el propietario y los administradores pueden cambiar estos ajustes."
   },
   "native": {
+    "recap": {
+      "eyebrow": "Ecency · Hive recap {year}",
+      "intro_title": "Your {year} on Hive, with Ecency.",
+      "intro_text": "You posted, commented, voted and grew with your communities. Here is how it added up.",
+      "member_since": "Member since {year}",
+      "active_days": "{count, plural, one {# active day} other {# active days}}",
+      "writing_title": "What you wrote",
+      "words_line": "words on Hive this year.",
+      "book_line": "About a {pages}-page book.",
+      "posts": "Posts",
+      "comments": "Comments",
+      "waves": "Waves",
+      "longest_streak": "Longest streak",
+      "days": "{count, plural, one {# day} other {# days}}",
+      "author_posts": "{count, plural, one {# post} other {# posts}}",
+      "author_comments": "{count, plural, one {# comment} other {# comments}}",
+      "top_post": "Your top post",
+      "votes_comments": "{votes, plural, one {# vote} other {# votes}} · {comments, plural, one {# comment} other {# comments}}",
+      "busiest": "Busiest month: {month}. Favorite day to write: {weekday}.",
+      "people_title": "Your people",
+      "people_line": "{followers, plural, one {# new follower} other {# new followers}}. These people showed up most.",
+      "people_line_no_followers": "These people showed up most.",
+      "votes_replies": "{votes, plural, one {# vote} other {# votes}} · {replies, plural, one {# reply} other {# replies}}",
+      "where_you_lived": "Where you lived",
+      "author_rank": "#{rank} author of {authors}",
+      "top_commenter": "Top {percent}% commenter",
+      "posts_comments": "{posts, plural, one {# post} other {# posts}} · {comments, plural, one {# comment} other {# comments}}",
+      "rewards_title": "What you earned · only you see this",
+      "author_rewards": "from your posts.",
+      "author_rewards_plus": "from your posts, plus {hbd} HBD and {hive} HIVE.",
+      "author_rewards_plus_hbd": "from your posts, plus {hbd} HBD.",
+      "author_rewards_plus_hive": "from your posts, plus {hive} HIVE.",
+      "curation_rewards": "Curation rewards",
+      "votes_cast": "Votes cast",
+      "points_activity": "Points from activity",
+      "points_delegation": "Points from delegation",
+      "quests_done": "Quests done",
+      "rewards_private_note": "Only you see this chapter. Rewards and Points never appear on your public recap or on share cards.",
+      "persona_eyebrow": "Your {year} persona",
+      "persona_builder": "The Builder",
+      "persona_builder_text": "Long, careful posts, often with pictures. You made things people came back to.",
+      "persona_lens": "The Lens",
+      "persona_lens_text": "You told your year in pictures. Your posts were windows people looked through.",
+      "persona_chronicler": "The Chronicler",
+      "persona_chronicler_text": "Steady posts, month after month. You kept a record others could follow.",
+      "persona_conversationalist": "The Conversationalist",
+      "persona_conversationalist_text": "Replies were your home. You kept threads alive and people talking.",
+      "persona_wave_rider": "The Wave Rider",
+      "persona_wave_rider_text": "Quick thoughts, often. Waves were where you showed up most.",
+      "persona_patron": "The Patron",
+      "persona_patron_text": "You lifted others more than you wrote. Your votes kept many creators going.",
+      "persona_newcomer": "The Newcomer",
+      "persona_newcomer_text": "Your first year on Hive. You found your feet and your first people.",
+      "persona_regular": "The Regular",
+      "persona_regular_text": "A bit of everything: posts, comments and votes. Hive felt like home.",
+      "top_percent": "Top {percent}%",
+      "top_percent_posts": "posters on Hive",
+      "top_percent_comments": "commenters on Hive",
+      "top_percent_waves": "Wave writers",
+      "top_percent_words": "writers by words",
+      "growth": "posts compared with {year}",
+      "light_title": "A quiet year, still yours.",
+      "light_highlight": "Your highlight:",
+      "light_next": "Your {year} recap starts with your next post.",
+      "chapter_intro": "Your year",
+      "chapter_year": "Your year",
+      "chapter_writing": "What you wrote",
+      "chapter_people": "Your people",
+      "chapter_rewards": "Rewards (only you)",
+      "chapter_persona": "Your persona",
+      "chapter_share": "Share",
+      "play_story": "Play as a story",
+      "year_so_far": "The year so far, updated every night.",
+      "story_label": "Recap of @{name}, {year}",
+      "story_next": "Next screen",
+      "story_prev": "Previous screen",
+      "close_story": "Close the story",
+      "share_title": "Share your {year}",
+      "card_alt": "Recap card of @{name} for {year}",
+      "card_hint": "This is the image people see when you share the link. It never shows rewards.",
+      "publish_post": "Publish as a post",
+      "publish_hint": "You review the post in the editor before it goes out. It can earn rewards like any post.",
+      "show_on_profile": "Show on my profile",
+      "show_on_profile_hint": "When off, visitors see that you keep this year's recap private.",
+      "hide_failed": "Could not save. Please try again.",
+      "how_we_counted": "How we counted",
+      "counted_active_day": "An active day is a UTC day with a post, comment or Wave. Votes alone do not count.",
+      "counted_items": "Posts, comments and Waves count when they were first published in the year. Deleted ones do not count.",
+      "counted_words": "Words are counted from the latest version of each post, comment and Wave.",
+      "counted_people": "Your people voted for you and replied to you most. Vote trails, bots and your own accounts are never listed.",
+      "counted_bots": "Accounts muted by Ecency or on the Hive blacklist, and accounts that vote or post at bot rates, are left out of lists.",
+      "counted_rewards": "Rewards are in HP at today's rate. They are shown only to you, never on the public recap.",
+      "counted_persona": "Your persona comes from what you did most this year compared with other Hive users.",
+      "counted_timing": "The recap of the current year is the year so far and updates every night. Past years are final.",
+      "hidden_title": "@{name} keeps their {year} recap private.",
+      "hidden_text": "Their posts are still on their profile.",
+      "not_eligible_title": "No {year} recap here yet.",
+      "not_eligible_text": "A recap needs a post, comment or Wave in the year. Post something and your {next} recap starts today.",
+      "too_few_posts_title": "No {year} recap for this community yet.",
+      "too_few_posts_text": "A community recap needs at least 10 posts in the year. This community had {posts}.",
+      "not_found_title": "No recap found.",
+      "not_found_text": "Check the name and the year.",
+      "find_communities": "Find communities",
+      "explore_posts": "Explore posts",
+      "post_title": "My {year} on Hive, with Ecency",
+      "post_intro": "Here is how my {year} on Hive added up.",
+      "post_words": "{n, plural, one {# word} other {# words}}, about a {pages}-page book",
+      "post_words_only": "{n, plural, one {# word} other {# words}}",
+      "post_posts": "{n, plural, one {# post} other {# posts}}",
+      "post_comments": "{n, plural, one {# comment} other {# comments}}",
+      "post_waves": "{n, plural, one {# Wave} other {# Waves}}",
+      "post_active_days": "{n, plural, one {# active day} other {# active days}}",
+      "post_streak": "a {n}-day streak",
+      "post_followers": "{n, plural, one {# new follower} other {# new followers}}",
+      "post_persona": "My persona",
+      "post_busiest": "My busiest month was {month}.",
+      "post_top": "My top post",
+      "post_thanks": "Thank you for showing up all year:",
+      "post_see_yours": "See my recap and open yours:",
+      "years": "Recap years",
+      "loading": "Putting your year together…",
+      "error_title": "We couldn't load this recap.",
+      "error_text": "The recap is saved. This is a connection problem on our side or yours.",
+      "retry": "Try again",
+      "community_tab": "Recap",
+      "community_title": "{year} in this community",
+      "community_posts": "posts",
+      "community_comments": "comments",
+      "community_authors": "active authors",
+      "community_first_time": "first-time authors",
+      "community_commenters": "commenters",
+      "community_top_posts": "Top posts",
+      "community_top_authors": "Most active authors",
+      "community_most_replies": "Most replies",
+      "community_busiest": "Busiest month: {month}.",
+      "banner_title": "Your {year} on Hive is ready",
+      "banner_text": "See what you wrote, who showed up for you, and your persona.",
+      "banner_open": "Open my recap",
+      "banner_dismiss": "Dismiss",
+      "new_followers": "New followers",
+      "intro_title_visitor": "@{name}'s {year} on Hive.",
+      "intro_text_visitor": "Posts, comments, votes and communities: here is how their year added up.",
+      "writing_title_visitor": "What they wrote",
+      "top_post_visitor": "Top post",
+      "busiest_visitor": "Busiest month: {month}. Their favorite day to write: {weekday}.",
+      "people_title_visitor": "Their people",
+      "where_you_lived_visitor": "Where they lived",
+      "persona_eyebrow_visitor": "{year} persona",
+      "light_title_visitor": "A quiet year on Hive.",
+      "light_highlight_visitor": "Highlight:",
+      "chapter_intro_visitor": "The year",
+      "chapter_writing_visitor": "What they wrote",
+      "chapter_people_visitor": "Their people",
+      "chapter_persona_visitor": "Persona",
+      "share_title_visitor": "Share this recap",
+      "chapter_year_visitor": "The year",
+      "persona_builder_text_visitor": "Long, careful posts, often with pictures: things people came back to.",
+      "persona_lens_text_visitor": "A year told in pictures. Their posts were windows people looked through.",
+      "persona_chronicler_text_visitor": "Steady posts, month after month: a record others could follow.",
+      "persona_conversationalist_text_visitor": "Replies were their home. They kept threads alive and people talking.",
+      "persona_wave_rider_text_visitor": "Quick thoughts, often. Waves were where they showed up most.",
+      "persona_patron_text_visitor": "They lifted others more than they wrote. Their votes kept many creators going.",
+      "persona_newcomer_text_visitor": "Their first year on Hive: finding their feet and their first people.",
+      "persona_regular_text_visitor": "A bit of everything: posts, comments and votes. Hive felt like home.",
+      "counted_community": "A community recap counts posts and comments made in the community during the year, and needs at least 10 posts.",
+      "community_none_title": "No {year} recap for this community.",
+      "community_none_text": "Community recaps cover communities with posts in the year.",
+      "share_link": "Share link",
+      "share_card": "Share card",
+      "share_story": "Share story image",
+      "share_failed": "Could not load the card. Please try again.",
+      "profile_tab": "Recap"
+    },
+    "rc_delegation": {
+      "menu_item": "RC DELEGADO",
+      "confirm_title": "RC Delegado",
+      "title": "RC Delegado a @{username}",
+      "intro": "Los créditos de recursos (RC) son lo que una cuenta gasta para votar, comentar, publicar y enviar mensajes. Delegar algunos de los tuyos permite que @{username} haga más. Se firma con tu clave de publicación y puedes cambiarla o eliminarla cuando quieras.",
+      "available": "Puedes delegar hasta {amount} mil millones de RC",
+      "current": "Delegado a @{username} ahora: {amount} mil millones RC",
+      "amount_label": "Cantidad en miles de millones de RC",
+      "unit": "miles de millones de RC",
+      "minimum": "Al menos {amount} mil millones de RC",
+      "too_low": "El mínimo es {amount} mil millones de RC.",
+      "too_much": "Puedes delegar hasta {amount} mil millones de RC.",
+      "same": "Esa es la cantidad delegada ahora.",
+      "delegate": "Delegar",
+      "remove": "Eliminar delegación",
+      "confirm": "¿Delegar {amount} mil millones de RC a @{username}?",
+      "confirm_remove": "¿Eliminar los {amount} mil millones de RC delegados a @{username}?",
+      "done": "RC delegado",
+      "removed": "Delegación RC eliminada",
+      "failed": "No se pudo delegar RC",
+      "load_failed": "No se pudo leer tus Créditos de Recursos. Inténtalo de nuevo más tarde."
+    },
     "ios": {
       "a11y_shell": {
         "expanded": "Expandido",
@@ -2025,7 +2220,6 @@
         "logout_user": "Cerrar sesión de @{username}"
       },
       "profile": {
-        "comment_stats": "{payout}  •  {votes, plural, one {# voto} many {# votos} other {# votos}}  •  {replies, plural, one {# respuesta} many {# respuestas} other {# respuestas}}",
         "voting_power": "Poder de voto {percent}",
         "remove_favourite": "Quitar de favoritos",
         "add_favourite": "Añadir a favoritos"
@@ -2035,14 +2229,9 @@
         "new_wave": "Nueva wave",
         "replies_open_thread": "{count, plural, one {# respuesta, abrir hilo} many {# respuestas, abrir hilo} other {# respuestas, abrir hilo}}",
         "characters": "{count} de {max} caracteres",
-        "retry": "{message}\nReintentar",
         "playing": "Reproduciendo {permlink}",
         "video_attached_remove": "Vídeo adjunto, quitar",
-        "image_attached_remove": "Imagen adjunta, quitar",
-        "take_photo": "Hacer foto",
-        "edit_poll": "Editar encuesta",
-        "add_poll": "Añadir encuesta",
-        "add_video": "Añadir vídeo"
+        "image_attached_remove": "Imagen adjunta, quitar"
       },
       "reading": {
         "reply_to": "Responder a {username}",
@@ -2098,6 +2287,12 @@
         "on": "Activado",
         "off": "Desactivado"
       },
+      "app_icon": {
+        "consent_title": "¿Mostrar iconos de temporada?",
+        "consent_message": "Verás un breve aviso cuando cambie.",
+        "consent_yes": "Mostrar",
+        "consent_no": "No ahora"
+      },
       "lock": {
         "biometric_reason": "Activar el desbloqueo biométrico para Ecency",
         "offer_title": "Desbloquear con {method}",
@@ -2129,9 +2324,9 @@
       "expired": "Caducado. Cierra e inténtalo de nuevo.",
       "user_has_no_posts": "@{username} aún no ha publicado nada",
       "attach_image": "Adjuntar imagen",
-      "auto": "Auto",
+      "auto": "Automático",
       "back": "Atrás",
-      "hot": "HOT",
+      "hot": "CALIENTE",
       "image_of": "Imagen {index} de {count}",
       "new": "NUEVO",
       "nsfw_tap_to_reveal": "NSFW Toca para mostrar",
@@ -2146,6 +2341,8 @@
       "auth": {
         "account_label": "Cuenta: @{username}",
         "approve_the_request_in_your_wallet": "Aprueba la solicitud en tu aplicación de cartera.",
+        "approve_the_sign_in_first": "Step 1 of 2: Approve the sign-in in your wallet app. The request itself comes after that.",
+        "approve_the_request_after_sign_in": "Step 2 of 2: Approve the request in your wallet app.",
         "copy_key": "Copiar {title}",
         "current_account": "Cuenta actual",
         "qr_code": "Código QR",
@@ -2171,8 +2368,11 @@
       "chat": {
         "cancel_edit": "Cancelar edición",
         "cancel_reply": "Cancelar respuesta",
+        "go_to_quoted_message": "Go to the quoted message",
         "copied_to_clipboard": "Copiado al portapapeles",
         "edited_at": "Editado {time}",
+        "more_images": "+{count}",
+        "more_images_label": "{count, plural, one {# more image} other {# more images}}",
         "group_options": "Opciones del grupo",
         "pinned_messages": "Mensajes fijados",
         "remove_user": "Quitar a @{username}",
@@ -2180,7 +2380,7 @@
         "more": "Más",
         "reaction_label": "{emoji} {count}. Mantén pulsado para ver quién reaccionó",
         "members": "Miembros",
-        "chat_with_esie": "Chat with Esie"
+        "chat_with_esie": "Chatear con Esie"
       },
       "editor": {
         "a_post_already_exists_at_this": "Ya existe una publicación en este enlace y es distinta de lo que enviaste. ¿Actualizarla o publicar como nueva?",
@@ -2188,6 +2388,16 @@
         "ai_assist": "Asistente IA",
         "ai_tools": "Herramientas IA",
         "allow_ecency_to_publish_for_you": "¿Permitir que Ecency publique por ti?",
+        "poll_ended_title": "Choose a new end for the poll",
+        "poll_ended_body": "The poll would be over by the time this is published, so nobody could vote. Choose a later end time.",
+        "poll_ended_change": "Change end time",
+        "leave_title": "Leave without it?",
+        "leave_uploading": "A picture or video is still uploading. If you leave now, it will not be in your post.",
+        "leave_not_uploaded": "A picture or video was not uploaded yet. If you leave now, it is gone.",
+        "leave_yes": "Leave",
+        "upload_unfinished_title": "A picture is missing",
+        "upload_unfinished_body": "The text still says \"Uploading...\" where a picture was to go. Publish without it, or go back and add the picture again.",
+        "upload_unfinished_publish": "Publish without it",
         "bold": "Negrita",
         "clone": "Clonar",
         "cost": "Coste: {cost}",
@@ -2221,6 +2431,7 @@
         "thumbnail_number": "Miniatura {number}",
         "recording_busy": "Ya hay una grabación en curso. Termínala primero en la cámara.",
         "photo_lost": "La foto se perdió mientras la cámara estaba abierta. Vuelve a hacerla.",
+        "photo_waits": "The photo you took has not been added yet.",
         "add_snippet_button": "+ Fragmento",
         "words_count": "{count, plural, one {# palabra} many {# palabras} other {# palabras}}",
         "community_search": "buscar"
@@ -2229,8 +2440,7 @@
         "open_wallet": "Abrir cartera",
         "your_wallet_is_on_the_wallet": "Tu cartera está en la pestaña Cartera.",
         "user_has_no_comments": "@{username} aún no ha comentado nada",
-        "votes_count": "{count, plural, one {# voto} many {# votos} other {# votos}}",
-        "replies_count": "{count, plural, one {# respuesta} many {# respuestas} other {# respuestas}}",
+        "cover_hint": "Best size {width} × {height} px (at least {minWidth} × {minHeight}). Keep text and logos in the centre: every screen crops the edges, the sides in narrow boxes such as phones and the profile card, the top and bottom on wider ones such as tablets.",
         "menu": "Más",
         "users": "Usuarios"
       },
@@ -2264,12 +2474,14 @@
         "the_audio_could_not_be_loaded": "No se pudo cargar el audio.",
         "this_post_does_not_exist_or": "Esta publicación no existe o fue eliminada.",
         "unread": "No leído",
+        "no_unread": "No hay notificaciones sin leer",
         "voice_position": "Posición de la voz",
         "vote_weight": "Peso del voto",
-        "vote_up": "Up",
-        "vote_down": "Down",
-        "upvote_percent": "Upvote {percent}%",
-        "voting_power": "Voting power {percent}",
+        "vote_up": "Arriba",
+        "vote_down": "Abajo",
+        "upvote_percent": "Voto positivo {percent} %",
+        "voting_power": "Poder de votación {percent}",
+        "downvote_power": "Downvote power {percent}",
         "reblogged_by": "reblogueado por {username}",
         "no_more_posts": "No hay más publicaciones.",
         "favourite": "Favorito",
@@ -2290,8 +2502,8 @@
         "files": "Archivos",
         "paused": "En pausa",
         "in_topic": "en {topic}",
-        "tag_community": "{name}, community",
-        "tag_topic": "{name}, tag",
+        "tag_community": "Comunidad {name}",
+        "tag_topic": "{name}, etiqueta",
         "poll_vote": "Votar",
         "reply": "Responder",
         "mute_sound": "Silenciar",
@@ -2331,6 +2543,8 @@
       "leave_title": "Aún enviando",
       "leave_message": "Esto aún se está enviando o comprobando con la red. Puedes salir de esta pantalla: la aplicación te avisará cuando termine.",
       "stay": "Quedarse",
+      "expiring_unread": "Your delegations on their way back could not be read.",
+      "requests_unread": "Some of your pending requests or scheduled transfers could not be read.",
       "collateralized_convert_request": "Solicitud de conversión colateralizada",
       "op_transfer": "transferencia",
       "op_power_up": "aumento de poder",
@@ -2354,6 +2568,29 @@
       "open": "Abrir",
       "feedback_subject": "Comentarios/Informe de errores",
       "unknown_user": "Usuario desconocido"
+    },
+    "app_icon": {
+      "title": "Ícono de la app",
+      "seasonal": "Iconos estacionales",
+      "seasonal_hint": "El icono cambia para unos días alrededor de las celebraciones, luego vuelve al estándar.",
+      "name_default": "Todos los días",
+      "name_new_year": "Año Nuevo",
+      "name_lunar_new_year": "Año Nuevo Lunar",
+      "name_valentines": "Día de San Valentín",
+      "name_ramadan_eid": "Ramadán y Eid",
+      "name_hive_day": "Día de HIVE",
+      "name_nowruz": "Nowruz",
+      "name_holi": "Holi",
+      "name_earth_day": "Día de La Tierra",
+      "name_pizza_day": "Día de la Pizza de Bitcoin",
+      "name_football": "Torneo de fútbol",
+      "name_summer_games": "Juegos de verano",
+      "name_programmers_day": "Día de la programación",
+      "name_mid_autumn": "Festival del Medio Otoño",
+      "name_diwali": "Diwali",
+      "name_halloween": "Halloween",
+      "name_black_friday": "Black Friday",
+      "name_christmas": "Navidad"
     },
     "navigation": {
       "editor": "Editor",
@@ -2447,7 +2684,11 @@
     },
     "reading": {
       "banner_text": "Esta publicación está en {source}. ¿Traducir a {target}?",
-      "translated_from_text": "Traducido de {source}"
+      "translated_from_text": "Traducido de {source}",
+      "select_text": "Select text",
+      "quote": "Quote",
+      "post_taken_down": "This post is not available.",
+      "flagged_account_warning": "This account is flagged for spam or phishing links. Never enter your keys on a site it links to."
     },
     "community": {
       "stats": "{subscribers, plural, one {# miembro} many {# miembros} other {# miembros}} • {authors, plural, one {# autor} many {# autores} other {# autores}} • {posts, plural, one {# publicación} many {# publicaciones} other {# publicaciones}}",
@@ -2462,9 +2703,29 @@
       "topic": "Tema",
       "community_not_found": "Comunidad no encontrada."
     },
+    "feed": {
+      "tag_has_no_posts": "There are no posts with this tag yet.",
+      "carousel_images": "{count, plural, one {# image} other {# images}}"
+    },
     "transfer": {
       "one_recipient": "Solo se puede usar un destinatario en esta transferencia.",
-      "is_an_exchange_and": "{exchange} es un exchange y puede que no admita transferencias recurrentes: los fondos enviados de forma programada pueden perderse. Usa mejor una transferencia única."
+      "too_many_usernames": "Max {max, plural, one {# username} other {# usernames}} allowed.",
+      "memo_has_secret": "Este memo contiene una clave privada o una contraseña maestra. Los memorandos son públicos en el blockchain: nunca ponga una clave o contraseña en una.",
+      "use_saved_memo": "Usa el memo que enviaste a @{exchange} la última vez: {memo}",
+      "is_an_exchange_and": "{exchange} es un exchange y puede que no admita transferencias recurrentes: los fondos enviados de forma programada pueden perderse. Usa mejor una transferencia única.",
+      "memo_encrypted": "Este memo comienza con #, por lo que será cifrado: sólo tú y el destinatario pueden leerlo.",
+      "memo_encrypt_no_key": "Un memo cifrado (comenzando con #) necesita una de las claves de esta cuenta en este dispositivo. Inicie sesión con una clave o contraseña maestra, o elimine el # para enviar un memo público.",
+      "memo_encrypt_unsupported": "Sólo las transferencias de HIVE y HBD pueden llevar un memo cifrado (con # al inicio). Elimine el # para enviar un memo público.",
+      "memo_encrypt_exchange": "@{exchange} es una cuenta de intercambio y no puede leer un memo cifrado: enviar su memo de depósito sin el #.",
+      "memo_encrypted_exchange": "@{exchange} es una cuenta de intercambio y no puede leer un memo cifrado: sustituya este por el memo de depósito @{exchange} te ha dado.",
+      "memo_recipient_no_key": "@{account} no tiene clave de memo para cifrar.",
+      "memo_encrypt_from_link": "Esta solicitud tiene un memo comenzando con #, que iría en la cadena de bloques como texto público. Ecency encripta memos sólo en su propia cartera: envíe esta transferencia desde allí.",
+      "decrypt_memo": "Descifrar memo",
+      "decrypt_memo_failed": "Este memo no se puede leer con las claves de este dispositivo.",
+      "replaces": "Replaces: {amount}, {schedule}",
+      "schedules_unread": "Your scheduled transfers could not be read: a new one replaces any you already have to the same person.",
+      "scam_list_unread": "The list of known scam accounts could not be checked.",
+      "recipient_unread": "The recipient could not be checked."
     },
     "dapps": {
       "signing_info": "Ecency actúa como tu extensión de firma de Hive. Cuando una dApp te pida iniciar sesión con una extensión de navegador como Keychain, Keeper o Peak Vault, selecciona esa opción. Ecency se encarga de firmar de forma segura.",
@@ -2474,7 +2735,12 @@
     },
     "chat_thread": {
       "group": "Grupo",
+      "mention_here_description": "Notify everyone in this channel unless they have it muted.",
+      "mention_all_description": "Notify all channel members unless they muted the channel.",
+      "wide_mentions_title": "Channel-wide mentions",
+      "wide_mentions_limited": "Channel-wide mentions (@here, @channel, @all, @everyone) are limited to moderators.",
       "unable_to_load_messages": "No se pudieron cargar los mensajes.",
+      "quoted_message_not_found": "The quoted message could not be found.",
       "someone": "Alguien",
       "renamed_the_group_to": "{actor} cambió el nombre del grupo a «{name}»",
       "removed_the_group_name": "{actor} quitó el nombre del grupo",
@@ -2484,17 +2750,29 @@
       "members_online": "{members, plural, one {# miembro} many {# miembros} other {# miembros}} • {online} en línea",
       "failed_to_load_pinned": "No se pudieron cargar los mensajes fijados",
       "you": "Tú",
+      "join_required": "You need to join this channel to view messages.",
+      "join_no_access": "You don't have access to this conversation.",
+      "hive_post": "HIVE POST",
+      "link": "LINK",
       "title": "Reacciones"
     },
     "tip": {
       "login_required": "Inicia sesión para enviar propinas",
       "max_decimals": "Máximo {n, plural, one {# decimal} many {# decimales} other {# decimales}}"
     },
+    "trade": {
+      "swap_summary": "{fromAmount} para {toAmount}",
+      "swap_pending": "Swap pending"
+    },
+    "recurrent": {
+      "unsubscribe_confirmation": "Stop the recurring transfer to {username}?"
+    },
     "paid": {
       "check_again": "Comprobar de nuevo",
       "give_up": "Rendirse",
       "unknown": "Aún no hay respuesta. Puede que la solicitud siga en curso. Comprueba de nuevo para obtener el resultado: no se cobra una segunda vez.",
       "pending": "Tu solicitud aún se está procesando. Comprueba de nuevo en un momento: no se cobra una segunda vez.",
+      "kept": "This is the result of your last request. It is already paid for, and waits here until you use it or ask for a new one.",
       "restored": "Una solicitud anterior aún no tiene respuesta. Comprueba de nuevo para obtener su resultado: no se cobra una segunda vez.",
       "give_up_confirm": "Si la solicitud se completó, los puntos se gastaron y el resultado se perderá.",
       "not_stored": "No se pudo guardar esta solicitud en el dispositivo. Mantén esta pantalla abierta hasta que termine.",
@@ -2504,12 +2782,17 @@
     "ai": {
       "run_ai_assist": "Ejecutar asistente IA ({costText})",
       "no_longer_free_cost": "Esta ejecución ya no es gratis hoy. Cuesta {cost} {unit}.",
-      "no_longer_free": "Esta ejecución ya no es gratis hoy.",
+      "costs_more": "This costs more now: {cost} {unit}.",
       "content_violates_our_content": "El contenido infringe nuestra política de contenido. Modifica tu texto. Los puntos no se reembolsaron.",
       "generate_image": "Generar imagen ({costLabel})",
-      "use_prompt": "Usar: «{prompt}»"
+      "use_prompt": "Usar: «{prompt}»",
+      "part_only": "Your text is longer than one run takes. Only this part is sent, the rest stays as it is.",
+      "replace_title": "Replace the whole text?",
+      "replace_body": "The text changed since this was made from it. Applying the result replaces everything that is written now.",
+      "replace": "Replace"
     },
     "post_actions": {
+      "already_bookmarked": "Ya está en tus favoritos",
       "busy": "Espera, hay otra acción en curso",
       "not_a_community_post": "No es una publicación de comunidad.",
       "parent_post_not_found": "Publicación original no encontrada",
@@ -2523,17 +2806,20 @@
       "transcribe": "Transcribir",
       "no_longer_free_cost": "Esta grabación ya no es gratis hoy. Cuesta {cost} puntos.",
       "no_longer_free": "Esta grabación ya no es gratis hoy.",
-      "held_title": "Recording stopped",
+      "held_title": "Grabación detenida",
       "held_locked": "La grabación se detuvo cuando Ecency se bloqueó. No se envió nada. Toca Transcribir para enviarla o descártala.",
       "held_no_background": "La grabación se detuvo cuando Ecency salió de la pantalla (no pudo mostrar su notificación de grabación). No se envió nada. Toca Transcribir para enviarla o descártala.",
       "held_stopped": "La grabación se detuvo desde la notificación. No se envió nada. Toca Transcribir para enviarla o descártala.",
       "held_focus_lost": "La grabación se detuvo por una llamada o el sonido de otra aplicación. No se envió nada. Toca Transcribir para enviarla o descártala.",
       "held_interrupted": "La grabación se detuvo porque otra aplicación tomó el micrófono. No se envió nada. Toca Transcribir para enviarla o descártala.",
+      "held_account": "Recording stopped when the account changed. Nothing was sent. Tap Transcribe to send it, or give it up.",
+      "held_closed": "Recording stopped when this window closed. Nothing was sent. Tap Transcribe to send it, or give it up.",
       "unavailable": "La grabación no está disponible en este dispositivo.",
       "not_read": "No se pudo leer esa grabación o es demasiado grande. No se envió nada ni se cobró nada.",
       "give_up_not_sent": "Esta grabación no se envió, así que no se cobró nada. Se eliminará.",
       "give_up_not_charged": "No se cobró nada por esta grabación. Se eliminará.",
-      "clip_lost": "La grabación de una solicitud anterior ya no está en este dispositivo. Si esa solicitud se completó, tus puntos se gastaron y no se puede obtener su transcripción."
+      "clip_lost": "La grabación de una solicitud anterior ya no está en este dispositivo. Si esa solicitud se completó, tus puntos se gastaron y no se puede obtener su transcripción.",
+      "inserted": "Added to your post. Record more, or swipe down to close."
     },
     "register": {
       "error_code_28": "No se pudo procesar tu solicitud. Es probable que la cola de registro esté llena. Inténtalo de nuevo en unos minutos."
@@ -2549,6 +2835,7 @@
       "card_description": "Hazte Pro por {price} al año. Insignia verificada, un blog gratis y apoyo a Ecency.",
       "card_description_plain": "Hazte Pro por un año. Insignia verificada, un blog gratis y apoyo a Ecency.",
       "member": "Eres miembro Pro.",
+      "member_until": "Tu membresía es válida hasta el {date}.",
       "benefit_badge": "Una insignia Pro verificada junto a tu nombre.",
       "benefit_blog": "Un blog gratis en tunombre.blogs.ecency.com.",
       "benefit_support": "Apoya directamente el desarrollo de Ecency.",
@@ -2561,7 +2848,19 @@
       "success_title": "Te damos la bienvenida a Ecency Pro",
       "success_body": "Tu membresía Pro está activa. Tu insignia aparecerá en tu perfil en breve.",
       "extending": "Pago recibido. Tu membresía Pro se está ampliando 12 meses.",
-      "open_a11y": "Abrir Ecency Pro"
+      "open_a11y": "Abrir Ecency Pro",
+      "blog_claim": "Reclama tu blog gratis",
+      "blog_intro": "Ecency Pro incluye un blog gratuito en {address}. Comienza con la apariencia predeterminada, que puedes cambiar más tarde.",
+      "blog_title_label": "Título del blog (opcional)",
+      "blog_description_label": "Descripción (opcional)",
+      "blog_claim_confirm": "Reclamar blog",
+      "blog_claimed": "Tu blog está listo",
+      "blog_existing": "Tu blog ya está configurado",
+      "blog_open": "Abrir blog",
+      "blog_not_pro": "La membresía Ecency Pro es requerida para reclamar un blog gratis.",
+      "blog_unavailable": "El hosting del blog no está disponible en este momento. Inténtalo de nuevo más tarde.",
+      "blog_failed": "No se pudo reclamar tu blog. Por favor, inténtalo de nuevo.",
+      "blog_login": "Por favor, regístrate de nuevo para reclamar tu blog."
     },
     "editor": {
       "saving_draft": "Guardando borrador...",
@@ -2575,13 +2874,14 @@
       "an_earlier_attempt_was": "Un intento anterior se publicó después de este. Comprueba qué versión quieres conservar.",
       "could_not_check_your": "No se pudo comprobar la autoridad de publicación de tu cuenta. Comprueba tu conexión e inténtalo de nuevo.",
       "this_post_was_changed": "Esta publicación se modificó en otro lugar desde que la abriste. Copia tu texto, vuelve atrás y ábrela de nuevo para editar la última versión.",
+      "could_not_check_whether": "Could not check whether your last update went through, so nothing was sent: try again in a moment.",
       "link_text_placeholder": "Texto aquí"
     },
     "app_error": {
-      "this_reply_is_too": "Esta respuesta es demasiado larga.",
-      "the_network_refused_this": "La red rechazó esta acción.",
+      "error_code": "Código de error: {code}",
       "invalid_input": "Entrada no válida.",
       "secure_storage_is_unavailable": "El almacenamiento seguro no está disponible. Inicia sesión de nuevo.",
+      "secure_storage_cannot_be_used": "The secure storage of this device cannot be used right now. Check that the device has free space, then try again or restart it.",
       "please_sign_in_first": "Inicia sesión primero.",
       "these_credentials_belong_to": "Estas credenciales pertenecen a @{actual}, no a @{expected}.",
       "is_not_signed_in": "@{username} no tiene la sesión iniciada en este dispositivo.",
@@ -2608,14 +2908,17 @@
       "the_store_did_not": "La tienda no respondió."
     },
     "purchase": {
-      "boost_row": "Boost+  |  {hp} HP",
+      "boost_row": "Boost+ |  {hp} HP",
       "account_meta_missing": "Se requieren correo y nombre de usuario para el consumo de 999accounts",
-      "stuck": "No se pudo completar una compra anterior de este producto. Contacta con support@ecency.com con tu recibo de la tienda, se conserva para ello.",
       "held": "Esta compra está retenida para revisión. Contacta con support@ecency.com indicando el pedido n.º {order}.",
+      "held_title": "Compra retenida para revisión",
+      "held_subject": "Compra retenida para revisión, orden #{order}",
+      "contact_support": "Contactar con soporte",
       "earlier_purchase": "Una compra anterior de este producto se está completando primero para @{target}.",
       "earlier_pending": "Un pago anterior de este producto sigue pendiente para @{target}. Se completa cuando la tienda confirme el pago.",
       "pending": "Tu pago está pendiente. La compra se completa cuando la tienda confirme el pago.",
-      "processing": "Tu compra se está procesando. Se completará en breve."
+      "processing": "Tu compra se está procesando. Se completará en breve.",
+      "delivered": "Purchase successful. It will show up shortly."
     },
     "hive_uri_op": {
       "recurring_transfers": "Transferencias recurrentes",
@@ -2652,12 +2955,24 @@
       "must_be_signed_by": "Este enlace debe firmarlo @{account}. Cambia a esa cuenta y ábrelo de nuevo.",
       "ecency_can_only_sign": "Ecency solo puede firmar y difundir transacciones procedentes de enlaces.",
       "requester_page": "la página {host}",
+      "sign_in_confirm": "Sign in as @{username} on this device?",
       "owner_refused": "Las operaciones que requieren la clave de propietario no se pueden firmar desde un enlace.",
       "busy": "Espera: otra solicitud aún se está procesando.",
       "not_supported": "Ecency aún no puede firmar esta operación en esta versión.",
-      "key_request_refused_title": "Posting key not shared",
-      "key_request_retired": "An app outside Ecency ({scheme}) asked for your posting key. Ecency no longer shares keys with other apps: sign in to that app with HiveSigner or HiveAuth instead.",
-      "key_request_content": "A link in a post, a chat or a web page asked for your posting key. Ecency never shares a key with a link from content."
+      "key_request_refused_title": "Clave de publicación no compartida",
+      "key_request_retired": "Una aplicación fuera de Ecency ({scheme}) solicitó tu clave de publicación. Ecency ya no comparte claves con otras aplicaciones: inicie sesión en esa aplicación con HiveSigner o HiveAuth en su lugar.",
+      "key_request_content": "Un enlace en un post, un chat o una página web solicitada por su clave de publicación. Ecency nunca comparte una clave con un enlace de contenido.",
+      "grant_title": "Sign in to {app}",
+      "grant_message": "{app} wants to sign in as @{username}. It will be able to post, comment and vote for this account through HiveSigner. No key leaves Ecency.",
+      "grant_account": "Account",
+      "grant_refused_title": "Sign-in not allowed",
+      "grant_from_content": "A link in a post, a chat or a web page asked to sign an app in. Start the sign-in from the app itself.",
+      "sign_in_from_content": "Sign-in links do not work in posts, chats, web pages or Explore. If Ecency emailed you this link, open it from your phone's mail app or browser. To add an account, use the login screen.",
+      "grant_unverified": "This sign-in request did not come from {app}. Start the sign-in from {app} itself.",
+      "grant_cannot_answer": "{app} is not installed on this phone, or this copy of it could not be verified. Install {app} from the store and start the sign-in there.",
+      "grant_authority_too_low": "@{username} lists @ecency.app with too little weight to post on its own, so {app} could sign in but not post. Raise its weight to the posting threshold, or remove it, then sign in again.",
+      "grant_authority_title": "Allow {app} to post",
+      "grant_authority_message": "{app} posts, comments and votes through HiveSigner, which needs the Ecency account @ecency.app to have posting permission on @{username}. Granting it changes your account's posting authority and needs your active key. It cannot transfer funds or change keys, and you can revoke it anytime."
     },
     "chats": {
       "group_members": "Miembros del grupo",
@@ -2674,13 +2989,49 @@
     },
     "stake": {
       "confirm_summary": "Delegar {hp} HP ({vests} VESTS) a @{to}",
+      "delegation_change": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, {min} to {down} HP, or 0 to end it.",
+      "delegation_change_up_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {up} HP or more, or 0 to end it.",
+      "delegation_change_down_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: {min} to {down} HP, or 0 to end it.",
+      "delegation_change_zero_only": "Your delegation to @{to} is {current} HP, and Hive needs a change of at least {step} HP: only 0, to end it, fits what you can delegate.",
+      "delegation_unchanged": "Your delegation to @{to} is already {current} HP. Change the amount, or set 0 to end it.",
+      "unknown_current": "Your current delegation to @{to} could not be read. This amount replaces it as the new total.",
+      "routes_unread": "Your withdraw accounts could not be read: a power down may go to another account.",
+      "delegation_minimum": "Hive needs a delegation of at least {min} HP, and a change to one of at least {step} HP. To end a delegation, set it to 0.",
       "weekly": "+ {hive} HIVE",
       "already_delegated_to": "Ya delegado a @{recipient}"
     },
     "backup_keys": {
       "owner_not_stored": "Solo pública. Ecency nunca guarda la clave de propietario.",
+      "owner_still_stored": "The private key is still stored here. Ecency asks you to save it before it is removed.",
+      "owner_unchecked": "A key stored here may be the owner key. It has not been checked yet.",
+      "outdated": "The private key stored here is an older one: this account has another key for this role on Hive now.",
       "shared_owner": "Esta cuenta usa la misma clave para su rol de propietario y su rol {names}. Quien tenga esa clave controla toda la cuenta. Da al rol {names} una clave propia y guarda la clave de propietario sin conexión.",
       "copy_warning": "Cualquiera con esta clave privada controla esta parte de tu cuenta. Otras aplicaciones pueden leer el portapapeles; pégala solo donde confíes. Se borra del portapapeles tras 2 minutos."
+    },
+    "owner_key": {
+      "title": "Save your owner key",
+      "body": "A key stored here for @{account} is also the account's owner key. It controls the whole account: whoever has it can change every other key. Ecency does not keep owner keys. Save it somewhere safe, then remove it here.",
+      "only_copy": "This may be your only copy. If it is lost, nobody can bring it back, not even Ecency.",
+      "show": "Show key",
+      "hide": "Hide key",
+      "copy_warning": "Anyone with this key controls your whole account. Other apps can read the clipboard; paste it only where you trust it. It is cleared from the clipboard after 2 minutes.",
+      "saved": "I saved it, remove it",
+      "remove_title": "Remove the key from this app?",
+      "remove_body": "The owner key of @{account} cannot be shown or used here again, so you can no longer post, vote or send payments with it here. To go on, sign in again in another way. Remove it only if you saved it outside of Ecency.",
+      "remove_body_unused": "The owner key of @{account} cannot be shown here again. Posting, voting and payments work as before. Remove it only if you saved it outside of Ecency.",
+      "remove": "Remove key",
+      "kept_body": "The earlier version of Ecency kept the owner key of @{account} for you. This key controls the whole account: whoever has it can change every other key. This version of Ecency does not need it. Save it somewhere safe, then Ecency can forget it.",
+      "replaced_body": "The owner key of @{account} was replaced on Hive less than 30 days ago, and the one before it, stored here, can still help to get the account back if somebody else did that.",
+      "kept_later": "You can also do this later. Until then the key stays on this device. Logging out or deleting the app removes it.",
+      "spare_title": "Save this key",
+      "spare_body": "This key still belongs to @{account} on Hive, but the app does not use it.",
+      "spare_remove_body": "This key of @{account} cannot be shown here again: remove it only if you saved it outside of Ecency.",
+      "still_used": "Nothing was removed: this key is no longer the owner key of @{account}.",
+      "not_checked": "The key was not removed: the account could not be checked on Hive. Check your connection and try again.",
+      "logout": "{count, plural, one {Still stored here: the owner key of {accounts}, or the one before it. It goes too, for good. Save it first.} other {Still stored here: the owner keys of {accounts}, or the ones before them. They go too, for good. Save them first.}}",
+      "wipe": "{count, plural, one {Still stored here: the owner key of {accounts}, or the one before it. It goes too, for good. Go on only if it is saved somewhere else.} other {Still stored here: the owner keys of {accounts}, or the ones before them. They go too, for good. Go on only if they are saved somewhere else.}}",
+      "logout_spare": "{count, plural, one {A key of {accounts} that is stored here and that the app does not use goes too, for good.} other {Keys of {accounts} that are stored here and that the app does not use go too, for good.}}",
+      "logout_unchecked": "{count, plural, one {A key stored here for {accounts} may be the owner key. It has not been checked yet. It goes too, for good. Go on only if the owner key is saved somewhere else.} other {Keys stored here for {accounts} may be the owner keys. They have not been checked yet. They go too, for good. Go on only if the owner keys are saved somewhere else.}}"
     },
     "app_lock": {
       "pin_lock_is_on": "El bloqueo por PIN está activado.",
@@ -2712,6 +3063,33 @@
       "day_streak": "🔥 {streak, plural, one {# día de racha} many {# días de racha} other {# días de racha}}",
       "grant_description": "Concede a la cuenta de Ecency @ecency.app permiso de publicación en tu cuenta, para que puedas publicar sin abrir Keychain cada vez. Concederlo cambia la autoridad de publicación de tu cuenta y requiere tu clave activa."
     },
+    "governance": {
+      "title_inactive": "Your stake has no say in Hive governance",
+      "body_inactive": "Your Hive governance votes have expired or were never cast, so your stake counts for no witness and no proposal. Set @ecency as your proxy, or vote yourself.",
+      "title_expiring": "Your governance votes expire soon",
+      "body_expiring_renew": "Your @ecency proxy expires on {date}. Renew it to keep your say in Hive governance.",
+      "body_expiring_vote": "Your Hive governance votes expire on {date}. Vote for a witness or a proposal again to keep them.",
+      "title_done": "Your stake has a say in Hive governance",
+      "body_done": "Thank you! Your @ecency proxy counts for a year from now.",
+      "set_proxy": "Set @ecency as proxy",
+      "renew": "Renew",
+      "vote_yourself": "Vote yourself",
+      "dismiss": "Dismiss",
+      "dismiss_title": "Hide this reminder?",
+      "dont_show_again": "Don't show again",
+      "confirm_title": "Set @ecency as your proxy?",
+      "renew_title": "Renew your @ecency proxy?",
+      "point_votes": "@ecency votes on Hive witnesses and proposals on your behalf.",
+      "point_follows": "@ecency currently follows the votes of @{name}.",
+      "point_own": "@ecency currently makes its own votes.",
+      "point_replaced": "Your own witness votes are removed, and your own proposal votes stop counting while the proxy is set.",
+      "point_remove": "You can remove the proxy at any time on the witnesses page.",
+      "point_lapse": "A proxy lapses after a year without governance activity. The wallet reminds you a month before.",
+      "renew_body": "This clears your @ecency proxy and sets it again in one transaction, which renews your governance votes for another year.",
+      "confirm": "Set proxy",
+      "renew_confirm": "Renew proxy",
+      "failed_with": "Failed: {message}"
+    },
     "wallet_history": {
       "from_to": "@{from} a @{to}",
       "from_user_id": "de @{from}, id: {id}",
@@ -2720,6 +3098,7 @@
       "from_to_account": "@{from} a {to}",
       "from_user": "de @{user}",
       "to_user": "a @{user}",
+      "open_post": "Abrir publicación",
       "interest": "Intereses",
       "proposal_pay": "Pago de propuesta",
       "categories": "Tipos de actividad",
@@ -2734,7 +3113,7 @@
       "point_type_post": "Publicación",
       "point_type_comment": "Comentario",
       "point_type_vote": "Voto",
-      "point_type_reblog": "Reblog",
+      "point_type_reblog": "Rebloguear",
       "point_type_transfer_sent": "Transferencias enviadas",
       "point_type_transfer_received": "Transferencias recibidas"
     },
@@ -2749,7 +3128,10 @@
       "account_not_found": "Cuenta no encontrada"
     },
     "wave_compose": {
+      "add_poll": "Agregar encuesta",
+      "add_video": "Añadir vídeo",
       "clipboard_chip": "Imagen en el portapapeles · Pegar imagen",
+      "edit_poll": "Editar encuesta",
       "no_container": "No se pudo obtener el último contenedor de waves",
       "please_sign_in_first": "Inicia sesión primero.",
       "write_something_first": "Escribe algo primero.",
@@ -2784,28 +3166,38 @@
       "failed_to_delete": "Error al eliminar"
     },
     "uploads": {
-      "add_to_gallery": "Añadir a la galería"
+      "add_to_gallery": "Añadir a la galería",
+      "failed": "The picture could not be uploaded. Please try again.",
+      "refused": "The image server does not accept uploads from this account."
     },
     "account_notice": {
       "manage_keys": "Ajustes, Gestionar autoridades",
       "no_signing_key_title": "Inicia sesión de nuevo como @{account}",
-      "no_signing_key": "Ecency ya no guarda la clave de propietario ni la contraseña maestra en este dispositivo, y @{account} no tiene guardada aquí ninguna clave de publicación o activa. Inicia sesión de nuevo con tu contraseña maestra o con una clave de publicación o activa, o añade una clave en {manageKeys} (Importar privada).",
+      "no_signing_key_here": "@{account} has no posting or active key stored here. Sign in again with your master password or with a posting or active key, or add a key under {manageKeys} (Import Private).",
       "missing_roles_title": "Algunas claves no se añadieron",
       "cannot_post": "publicar, votar o comentar",
       "cannot_transfer": "enviar transferencias o cambiar ajustes de la cuenta",
       "missing_roles": "Tu contraseña ya no coincide con la clave {missing} de @{account}: se cambió en la cuenta desde que se estableció la contraseña. Guardada en este dispositivo: la clave {kept}. Hasta que añadas la clave {missing} en {manageKeys} (Importar privada), esta aplicación no puede {cannot} con las claves de @{account}.",
-      "owner_key_not_kept_title": "Key not kept",
-      "owner_key_not_kept": "@{account}'s key is also its owner key, so the app does not keep it. Sign in with HiveSigner or HiveAuth, or give the posting and active roles their own keys."
+      "owner_key_not_kept_title": "Clave no guardada",
+      "owner_key_not_kept": "La clave de @{account} también es su clave propietaria, por lo que la aplicación no la guarda. Inicia sesión con HiveSigner o HiveAuth, o da sus propias claves a los roles activos y publicaciones.",
+      "not_imported_title": "Iniciar sesión de nuevo como @{account}",
+      "not_imported": "Ecency no pudo traer @{account} de la versión anterior de la aplicación: No se almacenó ninguna clave que pudiera usar. Inicia sesión de nuevo para usar @{account} aquí."
     },
     "dapp_browser": {
-      "lasting_permission": "This gives {app} lasting permission to post, vote and comment as you.",
+      "lasting_permission": "Esto da permiso duradero a {app} para publicar, votar y comentar como tú cuenta.",
       "message_from": "Mensaje de {host}",
       "home_title": "Inicio",
       "loading_title": "Cargando...",
       "blank_run": "[{count, plural, one {# carácter en blanco} many {# caracteres en blanco} other {# caracteres en blanco}}]",
+      "no_value": "[none]",
       "too_large": "Esta página pidió firmar una solicitud demasiado grande para mostrarla, así que Ecency la rechazó.",
-      "connect_title": "Share your account name with {host}?",
-      "connect_authority": "None: only your account name is shared"
+      "connect_title": "¿Compartir tu nombre de cuenta con {host}?",
+      "connect_authority": "Ninguno: solo el nombre de tu cuenta es compartido",
+      "operations": "Operations",
+      "operation_number": "{number} of {count}: {operation}",
+      "more_below": "Scroll down to see the whole request",
+      "open_link_title": "Open this link in Ecency?",
+      "open_link_desc": "The page {host} wants to open a link in Ecency. You will see what it asks for, and nothing happens before you agree."
     },
     "community_service": {
       "the_account_changed": "La cuenta cambió."
@@ -2822,13 +3214,38 @@
     "bookmarks": {
       "please_sign_in_first": "Inicia sesión primero."
     },
+    "chain_refusal": {
+      "post_cooldown": "Hive permite una nueva publicación cada 5 minutos. Espera unos minutos y vuelve a publicarla; tu borrador se conserva.",
+      "comment_cooldown": "Hive permite una respuesta cada 3 segundos. Espere un momento y envíala de nuevo.",
+      "edit_cooldown": "Esto ha cambiado. Espere unos segundos y guarda de nuevo.",
+      "identical_vote": "Ya has votado sobre esto con el mismo peso.",
+      "vote_too_small": "Esta votación es demasiado pequeña para contar. Aumenta el peso del voto, o espera a que tu poder de voto se recupere.",
+      "paid_out": "Esta publicación ya ha sido pagada, por lo que ya no se puede votar, eliminar o cambiar sus opciones de pago.",
+      "delete_voted": "Esto no se puede eliminar porque ya tiene votos.",
+      "delete_replies": "Esto no se puede eliminar porque tiene respuestas.",
+      "title_too_long": "El título es demasiado largo para Hive: 255 bytes como máximo, y el emoji y muchas letras toman 2 a 4 bytes cada uno. Acortarlo y vuelve a publicar.",
+      "title_bytes": "El título es demasiado largo para Hive: {size} bytes, se permite como máximo {max}. Los emoji y muchas letras toman de 2 a 4 bytes cada uno; acórtalo y vuelve a publicar.",
+      "body_empty": "El mensaje está vacío. Escribe algo y pública de nuevo.",
+      "not_utf8": "El texto contiene un carácter que Hive no puede almacenar, generalmente un emoji dañado o un símbolo copiado de otro sitio. Elimínelo e inténtelo de nuevo.",
+      "invalid_json": "Hive rechazó los detalles de la publicación (etiquetas, enlaces o imágenes) por considerarlos inválidos. Inténtalo de nuevo y, si el problema persiste, envíanos el código de error.",
+      "beneficiaries_refused": "Hive rechazó la lista de beneficiarios. Verifique las cuentas que contiene e inténtelo de nuevo.",
+      "options_locked": "Los beneficiarios solo se pueden configurar cuando se publica una entrada por primera vez, antes de que reciba votos. Déjalos como estaban e inténtalo de nuevo.",
+      "payout_raised": "Las opciones de pago de una publicación solo se pueden reducir, no aumentar.",
+      "insufficient_funds": "No hay fondos suficientes en tu billetera para esto.",
+      "nothing_to_claim": "These rewards were already claimed.",
+      "delegation_too_small": "This delegation is below the minimum Hive allows: a new delegation, or a change to one, has a minimum size. Use a larger amount, or remove the delegation.",
+      "comment_gone": "Hive could not find this post or comment. It may have been deleted, or it has not reached the network yet; try again in a moment.",
+      "resource_credits": "No tienes suficientes créditos de recursos para esto. Recarga o aumenta tu cuenta, o espera a que se recuperen.",
+      "missing_posting": "Tu usuario no puede publicar en esta cuenta. Inicia sesión de nuevo con tu clave de publicación o concede permiso a Ecency para publicar.",
+      "missing_active": "Necesitas tu clave activa. Inicia sesión con ella o usa HiveSigner o HiveAuth.",
+      "missing_owner": "Para esto necesitas tu clave de propietario, que Ecency nunca usa. Hazlo desde una cartera que contenga la clave de propietario.",
+      "hive_signer_no_permission": "HiveSigner no puede publicar en tu nombre: Ecency no tiene permisos de publicación en tu cuenta. Concédelos e inténtalo de nuevo.",
+      "hive_signer_expired": "Tu sesión de HiveSigner ha caducado o ha sido revocada. Inicia sesión de nuevo con HiveSigner e inténtalo otra vez.",
+      "wallet_refused": "Tu aplicación de billetera rechazó esto: {reason}",
+      "refused_with": "La red Hive rechazó esto: {reason}",
+      "too_large": "Este archivo es demasiado grande para publicarlo: {size} KB, y Hive permite un máximo de {max} KB. Redúzcalo e inténtelo de nuevo."
+    },
     "broadcast_errors": {
-      "duplicate_vote": "Ya votaste con el mismo peso.",
-      "insufficient_rc": "Resource Credits insuficientes. Espera o aumenta tu poder.",
-      "missing_authority": "Falta la autoridad de publicación. Comprueba tu método de inicio de sesión.",
-      "comment_too_soon": "Espera antes de volver a publicar.",
-      "paid_out": "Esta publicación ya se pagó.",
-      "too_large": "La transacción es de {size, plural, one {# byte} many {# bytes} other {# bytes}}, por encima del límite de {max} bytes.",
       "network_error_please_check": "Error de red. Comprueba tu conexión e inténtalo de nuevo.",
       "unconfirmed_message": "No se pudo confirmar si se completó. Comprueba tu cartera o el historial; vuelve a iniciarlo solo si no aparece.",
       "undecided_message": "Puede que ya se haya completado. Comprueba tu cartera o el historial antes de volver a intentarlo."
@@ -2856,6 +3273,7 @@
     },
     "compose_reply": {
       "account_changed": "Esta respuesta se escribió con otra cuenta. Ciérrala y escríbela de nuevo.",
+      "not_kept": "This reply could not be kept on this device. Send it before you close the app.",
       "write_something_first": "Escribe algo primero.",
       "please_sign_in_first": "Inicia sesión primero."
     },
@@ -2869,7 +3287,7 @@
     },
     "follows": {
       "fail": "¡Error!: {message}",
-      "follower_count": "Seguidores ({count})",
+      "followers_count": "Followers ({count})",
       "following_count": "Siguiendo ({count})"
     },
     "link": {
@@ -2963,10 +3381,12 @@
     "send_journal": {
       "your_from_went_through": "Tu {label} desde @{account} se completó.",
       "not_sent": "Tu {label} desde @{account} no se completó. No se envió nada; puedes volver a iniciarlo.",
+      "unconfirmed": "Could not confirm whether your {label} from @{account} went through. Please check your wallet or history; start it again only if it is not there.",
       "checking_whether_your_from": "Comprobando si tu {label} desde @{account} se completó. Revisa tu cartera antes de volver a enviarlo."
     },
     "signing": {
       "hot_page_closed": "Página de HiveSigner cerrada",
+      "hive_auth_prompt_closed": "Solicitud HiveAuth cerrada",
       "wrong_role": "Esta es tu clave {given}; esta operación necesita tu clave {needed}.",
       "action_id_required": "Esta acción necesita un id de acción para poder reintentarse con seguridad."
     },
@@ -2975,7 +3395,8 @@
     },
     "spin": {
       "key_missing": "Falta la clave del juego",
-      "score": "{score, plural, one {# punto} many {# puntos} other {# puntos}}"
+      "score": "{score, plural, one {# punto} many {# puntos} other {# puntos}}",
+      "spins_left": "{count, plural, one {spin left} other {spins left}}"
     },
     "daily_reset": {
       "today_resets_in": "Hoy (UTC), se reinicia en {time}",
@@ -2984,7 +3405,9 @@
     },
     "storage_reset": {
       "title": "Inicia sesión de nuevo",
-      "message": "El almacenamiento seguro se restableció en este dispositivo. Inicia sesión de nuevo.",
+      "removes_accounts": "The secure storage of this device was reset, so Ecency can no longer read the accounts and keys saved here. They will be removed from this device, together with drafts that are only saved here. Have your password or keys ready, then sign in again.",
+      "cannot_read": "Ecency cannot read the accounts and keys saved on this device. Restart the device first, that often helps. If it does not, you can remove them from this device, together with drafts that are only saved here. Have your password or keys ready, then sign in again.",
+      "remove_and_sign_in": "Remove accounts and sign in again",
       "failed": "No se pudieron eliminar las cuentas de este dispositivo. Inténtalo de nuevo."
     },
     "store": {
@@ -2992,7 +3415,9 @@
     },
     "wallet_sends": {
       "journal_full": "Demasiados envíos anteriores aún se están comprobando con la red. Espera a que se confirmen antes de enviar más.",
-      "check_later": "La red no lo confirmó a tiempo. Comprueba tu cartera o el historial antes de volver a enviarlo; la aplicación lo comprobará de nuevo en su próximo inicio."
+      "check_later": "La red no lo confirmó a tiempo. Comprueba tu cartera o el historial antes de volver a enviarlo; la aplicación lo comprobará de nuevo en su próximo inicio.",
+      "same_unconfirmed": "The same {label} from @{account} is not confirmed yet. If you continue, both may go through.",
+      "same_went_through": "The same {label} from @{account} has already gone through. If you continue, it is sent a second time."
     },
     "waves": {
       "shorts": "Shorts"
@@ -3046,7 +3471,9 @@
     },
     "android": {
       "no_browser": "No hay navegador disponible",
-      "key_copy_unavailable": "This version of Android cannot clear the clipboard afterwards, so a private key cannot be copied. Write it down from the screen instead.",
+      "app_icon_applies": "El nuevo icono se muestra una vez que sales de la aplicación.",
+      "key_cleared_later": "If you are in another app at that moment, it is cleared when you come back to Ecency.",
+      "key_copy_unavailable": "Esta versión de Android no puede limpiar el portapapeles después, por lo que no se puede copiar una clave privada. Escríbala desde la pantalla.",
       "biometric_unlock_title": "Desbloquear Ecency con biometría",
       "biometric_confirm": "Confirma con tu huella o tu cara",
       "image_unsupported_address": "Dirección de imagen no compatible",
@@ -3068,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# intento(s) fallidos} many {# intento(s) fallidos} other {# intento(s) fallidos}}"
       },
       "perks": {
-        "streak": "Racha de {n} días"
+        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
       },
       "post_poll": {
-        "age_limit": "• Solo se permiten cuentas de más de {days} días",
-        "max_choices": "• Puedes seleccionar hasta {choices} opciones"
+        "age_limit": "• Solo se permiten cuentas mayores a {days, plural, one {# día} other {# días}}",
+        "max_choices": "• Puedes seleccionar hasta {choices, plural, one {# elección} other {# elecciones}}"
       },
       "recurrent": {
-        "remaining_executions": "{executions} Transferencias restantes",
-        "schedule_summary": "{executions} transferencias, cada {hours} horas"
+        "remaining_executions": "{executions, plural, one {Queda # transferencia} other {Quedan # transferencias}}",
+        "schedule_summary": "{executions, plural, one {# transferencia} other {# transferencias}}, {hours, plural, =24 {cada día} =168 {cada semana} one {cada hora} other {cada # horas}}"
       },
       "editor": {
         "short_content_hint": "Demasiado corto para ganar puntos ({n, plural, one {# carácter} many {# caracteres} other {# caracteres}} o menos, sin contar enlaces)"
       },
       "chats": {
-        "people_joined": "{count} personas se unieron",
+        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
         "ban-remaining-minutes": "en unos {count, plural, one {# minuto} many {# minutos} other {# minutos}}",
         "ban-remaining-hours": "en unas {count, plural, one {# hora} many {# horas} other {# horas}}",
         "ban-remaining-days": "en unos {count, plural, one {# día} many {# días} other {# días}}"
@@ -3094,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Mínimo {count} caracteres requeridos",
-        "chars_remaining": "{count} caracteres restantes"
+        "min_chars": "Mínimo {count, plural, one {# carácter} other {# caracteres}}",
+        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
       },
       "alert": {
         "too_many_images": "Puedes seleccionar hasta {count, plural, one {# imagen} many {# imágenes} other {# imágenes}} a la vez"
@@ -3105,7 +3532,7 @@
         "rate": "{n} puntos por {s, plural, one {# segundo} many {# segundos} other {# segundos}}"
       },
       "transfer": {
-        "powering_down_info": "El siguiente apagado es en {days} días, {hp} HIVE"
+        "powering_down_info": "El próximo apagado es en {days, plural, one {# día} other {# días}}, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Entre {min} y {max, plural, one {# carácter} many {# caracteres} other {# caracteres}}"
