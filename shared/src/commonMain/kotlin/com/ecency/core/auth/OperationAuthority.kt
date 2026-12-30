@@ -18,6 +18,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * [hiveAuthKeyType] (RN useHiveAuth inferOperationKeyType, the key type sent to the HiveAuth wallet).
  */
 object OperationAuthority {
+    /** Pages (the dApp bridge) can ask for any of these. `custom`, which the SDK has too, stays unknown: nothing here signs it. */
     private val SDK_MAP: Map<String, KeyRole> = buildMap {
         listOf("vote", "comment", "delete_comment", "comment_options", "claim_reward_balance").forEach { put(it, KeyRole.POSTING) }
         listOf(
@@ -26,21 +27,11 @@ object OperationAuthority {
             "transfer_to_savings", "transfer_to_vesting", "withdraw_vesting", "limit_order_create",
             "limit_order_cancel", "account_update", "account_update2", "claim_account", "create_claimed_account",
             "account_witness_proxy", "account_witness_vote", "remove_proposal", "update_proposal_votes",
-        ).forEach { put(it, KeyRole.ACTIVE) }
-        listOf("change_recovery_account", "request_account_recovery", "recover_account", "reset_account", "set_reset_account")
-            .forEach { put(it, KeyRole.OWNER) }
-    }
-
-    /**
-     * Operations the SDK map leaves out, where its default (posting) would be wrong: the chain wants the active key for
-     * these, and the owner key to decline voting rights. Pages (the dApp bridge) can ask for any of them.
-     */
-    private val BEYOND_SDK: Map<String, KeyRole> = buildMap {
-        listOf(
             "limit_order_create2", "witness_update", "witness_set_properties", "feed_publish", "escrow_transfer",
             "escrow_approve", "escrow_dispute", "escrow_release", "account_create", "account_create_with_delegation",
         ).forEach { put(it, KeyRole.ACTIVE) }
-        put("decline_voting_rights", KeyRole.OWNER)
+        listOf("change_recovery_account", "request_account_recovery", "recover_account", "reset_account", "set_reset_account", "decline_voting_rights")
+            .forEach { put(it, KeyRole.OWNER) }
     }
 
     /**
@@ -60,25 +51,24 @@ object OperationAuthority {
 
     /** Whether [name] is an operation this map classifies (its authority is not a guess). */
     fun isKnown(name: String): Boolean =
-        name in SDK_MAP || name in BEYOND_SDK || name == "custom_json" || name == "create_proposal" || name == "update_proposal"
+        name in SDK_MAP || name == "custom_json" || name == "create_proposal" || name == "update_proposal"
 
     private fun name(op: JsonArray) = (op.getOrNull(0) as? JsonPrimitive)?.contentOrNull.orEmpty()
     private fun body(op: JsonArray) = op.getOrNull(1) as? JsonObject
     private fun nonEmptyArray(o: JsonObject?, field: String) = (o?.get(field) as? JsonArray)?.isNotEmpty() == true
 
     /**
-     * SDK getOperationAuthority: custom_json by its auths, proposals active, unknown operations posting.
-     * Two deliberate differences: a metadata-only account_update2 (no key fields, empty json_metadata) is
-     * posting, as consensus requires and as the SDK's own account update signs it (its map says active, its
-     * mutation passes posting); with key fields or json_metadata it stays active. And an account_update or
-     * account_update2 that sets `owner` is OWNER (Hive issue 520: a new owner authority needs the owner key,
-     * for both versions), where the SDK and RN say active.
+     * SDK getOperationAuthority: custom_json by its auths, proposals active, an account update by what it changes, and
+     * active for an operation not known here, as nearly all take that key. An account_update2 without key fields and
+     * json_metadata is posting, as consensus requires; one that sets `owner`, in either version, is OWNER (Hive issue
+     * 520). One deliberate difference: request_account_recovery is OWNER as everything that changes who controls an
+     * account, so it is never signed here (the SDK: active, the key the recovery account signs it with).
      */
     fun of(op: JsonArray): KeyRole = when (val n = name(op)) {
         "custom_json" -> if (nonEmptyArray(body(op), "required_auths")) KeyRole.ACTIVE else KeyRole.POSTING
         "account_update", "account_update2" -> accountUpdate(n, body(op))
         "create_proposal", "update_proposal" -> KeyRole.ACTIVE
-        else -> SDK_MAP[n] ?: BEYOND_SDK[n] ?: KeyRole.POSTING
+        else -> SDK_MAP[n] ?: KeyRole.ACTIVE
     }
 
     /** SDK getRequiredAuthority: owner over active over posting. */
@@ -139,7 +129,7 @@ object OperationAuthority {
      */
     fun forHiveUri(op: JsonArray): KeyRole {
         val b = body(op)
-        if (SDK_MAP[name(op)] == KeyRole.OWNER || BEYOND_SDK[name(op)] == KeyRole.OWNER) return KeyRole.OWNER
+        if (SDK_MAP[name(op)] == KeyRole.OWNER) return KeyRole.OWNER
         return when (val n = name(op)) {
             "custom_json" -> if (nonEmptyArray(b, "required_auths")) KeyRole.ACTIVE else KeyRole.POSTING
             "account_update", "account_update2" -> accountUpdate(n, b)
@@ -173,7 +163,7 @@ object OperationAuthority {
             val role = when {
                 n == "custom_json" -> if (nonEmptyArray(body(op), "required_auths")) KeyRole.ACTIVE else KeyRole.POSTING
                 n == "account_update" || n == "account_update2" -> accountUpdate(n, body(op))
-                SDK_MAP[n] == KeyRole.OWNER || BEYOND_SDK[n] == KeyRole.OWNER -> KeyRole.OWNER
+                SDK_MAP[n] == KeyRole.OWNER -> KeyRole.OWNER
                 n in HIVE_AUTH_POSTING -> KeyRole.POSTING
                 else -> KeyRole.ACTIVE
             }
