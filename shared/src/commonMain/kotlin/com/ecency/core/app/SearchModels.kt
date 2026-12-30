@@ -7,8 +7,10 @@ import com.ecency.core.api.community.CommunitySort
 import com.ecency.core.api.model.Post
 import com.ecency.core.api.repository.FeedSource
 import com.ecency.core.api.search.PostUrlParser
+import com.ecency.core.api.search.SearchApiException
 import com.ecency.core.api.search.SearchFilters
 import com.ecency.core.api.search.SearchHit
+import com.ecency.core.api.search.SearchPage
 import com.ecency.core.api.search.SearchQueries
 import com.ecency.core.l10n.L
 import kotlinx.coroutines.Job
@@ -171,6 +173,10 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
     private val jobs = mutableMapOf<SearchTab, Job>()
     private val stale = mutableSetOf(SearchTab.POSTS, SearchTab.PEOPLE, SearchTab.COMMUNITIES)
     private var scrollId: String? = null
+
+    /** The pages of the current search that were read, and whether the next one failed because its place was lost. */
+    private var pagesRead = 0
+    private var lostPlace = false
     private var communities: List<Community> = emptyList()
 
     init {
@@ -287,7 +293,11 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
             setState { it.copy(posts = SearchPostsState(mode = mode, validationError = validation.message, loaded = true)) }
             return
         }
-        if (!more) scrollId = null
+        if (!more) {
+            scrollId = null
+            pagesRead = 0
+            lostPlace = false
+        }
         setState { s ->
             s.copy(posts = if (more) s.posts.copy(loadingMore = true, moreError = null) else SearchPostsState(mode = mode, loading = true))
         }
@@ -310,12 +320,17 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
                         var found = emptyList<SearchPostRow>()
                         // past the pages of posts that are in the list already; one search has only so many of them
                         for (read in 0..NextPage.MORE_WITHOUT_ROWS) {
-                            val page = env.searchApi.search(q, filters.sort, HIDE_LOW, since, if (more) scrollId else null)
+                            suspend fun page(cursor: String?) = env.searchApi.search(q, filters.sort, HIDE_LOW, since, cursor)
+                            val next = page(if (more) scrollId else null)
+                            val page = if (more && next.lostPlace) searchAgain(shown, ::page) else next
                             found = page.hits.map { SearchPostRow.of(it, env.proxyBase) }
                             scrollId = page.scrollId
+                            pagesRead++
                             val news = !more || found.any { it.key !in shown }
-                            end = page.hits.isEmpty() || page.scrollId == null || !news
-                            if (news || page.hits.isEmpty() || page.scrollId == null) break
+                            // a search started again leaves out what is shown: no row of it is no end
+                            val last = page.scrollId == null || page === next && page.hits.isEmpty()
+                            end = last || !news
+                            if (news || last) break
                         }
                         rows = found
                     }
@@ -334,6 +349,30 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
                 }
             }
         }
+    }
+
+    /**
+     * The search service keeps a reader's place for a short time only. Once it is gone the search starts again and is
+     * followed to where the reader is, and gives the posts not [shown] (SDK readSearchPage). It throws when that
+     * cannot be read: the list says so and waits for Retry, it has not ended.
+     */
+    private suspend fun searchAgain(shown: Set<String>, page: suspend (String?) -> SearchPage): SearchPage {
+        val asked = lostPlace
+        lostPlace = true
+        if (pagesRead > MAX_PAGES_AGAIN && !asked) throw SearchApiException(200, "the reader's place is lost")
+        var next = page(null)
+        val before = mutableListOf<SearchHit>()
+        for (i in 0 until pagesRead) {
+            val cursor = next.scrollId ?: break
+            before += next.hits
+            next = page(cursor)
+        }
+        if (next.lostPlace) throw SearchApiException(200, "the reader's place is lost")
+        lostPlace = false
+        fun isNew(hit: SearchHit) = "${hit.author}/${hit.permlink}" !in shown
+        // posts that were deleted meanwhile moved the others up: some that were not shown stand after the last one that was
+        val movedUp = before.drop(before.indexOfLast { !isNew(it) } + 1)
+        return next.copy(hits = movedUp + next.hits.filter(::isNew))
     }
 
     private fun loadPeople() {
@@ -392,6 +431,9 @@ class SearchModel(private val env: AppEnvironment, private val debounceMillis: L
 
     companion object {
         const val DEBOUNCE_MILLIS = 500L
+
+        /** Further down than this a new search asks for many pages at once: only when the reader tries again (SDK MAX_PAGES_AGAIN). */
+        const val MAX_PAGES_AGAIN = 10
 
         /** RN never hid low-payout results in the app. */
         const val HIDE_LOW = false

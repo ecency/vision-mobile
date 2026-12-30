@@ -129,6 +129,116 @@ class SearchModelTest {
         model.close()
     }
 
+    /**
+     * A search service that keeps a reader's place for a while: then a cursor is answered with a success that nothing
+     * matches. [rows] are what a search finds now, two to a page.
+     */
+    private class ForgetfulNode {
+        val cursors = mutableListOf<String?>()
+        var rows = (1..30).map { "p$it" }
+        var alive = true
+        var status = 200
+        private var search = 0
+
+        fun answer(request: AuthHttpRequest): HttpResult? {
+            if (!request.url.endsWith("/search-api/search")) return null
+            val cursor = Json.parseToJsonElement(request.body!!).jsonObject["scroll_id"]?.jsonPrimitive?.content
+            cursors += cursor
+            if (status != 200) return HttpResult(status, "{}")
+            if (cursor == null) search++
+            val (of, page) = cursor?.split("-")?.map { it.toInt() } ?: listOf(search, 0)
+            if (!alive || of != search) return HttpResult(200, """{"took":1,"hits":0,"results":[]}""")
+            val hits = rows.drop(page * 2).take(2).joinToString(",") { """{"author":"a","permlink":"$it","title":"T $it"}""" }
+            val scroll = if (rows.size > page * 2 + 2) ""","scroll_id":"$search-${page + 1}"""" else ""
+            return HttpResult(200, """{"took":1,"hits":${rows.size}$scroll,"results":[$hits]}""")
+        }
+
+        /** The place of every reader is gone. */
+        fun forget() {
+            search++
+        }
+    }
+
+    private fun TestScope.searched(node: ForgetfulNode, pages: Int): SearchModel {
+        val app = TestApp(this, handler = rpc()).also { it.authBackend.rest = node::answer }
+        val model = SearchModel(app.env)
+        model.submit("hive")
+        testScheduler.advanceUntilIdle()
+        repeat(pages - 1) {
+            model.loadMorePosts()
+            testScheduler.advanceUntilIdle()
+        }
+        assertEquals(pages * 2, model.current.posts.items.size)
+        node.cursors.clear()
+        return model
+    }
+
+    private fun SearchModel.shown() = current.posts.items.map { it.permlink }
+
+    /** The reader comes back after a while: the search goes on where they were, also when posts came or went on top meanwhile. */
+    @Test
+    fun aSearchWhosePlaceWasLostGoesOnWhereTheReaderIs() = runTest {
+        val node = ForgetfulNode()
+        val model = searched(node, pages = 2)
+        node.forget()
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals((1..6).map { "p$it" }, model.shown())
+        assertEquals(4, node.cursors.size, "the lost one, and three pages of the new search")
+        // two are gone from the top: what moved up over the reader's place is not skipped
+        node.forget()
+        node.rows = node.rows - "p1" - "p2"
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals((1..10).map { "p$it" }, model.shown())
+        // three new ones on top: not in the middle of the list, and nothing twice
+        node.forget()
+        node.rows = listOf("n1", "n2", "n3") + node.rows
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals((1..11).map { "p$it" }, model.shown().take(11))
+        assertEquals(model.shown().distinct(), model.shown())
+        assertFalse(model.current.posts.endReached)
+        model.close()
+    }
+
+    /** It cannot be read again either: the list says so and waits for Retry. It has not ended. */
+    @Test
+    fun aSearchWhosePlaceWasLostHasNotEnded() = runTest {
+        val node = ForgetfulNode()
+        val model = searched(node, pages = 2)
+        node.alive = false
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SearchCopy.ERROR, model.current.posts.moreError)
+        assertFalse(model.current.posts.endReached)
+        assertEquals((1..4).map { "p$it" }, model.shown())
+        node.alive = true
+        node.forget()
+        model.retry()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.posts.moreError)
+        assertEquals((1..6).map { "p$it" }, model.shown())
+        model.close()
+    }
+
+    /** Far down a new search asks for many pages at once: only when the reader asks for it. */
+    @Test
+    fun farDownALostPlaceIsLookedForOnlyWhenTheReaderTriesAgain() = runTest {
+        val node = ForgetfulNode()
+        val model = searched(node, pages = 11)
+        node.forget()
+        model.loadMorePosts()
+        testScheduler.advanceUntilIdle()
+        assertEquals(SearchCopy.ERROR, model.current.posts.moreError)
+        assertEquals(1, node.cursors.size)
+        model.retry()
+        testScheduler.advanceUntilIdle()
+        assertNull(model.current.posts.moreError)
+        assertEquals((1..24).map { "p$it" }, model.shown())
+        model.close()
+    }
+
     @Test
     fun aPastedPostLinkOpensThatPost() = runTest {
         val node = SearchNode()
