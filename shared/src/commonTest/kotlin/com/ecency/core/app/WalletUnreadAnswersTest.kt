@@ -1,6 +1,7 @@
 package com.ecency.core.app
 
 import com.ecency.core.api.BadActors
+import com.ecency.core.api.FakeTransport
 import com.ecency.core.api.rpc.HttpResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
@@ -68,6 +69,65 @@ class WalletUnreadAnswersTest {
         gate.complete(Unit)
         settle()
         assertTrue(m.current.nextEnabled)
+    }
+
+    /** Signed after it, the power down goes to that account too: the question waits until the list has it. */
+    @Test
+    fun aPowerDownWaitsForAWithdrawAccountBeingAdded() = runTest {
+        // the node that is asked is a block behind, or stays behind
+        for ((behind, text) in listOf(1 to "${StakeCopy.WITHDRAW_ACCOUNTS}: @spike-carol ${com.ecency.core.l10n.LocaleFormat.percent(25.0, 1, 1)}", 99 to StakeCopy.ROUTES_UNREAD)) {
+            val w = WalletWorld(this)
+            w.rpc["condenser_api.get_withdraw_routes"] = { "[]" }
+            val m = powerDown(w)
+            m.setHp("130")
+            assertTrue(m.current.nextEnabled)
+            val sent = CompletableDeferred<Unit>()
+            w.gates["condenser_api.broadcast_transaction"] = sent
+            m.addRoute("spike-carol", 25, false)
+            testScheduler.advanceTimeBy(1_000)
+            val enabled = m.current.nextEnabled
+            m.next()
+            val asked = m.current.prompt
+            var reads = 0
+            w.rpc["condenser_api.get_withdraw_routes"] = { if (++reads <= behind) "[]" else toCarol }
+            sent.complete(Unit)
+            settle()
+            assertFalse(enabled, "while it is sent")
+            assertNull(asked)
+            assertEquals("Amount: 130.000 HP\n$text", question(m))
+            // Retry takes what the chain says now
+            reads = 100
+            m.retryRoutes()
+            settle()
+            assertEquals(listOf("spike-carol"), m.current.routes.map { it.toAccount })
+            assertFalse(m.current.routesFailed)
+        }
+    }
+
+    /** The app could not tell whether the account was added, or it was refused: the chain's list says it. */
+    @Test
+    fun aPowerDownNamesTheAccountsAlsoAfterAnAddingThatDidNotEndWell() = runTest {
+        for (refused in listOf(false, true)) {
+            val w = WalletWorld(this)
+            val start = testScheduler.currentTime
+            w.app.clock = { TestApp.NOW + testScheduler.currentTime - start }
+            w.env.api.broadcaster.nowMillis = { w.app.clock() }
+            w.chainClock = { w.app.clock() }
+            w.statusAnswer = { "\"unknown\"" }
+            var routes = "[]"
+            w.rpc["condenser_api.get_withdraw_routes"] = { routes }
+            w.broadcastAnswer = {
+                routes = toCarol
+                if (refused) FakeTransport.error(it, -32003, "Assert Exception:Account already has the maximum number of routes.") else throw IllegalStateException("connection reset by peer")
+            }
+            val m = powerDown(w)
+            m.setHp("130")
+            m.addRoute("spike-carol", 25, false)
+            settle()
+            assertIs<StakePrompt.Alert>(m.current.prompt)
+            assertFalse(m.current.routeBusy)
+            assertEquals("Amount: 130.000 HP\n${StakeCopy.WITHDRAW_ACCOUNTS}: @spike-carol ${com.ecency.core.l10n.LocaleFormat.percent(25.0, 1, 1)}", question(m), "refused $refused")
+        }
     }
 
     /** One that is there already would be changed instead of added. */

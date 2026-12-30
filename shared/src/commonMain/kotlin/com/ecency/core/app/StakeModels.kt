@@ -524,8 +524,8 @@ data class PowerDownState(
 
     val showRoutes: Boolean get() = routesOnly || !poweringDown
 
-    /** The question names the accounts a power down goes to: it waits for their read. */
-    val nextEnabled: Boolean get() = !busy && actionId == null && amountValid && !routesLoading
+    /** The question names the accounts a power down goes to: it waits for their read, and for a change to them. */
+    val nextEnabled: Boolean get() = !busy && actionId == null && amountValid && !routesLoading && !routeBusy
 
     /** An account can be added: one that is there already would be changed instead. */
     val canAddRoute: Boolean get() = routesRead && !routesFailed && !routesLoading && !routeBusy
@@ -597,15 +597,32 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
 
     private suspend fun loadRoutes(user: String) {
         setState { it.copy(routesLoading = true) }
-        val routes = try {
-            env.walletApi.withdrawRoutes(user)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            ErrorReports.quiet(e, "powerDown.routes")
-            null
-        }
+        val routes = readRoutes(user)
         setState { it.copy(routes = routes ?: it.routes, routesLoading = false, routesRead = it.routesRead || routes != null, routesFailed = routes == null) }
+    }
+
+    /**
+     * The routes after a change to them that may be on the chain: read until they are as [changed] says, for a few blocks
+     * (a node may be one behind). A list still without it counts as not read, since the power down would not name that account.
+     */
+    private suspend fun loadRoutesAfter(user: String, changed: (List<WithdrawRoute>) -> Boolean) {
+        setState { it.copy(routesLoading = true) }
+        var routes: List<WithdrawRoute>? = null
+        for (read in 1..ROUTE_READS) {
+            delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS)
+            routes = readRoutes(user)
+            if (routes == null || changed(routes)) break
+        }
+        setState { it.copy(routes = routes ?: it.routes, routesLoading = false, routesRead = it.routesRead || routes != null, routesFailed = routes == null || !changed(routes)) }
+    }
+
+    private suspend fun readRoutes(user: String): List<WithdrawRoute>? = try {
+        env.walletApi.withdrawRoutes(user)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ErrorReports.quiet(e, "powerDown.routes")
+        null
     }
 
     fun setHp(text: String) {
@@ -686,14 +703,16 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
         env.walletSends.send(user, ops, OperationAuthority.required(ops), actionId) { final ->
             kotlinx.coroutines.withContext(env.dispatchers.main) {
                 env.walletSends.disown(actionId)
-                setState { it.copy(routeBusy = false) }
-                when (val p = final.phase) {
-                    is SendPhase.Done -> {
-                        env.ui.toast(WalletCopy.SUCCESSFUL)
-                        // the routes again a moment later (the node needs the block); until then the old ones count for nothing
-                        setState { it.copy(routesLoading = true) }
-                        scope.launch { delay(WalletModel.AFTER_BROADCAST_DELAY_MILLIS); loadRoutes(user) }
-                    }
+                val end = final.phase
+                // whatever became of it but a closed prompt, the routes are read again; until then the old ones count for nothing
+                val sent = end !is SendPhase.Cancelled
+                setState { it.copy(routeBusy = false, routesLoading = it.routesLoading || sent) }
+                if (sent) scope.launch {
+                    val refused = end is SendPhase.Failed && !end.error.undecided
+                    loadRoutesAfter(user) { routes -> refused || routes.any { it.toAccount == account } == percent > 0 }
+                }
+                when (val p = end) {
+                    is SendPhase.Done -> env.ui.toast(WalletCopy.SUCCESSFUL)
                     is SendPhase.Failed -> setState { it.copy(prompt = StakePrompt.Alert(failTitle, p.error.text)) }
                     // not a failure: the chain cannot say any more (the user checks the routes)
                     is SendPhase.Unconfirmed -> setState { it.copy(prompt = StakePrompt.Alert(StakeCopy.WITHDRAW_ACCOUNTS, p.message)) }
@@ -711,5 +730,10 @@ class PowerDownModel internal constructor(private val env: AppEnvironment, route
             is SendPhase.Cancelled -> { owned.done(id); setState { it.copy(actionId = null, phase = null) } }
             else -> Unit
         }
+    }
+
+    companion object {
+        /** Reads of the routes after a change, three seconds apart: a block comes every three. */
+        internal const val ROUTE_READS = 3
     }
 }
