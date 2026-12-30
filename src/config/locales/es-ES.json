@@ -3495,7 +3495,7 @@
         "attempts_postfix": "{count, plural, one {# intento(s) fallidos} many {# intento(s) fallidos} other {# intento(s) fallidos}}"
       },
       "perks": {
-        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
+        "streak": "Racha de {n} días"
       },
       "post_poll": {
         "age_limit": "• Solo se permiten cuentas mayores a {days, plural, one {# día} other {# días}}",
@@ -3509,7 +3509,7 @@
         "short_content_hint": "Demasiado corto para ganar puntos ({n, plural, one {# carácter} many {# caracteres} other {# caracteres}} o menos, sin contar enlaces)"
       },
       "chats": {
-        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
+        "people_joined": "{count} personas se unieron",
         "ban-remaining-minutes": "en unos {count, plural, one {# minuto} many {# minutos} other {# minutos}}",
         "ban-remaining-hours": "en unas {count, plural, one {# hora} many {# horas} other {# horas}}",
         "ban-remaining-days": "en unos {count, plural, one {# día} many {# días} other {# días}}"
@@ -3522,7 +3522,7 @@
       },
       "ai_assist": {
         "min_chars": "Mínimo {count, plural, one {# carácter} other {# caracteres}}",
-        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
+        "chars_remaining": "{count} caracteres restantes"
       },
       "alert": {
         "too_many_images": "Puedes seleccionar hasta {count, plural, one {# imagen} many {# imágenes} other {# imágenes}} a la vez"
