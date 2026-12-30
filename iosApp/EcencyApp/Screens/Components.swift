@@ -557,6 +557,12 @@ private struct SheetMetrics: Equatable {
     var content: CGFloat
 }
 
+/// All but what is above a sheet: rows scrolled past its upper edge were drawn over the screen behind it. The other
+/// sides stay open, the last row shows down to the screen's edge.
+private struct BelowTopEdge: Shape {
+    func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX - 1000, y: rect.minY, width: rect.width + 2000, height: rect.height + 1000)) }
+}
+
 private struct FittedDetents: ViewModifier {
     @State private var fitted: CGFloat?
     /// What sits around the scroller (a navigation bar, a pinned footer), learnt from a settled sheet.
@@ -567,6 +573,7 @@ private struct FittedDetents: ViewModifier {
 
     func body(content view: Content) -> some View {
         view
+            .clipShape(BelowTopEdge())
             // one geometry pass reads the sheet and resolves both anchors
             .overlayPreferenceValue(SheetAnchorsKey.self) { anchors in
                 GeometryReader { proxy in
