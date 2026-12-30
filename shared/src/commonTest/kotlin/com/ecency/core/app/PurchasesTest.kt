@@ -405,6 +405,98 @@ class PurchasesTest {
         model.close()
     }
 
+    private val alreadyOwned = StoreError(StoreError.ALREADY_OWNED, "Item already owned", null, 7)
+
+    /** Play's rule: a pack it still holds unfinished is not sold again. */
+    private fun FakeStore.refusesWhatItHolds() {
+        onSheet = { id ->
+            if (held.any { it.productId == id }) storeListener?.onError(alreadyOwned.copy(productId = id))
+            else deliver(paid(id).copy(accountToken = tokens.last()))
+        }
+    }
+
+    @Test
+    fun aPackWhoseFinishFailedIsFinishedBeforeItIsBoughtAgain() = runTest {
+        val r = rig()
+        r.store.refusesWhatItHolds()
+        r.store.finishError = StoreError(StoreError.SERVICE_ERROR, "finish failed")
+        val model = screen(r, StoreScreenKind.POINTS)
+        model.buy("999points")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, r.orders.size)
+        assertEquals(1, r.store.held.size)
+        assertTrue(r.env.purchases.current.unfinished.isEmpty(), "delivered: nothing waits for the buyer")
+
+        // seconds later, without a recovery in between
+        r.store.finishError = null
+        model.buy("999points")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("token-999points-1", "token-999points-2"), r.orders.map { it.json()["receipt"]!!.jsonPrimitive.content }, "each purchase once")
+        assertEquals(listOf("token-999points-1", "token-999points-2"), r.store.finished)
+        assertEquals(listOf("999points", "999points"), r.store.sheets)
+        assertEquals(PurchaseCopy.POINTS_SUCCESS, r.env.ui.current.toast?.text)
+        assertFalse(model.current.processing)
+        model.close()
+    }
+
+    /** Play holds a pack the app does not know of: it is asked for at once, so the next tap finds the pack for sale. */
+    @Test
+    fun aStoreThatSaysAlreadyOwnedIsAskedWhatItHolds() = runTest {
+        for (told in listOf("the listener", "the sheet")) {
+            val r = rig()
+            r.store.refusesWhatItHolds()
+            // another phone of the same store account took it, or the app's last look came before it
+            r.store.held += r.store.paid("999points").copy(accountToken = PurchaseService.accountToken(alice))
+            if (told == "the sheet") r.store.sheetError = alreadyOwned
+            val outcomes = mutableListOf<PurchaseOutcome>()
+            val job = backgroundScope.launch { r.env.purchases.outcomes.collect { outcomes += it } }
+            testScheduler.runCurrent()
+            val model = screen(r, StoreScreenKind.POINTS)
+            model.buy("999points")
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("token-999points-1"), r.orders.map { it.json()["receipt"]!!.jsonPrimitive.content }, told)
+            assertEquals(alice, r.orders.single().json()["user"]!!.jsonPrimitive.content)
+            assertEquals(listOf("token-999points-1"), r.store.finished, told)
+            assertEquals(listOf("999points"), r.store.sheets, "no sheet opens by itself")
+            assertEquals(StoreError.ALREADY_OWNED, (outcomes.first() as PurchaseOutcome.StoreFailed).error.code)
+            assertEquals(PurchaseOutcome.Delivered("999points", fromBuy = false), outcomes.last())
+            assertFalse(model.current.processing)
+            // the next tap buys
+            r.store.sheetError = null
+            model.buy("999points")
+            testScheduler.advanceUntilIdle()
+            assertEquals(2, r.orders.size, told)
+            assertEquals(2, r.store.finished.size, told)
+            model.close()
+            job.cancel()
+        }
+    }
+
+    /** A finish that fails again and again: the paid pack is posted once, whatever is tapped. */
+    @Test
+    fun aPackThatCannotBeFinishedIsNeverOrderedTwice() = runTest {
+        val r = rig()
+        r.store.refusesWhatItHolds()
+        r.store.finishError = StoreError(StoreError.SERVICE_ERROR, "finish failed")
+        val model = screen(r, StoreScreenKind.POINTS)
+        repeat(3) {
+            model.buy("999points")
+            testScheduler.advanceUntilIdle()
+            assertFalse(model.current.processing)
+        }
+        assertEquals(1, r.orders.size)
+        assertEquals(1, r.store.held.size)
+        assertTrue(r.store.finished.isEmpty())
+        // an error that does not say "owned" starts no look at the store
+        r.store.finishError = null
+        r.store.sheetError = StoreError(StoreError.USER_CANCELLED, "cancelled", null, 1)
+        r.store.held += r.store.paid("199points")
+        model.buy("4999points")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, r.orders.size)
+        model.close()
+    }
+
     @Test
     fun onTheAppStoreAPurchaseWhoseAcceptWasLostIsFinishedOnThe409AndNeverLoops() = runTest {
         val r = rig(platform = PurchaseService.APP_STORE)
