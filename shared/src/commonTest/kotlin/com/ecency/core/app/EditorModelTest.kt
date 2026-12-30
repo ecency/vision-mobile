@@ -138,6 +138,9 @@ class EditorModelTest {
         var paged = false
         val images = mutableListOf<JsonObject>()
 
+        /** While set, the read of a post (`bridge.get_post`) waits for it. */
+        var postGate: CompletableDeferred<Unit>? = null
+
         /** Holds the editor's RC read (the last part of its load) until completed. */
         var rcGate: CompletableDeferred<Unit>? = null
 
@@ -151,6 +154,7 @@ class EditorModelTest {
                 "condenser_api.broadcast_transaction" -> broadcastAnswer(req)
                 "bridge.get_discussion" -> if (readsDown) HttpResult(503, "") else FakeTransport.result(req, threadAnswer?.invoke() ?: "null")
                 "bridge.get_post" -> if (readsDown) HttpResult(503, "") else {
+                    postGate?.await()
                     val p = req.params.jsonObject
                     val k = "${p["author"]!!.jsonPrimitive.content}/${p["permlink"]!!.jsonPrimitive.content}"
                     posts[k]?.takeIf { k !in hivemindLags }?.let { FakeTransport.result(req, it) } ?: FakeTransport.result(req, "null")
@@ -4784,9 +4788,66 @@ class EditorModelTest {
         assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
     }
 
-    /** Published without the photo that waited: the next new post is another one and does not ask for it. */
+    /** The system may end the app behind the camera: the photo is back before the text it was taken for is read. */
     @Test
-    fun aPhotoIsNotOfferedToAnotherPostOnceItsPostIsPublished() = runTest {
+    fun aPhotoThatComesBeforeItsTextIsInItOnceTheTextIsThere() = runTest {
+        for (kind in listOf(EditorKind.NEW_POST, EditorKind.EDIT_POST, EditorKind.REPLY)) {
+            val w = startedAgain(World(this), this)
+            w.drafts += Json.parseToJsonElement("""{"_id":"d1","title":"One","body":"the text so far","tags":"a","modified":"2026-10-01T11:00:00.000Z","meta":{}}""").jsonObject
+            w.posts["$user/golden-post"] = entry(user, "golden-post", "Title", "the text so far")
+            w.posts["alice/theirs"] = entry("alice", "theirs", "Theirs", "body")
+            val gate = CompletableDeferred<Unit>()
+            w.postGate = gate
+            w.app.authBackend.gate = { r -> if (r.url.endsWith("/private-api/drafts")) gate.await() }
+            val m = w.app.env.editorModel(
+                when (kind) {
+                    EditorKind.NEW_POST -> EditorArgs(kind, draftId = "d1")
+                    EditorKind.EDIT_POST -> EditorArgs(kind, user, "golden-post")
+                    else -> EditorArgs(kind, "alice", "theirs")
+                },
+            )
+            if (kind == EditorKind.REPLY) w.app.env.localDrafts.save(user, LocalDrafts.reply("alice", "theirs"), LocalDraft(body = "the text so far", updated = 1))
+            m.start()
+            val uploads = w.app.env.uploadsModel(m)
+            uploads.uploadTaken(listOf(image("photo.jpg")))
+            testScheduler.runCurrent()
+            assertTrue(m.current.loading, "$kind")
+            assertTrue(m.current.uploading > 0, "$kind: the post waits for it")
+            assertTrue(w.storage.values.keys.any { "photo" in it }, "$kind: on the device before anything is read")
+            gate.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertTrue("the text so far" in m.current.body, "$kind: ${m.current.body}")
+            assertTrue("(https://images.example/photo.jpg)" in m.current.body, "$kind: ${m.current.body}")
+            assertEquals(0, m.current.uploading, "$kind")
+            assertTrue(w.storage.values.keys.none { "photo" in it }, "$kind: ${w.storage.values.keys}")
+        }
+    }
+
+    /** Its place in the text was gone by the time it got through: the photo is still there, and offered. */
+    @Test
+    fun aPhotoWhoseAddressDidNotGetIntoTheTextIsStillOffered() = runTest {
+        val host = FakeImageHost().apply { gate = CompletableDeferred() }
+        val w = startedAgain(World(this), this, host)
+        val m = w.newPost(this)
+        w.fill(m, this, body = "text")
+        val uploads = w.app.env.uploadsModel(m)
+        uploads.uploadTaken(listOf(image("photo.jpg")))
+        testScheduler.runCurrent()
+        m.setBody("another text", TextSelection(0))
+        host.gate!!.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("another text", m.current.body)
+        assertTrue(w.storage.values.keys.any { "photo" in it })
+        assertTrue(uploads.current.canRetry)
+        uploads.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue("(https://images.example/photo.jpg)" in m.current.body)
+        assertTrue(w.storage.values.keys.none { "photo" in it })
+    }
+
+    /** Published without the photo that waited: it is nowhere else, so the next new post offers it, as a recording. */
+    @Test
+    fun aPhotoLeftOutOfAPublishedPostIsOfferedByTheNextNewPost() = runTest {
         val host = FakeImageHost()
         val w = startedAgain(World(this), this, host)
         val m = w.newPost(this)
@@ -4796,10 +4857,17 @@ class EditorModelTest {
         uploads.uploadTaken(listOf(image("photo.jpg")))
         testScheduler.advanceUntilIdle()
         assertTrue(w.storage.values.keys.any { "photo" in it })
+        m.saveDraft()
+        testScheduler.advanceUntilIdle()
         m.submit()
         testScheduler.advanceUntilIdle()
         assertNotNull(m.current.done)
         m.close()
+        testScheduler.advanceUntilIdle()
+        val next = w.app.env.uploadsModel(w.newPost(this))
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.current.canRetry)
+        next.clearAlert()
         testScheduler.advanceUntilIdle()
         assertTrue(w.storage.values.keys.none { "photo" in it }, w.storage.values.keys.toString())
     }

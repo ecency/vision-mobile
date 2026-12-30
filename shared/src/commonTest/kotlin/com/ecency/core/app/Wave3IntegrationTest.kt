@@ -919,6 +919,49 @@ class Wave3IntegrationTest {
         assertTrue(first.storage.values.keys.none { "photo" in it }, first.storage.values.keys.toString())
     }
 
+    /** Another photo is on its way, or tried again, while the reply is typed: its text is kept with the first one, and the new one stays. */
+    @Test
+    fun aPhotoOnItsWayStaysWhileTheReplyIsKeptWithTheOneBefore() = runTest {
+        for (triedAgain in listOf(false, true)) {
+            val w = WaveWorld(this)
+            val parent = com.ecency.core.api.model.Post("spike-author", "a-post")
+            val reply = ComposeReplyModel(w.app.env, parent.key, parent)
+            fun take() {
+                reply.attach(WaveImageSource.CAMERA)
+                testScheduler.runCurrent()
+                w.attacher.picked(photo())
+                testScheduler.runCurrent()
+            }
+            suspend fun waiting() = w.app.env.keptPhotos.of(alice, LocalDrafts.reply("spike-author", "a-post")).size
+            testScheduler.advanceUntilIdle()
+            take()
+            testScheduler.advanceUntilIdle()
+            assertNotNull(reply.current.imageUrl)
+            assertEquals(0, waiting(), "its address is kept with the reply")
+            if (triedAgain) {
+                w.host.answer = { HttpResult(503, "") }
+                take()
+                testScheduler.advanceUntilIdle()
+                assertTrue(reply.current.canRetryImage)
+                w.host.answer = { HttpResult(200, """{"url":"https://images.example/DQm/second.jpg"}""") }
+            }
+            w.host.gate = CompletableDeferred()
+            if (triedAgain) reply.retryImage() else take()
+            testScheduler.runCurrent()
+            reply.setText("Look")
+            testScheduler.advanceTimeBy(EditorModel.LOCAL_SAVE_DELAY_MILLIS + 100)
+            testScheduler.runCurrent()
+            assertTrue(reply.current.isAttaching)
+            assertEquals("Look", w.app.env.localDrafts.load(alice, LocalDrafts.reply("spike-author", "a-post"))?.body)
+            assertEquals(1, waiting(), "tried again: $triedAgain")
+            w.host.gate!!.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertFalse(reply.current.isAttaching)
+            assertEquals(0, waiting(), "tried again: $triedAgain")
+            assertFalse(reply.current.canRetryImage)
+        }
+    }
+
     /** The camera opened over a photo that still waits, and closed without another one. */
     @Test
     fun aPhotoThatWaitsIsNotGoneWhenThePickerIsClosed() = runTest {

@@ -16,12 +16,16 @@ import kotlin.io.encoding.Base64
 /**
  * Photos taken with the app's camera that are not in their text yet. Such a photo is in no library: it stays on the
  * device until its address is in the text and the text is kept (a wave: until it is out), or until its writer gave it
- * up, and whatever opens that text next offers it again. Kept as prepared for the upload, beside the drafts and under
+ * up, and whatever opens that text next offers it again; one left out of a post that went out waits for the next new
+ * post. Kept as prepared for the upload, beside the drafts and under
  * their rules ([LocalDrafts]): private, per account, gone with its sign-out, in no backup. Main thread only.
  */
 internal class KeptPhotos(private val env: AppEnvironment) {
     /** One change at a time: a photo that is being stored while its text moves goes with it. */
     private val gate = Mutex()
+
+    /** Given up, and not off the device yet: offered no more. */
+    private val givenUp = mutableSetOf<String>()
 
     /** [image] is one to keep from now on: its id ([PickedImage.kept]). In time order, so the last one taken is the last. */
     fun mark(image: PickedImage): String {
@@ -32,20 +36,23 @@ internal class KeptPhotos(private val env: AppEnvironment) {
 
     /**
      * Stores a [mark]ed photo for the text at [scope] ([AiTextTarget.paidScope]), read when it is written. One that is
-     * stored already stays as it is; one the device refuses lives in memory only, as long as its composer.
+     * stored already stays as it is, or comes along when its text has another place by now; one the device refuses lives
+     * in memory only, as long as its composer.
      */
     suspend fun keep(owner: String, image: PickedImage, scope: () -> String) {
         val id = image.kept ?: return
         gate.withLock {
-            if (places(owner).any { idOf(it) == id }) return
+            val old = places(owner).firstOrNull { idOf(it) == id }
+            val place = LocalDrafts.photo(id, scope())
+            if (old == place) return
             val text = withContext(env.dispatchers.io) { encode(image) }
-            env.localDrafts.saveRaw(owner, LocalDrafts.photo(id, scope()), text)
+            if (env.localDrafts.saveRaw(owner, place, text) && old != null) env.localDrafts.delete(owner, old)
         }
     }
 
     /** The photos that wait for the text at [scope], the last one taken last. */
     suspend fun of(owner: String, scope: String): List<PickedImage> = gate.withLock {
-        places(owner).filter { scopeOf(it) == scope }.sorted().mapNotNull { at ->
+        places(owner).filter { scopeOf(it) == scope && idOf(it) !in givenUp }.sorted().mapNotNull { at ->
             val text = env.localDrafts.readRaw(owner, at).getOrNull() ?: return@mapNotNull null
             withContext(env.dispatchers.io) { decode(text) }?.also { it.kept = idOf(at) }
         }
@@ -54,12 +61,14 @@ internal class KeptPhotos(private val env: AppEnvironment) {
     /** These are in their text, or were given up. */
     suspend fun drop(owner: String, ids: Collection<String>) = remove(owner) { idOf(it) in ids }
 
-    /** The text at [scope] is out or deleted: nothing waits for it. */
+    /** The text at [scope] was deleted: nothing waits for it. */
     suspend fun dropAll(owner: String, scope: String) = remove(owner) { scopeOf(it) == scope }
 
     /** [drop] for a screen that may close with it. */
     fun dropLater(owner: String, ids: Collection<String>) {
-        if (ids.isNotEmpty()) env.background.launch { drop(owner, ids) }
+        if (ids.isEmpty()) return
+        givenUp += ids
+        env.background.launch { drop(owner, ids) }
     }
 
     /** The post written in [from] is kept as [to] from now on, as [PaidIntents.move]. */

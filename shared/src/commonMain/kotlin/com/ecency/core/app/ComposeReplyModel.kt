@@ -152,41 +152,43 @@ class ComposeReplyModel internal constructor(
      * image upload (the wave composer's [WaveImageAttacher]), attach one image; a second one replaces it, as RN.
      * Saved with the draft, apart from the text, as RN's reply cache kept it.
      */
-    fun attach(source: WaveImageSource) = attaching { user, attacher ->
+    fun attach(source: WaveImageSource) = attaching { user, attacher, keep ->
         attacher.attach(user, source) { image ->
-            photo = env.keptPhotos.mark(image)
-            env.keptPhotos.keep(user, image) { slot }
+            env.keptPhotos.mark(image)
+            keep(image)
         }
     }
 
-    /** The photo taken here that is being attached or attached, until its address is kept with the draft ([KeptPhotos]). */
-    private var photo: String? = null
+    /** The photo behind [ReplyState.imageUrl], until its address is kept with the draft ([KeptPhotos]); never one that is still on its way. */
+    private var attachedPhoto: String? = null
 
     private fun giveUpPhoto(id: String?) {
         env.keptPhotos.dropLater(owner ?: return, listOfNotNull(id))
     }
 
+    /** The attached photo's address is kept, or its user took it off: the photo may go. */
     private fun letGo() {
-        giveUpPhoto(photo)
-        photo = null
+        giveUpPhoto(attachedPhoto)
+        attachedPhoto = null
     }
 
-    /** The message was read; a picture it was about is given up. */
+    /** The message was read; a picture it was about is given up, and another one that waits is offered. */
     fun clearError() {
         giveUpPhoto(current.unsentImage?.kept)
         setState { it.copy(error = null, unsentImage = null) }
+        scope.launch { offerKept() }
     }
 
     /** "Try again" on a picture that did not get through (RN had none: one taken in the app was gone). */
     fun retryImage() {
         val image = current.unsentImage ?: return
-        attaching { user, _ ->
-            photo = image.kept
+        attaching { user, _, keep ->
+            keep(image)
             ImageUploads.uploadOrKeep(env, user, image)
         }
     }
 
-    private fun attaching(upload: suspend (String, WaveImageAttacher) -> String?) {
+    private fun attaching(upload: suspend (user: String, attacher: WaveImageAttacher, keep: suspend (PickedImage) -> Unit) -> String?) {
         val s = current
         if (s.isAttaching || s.isSending) return
         val user = owner
@@ -201,26 +203,29 @@ class ComposeReplyModel internal constructor(
         }
         setState { it.copy(isAttaching = true, error = null, unsentImage = null) }
         scope.launch {
-            val before = photo
-            photo = null
+            // the photo on its way: the attached one stays that until this one is there
+            var photo: String? = null
             try {
-                val url = upload(user, attacher)
+                val url = upload(user, attacher) { image ->
+                    photo = image.kept
+                    env.keptPhotos.keep(user, image) { slot }
+                }
                 if (url != null) {
-                    listOf(before, s.unsentImage?.kept).forEach { if (it != photo) giveUpPhoto(it) }
+                    letGo()
+                    attachedPhoto = photo
                     setState { it.copy(isAttaching = false, imageUrl = url, sent = null) }
                     saveNow()
                 } else {
                     // nothing picked: a picture that waits for "Try again" still does
-                    photo = before
                     setState { it.copy(isAttaching = false, error = s.error, unsentImage = s.unsentImage, sent = null) }
                 }
+                offerKept()
             } catch (e: CancellationException) {
                 setState { it.copy(isAttaching = false) }
                 throw e
             } catch (e: Exception) {
                 val unsent = e as? ImageNotSent
                 if (unsent == null) giveUpPhoto(photo)
-                photo = before
                 setState { it.copy(isAttaching = false, error = AppError.from(unsent?.cause ?: e, "composeReply.attach"), unsentImage = unsent?.image) }
             }
         }
@@ -241,10 +246,10 @@ class ComposeReplyModel internal constructor(
             return
         }
         if (!UploadNames.isClean(url)) return
-        giveUpPhoto(s.unsentImage?.kept)
         letGo()
         setState { it.copy(imageUrl = url, sent = null, error = null, unsentImage = null) }
         saveNow()
+        scope.launch { offerKept() }
     }
 
     /** RN: a tap on the thumbnail takes the image off. */
@@ -293,11 +298,14 @@ class ComposeReplyModel internal constructor(
         }
     }
 
-    /** A photo taken for this reply whose upload ended with the app ([KeptPhotos]) is offered again. */
+    /**
+     * A photo taken for this reply that waits ([KeptPhotos]: its upload ended with the app, or another picture or a send
+     * came in between) is offered, unless another message stands or the reply is on its way: only its user gives it up.
+     */
     private suspend fun offerKept() {
-        val waiting = env.keptPhotos.of(owner ?: return, slot).lastOrNull() ?: return
+        val waiting = env.keptPhotos.of(owner ?: return, slot).lastOrNull { it.kept != attachedPhoto } ?: return
         val s = current
-        if (s.isAttaching || s.isSending || s.error != null) return
+        if (s.isAttaching || s.isSending || s.error != null || s.conflict || s.authorityPrompt || s.sent != null) return
         setState { it.copy(error = AppError(ErrorKind.NETWORK, UploadsCopy.PHOTO_WAITS, true), unsentImage = waiting) }
     }
 
@@ -333,7 +341,11 @@ class ComposeReplyModel internal constructor(
             if (sends != sendsBefore || current.isSending || current.isAttaching || saveJob?.isActive == true) return@launch
             // a permlink a failed send left is kept until a send settles it: a read from before it was saved has none
             pending = local.pending ?: pending
-            setState { it.copy(text = local.body, imageUrl = local.replyImage, draftPermlink = pending?.permlink, sent = null, error = null, notKept = false, prefillSeq = it.prefillSeq + 1) }
+            // the photo behind another picture than the draft's is not in it
+            if (local.replyImage != current.imageUrl) attachedPhoto = null
+            setState {
+                it.copy(text = local.body, imageUrl = local.replyImage, draftPermlink = pending?.permlink, sent = null, error = it.error.takeIf { _ -> it.unsentImage != null }, notKept = false, prefillSeq = it.prefillSeq + 1)
+            }
         }
     }
 
@@ -430,7 +442,10 @@ class ComposeReplyModel internal constructor(
         send()
     }
 
-    fun dismissConflict() = setState { it.copy(conflict = false) }
+    fun dismissConflict() {
+        setState { it.copy(conflict = false) }
+        scope.launch { offerKept() }
+    }
 
     fun send() {
         val state = current
@@ -513,7 +528,7 @@ class ComposeReplyModel internal constructor(
                 env.api.posts.addLocalComment(root, local)
                 pending = null
                 env.localDrafts.delete(author, slot)
-                env.keptPhotos.dropAll(author, slot)
+                letGo()
                 setState { ReplyState(sent = local.key) }
                 env.replySent(this@ComposeReplyModel)
                 env.emit(AppEvent.CommentPosted(root, local.key))
@@ -530,6 +545,7 @@ class ComposeReplyModel internal constructor(
                 // out of RC: the app-wide offer (top up or boost) instead of the error; the draft stays
                 val offered = error.kind != ErrorKind.CANCELLED && env.offerRcIfShort(e)
                 setState { it.copy(isSending = false, error = error.takeIf { err -> err.kind != ErrorKind.CANCELLED && !offered }) }
+                offerKept()
             }
         }
     }
@@ -543,7 +559,10 @@ class ComposeReplyModel internal constructor(
     fun answerAuthorityPrompt(grant: Boolean) {
         if (!current.authorityPrompt) return
         setState { it.copy(authorityPrompt = false) }
-        if (!grant) return
+        if (!grant) {
+            scope.launch { offerKept() }
+            return
+        }
         val author = owner
         if (author == null || env.session.current.username != author) {
             setState { it.copy(error = AppError(ErrorKind.AUTH, ACCOUNT_CHANGED, false)) }

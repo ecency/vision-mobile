@@ -37,6 +37,7 @@ import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -329,6 +330,24 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
 
     /** The photos taken here that are not in the text yet ([KeptPhotos]): leaving without them gives them up. */
     internal val unsentPhotos = mutableSetOf<String>()
+
+    /** Those whose address (the value) got into the text: they go once a text with it is kept, on the device or on chain. */
+    internal val placedPhotos = mutableMapOf<String, String>()
+
+    private fun textKept(owner: String, body: String) {
+        val inIt = placedPhotos.filterValues { it in body }.keys.toSet()
+        placedPhotos -= inIt
+        env.keptPhotos.dropLater(owner, inIt)
+    }
+
+    private fun hasText(s: EditorState): Boolean =
+        s.owner != null && !s.loading && !s.draftLoadFailed && !s.recoveryAvailable && (args.kind == EditorKind.NEW_POST || post != null)
+
+    /** The text to write in was read and nothing is asked about it ("Restore ...?"): what is put in now stays in. */
+    internal val hasItsText: Boolean get() = hasText(current)
+
+    /** Waits for [hasItsText]; the account whose text it is. */
+    internal suspend fun textIsThere(): String = state.first(::hasText).owner!!
 
     /** What opens this editor again where it is now, after the process ended: a new post that was saved opens as its draft. */
     val reopenArgs: EditorArgs
@@ -1400,12 +1419,13 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
             env.localDrafts.update(owner, key) { it.takeIf(LocalDraft::aheadOfServer)?.copy(aheadOfServer = false) }
         }
         if (ok && args.kind == EditorKind.REPLY) env.replyDraftWrittenElsewhere(PostKey(args.author, args.permlink))
-        localSaved(ok, owner)
+        localSaved(ok, owner, draft)
         return ok
     }
 
     /** How a write of the text to the device ended. */
-    private fun localSaved(ok: Boolean, owner: String) {
+    private fun localSaved(ok: Boolean, owner: String, draft: LocalDraft) {
+        if (ok) textKept(owner, draft.body)
         // a save refused because the account left the device (logout, wipe) is the teardown at work, not a failure to report
         val failed = !ok && !env.localDrafts.hasLeft(owner)
         // the text is still only in memory: typing not saved yet, written on leaving
@@ -1431,7 +1451,7 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
         val reply = if (args.kind == EditorKind.REPLY) PostKey(args.author, args.permlink) else null
         env.background.launch {
             val ok = env.localDrafts.save(owner, key, draft)
-            localSaved(ok, owner)
+            localSaved(ok, owner, draft)
             if (ok && reply != null) env.replyDraftWrittenElsewhere(reply)
         }
     }
@@ -1778,13 +1798,14 @@ class EditorModel internal constructor(private val env: AppEnvironment, val args
                 }
                 published = true
                 env.localDrafts.delete(owner, slot)
-                env.keptPhotos.dropAll(owner, slot)
+                textKept(owner, s.body)
                 // a post saved as a draft from here leaves nothing in its first slot. The unfinished new post is not this
                 // editor's when it was opened with a saved draft (RN deleted it)
                 if (s.kind == EditorKind.NEW_POST) {
                     env.localDrafts.delete(owner, newSlot)
-                    // a recording or a paid answer that was not used is offered in the next new post, never lost with this one
+                    // a recording, a paid answer or a photo that was not used is offered in the next new post, never lost with this one
                     env.paidIntents.move(owner, slot, LocalDrafts.NEW_POST)
+                    env.keptPhotos.move(owner, slot, LocalDrafts.NEW_POST)
                 }
                 setState { it.copy(isSending = false, done = done) }
             } catch (e: CancellationException) {

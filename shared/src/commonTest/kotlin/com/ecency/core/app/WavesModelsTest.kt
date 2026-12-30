@@ -1110,6 +1110,41 @@ class WavesModelsTest {
         assertTrue(storage.values.keys.none { "photo" in it }, storage.values.keys.toString())
     }
 
+    /** Another picture is shared into the composer over a photo that waits, and the wave goes out: the photo is still offered. */
+    @Test
+    fun aPhotoThatWaitsOutlivesAnotherPictureAndItsWave() = runTest {
+        val app = app(Backend())
+        app.env.draftStorage = InMemoryDraftStorage()
+        app.env.imageHost = "https://images.example"
+        app.env.imageTransport = com.ecency.core.api.ecency.ImageUploadTransport { _, _, _, _ -> HttpResult(200, """{"url":"https://images.example/DQm/other.jpg"}""") }
+        signIn(app)
+        app.env.waves.attacher = object : WaveImageAttacher {
+            override suspend fun attach(username: String, source: WaveImageSource): String? = null
+            override suspend fun attach(username: String, source: WaveImageSource, taken: suspend (PickedImage) -> Unit): String? {
+                val image = PickedImage(ByteArray(10), "photo.jpg", "image/jpeg", 12, 8)
+                taken(image)
+                throw ImageNotSent(image, IllegalStateException("offline"))
+            }
+        }
+        val composer = app.env.waves.composer()
+        composer.setText("Look at this")
+        composer.attach(WaveImageSource.CAMERA)
+        testScheduler.advanceUntilIdle()
+        assertTrue(composer.current.canRetryImage)
+        composer.attachPrepared(PickedImage(ByteArray(10), "other.jpg", "image/jpeg", 12, 8))
+        testScheduler.advanceUntilIdle()
+        assertEquals("https://images.example/DQm/other.jpg", composer.current.imageUrl)
+        composer.send()
+        testScheduler.advanceUntilIdle()
+        assertNotNull(composer.current.sent)
+        val next = app.env.waves.composer()
+        testScheduler.advanceUntilIdle()
+        assertTrue(next.current.canRetryImage)
+        next.clearError()
+        testScheduler.advanceUntilIdle()
+        assertFalse(next.current.canRetryImage, "given up")
+    }
+
     @Test
     fun deletingAJustPublishedWaveRemovesItsLocalCopyToo() = runTest {
         val backend = Backend()

@@ -511,7 +511,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
 
     /** The photos taken for this text whose upload ended with the app, once the text is there ("Restore ...?" first). */
     private suspend fun offerKept(editor: EditorModel) {
-        val owner = editor.state.first { it.owner != null && !it.loading && it.error == null && !it.draftLoadFailed && !it.recoveryAvailable }.owner ?: return
+        val owner = editor.textIsThere()
         val waiting = env.keptPhotos.of(owner, editor.paidScope).filter { it.kept !in editor.unsentPhotos }
         if (waiting.isEmpty()) return
         editor.unsentPhotos += waiting.mapNotNull { it.kept }
@@ -585,6 +585,10 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
      * (or disappears when its upload fails); without, the images are only added to the gallery (RN addToUploads).
      */
     fun upload(files: List<PickedImage>, insert: Boolean) {
+        if (insert && editor != null && !editor.hasItsText) {
+            uploadOnceTextIsThere(files, editor)
+            return
+        }
         val user = owner() ?: return
         val sized = files.filter { it.bytes.size <= ImageUploader.MAX_BYTES }
         if (sized.size < files.size) setState { it.copy(alert = TOO_LARGE) }
@@ -612,7 +616,7 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
                                 if (editor != null) env.keptPhotos.keep(user, file) { editor.paidScope }
                                 val url = uploadOne(user, file, id)
                                 if (insert) dispatch(listOf(MediaInsert(url = url, filename = file.name, status = MediaInsertStatus.READY))) else addToGallery(user, url)
-                                file.kept?.let { arrived(user, it) }
+                                if (editor != null) file.kept?.let { arrived(editor, file, it, url) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -641,8 +645,32 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
             }
             if (!insert) refresh()
         }
+        running(job)
+    }
+
+    private fun running(job: Job) {
         uploadJobs += job
         job.invokeOnCompletion { uploadJobs -= job }
+    }
+
+    /**
+     * The text is still read (the system may end the app behind the camera, whose photo then comes first), or asked about:
+     * it would replace what is put in now. The photos taken here are on the device meanwhile.
+     */
+    private fun uploadOnceTextIsThere(files: List<PickedImage>, editor: EditorModel) {
+        editor.uploadsChanged(1)
+        running(
+            scope.launch {
+                try {
+                    val owner = editor.state.first { it.owner != null }.owner!!
+                    files.forEach { env.keptPhotos.keep(owner, it) { editor.paidScope } }
+                    editor.textIsThere()
+                    upload(files, insert = true)
+                } finally {
+                    editor.uploadsChanged(-1)
+                }
+            },
+        )
     }
 
     /** [files] were just taken with the camera, for the text: they stay on the device until they are in it ([KeptPhotos]). */
@@ -651,10 +679,20 @@ class UploadsModel internal constructor(private val env: AppEnvironment, private
         upload(files, insert = true)
     }
 
-    /** The address of [photo] is in the text: once the text is on the device too, the photo may go. */
-    private suspend fun arrived(user: String, photo: String) {
-        editor?.unsentPhotos?.remove(photo)
-        withContext(NonCancellable) { if (editor?.saveLocal() == true) env.keptPhotos.drop(user, listOf(photo)) }
+    /**
+     * [file] got through as [url]: the photo [id] goes with the next save of the text that has the address
+     * ([EditorModel.placedPhotos]). Its place in the text can be gone by now (the writer took it out, or wrote the text
+     * anew): then it is offered again.
+     */
+    private suspend fun arrived(editor: EditorModel, file: PickedImage, id: String, url: String) {
+        if (url !in editor.current.body) {
+            failed += file to true
+            setState { it.copy(alert = it.alert ?: UploadsCopy.PHOTO_WAITS, canRetry = true) }
+            return
+        }
+        editor.unsentPhotos -= id
+        editor.placedPhotos[id] = url
+        withContext(NonCancellable) { editor.saveLocal() }
     }
 
     private suspend fun uploadOne(user: String, file: PickedImage, id: String): String =
