@@ -47,7 +47,7 @@ fun Button(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = ButtonDefaults.shape,
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    colors: ButtonColors = ButtonDefaults.buttonColors(containerColor = LocalEcencyColors.current.blue, contentColor = Color.White),
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
@@ -58,7 +58,7 @@ fun Button(
 /** A filled button that is off: white on the icons' grey. Material's own pale grey hardly shows a white label. */
 @Composable
 private fun ButtonColors.readableWhenOff(): ButtonColors =
-    if (disabledContainerColor != ButtonDefaults.buttonColors().disabledContainerColor) this
+    if (disabledContainerColor != ButtonDefaults.buttonColors(contentColor = Color.White).disabledContainerColor) this
     else copy(disabledContainerColor = LocalEcencyColors.current.icon, disabledContentColor = Color.White)
 
 @Composable
