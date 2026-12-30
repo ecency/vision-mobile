@@ -778,6 +778,7 @@ class AiModelsTest {
         w.idle()
         assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
         assertEquals("This costs more now: 8 POINTS.", m.current.alert)
+        assertEquals("AI Writing Assistant", m.current.alertTitle, "nothing failed")
         assertEquals("Run AI Assist (8 POINTS)", m.current.submitLabel)
         assertTrue(m.current.canSubmit)
         m.clearAlert()
@@ -823,6 +824,7 @@ class AiModelsTest {
         assertTrue(w.paid.isEmpty(), "never free on a guess")
         assertEquals("Run AI Assist (2 POINTS)", m.current.submitLabel)
         assertEquals("Something went wrong. Please try again.", m.current.alert, "nor said to be used up on one")
+        assertNull(m.current.alertTitle, "a failure")
         // read again before the next run, and still free: sent
         w.pricesDown = false
         m.clearAlert()
@@ -1070,6 +1072,7 @@ class AiModelsTest {
         w.idle()
         assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
         assertEquals("This costs more now: 200 POINTS.", m.current.alert)
+        assertEquals(AiImageModel.TITLE, m.current.alertTitle)
         assertEquals("Generate Image (200 POINTS)", m.current.generateLabel)
         m.clearAlert()
         // the same price, and one that cannot be read again: the button's cost is the last known one, and it is sent

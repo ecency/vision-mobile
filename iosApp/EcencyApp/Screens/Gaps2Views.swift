@@ -119,7 +119,7 @@ private struct RecapDetails: View {
                 .accessibilityIdentifier("recap-box")
             }
         }
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { s.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
+        .alert(s.alertTitle ?? UiCopy.shared.FAIL, isPresented: Binding(get: { s.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) {}
         } message: { Text(s.alert ?? "") }
     }

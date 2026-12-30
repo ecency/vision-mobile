@@ -268,6 +268,8 @@ data class AiAssistState(
     val notice: String? = null,
     /** An alert to show once ("Fail!"). */
     val alert: String? = null,
+    /** The alert's own title where nothing failed: the run costs more than its button said. */
+    val alertTitle: String? = null,
     val result: AiAssistResult? = null,
     val selectedTitle: Int = 0,
     /** The editor's text is longer than one run takes: [text] is its first part, the rest stays as it is. */
@@ -456,7 +458,7 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
 
     fun selectTitle(index: Int) = setState { it.copy(selectedTitle = index) }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    fun clearAlert() = setState { it.copy(alert = null, alertTitle = null) }
 
     /** The button: a new run (charged as the label says), or "Check again" for the run without an answer. */
     fun submit() {
@@ -466,14 +468,14 @@ class AiAssistModel internal constructor(private val env: AppEnvironment, privat
         val action = s.action ?: return
         val text = Js.trim(s.text).take(MAX_ASSIST_INPUT)
         val cost = s.cost ?: 0.0
-        setState { it.copy(running = true, alert = null, notice = if (it.unresolved) it.notice else null) }
+        setState { it.copy(running = true, alert = null, alertTitle = null, notice = if (it.unresolved) it.notice else null) }
         scope.launch {
             if (f.intent == null && price.isOld) {
                 val read = refresh(f.owner)
                 val now = current
                 val rose = now.cost?.let { ShownPrice.rose(cost, it, read, unread = L.aiAssist.errorGeneric) }
                 if (rose != null || now.selectedPrice == null || !(now.isFree || (now.balance != null && !now.insufficient))) {
-                    setState { it.copy(running = false, alert = rose ?: L.aiAssist.errorGeneric.takeIf { now.selectedPrice == null }) }
+                    setState { it.copy(running = false, alert = rose ?: L.aiAssist.errorGeneric.takeIf { now.selectedPrice == null }, alertTitle = TITLE.takeIf { read && rose != null }) }
                     return@launch
                 }
             }
@@ -643,6 +645,8 @@ data class AiImageState(
     val unresolved: Boolean = false,
     val notice: String? = null,
     val alert: String? = null,
+    /** As [AiAssistState.alertTitle]. */
+    val alertTitle: String? = null,
     /** The generated image; always an address that passed the upload url check. */
     val resultUrl: String? = null,
     /** RN shows "Insert into post" only when the screen was opened from an editor. */
@@ -798,7 +802,7 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
         if (!locked && power in current.powerTiers) setState { it.copy(power = power) }
     }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    fun clearAlert() = setState { it.copy(alert = null, alertTitle = null) }
 
     /** The button: a new image (charged as the label says), or "Check again" for the one without an answer. */
     fun generate() {
@@ -806,14 +810,14 @@ class AiImageModel internal constructor(private val env: AppEnvironment, private
         val f = flow ?: return
         if (!s.canGenerate) return
         val prompt = Js.trim(s.prompt)
-        setState { it.copy(running = true, alert = null, notice = if (it.unresolved) it.notice else null) }
+        setState { it.copy(running = true, alert = null, alertTitle = null, notice = if (it.unresolved) it.notice else null) }
         scope.launch {
             if (f.intent == null && price.isOld) {
                 val read = refresh(f.owner)
                 val now = current
                 val rose = ShownPrice.rose(s.cost ?: 0.0, now.cost ?: 0.0, read, unread = L.aiImageGenerator.errorGeneric)
                 if (rose != null || (now.balance ?: 0.0) < (now.cost ?: 0.0)) {
-                    setState { it.copy(running = false, alert = rose) }
+                    setState { it.copy(running = false, alert = rose, alertTitle = TITLE.takeIf { read && rose != null }) }
                     return@launch
                 }
             }

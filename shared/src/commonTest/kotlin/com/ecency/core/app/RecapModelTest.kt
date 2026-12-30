@@ -344,6 +344,7 @@ class RecapModelTest {
         assertTrue(w.paid.isEmpty(), "nobody said yes to the new price")
         assertFalse(m.current.running)
         assertEquals("This costs more now: 4 POINTS.", m.current.alert)
+        assertEquals(UiCopy.RECAP, m.current.alertTitle)
         assertEquals("4 POINTS", m.current.costText)
         m.clearAlert()
         m.summarize()

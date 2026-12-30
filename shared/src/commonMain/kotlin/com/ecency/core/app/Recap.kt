@@ -29,6 +29,8 @@ data class RecapState(
     val notice: String? = null,
     /** "Fail!" alert text to show once. */
     val alert: String? = null,
+    /** As [AiAssistState.alertTitle]. */
+    val alertTitle: String? = null,
     val summary: String? = null,
     val showTranslation: Boolean = false,
     val translating: Boolean = false,
@@ -185,14 +187,14 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
         if (s.running || !s.eligible || s.summary != null) return
         if (!s.unresolved && !covered()) return
         val input = text.take(AiAssistModel.MAX_ASSIST_INPUT)
-        setState { it.copy(running = true, alert = null) }
+        setState { it.copy(running = true, alert = null, alertTitle = null) }
         runJob = scope.launch {
             if (f.intent == null && shownPrice.isOld) {
                 val shown = current.cost ?: 0.0
                 val read = refresh(f.owner)
                 if (flow !== f || current.owner != f.owner) return@launch
                 val rose = ShownPrice.rose(shown, current.cost ?: 0.0, read, unread = UiCopy.ERROR_GENERIC)
-                if (rose != null) setState { it.copy(alert = rose) }
+                if (rose != null) setState { it.copy(alert = rose, alertTitle = UiCopy.RECAP.takeIf { read }) }
                 if (rose != null || !covered()) {
                     setState { it.copy(running = false) }
                     takeDeferred(f.owner)
@@ -261,7 +263,7 @@ class RecapModel internal constructor(private val env: AppEnvironment, val key: 
         setState { it.copy(summary = null, showTranslation = false, translated = null, translating = false) }
     }
 
-    fun clearAlert() = setState { it.copy(alert = null) }
+    fun clearAlert() = setState { it.copy(alert = null, alertTitle = null) }
 
     /** RN "Translate" / "Hide translation". */
     fun toggleTranslation() {

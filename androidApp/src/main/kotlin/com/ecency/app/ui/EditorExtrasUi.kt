@@ -276,7 +276,7 @@ internal fun AiAssistSheet(model: AiAssistModel, onImage: (() -> Unit)? = null, 
             }
         }
     }
-    FailAlert(state.alert, "aiAlert", model::clearAlert)
+    FailAlert(state.alert, "aiAlert", model::clearAlert, title = state.alertTitle)
     if (state.asksReplace) {
         AlertDialog(
             onDismissRequest = model::dismissReplace, title = { Text(AiAssistModel.REPLACE_TITLE) }, text = { Text(AiAssistModel.REPLACE_BODY, Modifier.testTag("aiReplaceText")) },
@@ -383,7 +383,7 @@ internal fun AiImageBody(model: AiImageModel, showTitle: Boolean = true, onDismi
             }
         }
     }
-    FailAlert(state.alert, "aiImageAlert", model::clearAlert)
+    FailAlert(state.alert, "aiImageAlert", model::clearAlert, title = state.alertTitle)
 }
 
 /** The generator as a sheet over the editor that opened it. */

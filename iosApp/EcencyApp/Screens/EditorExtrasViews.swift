@@ -264,7 +264,7 @@ struct AiAssistSheet: View {
             .navigationTitle(AiAssistModel.companion.TITLE).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(UiCopy.shared.CLOSE) { dismiss() }.accessibilityIdentifier("ai-close") } }
         }
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { assist.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
+        .alert(assist.state.alertTitle ?? UiCopy.shared.FAIL, isPresented: Binding(get: { assist.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .alert(AiAssistModel.companion.REPLACE_TITLE, isPresented: Binding(get: { assist.state.asksReplace }, set: { if !$0 { model.dismissReplace() } })) {
@@ -392,7 +392,7 @@ struct AiImageSheet: View {
                 }
             }
         }
-        .alert(UiCopy.shared.FAIL, isPresented: Binding(get: { image.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
+        .alert(image.state.alertTitle ?? UiCopy.shared.FAIL, isPresented: Binding(get: { image.state.alert != nil }, set: { if !$0 { model.clearAlert() } })) {
             Button(UiCopy.shared.OK, role: .cancel) { model.clearAlert() }
         } message: { Text(state.alert ?? "") }
         .onAppear { model.start() }
