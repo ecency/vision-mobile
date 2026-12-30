@@ -33,7 +33,7 @@ data class SanitizeOptions(
 }
 
 /**
- * Port of @ecency/render-helper 2.6.6 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
+ * Port of @ecency/render-helper 2.6.7 `sanitizeHtml` (`methods/sanitize-html.method.ts`):
  * xss with the render-helper whitelist and attribute policy, then the `<source>`, media and image
  * dimension post-passes. String in, string out, byte for byte the JS result.
  */
@@ -53,16 +53,17 @@ object HtmlSanitizer {
         "audio" to listOf("src", "controls", "preload"),
         "div" to listOf("class", "id", "data-align"),
         "strong" to emptyList(), "b" to emptyList(), "i" to emptyList(), "strike" to emptyList(), "em" to emptyList(),
-        "code" to emptyList(), "pre" to emptyList(),
-        "blockquote" to listOf("class"),
+        "code" to emptyList(), "pre" to listOf("dir"),
+        "blockquote" to listOf("class", "dir"),
         "sup" to emptyList(), "sub" to emptyList(),
         "h1" to listOf("dir", "id", "data-align"), "h2" to listOf("dir", "id", "data-align"),
         "h3" to listOf("dir", "id", "data-align"), "h4" to listOf("dir", "id", "data-align"),
         "h5" to listOf("dir", "id", "data-align"), "h6" to listOf("dir", "id", "data-align"),
         "p" to listOf("dir", "id", "data-align"),
-        "center" to emptyList(), "ul" to emptyList(), "ol" to emptyList(), "li" to emptyList(),
-        "table" to emptyList(), "thead" to emptyList(), "tbody" to emptyList(), "tr" to emptyList(),
-        "td" to emptyList(), "th" to emptyList(), "hr" to emptyList(), "br" to emptyList(),
+        "center" to emptyList(), "ul" to listOf("dir"), "ol" to listOf("dir", "start"), "li" to listOf("dir", "id"),
+        "table" to listOf("dir"), "thead" to emptyList(), "tbody" to emptyList(), "tr" to emptyList(),
+        "td" to listOf("dir", "align", "colspan", "rowspan"), "th" to listOf("dir", "align", "colspan", "rowspan"),
+        "hr" to emptyList(), "br" to emptyList(),
         "del" to emptyList(), "ins" to emptyList(),
     )
 
@@ -81,12 +82,17 @@ object HtmlSanitizer {
         val xss = Xss(
             if (preserve) WITH_DIMENSIONS else ALLOWED_ATTRIBUTES,
             listOf("style"),
-            onTagSeen = { raw -> pass.trusted = isStamped(raw, options) && isStrictTag(raw) },
+            onTagSeen = { raw ->
+                pass.trusted = isStamped(raw, options) && isStrictTag(raw)
+                pass.aligned = false
+            },
             // the last attributes of a stamped tag are the render's own, a sandbox or a rel: all or none
             shortened = { tag, raw -> shortenedTag(raw)?.let { if (isStamped(raw, options)) "<$tag>" else it } },
         ) { tag, name, value, isWhiteAttr -> pass.onTagAttr(tag, name, value, isWhiteAttr) }
         val cleaned = xss.process(html)
-        val withoutBareSource = replaceTags(cleaned, "source") { tag -> if (hasAvifOrWebpType(tag)) tag else "" }
+        val withoutBareSource = replaceTags(cleaned, "source") { tag ->
+            if (hasAvifOrWebpType(tag) || (beforeTransform && tag.contains(" src=\""))) tag else ""
+        }
         val withoutBareIframe = if (beforeTransform) withoutBareSource else dropBareIframes(withoutBareSource)
         val withHeldMedia = if (pass.enforce) holdThirdPartyMedia(withoutBareIframe, pass.proxyBase) else withoutBareIframe
         return if (preserve) enforceImageDimensionPair(withHeldMedia) else withHeldMedia
@@ -136,6 +142,9 @@ object HtmlSanitizer {
 
         /** Set by xss's onTag for the tag whose attributes come next. */
         var trusted = false
+
+        /** Whether that tag, a table cell, has its alignment: from one attribute only. */
+        var aligned = false
 
         /** The ids this input declares, decoded: a `#fragment` link to one follows it to its namespaced id. */
         private val declaredIds = HashSet<String>()
@@ -201,6 +210,12 @@ object HtmlSanitizer {
             val decodedLower = Js.toLowerCase(decoded)
 
             if (name.startsWith("on")) return ""
+            if ((tag == "td" || tag == "th") && (name == "align" || name == "style")) {
+                val side = (if (aligned) null else cellSide(name, decodedLower)) ?: return ""
+                aligned = true
+                return "align=\"$side\""
+            }
+            if (isWhiteAttr && !isTextBlock(tag) && !isListOrTableValue(name, decodedLower)) return ""
             // An href keeps only the schemes a() itself writes, read as a browser reads it (#2099).
             var hrefSchemeAllowed = false
             if (name == "href") {
@@ -215,6 +230,9 @@ object HtmlSanitizer {
                 if (srcsetCandidates(decoded).any { !startsWithHttpIgnoreCase(it[0]) }) return ""
             }
             if (tag == "source" && name == "srcset" && !isProxyPSrcset(decoded)) return ""
+            // the address and the type of a player's file, for VideoMethod.mediaSource to read; nothing keeps them after
+            // the transforms
+            if (beforeTransform && tag == "source" && (name == "src" || name == "type")) return "$name=\"${escapeAttr(decoded)}\""
             if (tag == "source" && name == "type" && decodedLower != "image/avif" && decodedLower != "image/webp") return ""
             if ((tag == "video" || tag == "audio") && (name == "src" || name == "poster") && !startsWithHttp(decodedLower)) return ""
             if (tag == "audio" && name == "preload" && decodedLower != "metadata" && decodedLower != "none") return ""
@@ -301,6 +319,40 @@ object HtmlSanitizer {
             val prefix = trimTrailingSlash(options.proxyBase) + "/p/"
             val candidates = srcsetCandidates(srcset).map { it[0] }
             return candidates.isNotEmpty() && candidates.all { it.startsWith(prefix) }
+        }
+    }
+
+    /**
+     * Where an author's `dir` was always kept, with values that are none (`dir="center"` of old posts). Elsewhere it is a
+     * direction.
+     */
+    private fun isTextBlock(tag: String) = tag == "p" || (tag.length == 2 && tag[0] == 'h' && tag[1] in '1'..'6')
+
+    private val DIRECTIONS = setOf("ltr", "rtl", "auto")
+
+    /**
+     * `LIST_AND_TABLE_VALUES` (2.6.7): the attributes of lists and tables, each with the values it is kept for. A span of
+     * one is what a cell has without it.
+     */
+    private fun isListOrTableValue(name: String, value: String): Boolean = when (name) {
+        "start" -> value.length in 1..9 && value.all(Js::isDigit)
+        "colspan", "rowspan" -> value.length in 1..3 && value.all(Js::isDigit) && value[0] != '0' && value.toInt() in 2..100
+        "dir" -> value in DIRECTIONS
+        else -> true
+    }
+
+    private val SIDES = setOf("left", "center", "right")
+
+    /**
+     * `cellAlignment` (2.6.7): the side a cell's text is on, its `align` or the style a markdown table's column is written
+     * with (`/(?:^|;)\s*text-align\s*:\s*(left|center|right)\s*(?:;|$)/`).
+     */
+    private fun cellSide(name: String, value: String): String? {
+        if (name == "align") return value.takeIf { it in SIDES }
+        return value.split(';').firstNotNullOfOrNull { rule ->
+            val colon = rule.indexOf(':')
+            if (colon < 0 || Js.trim(rule.substring(0, colon)) != "text-align") null
+            else Js.trim(rule.substring(colon + 1)).takeIf { it in SIDES }
         }
     }
 

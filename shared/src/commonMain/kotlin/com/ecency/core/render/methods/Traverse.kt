@@ -50,8 +50,9 @@ internal object TextMethod {
 
         val nodeValue = node.data
         // 2.5.45 (#1919): the decoded text is parsed as HTML below, so its angle brackets are escaped first or the
-        // author's text would become real markup with forged link markers. `&` stays.
-        val escaped = nodeValue.replace("<", "&lt;").replace(">", "&gt;")
+        // author's text would become real markup with forged link markers. 2.6.7: `&` as well, or a `&lt;` readers are
+        // meant to see would become a `<`; linkify reads the address of an image without it.
+        val escaped = Helper.escapeText(nodeValue)
         val linkified = Linkify.linkify(escaped, ctx)
         if (linkified != escaped) {
             val doc = XmlDomParser.parseFromString("<span class=\"wr\">$linkified</span>")
@@ -68,8 +69,9 @@ internal object TextMethod {
             val postMatch = Consts.POST_REGEX.find(Js.trim(nodeValue)) ?: return
             if (!postMatchWhitelisted(postMatch.g(1)!!)) return
             val tag = postMatch.g(2)!!
-            val author = Js.replaceFirst(postMatch.g(3)!!, "@", "")
-            val permlink = Helper.sanitizePermlink(postMatch.g(4))
+            val post = Helper.addressedPost(Js.replaceFirst(postMatch.g(3)!!, "@", ""), postMatch.g(4)!!)
+            val author = post.author
+            val permlink = post.permlink
             if (tag.isEmpty() || !tag.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' }) return
             if (!Helper.isValidUsername(author)) return
             if (!Helper.isValidPermlink(permlink)) return
@@ -142,7 +144,7 @@ internal object TextMethod {
         val container = doc.createElement("p")
         val anchor = doc.createElement("a")
         anchor.setAttribute("class", Helper.youtubeVideoLinkClass(video.matched))
-        anchor.setAttribute("data-embed-src", "https://www.youtube.com/embed/$vid?autoplay=1")
+        anchor.setAttribute("data-embed-src", Helper.youtubeEmbedSrc(vid, startTime, autoplay = true))
         anchor.setAttribute("data-youtube", vid)
         if (startTime.isNotEmpty()) anchor.setAttribute("data-start-time", startTime)
         val thumbImg = doc.createElement("img")
@@ -212,11 +214,15 @@ internal object Traverse {
                     "iframe" -> IframeMethod.iframe(child, ctx)
                     "img" -> ImgMethod.img(child, state, ctx)
                     "p" -> if (child.getAttribute("dir").isNullOrEmpty()) child.setAttribute("dir", "auto")
-                    "video" -> VideoMethod.video(child, ctx)
+                    "audio" -> VideoMethod.mediaSource(child)
+                    "video" -> {
+                        VideoMethod.mediaSource(child)
+                        VideoMethod.video(child, ctx)
+                    }
                 }
             } else if (child is Text) {
                 TextMethod.text(child, ctx, frame.inSkip, frame.inChip)
-            } else if (name == "a" || name == "iframe" || name == "img" || name == "p" || name == "video") {
+            } else if (name == "a" || name == "iframe" || name == "img" || name == "p" || name == "video" || name == "audio") {
                 // e.g. a processing instruction `<?a ?>`: the JS handlers call getAttribute on it,
                 // which throws a TypeError, and markdownToHTML falls back.
                 throw TransformError("${child.nodeName} is not an element")
@@ -241,8 +247,49 @@ internal object Traverse {
     }
 }
 
-/** render-helper 2.5.45 `methods/video.method.ts`: an author's `<video poster>` loads through the image proxy (#1919). */
+/** render-helper `methods/video.method.ts`. */
 internal object VideoMethod {
+    /** What every browser can play, by the type of a source and by the end of its address. */
+    private val COMMON_TYPE by lazy { JsRegex.compile("""^\s*(?:video|audio)\/(?:mp4|mpeg|mp3)(?!\w)""", ignoreCase = true) }
+    private val COMMON_FILE = listOf(".mp4", ".m4v", ".m4a", ".mp3")
+
+    /** `COMMON_FILE = /^[^?#]*\.(?:mp4|m4v|m4a|mp3)\s*(?:[?#]|$)/i` */
+    private fun isCommonFile(src: String): Boolean {
+        val end = src.indexOfAny(charArrayOf('?', '#')).let { if (it < 0) src.length else it }
+        var last = end
+        while (last > 0 && Js.isSpace(src[last - 1])) last--
+        return COMMON_FILE.any { last >= it.length && Js.regionMatchesLower(src, last - it.length, it) }
+    }
+
+    /** `/^\s*https?:\/\//i` */
+    private fun isHttpUrl(value: String?): Boolean {
+        if (value == null) return false
+        var from = 0
+        while (from < value.length && Js.isSpace(value[from])) from++
+        return Scanners.schemeEnd(value, from) >= 0
+    }
+
+    /**
+     * 2.6.7: a player's address in a `<source>`, the form most sites give for copying, moves to the player: the first one
+     * that every browser plays, else the first one.
+     */
+    fun mediaSource(el: Element) {
+        if (isHttpUrl(el.getAttribute("src"))) return
+        var first: String? = null
+        for (child in el.childNodes) {
+            if (child !is Element || Js.toLowerCase(child.nodeName) != "source") continue
+            val src = child.getAttribute("src")
+            if (src == null || !isHttpUrl(src)) continue
+            if (COMMON_TYPE.containsMatchIn(child.getAttribute("type").orEmpty()) || isCommonFile(src)) {
+                el.setAttribute("src", src)
+                return
+            }
+            if (first == null) first = src
+        }
+        first?.let { el.setAttribute("src", it) }
+    }
+
+    /** 2.5.45: an author's `<video poster>` loads through the image proxy (#1919). */
     fun video(el: Element, ctx: RenderContext) {
         val poster = el.getAttribute("poster") ?: return
         // the parser already decoded the entities once; only percent-encoding is left, decoded as the image path

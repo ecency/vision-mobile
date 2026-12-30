@@ -94,7 +94,7 @@ private fun firstStrongRtlInline(inlines: List<Inline>): Boolean? {
 
 /**
  * Direction of the first strong character of [text]: true right to left, false left to right, null none. Only
- * letters are strong, as in UAX #9 (HTML `dir="auto"`): digits (Arabic-Indic and Persian too), combining marks,
+ * letters and direction marks are strong, as in UAX #9 (HTML `dir="auto"`): digits (Arabic-Indic and Persian too), combining marks,
  * punctuation, symbols and emoji are skipped, so "٢٠٢٤ Year in review" is left to right. Right to left scripts outside
  * the BMP count too (Adlam, Hanifi Rohingya, Mende Kikakui and the old scripts in U+10800 to U+10FFF), except their
  * digits and marks.
@@ -110,6 +110,9 @@ fun firstStrongRtlText(text: String): Boolean? {
             continue
         }
         if (c.isLetter()) return isRtlChar(c)
+        // the marks an author sets a direction with: left to right, right to left, Arabic
+        if (c == '\u200E') return false
+        if (c == '\u200F' || c == '\u061C') return true
         i++
     }
     return null
@@ -126,6 +129,8 @@ private fun supplementaryStrongRtl(cp: Int): Boolean? = when {
     cp in 0x1E950..0x1E959 || cp in 0x1E944..0x1E94B -> null // Adlam digits and marks
     cp in 0x1E8D0..0x1E8D6 -> null // Mende Kikakui marks
     cp in 0x10800..0x10FFF || cp in 0x1E800..0x1EFFF -> true
-    cp in 0x1D400..0x1D7FF -> false // mathematical Latin and Greek letters
+    cp in 0x10000..0x1BBFF -> false // the scripts of the supplementary plane that run left to right
+    cp in 0x1D400..0x1D7CB -> false // mathematical Latin and Greek letters
+    cp in 0x20000..0x3FFFF -> false // Han
     else -> null
 }

@@ -353,6 +353,29 @@ internal object Helper {
         return if (start.length in 1..7 && start.all { Js.isDigit(it) }) start.toLong().toString() else ""
     }
 
+    /** `youtubeEmbedSrc` (2.6.7): a video's player, from [startTime] ([extractYtStartTime]) when the link names one. */
+    fun youtubeEmbedSrc(vid: String, startTime: String, autoplay: Boolean): String {
+        val params = listOfNotNull(
+            if (autoplay) "autoplay=1" else null,
+            if ((startTime.toLongOrNull() ?: 0) > 0) "start=$startTime" else null,
+        )
+        return "https://www.youtube.com/embed/$vid" + if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
+    }
+
+    /**
+     * `vimeoEmbedSrc` (2.6.7): a video that is not listed plays only with the hash its address carries, in the path of a
+     * link ([hash]) or as `h` in the query.
+     */
+    fun vimeoEmbedSrc(id: String, address: String, hash: String? = null): String {
+        val h = hash ?: Consts.VIMEO_HASH.find(address)?.g(1)
+        return "https://player.vimeo.com/video/$id" + if (h == null) "" else "?h=$h"
+    }
+
+    /** A text as HTML writes it. */
+    fun escapeText(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    fun unescapeAmp(text: String): String = text.replace("&amp;", "&")
+
     fun youtubeVideoLinkClass(matchedUrl: String): String {
         val base = "markdown-video-link markdown-video-link-youtube"
         return if (Js.indexOfCi(matchedUrl, "youtube.com/shorts/") >= 0) "$base markdown-video-link-youtube-portrait" else base
@@ -370,6 +393,30 @@ internal object Helper {
         for (c in s) if (!(c in 'a'..'z' || c in '0'..'9' || c == '-')) return false
         return true
     }
+
+    class Comment(val author: String, val permlink: String)
+
+    /**
+     * `commentInHash` (2.6.7): the comment an address names in its hash; `post-a#@author/re-post-a` is how Hive sites
+     * address one comment on the page of its post. `/^#@([^/]+)\/([^/?#]+)\/?(?:\?|$)/` at the first `#@`.
+     */
+    fun commentInHash(address: String): Comment? {
+        val at = address.indexOf("#@")
+        if (at < 0) return null
+        val slash = address.indexOf('/', at + 2)
+        if (slash < 0) return null
+        var end = slash + 1
+        while (end < address.length && address[end] !in "/?#") end++
+        val after = if (end < address.length && address[end] == '/') end + 1 else end
+        if (after < address.length && address[after] != '?') return null
+        val author = address.substring(at + 2, slash)
+        val permlink = address.substring(slash + 1, end)
+        return if (isValidUsername(author) && isValidPermlink(permlink)) Comment(author, permlink) else null
+    }
+
+    /** `addressedPost` (2.6.7): the comment or post that [author] and what follows the author in an address name. */
+    fun addressedPost(author: String, rest: String): Comment =
+        commentInHash(rest) ?: Comment(author, trimTrailingSlash(sanitizePermlink(rest)))
 
     fun isValidUsername(username: String?): Boolean {
         if (username.isNullOrEmpty()) return false

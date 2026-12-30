@@ -205,5 +205,7 @@ class TransformGoldenTest {
 internal object TransformDeviations {
     val reasons: Map<String, String> = listOf("url_107_a_app", "url_107_b_app", "url_107_b_ext_app", "random_300").associateWith {
         "a topic link that names no topic (`/created/`) keeps its address as an outside link; render-helper leaves an empty data-tag"
+    } + listOf("space_at_the_end_3_app", "space_at_the_end_4_app").associateWith {
+        "a topic written with a character reference is not a name yet while links are made, so it keeps its address as an outside link"
     }
 }

@@ -183,7 +183,7 @@ class BlockBuilderTest {
     fun youtubeLinksAndVideos() {
         val thumb = "https://images.ecency.com/p/S5Eokt4BcQdk7EHeT1aYjzebg2hC7hkthT45eGLbn31bJ5Q9ftb8TvgB67rg3Yh1juwgS7G?format=match&mode=fit"
         assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 0)), build("youtube"))
-        assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 42)), build("youtube_start"))
+        assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&start=42", thumb, "dQw4w9WgXcQ", 42)), build("youtube_start"))
         assertEquals(listOf(Block.Video("https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1", thumb, "dQw4w9WgXcQ", 0)), build("youtube_short"))
         assertEquals(
             // render-helper 2.5.44 (#2090): t=1m30s is 90 seconds (it was parseInt: 1)
@@ -345,8 +345,7 @@ class BlockBuilderTest {
             build("lists"),
         )
         assertEquals(listOf(Block.ListBlock(false, 1, listOf(listOf(p(t("one"))), listOf(p(t("two")), p(t("second para")))))), build("loose_list"))
-        // The sanitizer drops `start`; hand-written lists keep it.
-        assertEquals(1, (build("ordered_start").single() as Block.ListBlock).start)
+        assertEquals(3, (build("ordered_start").single() as Block.ListBlock).start)
         assertEquals(5, (BlockBuilder.build("<ol start=\"5\"><li>five</li></ol>").single() as Block.ListBlock).start)
         // A nested list written without its li joins the item above.
         assertEquals(

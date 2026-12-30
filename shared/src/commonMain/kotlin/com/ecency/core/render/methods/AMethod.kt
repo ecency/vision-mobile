@@ -4,6 +4,7 @@ import com.ecency.core.render.blocks.SafeTarget
 import com.ecency.core.render.js.Js
 import com.ecency.core.render.url.WebUrl
 import com.ecency.core.render.js.UriError
+import com.ecency.core.render.ImageProxy
 import com.ecency.core.render.SeoContext
 import com.ecency.core.render.dom.Element
 import com.ecency.core.render.dom.XmlDomParser
@@ -52,6 +53,7 @@ internal object AMethod {
 
     private fun normalizeDisplayText(text: String): String {
         var s = Js.trim(text)
+        Helper.commentInHash(s)?.let { return "@${it.author}/${it.permlink}" }
         Consts.NORMALIZE_DISPLAY_HOST.find(s)?.let { s = s.substring(it.range.last + 1) }
         var k = 0
         while (k < s.length && s[k] == '/') k++
@@ -110,18 +112,66 @@ internal object AMethod {
 
     private fun stripWww(s: String) = if (s.startsWith("www.")) s.substring(4) else s
 
-    private fun postLinkAttrs(el: Element, href: String, tag: String, author: String, permlink: String, isInline: Boolean, forApp: Boolean) {
+    /**
+     * `linkPost` (2.6.7): makes the link one to the post or comment on this site that [postAuthor] and the [rest] of the
+     * address name. False, with the link as it was, when they name neither.
+     */
+    private fun linkPost(
+        el: Element,
+        href: String,
+        postAuthor: String,
+        rest: String,
+        tag: String,
+        forApp: Boolean,
+        communityTag: String? = null,
+    ): Boolean {
+        val post = Helper.addressedPost(Js.replaceFirst(postAuthor, "@", ""), rest)
+        val author = post.author
+        val permlink = post.permlink
+        if (!Helper.isValidPermlink(permlink)) return false
+        el.setAttribute("class", "markdown-post-link")
+        val meta = inlineMeta(el, href, author, permlink, communityTag)
+        if (meta.textMatches) el.textContent = "@$author/$permlink"
         if (forApp) {
             el.removeAttribute("href")
             el.setAttribute("data-href", href)
-            el.setAttribute("data-is-inline", isInline.toString())
+            el.setAttribute("data-is-inline", meta.isInline.toString())
             el.setAttribute("data-tag", tag)
             el.setAttribute("data-author", author)
             el.setAttribute("data-permlink", permlink)
         } else {
             el.setAttribute("href", "/@$author/$permlink")
-            el.setAttribute("data-is-inline", isInline.toString())
+            el.setAttribute("data-is-inline", meta.isInline.toString())
         }
+        addLineBreakBeforePostLink(el, forApp, meta.isInline)
+        return true
+    }
+
+    /** A link to the profile of [author]. */
+    private fun linkAuthor(el: Element, href: String, author: String, forApp: Boolean) {
+        el.setAttribute("class", "markdown-author-link")
+        if (el.textContent == href) el.textContent = "@$author"
+        if (forApp) {
+            el.removeAttribute("href")
+            el.setAttribute("data-author", author)
+        } else {
+            el.setAttribute("href", "/@$author")
+        }
+    }
+
+    /** A link to a [section] of the profile of [writtenAuthor]. */
+    private fun linkSection(el: Element, href: String, writtenAuthor: String, section: String, ctx: RenderContext) {
+        el.setAttribute("class", "markdown-profile-link")
+        val author = Js.toLowerCase(Js.replaceFirst(writtenAuthor, "@", ""))
+        if (el.textContent == href) el.textContent = "@$author/$section"
+        val external = ctx.options.externalProfileBase
+        val base = external ?: if (ctx.forApp) "https://ecency.com" else ""
+        el.setAttribute("href", "$base/@$author/$section")
+    }
+
+    private fun isSection(path: String): Boolean {
+        val segment = path.substringBefore('?')
+        return Consts.SECTION_LIST.any { segment == it || segment.startsWith("$it/") }
     }
 
     fun a(el: Element, ctx: RenderContext) {
@@ -185,44 +235,28 @@ internal object AMethod {
             return
         }
 
-        if (!Helper.isAddress(href)) return externalLink(el, href, ctx)
+        // A slash at the end names the same post, account or section (2.6.7), and what stands around the address is no part
+        // of it.
+        val address = Helper.trimTrailingSlash(Js.trim(href))
+        if (!Helper.isAddress(address) || href.length > ImageProxy.MAX_PROXIED_URL_LENGTH) return externalLink(el, href, ctx)
 
         // A hive post
-        val postMatch = Consts.POST_REGEX.find(href)
-        if (postMatch != null && stripWww(postMatch.g(1)!!) in Consts.WHITE_LIST) {
-            el.setAttribute("class", "markdown-post-link")
-            val tag = postMatch.g(2)!!
-            val author = Js.replaceFirst(postMatch.g(3)!!, "@", "")
-            val permlink = Helper.sanitizePermlink(postMatch.g(4))
-            if (!Helper.isValidPermlink(permlink)) return
-            val meta = inlineMeta(el, href, author, permlink)
-            if (meta.textMatches) el.textContent = "@$author/$permlink"
-            postLinkAttrs(el, href, tag, author, permlink, meta.isInline, forApp)
-            addLineBreakBeforePostLink(el, forApp, meta.isInline)
+        val postMatch = Consts.POST_REGEX.find(address)
+        if (postMatch != null && stripWww(postMatch.g(1)!!) in Consts.WHITE_LIST &&
+            linkPost(el, href, postMatch.g(3)!!, postMatch.g(4)!!, postMatch.g(2)!!, forApp)
+        ) {
             return
         }
 
         // A hive user with url
-        val mentionMatch = Consts.MENTION_REGEX.find(href)
+        val mentionMatch = Consts.MENTION_REGEX.find(address)
         if (mentionMatch != null && stripWww(mentionMatch.g(1)!!) in Consts.WHITE_LIST) {
-            val rawAuthor = Js.replaceFirst(mentionMatch.g(2)!!, "@", "")
-            if (!Helper.isValidUsername(rawAuthor)) return
-            val author = Js.toLowerCase(rawAuthor)
-            el.setAttribute("class", "markdown-author-link")
-            if (author.indexOf('/') == -1) {
-                if (el.textContent == href) el.textContent = "@$author"
-                if (forApp) {
-                    el.removeAttribute("href")
-                    el.setAttribute("data-author", author)
-                } else {
-                    el.setAttribute("href", "/@$author")
-                }
-            }
-            return
+            val author = Js.toLowerCase(Js.replaceFirst(mentionMatch.g(2)!!, "@", ""))
+            if (Helper.isValidUsername(author)) return linkAuthor(el, href, author, forApp)
         }
 
         // Tagged post and profile section links
-        val tpostMatch = Consts.INTERNAL_POST_TAG_REGEX.find(href)
+        val tpostMatch = Consts.INTERNAL_POST_TAG_REGEX.find(address)
         var isValidDomain = false
         if (tpostMatch != null) {
             val g1 = tpostMatch.g(1)!!
@@ -241,85 +275,32 @@ internal object AMethod {
             val m = tpostMatch!!
             val g1 = m.g(1)!!
             val g3 = m.g(3)!!
-            val pathSegment = g3.substringBefore('?')
-            if (Consts.SECTION_LIST.any { pathSegment == it || pathSegment.startsWith("$it/") }) {
-                el.setAttribute("class", "markdown-profile-link")
-                val author = Js.toLowerCase(Js.replaceFirst(m.g(2)!!, "@", ""))
-                val section = g3
-                if (!Helper.isValidPermlink(section)) return
-                if (el.textContent == href) el.textContent = "@$author/$section"
-                val external = ctx.options.externalProfileBase
-                if (forApp || external != null) {
-                    el.setAttribute("href", "${external ?: "https://ecency.com"}/@$author/$section")
-                } else {
-                    el.setAttribute("href", "/@$author/$section")
-                }
-                return
+            if (isSection(g3)) {
+                if (Helper.isValidPermlink(g3)) return linkSection(el, href, m.g(2)!!, g3, ctx)
             } else {
                 var tag = "post"
                 if (g1.isNotEmpty() && !g1.contains('.')) {
                     tag = Js.replaceFirst(g1, "/", "")
                 }
-                el.setAttribute("class", "markdown-post-link")
-                val author = Js.replaceFirst(m.g(2)!!, "@", "")
-                val permlink = Helper.sanitizePermlink(g3)
-                if (!Helper.isValidPermlink(permlink)) return
                 val communityTag = if (Js.toLowerCase(tag).startsWith("hive-")) tag else null
-                val meta = inlineMeta(el, href, author, permlink, communityTag)
-                if (meta.textMatches) el.textContent = "@$author/$permlink"
-                postLinkAttrs(el, href, tag, author, permlink, meta.isInline, forApp)
-                addLineBreakBeforePostLink(el, forApp, meta.isInline)
-                return
+                if (linkPost(el, href, m.g(2)!!, g3, tag, forApp, communityTag)) return
             }
         }
 
         // A hive user with internal url
-        val imentionMatch = Consts.INTERNAL_MENTION_REGEX.find(href)
+        val imentionMatch = Consts.INTERNAL_MENTION_REGEX.find(address)
         if (imentionMatch != null) {
-            val rawAuthor = Js.replaceFirst(imentionMatch.value, "/@", "")
-            if (!Helper.isValidUsername(rawAuthor)) return
-            val author = Js.toLowerCase(rawAuthor)
-            el.setAttribute("class", "markdown-author-link")
-            if (author.indexOf('/') == -1) {
-                if (el.textContent == href) el.textContent = "@$author"
-                if (forApp) {
-                    el.removeAttribute("href")
-                    el.setAttribute("data-author", author)
-                } else {
-                    el.setAttribute("href", "/@$author")
-                }
-            }
-            return
+            val author = Js.toLowerCase(Js.replaceFirst(imentionMatch.value, "/@", ""))
+            if (Helper.isValidUsername(author)) return linkAuthor(el, href, author, forApp)
         }
 
         // A copied post and profile section links
-        val cpostMatch = Consts.INTERNAL_POST_REGEX.find(href)
-        if (cpostMatch != null && cpostMatch.g(1)!!.indexOf('@') == 0) {
+        val cpostMatch = Consts.INTERNAL_POST_REGEX.find(address)
+        if (cpostMatch != null) {
+            val g1 = cpostMatch.g(1)!!
             val g2 = cpostMatch.g(2)!!
-            val pathSegment = g2.substringBefore('?')
-            if (Consts.SECTION_LIST.any { pathSegment == it || pathSegment.startsWith("$it/") }) {
-                el.setAttribute("class", "markdown-profile-link")
-                val author = Js.toLowerCase(Js.replaceFirst(cpostMatch.g(1)!!, "@", ""))
-                val section = g2
-                if (el.textContent == href) el.textContent = "@$author/$section"
-                val external = ctx.options.externalProfileBase
-                if (forApp || external != null) {
-                    el.setAttribute("href", "${external ?: "https://ecency.com"}/@$author/$section")
-                } else {
-                    el.setAttribute("href", "/@$author/$section")
-                }
-                return
-            } else {
-                el.setAttribute("class", "markdown-post-link")
-                val author = Js.replaceFirst(cpostMatch.g(1)!!, "@", "")
-                val permlink = Helper.sanitizePermlink(g2)
-                if (!Helper.isValidPermlink(permlink)) return
-                val meta = inlineMeta(el, href, author, permlink)
-                if (meta.textMatches) el.textContent = "@$author/$permlink"
-                postLinkAttrs(el, href, "post", author, permlink, meta.isInline, forApp)
-                addLineBreakBeforePostLink(el, forApp, meta.isInline)
-                return
-            }
+            if (isSection(g2)) return linkSection(el, href, g1, g2, ctx)
+            if (linkPost(el, href, g1, g2, "post", forApp)) return
         }
 
         // Topic with filters url
@@ -341,10 +322,9 @@ internal object AMethod {
         if (comMatch != null && stripWww(comMatch.g(1)!!) in Consts.WHITE_LIST) {
             el.setAttribute("class", "markdown-community-link")
             val community = comMatch.g(2)!!
-            val g3 = comMatch.g(3)!!
-            var filter = if (g3.isEmpty()) "" else g3.substring(1)
-            if (filter.isEmpty()) filter = "created"
-            if (filter == "about" || filter == "discord") filter = "created"
+            // Only a page every community has: the rest of the address is the author's (2.6.7).
+            val section = Consts.COMMUNITY_SECTION.find(comMatch.g(3)!!)?.g(1)?.let(Js::toLowerCase)
+            val filter = section?.takeIf { it in Consts.COMMUNITY_SECTION_LIST } ?: "created"
             if (el.textContent == href) el.textContent = "$filter/$community"
             if (forApp) {
                 el.removeAttribute("href")
@@ -357,16 +337,10 @@ internal object AMethod {
         }
 
         // A collections post
-        val cccMatch = Consts.CCC_REGEX.find(href)
-        if (cccMatch != null && stripWww(cccMatch.g(1)!!) in Consts.WHITE_LIST) {
-            el.setAttribute("class", "markdown-post-link")
-            val author = Js.replaceFirst(cccMatch.g(2)!!, "@", "")
-            val permlink = Helper.sanitizePermlink(cccMatch.g(3))
-            if (!Helper.isValidPermlink(permlink)) return
-            val meta = inlineMeta(el, href, author, permlink)
-            if (meta.textMatches) el.textContent = "@$author/$permlink"
-            postLinkAttrs(el, href, "ccc", author, permlink, meta.isInline, forApp)
-            addLineBreakBeforePostLink(el, forApp, meta.isInline)
+        val cccMatch = Consts.CCC_REGEX.find(address)
+        if (cccMatch != null && stripWww(cccMatch.g(1)!!) in Consts.WHITE_LIST &&
+            linkPost(el, href, cccMatch.g(2)!!, cccMatch.g(3)!!, "ccc", forApp)
+        ) {
             return
         }
 
@@ -409,11 +383,10 @@ internal object AMethod {
             el.removeAttribute("href")
             val vid = yt.id
             val thumbnail = ctx.proxy.proxify("https://img.youtube.com/vi/${vid.substringBefore('?')}/hqdefault.jpg")
-            val embedSrc = "https://www.youtube.com/embed/$vid?autoplay=1"
-            el.textContent = ""
-            el.setAttribute("data-embed-src", embedSrc)
-            el.setAttribute("data-youtube", vid)
             val startTime = Helper.extractYtStartTime(href)
+            el.textContent = ""
+            el.setAttribute("data-embed-src", Helper.youtubeEmbedSrc(vid, startTime, autoplay = true))
+            el.setAttribute("data-youtube", vid)
             if (startTime.isNotEmpty()) el.setAttribute("data-start-time", startTime)
             if (ctx.options.embedVideosDirectly) {
                 val wrapper = doc.createElement("span")
@@ -421,7 +394,7 @@ internal object AMethod {
                 wrapper.setAttribute("style", "display:block")
                 val iframe = doc.createElement("iframe")
                 iframe.setAttribute("class", "youtube-player")
-                iframe.setAttribute("src", "https://www.youtube.com/embed/$vid")
+                iframe.setAttribute("src", Helper.youtubeEmbedSrc(vid, startTime, autoplay = false))
                 iframe.setAttribute("title", "YouTube video")
                 iframe.setAttribute("allow", "accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share")
                 iframe.setAttribute("allowfullscreen", "")
@@ -442,12 +415,13 @@ internal object AMethod {
         }
 
         // Vimeo
-        Scanners.vimeoId(href)?.let { id ->
+        val unlisted = Consts.VIMEO_UNLISTED_REGEX.find(href)
+        (unlisted?.g(1) ?: Scanners.vimeoId(href))?.let { id ->
             if (id.isNotEmpty() && href == el.textContent) {
                 el.setAttribute("class", "markdown-video-link markdown-video-link-vimeo")
                 el.removeAttribute("href")
                 el.textContent = ""
-                appendFrame(el, "https://player.vimeo.com/video/$id", fullscreen = true, sandbox = false)
+                appendFrame(el, Helper.vimeoEmbedSrc(id, href, unlisted?.g(2)), fullscreen = true, sandbox = false)
                 return
             }
         }
@@ -597,6 +571,15 @@ internal object AMethod {
             } catch (e: UriError) {
                 // invalid encoding: falls through to the external link
             }
+        }
+
+        // Another page of this site, like a recap: it opens where the reader is. An app and a site that has no such pages
+        // open it as an address of ecency.com (2.6.7).
+        if (!forApp && ctx.options.externalProfileBase == null && Consts.OWN_PAGE_REGEX.containsMatchIn(address) && isInSiteHref(href)) {
+            el.setAttribute("class", "markdown-profile-link")
+            el.removeAttribute("target")
+            el.removeAttribute("rel")
+            return
         }
 
         externalLink(el, href, ctx)

@@ -61,8 +61,6 @@ internal object RenderBoundary {
         return sb.toString()
     }
 
-    private fun escapeText(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
     /**
      * `renderNodeFilter`: skips what must not reach the output and stamps every element it emits. A String return is
      * written verbatim; nothing in the tree is moved or removed.
@@ -78,7 +76,7 @@ internal object RenderBoundary {
                     node
                 }
             }
-            is CDATASection -> escapeText(node.data)
+            is CDATASection -> Helper.escapeText(node.data)
             is ProcessingInstruction, is Comment, is DocumentType -> DROPPED
             else -> node
         }
