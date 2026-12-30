@@ -284,13 +284,14 @@ class WalletApi(
     suspend fun expiringDelegations(account: String): List<Delegation> = guarded {
         // an answer without the list is not "none"
         client.call("database_api.find_vesting_delegation_expirations", buildJsonObject { put("account", account) }, validate = { it.obj()?.get("delegations") is JsonArray }).obj()
-            ?.get("delegations").arr().orEmpty().mapNotNull { e ->
-                val o = e.obj() ?: return@mapNotNull null
+            ?.get("delegations").arr().orEmpty().mapIndexedNotNull { i, e ->
+                val o = e.obj() ?: return@mapIndexedNotNull null
                 val v = o["vesting_shares"].obj()
-                val amount = v?.get("amount").asLong() ?: return@mapNotNull null
+                val amount = v?.get("amount").asLong() ?: return@mapIndexedNotNull null
                 val precision = v?.get("precision").asLong()?.toInt() ?: 6
-                Delegation("expiring-${o["id"].asLong() ?: amount}", "${naiText(amount, precision)} VESTS", o.str("expiration"), expiring = true)
-            }
+                // named by the chain's id; a row without one by its place, so that two alike both stay
+                Delegation("expiring-${o["id"].asLong() ?: "row$i"}", "${naiText(amount, precision)} VESTS", o.str("expiration"), expiring = true)
+            }.distinctBy { it.account }
     }
 
     /**

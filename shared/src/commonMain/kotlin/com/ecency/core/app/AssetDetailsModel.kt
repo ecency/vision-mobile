@@ -514,7 +514,8 @@ class AssetDetailsModel internal constructor(private val env: AppEnvironment, va
 
     private fun showPending() = setState {
         val rows = open.values.flatten().filterNot { r -> r.cancelable && r.trxIndex in cancelled }
-        it.copy(pending = rows.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
+        // each request is one row
+        it.copy(pending = rows.distinctBy { r -> r.key to r.textKey }.sortedBy { r -> sortTime(r.expires?.takeIf { e -> e.isNotEmpty() } ?: r.created) })
     }
 
     private fun sortTime(t: String): Long = runCatching { ChainTime.toEpochSeconds(t.take(19)) }.getOrDefault(Long.MAX_VALUE)
