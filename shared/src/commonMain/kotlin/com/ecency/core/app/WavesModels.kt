@@ -659,11 +659,17 @@ class WavesTabsModel internal constructor(private val env: AppEnvironment) :
     /** Whether [raw] would pin a tag (the picker's add button). */
     fun canAdd(raw: String): Boolean = Waves.normalizeTag(raw).isNotEmpty()
 
-    /** RN: trending tags load when the picker opens. */
+    /** RN: trending tags load when the picker opens. The ones loaded before stay when they cannot be read. */
     fun loadTrending() {
         scope.launch {
-            rawTrending = env.waves.api.trendingTags(null, 24)
-            setState { it.copy(trendingTags = trending(it.pinnedTags)) }
+            try {
+                rawTrending = env.waves.api.trendingTags(null, 24)
+                setState { it.copy(trendingTags = trending(it.pinnedTags)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ErrorReports.quiet(e, "waves.trendingTags")
+            }
         }
     }
 

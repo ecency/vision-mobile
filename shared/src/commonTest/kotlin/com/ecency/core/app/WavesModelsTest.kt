@@ -45,6 +45,7 @@ class WavesModelsTest {
         var promoted = "[]"
         var bots = "[]"
         var trending = "[]"
+        var trendingDown = false
         var stream: String? = """{"videoUrl":"https://play.3speak.tv/hls?u=one"}"""
         var failFeed = false
 
@@ -68,7 +69,7 @@ class WavesModelsTest {
                     HttpResult(200, body)
                 }
                 url.contains("/private-api/public/bots") -> HttpResult(200, bots)
-                url.contains("/waves/trending/tags") -> HttpResult(200, trending)
+                url.contains("/waves/trending/tags") -> if (trendingDown) HttpResult(503, "") else HttpResult(200, trending)
                 url.contains("play.3speak.tv/api/embed") -> stream?.let { HttpResult(200, it) } ?: HttpResult(404, "")
                 else -> HttpResult(404, "")
             }
@@ -1853,6 +1854,12 @@ class WavesModelsTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf("hive"), tabs.current.trendingTags)
         assertEquals(WavesGoldens.TRENDING_TAGS_URL, backend.sent.single { it.contains("trending") })
+        // the ones loaded before stay when they cannot be read again
+        backend.trendingDown = true
+        tabs.loadTrending()
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, backend.sent.count { it.contains("trending") })
+        assertEquals(listOf("hive"), tabs.current.trendingTags)
 
         assertEquals(WavesTabTap.SELECTED, tabs.select("tag:art"))
         assertEquals(WavesFeedKind.Tag("art"), tabs.feed(tabs.current.feedKey)?.kind)
