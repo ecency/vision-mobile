@@ -289,6 +289,91 @@ class WalletUnreadBalanceTest {
         assertEquals("0", m.current.balance)
         m.close()
     }
+
+    /** No side chain token at all is also what the answer has when the side chain was away: the ones held are unread, not gone. */
+    @Test
+    fun tokensOfASideChainThatDidNotAnswerAreNotGone() = runTest {
+        val none = WalletWorld.PORTFOLIO.replace(""""layer":"engine"""", """"layer":"nope"""")
+        fun balances(symbol: String, amount: String) = HttpResult(200, """{"result":[{"account":"spike-voter","symbol":"$symbol","balance":"$amount","stake":"0","delegationsOut":"0"}]}""")
+        for ((what, answer) in listOf("held" to { balances("LEO", "3.5") }, "away" to { HttpResult(503, "") })) {
+            val w = WalletWorld(this, tokensJson = tokens)
+            w.http["/private-api/engine-api"] = { answer() }
+            w.answer(none)
+            w.env.wallet.start()
+            testScheduler.advanceTimeBy(1_000)
+            assertEquals("--.--", w.row("LEO").balanceText, what)
+            assertTrue(w.row("LEO").item.unread, what)
+            w.answer(portfolio())
+            testScheduler.advanceTimeBy(6_000)
+            assertEquals("3.500", w.row("LEO").balanceText, "$what: asked for again")
+            // and a reload without them keeps the balance shown
+            w.answer(none)
+            w.env.wallet.refresh()
+            testScheduler.advanceTimeBy(1_000)
+            assertEquals("3.500", w.row("LEO").balanceText, what)
+            w.env.wallet.close()
+        }
+        // the account has none of it: nothing is made up
+        for (answer in listOf(balances("LEO", "0.000"), balances("ARCHON", "2"))) {
+            val w = WalletWorld(this, tokensJson = tokens)
+            w.http["/private-api/engine-api"] = { answer }
+            w.answer(none)
+            w.env.wallet.start()
+            testScheduler.advanceTimeBy(1_000)
+            assertTrue(w.env.wallet.current.loaded)
+            assertTrue(w.env.wallet.current.rows.none { it.symbol == "LEO" })
+            w.env.wallet.close()
+        }
+    }
+
+    /** The app finds an asset by its symbol: an unread token named like a coin would stand in the way of the coin's balance. */
+    @Test
+    fun anUnreadTokenNeverHasTheNameOfACoin() = runTest {
+        val total = opened(portfolio()).env.wallet.current.totalText
+        val w = WalletWorld(this, tokensJson = tokens.dropLast(1) + """,{"symbol":"HBD","type":"ENGINE","meta":{"show":true}}]""")
+        w.http["/private-api/engine-api"] = { HttpResult(503, "") }
+        val none = WalletWorld.PORTFOLIO.replace(""""layer":"engine"""", """"layer":"nope"""")
+        w.answer(none)
+        w.env.wallet.start()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals(listOf(AssetLayer.HIVE), w.env.wallet.current.all.filter { it.symbol == "HBD" }.map { it.layer })
+        w.answer(none.replace(""""symbol":"HBD","layer":"hive","balance":5.0""", """"symbol":"HBD","layer":"hive","balance":9.875"""))
+        w.env.wallet.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("9.875", w.row("HBD").balanceText)
+        w.answer(portfolio())
+        w.env.wallet.refresh()
+        testScheduler.advanceTimeBy(6_000)
+        assertEquals(total, w.env.wallet.current.totalText)
+        w.env.wallet.close()
+    }
+
+    /** Neither the side chain nor the account answered: what the wallet showed stays. */
+    @Test
+    fun tokensStayWhenTheAccountIsNotReadEither() = runTest {
+        val w = opened(portfolio())
+        w.http["/private-api/engine-api"] = { HttpResult(503, "") }
+        w.answer(WalletWorld.PORTFOLIO.replace(""""layer":"engine"""", """"layer":"nope""""))
+        w.rpc["condenser_api.get_accounts"] = { "[]" }
+        w.env.wallet.refresh()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("3.500", w.row("LEO").balanceText)
+        w.env.wallet.close()
+    }
+
+    /** The side chain does not answer at all: the rest of the wallet does not wait long for it. */
+    @Test
+    fun aSilentSideChainDoesNotHoldTheWalletBack() = runTest {
+        val w = WalletWorld(this, tokensJson = tokens)
+        w.app.authBackend.gate = { r -> if ("engine-api" in r.url) kotlinx.coroutines.awaitCancellation() }
+        w.answer(WalletWorld.PORTFOLIO.replace(""""layer":"engine"""", """"layer":"nope""""))
+        w.env.wallet.start()
+        testScheduler.advanceTimeBy(4_000)
+        assertEquals("12.345", w.row("HIVE").balanceText)
+        assertEquals("--.--", w.row("LEO").balanceText)
+        w.env.wallet.close()
+    }
+
     /** The side chain, and the Points, take a moment more than a block. */
     @Test
     fun theBalancesAreReadASecondTimeAfterASend() = runTest {

@@ -73,7 +73,9 @@ data class OrderBook(val bids: List<BookOrder>, val asks: List<BookOrder>)
 data class EngineToken(val symbol: String, val name: String, val precision: Int, val stakingEnabled: Boolean, val delegationEnabled: Boolean)
 
 /** What an account holds of a Hive Engine token, each as exact text: free, staked, and lent out of the stake. */
-data class EngineBalance(val liquid: String, val stake: String, val delegationsOut: String)
+data class EngineBalance(val liquid: String, val stake: String, val delegationsOut: String) {
+    val isEmpty: Boolean get() = listOf(liquid, stake, delegationsOut).all { it.toDoubleOrNull() == 0.0 }
+}
 
 /** One Ecency Points history row (`/private-api/point-list`). */
 data class PointTransaction(val id: Long, val type: Int, val amount: String, val sender: String?, val receiver: String?, val memo: String?, val created: String)

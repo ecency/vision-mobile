@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
@@ -676,14 +677,18 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 val (landed, chain) = accountJob.await()
                 val tokens = chain?.profileTokens
                 val chainNow = globals.await()
+                val key = user to currency.code
+                // without the profile: the ones the wallet shows
+                val named = tokens?.filter { it.show && it.type == "ENGINE" }?.map { it.symbol }
+                    ?: served.filter { servedFor == key && it.layer == AssetLayer.ENGINE }.map { it.symbol }
+                val unanswered = unansweredTokens(user, named, answer, currency.code)
                 val perMVests = chainNow?.hivePerMVests ?: current.hivePerMVests
                 if (!owns(user)) return@launch
                 readAt = stamp
-                val key = user to currency.code
                 val selection = tokens?.let(::selectionFor) ?: current.selection
                 val coins = tokens?.filter { it.show && it.type == "CHAIN" }?.map { it.symbol }
                 // a side chain token named like a coin the profile names is not that coin, also while the answer lacks it
-                val items = answer.filterNot { it.layer == AssetLayer.ENGINE && it.symbol in coins.orEmpty() }
+                val items = (answer + unanswered).filterNot { it.layer == AssetLayer.ENGINE && it.symbol in coins.orEmpty() }
                 served = if (refresh && servedFor == key) merged(served, items, selection, coins) else items
                 servedFor = key
                 askForUnread(items)
@@ -713,6 +718,26 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
                 setState { it.copy(isLoading = false, isRefreshing = false, error = if (quiet) it.error else error) }
             }
         }
+    }
+
+    /**
+     * The side chain tokens [tokens] (those the profile names), unread: no token at all in [answer] is also what it has when the side
+     * chain did not answer (SDK getAccountWalletListQueryOptions). One the account does not hold has no row, so the
+     * chain itself is asked, for a short time only: the whole wallet waits for it. Nor has one with the name of a coin
+     * ([PortfolioItem.isTaken]).
+     */
+    private suspend fun unansweredTokens(user: String, tokens: List<String>, answer: List<PortfolioItem>, currency: String): List<PortfolioItem> {
+        val named = tokens.filterNot { PortfolioItem.isTaken(it, answer) }
+        if (named.isEmpty() || answer.any { it.layer == AssetLayer.ENGINE }) return emptyList()
+        val held = try {
+            withTimeoutOrNull(SIDE_CHAIN_WAIT_MILLIS) { api.engineBalances(user) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ErrorReports.quiet(e, "wallet.sideChain")
+            null
+        }
+        return named.filter { held == null || held[it]?.isEmpty == false }.map { PortfolioItem.unread(it, AssetLayer.ENGINE, currency) }
     }
 
     /**
@@ -817,6 +842,9 @@ class WalletModel internal constructor(private val env: AppEnvironment) : StateM
 
         /** From the first read after a send to the second (web reads at 6 and 20 s). */
         const val SIDE_CHAIN_DELAY_MILLIS = 17_000L
+
+        /** How long a wallet without any side chain token waits for the side chain's own answer. */
+        const val SIDE_CHAIN_WAIT_MILLIS = 3_000L
 
         /** A balance that could not be read is asked for again this soon, [UNREAD_ASKS] times at most: the poll goes on after. */
         const val UNREAD_ASK_MILLIS = 5_000L
