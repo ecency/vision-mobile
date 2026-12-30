@@ -56,21 +56,17 @@ class FileDraftStorage(private val dir: File, private val tempDirs: List<File> =
     @Synchronized
     override fun clear(account: String) {
         // only this account's folder: the camera's temp folder is shared, and another account may be mid-capture
-        check(folder(account).deleteRecursively()) { COULD_NOT_DELETE }
+        check(folder(account).deleteRecursively()) { "could not delete the drafts" }
     }
 
     @Synchronized
     override fun clearAll(except: Set<String>) {
         val kept = except.map(::hash)
-        val folders = dir.listFiles() ?: if (dir.exists()) error(COULD_NOT_DELETE) else emptyArray()
+        val folders = dir.listFiles() ?: if (dir.exists()) error("could not delete the drafts") else emptyArray()
         // someone who signed in since may be mid-capture ([clear])
         val leaving = folders.filter { it.name !in kept } + if (except.isEmpty()) tempDirs else emptyList()
         // each one, also after one that stayed
-        check(leaving.count { !it.deleteRecursively() } == 0) { COULD_NOT_DELETE }
-    }
-
-    private companion object {
-        const val COULD_NOT_DELETE = "could not delete the drafts"
+        check(leaving.count { !it.deleteRecursively() } == 0) { "could not delete the drafts" }
     }
 }
 
