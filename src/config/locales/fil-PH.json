@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# nabigong pagsubok} other {# na nabigong pagsubok}}"
       },
       "perks": {
-        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
+        "streak": "{n}-araw na streak"
       },
       "post_poll": {
-        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
-        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
+        "age_limit": "• Mga account lamang na mas matanda sa {days} araw ang pinapayagan",
+        "max_choices": "• Maaari kang pumili ng hanggang {choices} na pagpipilian"
       },
       "recurrent": {
-        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "remaining_executions": "Natitirang {executions} transfer",
         "schedule_summary": "{executions, plural, one {# paglilipat} other {# na paglilipat}}, {hours, plural, =24 {araw-araw} =168 {linggo-linggo} =731 {buwan-buwan} =1 {kada oras} one {kada # oras} other {kada # na oras}}"
       },
       "editor": {
         "short_content_hint": "Masyadong maikli para kumita ng points ({n, plural, one {# karakter} other {# karakter}} o mas kaunti, hindi kasama ang mga link)"
       },
       "chats": {
-        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
+        "people_joined": "{count} tao ang sumali",
         "ban-remaining-minutes": "sa loob ng mga {count, plural, one {# minuto} other {# minuto}}",
         "ban-remaining-hours": "sa loob ng mga {count, plural, one {# oras} other {# oras}}",
         "ban-remaining-days": "sa loob ng mga {count, plural, one {# araw} other {# araw}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
-        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
+        "min_chars": "Kailangan ng minimum na {count} character",
+        "chars_remaining": "{count} character ang natitira"
       },
       "alert": {
         "too_many_images": "Hanggang {count, plural, one {# larawan} other {# larawan}} ang puwede mong piliin nang sabay"
@@ -3532,7 +3532,7 @@
         "rate": "{n} Points kada {s, plural, one {# segundo} other {# segundo}}"
       },
       "transfer": {
-        "powering_down_info": "Next unstaking is in {days, plural, one {# day} other {# days}}, {hp} HIVE"
+        "powering_down_info": "Ang susunod na unstake ay sa loob ng {days} araw, {hp} HIVE"
       },
       "community_settings": {
         "title_length": "Pagitan ng {min} at {max, plural, one {# karakter} other {# karakter}}"

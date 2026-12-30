@@ -3495,21 +3495,21 @@
         "attempts_postfix": "{count, plural, one {# nepavykęs bandymas} few {# nepavykę bandymai} many {# nepavykusio bandymo} other {# nepavykusių bandymų}}"
       },
       "perks": {
-        "streak": "{n, plural, one {#-day streak} other {#-day streak}}"
+        "streak": "{n} d. serija"
       },
       "post_poll": {
-        "age_limit": "• Only accounts older than {days, plural, one {# day} other {# days}} allowed",
-        "max_choices": "• You may select upto {choices, plural, one {# choice} other {# choices}}"
+        "age_limit": "• Leidžiama tik senesnėms nei {days} d. paskyroms",
+        "max_choices": "• Galite pasirinkti iki {choices} variantų"
       },
       "recurrent": {
-        "remaining_executions": "Remaining {executions, plural, one {# transfer} other {# transfers}}",
+        "remaining_executions": "Liko {executions} pervedimų",
         "schedule_summary": "{executions, plural, one {# pavedimas} few {# pavedimai} many {# pavedimo} other {# pavedimų}}, {hours, plural, =24 {kasdien} =168 {kas savaitę} =731 {kas mėnesį} =1 {kas valandą} one {kas # valandą} few {kas # valandas} many {kas # valandos} other {kas # valandų}}"
       },
       "editor": {
         "short_content_hint": "Per trumpa, kad uždirbtumėte taškų ({n, plural, one {# simbolis} few {# simboliai} many {# simbolio} other {# simbolių}} ar mažiau, nuorodos neįskaičiuojamos)"
       },
       "chats": {
-        "people_joined": "{count, plural, one {# person joined} other {# people joined}}",
+        "people_joined": "Prisijungė {count} žmonių",
         "ban-remaining-minutes": "po maždaug {count, plural, one {# min.} few {# min.} many {# min.} other {# min.}}",
         "ban-remaining-hours": "po maždaug {count, plural, one {# val.} few {# val.} many {# val.} other {# val.}}",
         "ban-remaining-days": "po maždaug {count, plural, one {# d.} few {# d.} many {# d.} other {# d.}}"
@@ -3521,8 +3521,8 @@
         }
       },
       "ai_assist": {
-        "min_chars": "Minimum {count, plural, one {# character} other {# characters}} required",
-        "chars_remaining": "{count, plural, one {# character remaining} other {# characters remaining}}"
+        "min_chars": "Reikalingi mažiausiai {count} simboliai",
+        "chars_remaining": "Liko {count} simbolių"
       },
       "alert": {
         "too_many_images": "Vienu metu galite pasirinkti iki {count, plural, one {# paveikslėlio} few {# paveikslėlių} many {# paveikslėlio} other {# paveikslėlių}}"
