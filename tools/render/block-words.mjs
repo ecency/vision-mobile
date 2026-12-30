@@ -13,7 +13,7 @@ const BLOCK = new Set([
   'p', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'figure', 'figcaption', 'address', 'dl', 'dt', 'dd',
   'hgroup', 'summary', 'body', 'html', 'form', 'fieldset', 'legend', 'caption',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'center', 'div', 'blockquote', 'ul', 'ol', 'li', 'pre', 'hr',
-  'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'details', 'iframe', 'video', 'img', 'br',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'details', 'iframe', 'video', 'audio', 'img', 'br',
 ])
 
 const classes = (el) => (el.attribs.class || '').split(/[ \t\n\r\f]+/).filter(Boolean)

@@ -24,6 +24,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextAlign
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
@@ -264,6 +266,31 @@ class PostBodyTest {
         fun bounds(text: String) = compose.onNodeWithText(text, substring = true).fetchSemanticsNode().boundsInRoot
         // the padding below the lines, and the one of the next row
         assertEquals(bounds("third").bottom + with(compose.density) { 20.dp.toPx() }, bounds("below").top, 1f)
+    }
+
+    @Test
+    fun aTableCellIsOnTheSideOfItsColumnAndInTheMiddleWithoutOne() {
+        val sides = listOf(BlockStyle.Align.Left, BlockStyle.Align.Center, BlockStyle.Align.End, null)
+        val row = Block.Table.Row(sides.map { Block.Table.Cell(false, listOf(text("side $it"))).copy(align = it) })
+        compose.setContent { PostBody(listOf(Block.Table(listOf(row))), 360.dp, actions) }
+        fun drawn(text: String): TextAlign {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            return results.single().layoutInput.style.textAlign
+        }
+        assertEquals(listOf(TextAlign.Left, TextAlign.Center, TextAlign.Right, TextAlign.Center), sides.map { drawn("side $it") })
+    }
+
+    @Test
+    fun aCellOverTwoColumnsIsAsWideAsBoth() {
+        fun cell(value: String, span: Int = 1) = Block.Table.Cell(false, listOf(text(value))).copy(span = span)
+        val rows = listOf(listOf(cell("title", 2), cell("end")), listOf(cell("a"), cell("b"), cell("c")))
+        compose.setContent { PostBody(listOf(Block.Table(rows.map { Block.Table.Row(it) })), 360.dp, actions) }
+        fun bounds(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds("a").left, bounds("title").left, 1f)
+        assertEquals(bounds("b").right, bounds("title").right, 1f)
+        assertEquals(bounds("c").left, bounds("end").left, 1f)
+        assertEquals(bounds("c").right, bounds("end").right, 1f)
     }
 
     /** A short row's last cell spans the columns it lacks, which can be many screens of them. */

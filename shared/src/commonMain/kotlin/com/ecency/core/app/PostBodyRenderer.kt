@@ -175,9 +175,9 @@ class InterimPostBodyRenderer(private val proxyBase: String = ImageProxy.DEFAULT
     private fun proxied(block: Block): Block = when (block) {
         is Block.Image -> proxiedImage(block)
         is Block.ImageGrid -> Block.ImageGrid(block.images.map(::proxiedImage))
-        is Block.Quote -> Block.Quote(block.blocks.map(::proxied))
+        is Block.Quote -> block.copy(blocks = block.blocks.map(::proxied))
         is Block.ListBlock -> block.copy(items = block.items.map { it.map(::proxied) })
-        is Block.Table -> Block.Table(block.rows.map { r -> Block.Table.Row(r.cells.map { c -> c.copy(blocks = c.blocks.map(::proxied)) }) })
+        is Block.Table -> block.copy(rows = block.rows.map { r -> Block.Table.Row(r.cells.map { c -> c.copy(blocks = c.blocks.map(::proxied)) }) })
         is Block.Container -> block.copy(blocks = block.blocks.map(::proxied))
         is Block.Details -> block.copy(blocks = block.blocks.map(::proxied))
         else -> block

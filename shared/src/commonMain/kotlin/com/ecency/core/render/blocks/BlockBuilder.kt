@@ -285,7 +285,7 @@ object BlockBuilder {
     /** Every tag that starts and ends a block (text on either side never joins into one word). */
     internal val BLOCK_TAGS = PLAIN_BLOCKS + setOf(
         "h1", "h2", "h3", "h4", "h5", "h6", "center", "div", "blockquote", "ul", "ol", "li", "pre", "hr",
-        "table", "thead", "tbody", "tfoot", "tr", "td", "th", "details", "iframe", "video", "img", "br",
+        "table", "thead", "tbody", "tfoot", "tr", "td", "th", "details", "iframe", "video", "audio", "img", "br",
     )
 
     /** Content never displayed. */
@@ -325,6 +325,9 @@ private sealed interface Piece {
     class Break(override val link: LinkRef?) : Piece
 }
 
+private val PLAYER_ONLY = Regex("[?&](?:list|end)=")
+private val PLAYER_START = Regex("[?&]start=(\\d{1,7})(?:&|$)")
+
 private class Walker(private val options: BuildOptions, private val dataIds: Set<String>) {
     private var out: MutableList<Block> = ArrayList()
     private val pieces = ArrayList<Piece>()
@@ -342,7 +345,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         val ctx = Ctx(emptySet(), null, null, Style.None, null)
         children(body, ctx)
         flush(ctx)
-        return flattenContainers(out)
+        return flattenContainers(out).directed()
     }
 
     // ---- DOM walk ----
@@ -463,12 +466,12 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                 flush(ctx)
                 iframe(el)?.let { out += it }
             }
-            tag == "video" -> {
-                // The RN app does not render <video>; only an allowlisted player URL becomes a video.
-                // Fallback text inside is shown either way.
+            tag == "video" || tag == "audio" -> {
                 flush(ctx)
-                videoTag(el)?.let { out += it }
-                children(el, ctx)
+                // the RN app does not render <video>; only an allowlisted player URL becomes a video
+                val player = if (tag == "video") videoTag(el) else null
+                if (player != null) out += player
+                children(el, if (player == null) file(el, ctx) else ctx)
                 flush(ctx)
             }
             tag in BlockBuilder.SKIPPED -> {}
@@ -564,8 +567,10 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     private fun iframe(el: Element): Block? {
         val raw = el.getAttribute("src")
         val src = SafeTarget.embed(raw) ?: return embedLink(raw)
-        val yt = BlockBuilder.YOUTUBE_EMBED.find(src)?.groupValues?.get(1)?.let { SafeTarget.youtubeId(it) }
-        return Block.Video(src, thumbnail(null, src), yt)
+        // a playlist and an end are only in the player's address, so that is what plays
+        val yt = if (PLAYER_ONLY.containsMatchIn(src)) null else BlockBuilder.YOUTUBE_EMBED.find(src)?.groupValues?.get(1)?.let { SafeTarget.youtubeId(it) }
+        val start = if (yt == null) 0 else PLAYER_START.find(src)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        return Block.Video(src, thumbnail(null, src), yt, start)
     }
 
     private fun embedLink(src: String?): Block.Paragraph? {
@@ -574,11 +579,36 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     }
 
     private fun videoTag(el: Element): Block.Video? {
-        val src = listOf(el.getAttribute("src")) + el.childNodes.mapNotNull { c ->
-            (c as? Element)?.takeIf { BlockBuilder.lower(it.localName) == "source" }?.getAttribute("src")
-        }
-        val url = src.firstNotNullOfOrNull { SafeTarget.embed(it) } ?: return null
+        val url = sources(el).firstNotNullOfOrNull { SafeTarget.embed(it) } ?: return null
         return Block.Video(url, thumbnail(el.getAttribute("poster"), url))
+    }
+
+    private fun sources(el: Element): List<String?> = listOf(el.getAttribute("src")) + el.childNodes.mapNotNull { c ->
+        (c as? Element)?.takeIf { BlockBuilder.lower(it.localName) == "source" }?.getAttribute("src")
+    }
+
+    /**
+     * What is in a `<video>` or `<audio>` whose file no player of the app takes links to that file ([ctx] with the link); one
+     * without a text in it gets the address as its text.
+     */
+    private fun file(el: Element, ctx: Ctx): Ctx {
+        val target = sources(el).firstNotNullOfOrNull { SafeTarget.external(it) as? LinkTarget.External } ?: return ctx
+        val inner = ctx.with(link = LinkRef(target))
+        if (!hasText(el)) pieces += Piece.Txt(target.url, ctx.marks, inner.link)
+        return inner
+    }
+
+    private fun hasText(el: Element): Boolean {
+        val left = ArrayDeque<Node>(el.childNodes.toList())
+        while (left.isNotEmpty()) {
+            val n = left.removeLast()
+            if (n is Text) {
+                if (!isBlankText(n.data)) return true
+            } else {
+                left.addAll(n.childNodes)
+            }
+        }
+        return false
     }
 
     // ---- links ----
@@ -729,6 +759,7 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
                                 flush(c)
                                 stack += Exit(inner)
                             }
+                            if (tag == "video" || tag == "audio") inner = file(n, c)
                             for (k in n.childNodes.indices.reversed()) stack += Visit(n.childNodes[k], inner)
                         }
                     }
@@ -757,7 +788,10 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
         for (c in el.childNodes.toList()) {
             if (c is Element && BlockBuilder.lower(c.localName) == "li") {
                 flushStray()
-                items += collect(inner) { children(c, inner) }
+                items += collect(inner) {
+                    anchorIds(c, "li", inner)
+                    children(c, inner)
+                }
             } else {
                 stray += c
             }
@@ -771,16 +805,18 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
     private fun table(el: Element, ctx: Ctx) {
         flush(ctx)
         val cellCtx = Ctx(ctx.marks, ctx.link, ctx.imageLink, Style.None, null)
-        var rows = ArrayList<Block.Table.Row>()
+        var rows = ArrayList<List<TableGrid.Source>>()
         // Content outside rows stays in document order: it ends the table so far, rows after it start a new one.
+        var part = 0
         fun endTable() {
-            for (from in 0 until (rows.maxOfOrNull { it.cells.size } ?: 0) step BlockBuilder.MAX_COLUMNS) {
-                out += Block.Table(
-                    rows.filter { it.cells.size > from }
-                        .map { Block.Table.Row(it.cells.subList(from, minOf(it.cells.size, from + BlockBuilder.MAX_COLUMNS))) },
-                )
-            }
+            TableGrid.tables(rows).mapTo(out) { Block.Table(it) }
             rows = ArrayList()
+            part = 0
+        }
+        // a cell ends with the head, body or foot it is in
+        fun endPart() {
+            for (i in part until rows.size) rows[i] = rows[i].map { it.within(rows.size - i) }
+            part = rows.size
         }
         fun strayNode(n: Node) {
             val blocks = collect(cellCtx) { node(n, cellCtx) }
@@ -789,38 +825,54 @@ private class Walker(private val options: BuildOptions, private val dataIds: Set
             out += blocks
         }
         fun row(tr: Element) {
-            val cells = ArrayList<Block.Table.Cell>()
+            val cells = ArrayList<TableGrid.Source>()
             val stray = ArrayList<Node>()
             fun flushStray() {
                 if (stray.isEmpty()) return
                 val nodes = stray.toList()
                 stray.clear()
                 val blocks = collect(cellCtx) { nodes.forEach { node(it, cellCtx) } }
-                if (blocks.isNotEmpty()) cells += Block.Table.Cell(false, blocks)
+                if (blocks.isNotEmpty()) cells += TableGrid.Source(Block.Table.Cell(false, blocks), 1, 1)
             }
             for (c in tr.childNodes.toList()) {
                 val t = (c as? Element)?.let { BlockBuilder.lower(it.localName) }
                 if (t == "td" || t == "th") {
                     flushStray()
-                    cells += Block.Table.Cell(t == "th", collect(cellCtx) { children(c, cellCtx) })
+                    val cell = Block.Table.Cell(t == "th", collect(cellCtx) { children(c, cellCtx) }, side(c), 1)
+                    cells += TableGrid.Source(cell, over(c, "colspan"), over(c, "rowspan"))
                 } else {
                     stray += c
                 }
             }
             flushStray()
-            if (cells.isNotEmpty()) rows += Block.Table.Row(cells)
+            rows += cells
         }
         for (c in el.childNodes.toList()) {
             when ((c as? Element)?.let { BlockBuilder.lower(it.localName) }) {
                 "tr" -> row(c as Element)
-                "thead", "tbody", "tfoot" -> for (g in c.childNodes.toList()) {
-                    if (g is Element && BlockBuilder.lower(g.localName) == "tr") row(g) else strayNode(g)
+                "thead", "tbody", "tfoot" -> {
+                    endPart()
+                    for (g in c.childNodes.toList()) {
+                        if (g is Element && BlockBuilder.lower(g.localName) == "tr") row(g) else strayNode(g)
+                    }
+                    endPart()
                 }
                 else -> strayNode(c)
             }
         }
         endTable()
     }
+
+    /** The side a cell's text is on, as render-helper keeps it (`align`). */
+    private fun side(cell: Element): BlockStyle.Align? = when (cell.getAttribute("align")) {
+        "left" -> BlockStyle.Align.Left
+        "center" -> BlockStyle.Align.Center
+        "right" -> BlockStyle.Align.End
+        else -> null
+    }
+
+    /** `colspan` or `rowspan`, up to the 100 render-helper keeps. */
+    private fun over(cell: Element, name: String): Int = cell.getAttribute(name)?.trim()?.toIntOrNull()?.coerceIn(1, 100) ?: 1
 
     private fun details(el: Element, ctx: Ctx) {
         flush(ctx)

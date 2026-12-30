@@ -141,13 +141,30 @@ class TableLayoutTest {
     @Test
     fun aShortRowsLastCellSpansTheColumnsItLacks() {
         val r = TableLayout.Result(listOf(100.0, 60.0, 40.0), scroll = true, room = 130.0, padding = 20.0)
-        assertEquals(listOf(100.0, 60.0, 40.0), (0 until 3).map { r.cellWidth(it, 3) })
-        assertEquals(listOf(100.0, 100.0), (0 until 2).map { r.cellWidth(it, 2) })
-        assertEquals(200.0, r.cellWidth(0, 1))
+        fun cells(n: Int) = row(*Array(n) { cell(false, plain("a")) })
+        assertEquals(listOf(100.0, 60.0, 40.0), r.cellWidths(cells(3)))
+        assertEquals(listOf(100.0, 100.0), r.cellWidths(cells(2)))
+        assertEquals(listOf(200.0), r.cellWidths(cells(1)))
         // a cell over several columns can be wider than the body, its pictures and tables not
-        assertEquals(listOf(80.0, 80.0, 130.0), listOf(r.contentWidth(0, 2), r.contentWidth(1, 2), r.contentWidth(0, 1)))
+        assertEquals(listOf(80.0, 130.0), listOf(r.contentWidth(100.0), r.contentWidth(200.0)))
         val t = grid(3, false, row(cell(false, plain("a")), cell(false, plain("b"))))
         assertEquals(listOf(1, 1, 1, 1, 2), TableLayout.cells(t).map { it.span })
+    }
+
+    /** `colspan`: the cell takes its columns, and the next one starts after them. */
+    @Test
+    fun aCellOverSeveralColumnsIsAsWideAsTheyAre() {
+        fun over(span: Int, s: String) = cell(false, plain(s)).copy(span = span)
+        val t = Block.Table(listOf(row(over(2, "title"), over(1, "end")), row(over(1, "a"), over(1, "b"), over(1, "c")), row(over(1, "d"), over(1, "rest"))))
+        assertEquals(3, TableLayout.columnCount(t))
+        assertEquals(listOf(0 to 2, 2 to 1, 0 to 1, 1 to 1, 2 to 1, 0 to 1, 1 to 2), TableLayout.cells(t).map { it.start to it.span })
+        val r = TableLayout.Result(listOf(100.0, 60.0, 40.0), scroll = true, room = 130.0, padding = 20.0)
+        assertEquals(listOf(listOf(2, 1), listOf(1, 1, 1), listOf(1, 2)), t.rows.map(r::spans))
+        assertEquals(listOf(listOf(160.0, 40.0), listOf(100.0, 60.0, 40.0), listOf(100.0, 100.0)), t.rows.map(r::cellWidths))
+        // its longest word needs its columns together, not one of them
+        val laid = layout(t, "title" to 200.0, "end" to 10.0, "a" to 10.0, "b" to 10.0, "c" to 10.0, "d" to 10.0, "rest" to 10.0)
+        assertFalse(laid.scroll)
+        assertEquals(listOf(120.0, 120.0, 120.0), laid.widths)
     }
 
     @Test
@@ -213,7 +230,7 @@ class TableLayoutTest {
         for ((block, takes) in listOf(Block.Quote(listOf(picture)) to 45.0, Block.ListBlock(false, 1, listOf(listOf(Block.Quote(listOf(picture))))) to 75.0)) {
             val r = layout(Block.Table(listOf(row(cell(false, plain("label")), holding(block)))), "label" to 280.0)
             assertEquals(listOf(300.0, 108.0 + takes), r.widths)
-            assertEquals(88.0 + takes, r.contentWidth(1, 2))
+            assertEquals(88.0 + takes, r.contentWidth(r.widths[1]))
         }
     }
 
@@ -221,8 +238,9 @@ class TableLayoutTest {
     fun aTableInACellHasRoomForAReadableColumn() {
         val inner = Block.Table(listOf(row(cell(false, plain("inner")))))
         val r = layout(Block.Table(listOf(row(cell(false, plain("label")), holding(inner)))), "label" to 280.0, "inner" to 10.0)
-        assertEquals(110.0, r.contentWidth(1, 2), "a cell of 90 and its padding")
-        assertFalse(TableLayout.layout(inner, r.contentWidth(1, 2)) { 88.0 }.scroll)
+        val inside = r.contentWidth(r.widths[1])
+        assertEquals(110.0, inside, "a cell of 90 and its padding")
+        assertFalse(TableLayout.layout(inner, inside) { 88.0 }.scroll)
     }
 
     /** A third level reply on a small phone, a table in a cell, a narrow window. */

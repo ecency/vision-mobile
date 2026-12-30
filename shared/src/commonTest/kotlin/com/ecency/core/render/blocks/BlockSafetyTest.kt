@@ -162,8 +162,9 @@ class BlockSafetyTest {
         val evil = Block.Paragraph(listOf(Inline.Link(LinkTarget.External("https://evil.example/embed"), listOf(Inline.Text("https://evil.example/embed")))))
         assertEquals(listOf(evil), BlockBuilder.build("<iframe src=\"https://evil.example/embed\"></iframe>"))
         assertEquals(emptyList(), BlockBuilder.build("<iframe src=\"javascript:alert(1)\"></iframe>"))
-        // <video>: dropped unless the player URL is allowlisted; fallback text shows either way; poster never unproxied.
-        assertEquals(listOf(p(t("fallback"))), BlockBuilder.build("<video src=\"https://evil.example/x.mp4\" poster=\"http://track.example/p.png\">fallback</video>"))
+        // <video>: a link unless the player URL is allowlisted; its poster is never asked for unproxied
+        val file = Block.Paragraph(listOf(Inline.Link(LinkTarget.External("https://evil.example/x.mp4"), listOf(t("fallback")))))
+        assertEquals(listOf(file), BlockBuilder.build("<video src=\"https://evil.example/x.mp4\" poster=\"http://track.example/p.png\">fallback</video>"))
         assertEquals(
             listOf(Block.Video("https://player.vimeo.com/video/1", null)),
             BlockBuilder.build("<video src=\"https://player.vimeo.com/video/1\" poster=\"http://track.example/p.png\"></video>"),

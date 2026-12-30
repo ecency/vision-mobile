@@ -27,6 +27,9 @@ class BlockPartsTest {
         "table in a quote in an item" to list(2) { listOf(Block.Quote(listOf(p("Table $it"), table(80, 3)))) },
         "text in a wrapper in a quote" to Block.Quote(listOf(Block.Container(List(300) { p("Line $it") }, CENTER), p("After"))),
         "text of many words" to quote(100) { i -> p("word $i ".repeat(600)) },
+        "quote from right to left" to quote(500).copy(rtl = true),
+        "list from right to left" to list(500).copy(rtl = true),
+        "table from right to left" to table(200, 4).copy(rtl = true),
     )
 
     @Test
@@ -118,21 +121,21 @@ class BlockPartsTest {
         val last = out.lastOrNull()
         val one: Block? = when {
             last is Block.Quote && next is Block.Quote && goesOn(last.cut, next.cut) ->
-                Block.Quote(joined(last.blocks + next.blocks), ends(last.cut, next.cut))
+                Block.Quote(joined(last.blocks + next.blocks), ends(last.cut, next.cut), last.rtl)
             last is Block.Table && next is Block.Table && goesOn(last.cut, next.cut) && last.whole === next.whole ->
-                Block.Table(last.rows + next.rows, ends(last.cut, next.cut), last.whole)
+                Block.Table(last.rows + next.rows, ends(last.cut, next.cut), last.whole, last.rtl)
             last is Block.ListBlock && next is Block.ListBlock && goesOn(last.cut, next.cut) -> {
                 assertEquals(last.cut.itemBottom, next.cut.itemTop)
                 val items = if (next.cut.itemTop) last.items.dropLast(1) + listOf(joined(last.items.last() + next.items.first())) + next.items.drop(1) else last.items + next.items
                 assertEquals(last.start + items.size - next.items.size, next.start)
-                Block.ListBlock(last.ordered, last.start, items, ends(last.cut, next.cut))
+                Block.ListBlock(last.ordered, last.start, items, ends(last.cut, next.cut), last.rtl)
             }
             // a wrapper has no edge of its own: its parts are only blocks below each other
             last is Block.Container && next is Block.Container && last.style == next.style -> Block.Container(joined(last.blocks + next.blocks), last.style)
             else -> null
         }
         if (one == null) out + next else out.dropLast(1) + one
-    }.map { if (it is Block.Table && it.cut == Block.Cut.None) Block.Table(it.rows) else it }
+    }.map { if (it is Block.Table && it.cut == Block.Cut.None) it.copy(whole = null) else it }
 
     private fun goesOn(above: Block.Cut, below: Block.Cut) = above.bottom && below.top
 

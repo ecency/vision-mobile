@@ -62,6 +62,32 @@ fun isHiveAccountName(name: String): Boolean = name.length in 3..16 && HIVE_ACCO
  */
 fun List<Block>.isRtlContent(): Boolean = firstStrongRtl(this) ?: false
 
+/**
+ * These blocks, with the direction of each quote, list and table that reads the other way than what is around it ([rtl]):
+ * by the first strong letter in it, as the body does, and as what is around it when it has none. A list only when all its
+ * items read that way: each text goes by its own letters, and its marker is on the side of the list.
+ */
+internal fun List<Block>.directed(rtl: Boolean = isRtlContent()): List<Block> = map { b ->
+    when (b) {
+        is Block.Quote -> {
+            val own = firstStrongRtl(b.blocks) ?: rtl
+            b.copy(blocks = b.blocks.directed(own), rtl = own.takeIf { it != rtl })
+        }
+        is Block.ListBlock -> {
+            val own = b.items.mapNotNull(::firstStrongRtl).distinct().singleOrNull() ?: rtl
+            b.copy(items = b.items.map { it.directed(own) }, rtl = own.takeIf { it != rtl })
+        }
+        is Block.Table -> {
+            val own = firstStrongRtl(b.rows.flatMap { r -> r.cells.flatMap { it.blocks } }) ?: rtl
+            val rows = b.rows.map { r -> Block.Table.Row(r.cells.map { it.copy(blocks = it.blocks.directed(own)) }) }
+            b.copy(rows = rows, rtl = own.takeIf { it != rtl })
+        }
+        is Block.Container -> b.copy(blocks = b.blocks.directed(rtl))
+        is Block.Details -> b.copy(blocks = b.blocks.directed(rtl))
+        else -> b
+    }
+}
+
 private fun firstStrongRtl(blocks: List<Block>): Boolean? {
     for (b in blocks) {
         val found = when (b) {
@@ -72,7 +98,6 @@ private fun firstStrongRtl(blocks: List<Block>): Boolean? {
             is Block.Table -> firstStrongRtl(b.rows.flatMap { r -> r.cells.flatMap { it.blocks } })
             is Block.Container -> firstStrongRtl(b.blocks)
             is Block.Details -> firstStrongRtlInline(b.summary) ?: firstStrongRtl(b.blocks)
-            is Block.Image -> b.alt?.let(::firstStrongRtlText)
             else -> null
         }
         if (found != null) return found

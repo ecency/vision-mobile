@@ -186,6 +186,7 @@ struct BlockView: View {
                 .padding(.leading, 5)
                 .padding(.trailing, 30)
                 .edges(q.cut, 16)
+                .directed(q.rtl)
             } else {
                 ForEach(blockIDs(q.blocks), id: \.self) { id in
                     BlockView(block: q.blocks[id.index], maxWidth: maxWidth, actions: actions, images: images, room: room)
@@ -251,6 +252,19 @@ struct BlockView: View {
 }
 
 private func fits(_ frame: CGFloat, _ room: CGFloat) -> Bool { BodyRoom.shared.fits(frame: Double(frame), room: Double(room)) }
+
+extension View {
+    /// The direction of a quote, list or table that has one of its own (shared `Block.Quote.rtl`).
+    @ViewBuilder
+    func directed(_ rtl: KotlinBoolean?) -> some View {
+        if let rtl {
+            frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.layoutDirection, rtl.boolValue ? .rightToLeft : .leftToRight)
+        } else {
+            self
+        }
+    }
+}
 
 private extension View {
     /// [margin] above and below, and none where the block goes on in another part of it (`Block.Cut`).
@@ -345,6 +359,7 @@ struct ListBlockView: View {
         }
         .padding(.top, trimTop || cut.top ? 0 : theme.bodySize)
         .padding(.bottom, trimBottom || cut.bottom ? 0 : theme.bodySize)
+        .directed(list.rtl)
     }
 
     /// What a marker takes: a number of many digits more than the box, one of two digits fits it to a point.
@@ -360,25 +375,35 @@ struct TableView: View {
     let actions: PostActions
     let images: GalleryImages
     @Environment(\.postTheme) private var theme
+    @Environment(\.layoutDirection) private var direction
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let parts = table.whole.map(TableParts.of)
         let layout = columnLayout(owner: parts ?? table)
-        let columns = layout.widths.count
         let width = CGFloat(layout.total)
         let grid = Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            if table.rows.contains(where: { $0.cells.contains { $0.span > 1 } }) {
+                // a column can have no cell of its own: this row gives each its width
+                GridRow {
+                    ForEach(layout.widths.indices, id: \.self) { Color.clear.frame(width: CGFloat(layout.widths[$0].doubleValue), height: 0) }
+                }
+            }
             ForEach(table.rows.indices, id: \.self) { r in
                 GridRow {
                     let cells = table.rows[r].cells
+                    let widths = layout.cellWidths(row: table.rows[r])
+                    let spans = layout.spans(row: table.rows[r])
                     ForEach(cells.indices, id: \.self) { c in
                         let cell = cells[c]
-                        let cellWidth = CGFloat(layout.cellWidth(index: Int32(c), cells: Int32(cells.count)))
-                        let inside = CGFloat(layout.contentWidth(index: Int32(c), cells: Int32(cells.count)))
-                        VStack(spacing: 0) {
+                        let cellWidth = widths[c].doubleValue
+                        let inside = CGFloat(layout.contentWidth(cellWidth: cellWidth))
+                        // a cell with no side of its own is centred, header or not, as in the RN app
+                        let style = BlockStyle(align: cell.align ?? .center, justify: false, phishy: false)
+                        VStack(alignment: style.horizontal(tableDirection), spacing: 0) {
                             ForEach(cell.blocks.indices, id: \.self) { b in
                                 BlockView(
-                                    block: inherit(cell.blocks[b], BlockStyle(align: .center, justify: false, phishy: false)),
+                                    block: inherit(cell.blocks[b], style),
                                     maxWidth: inside,
                                     actions: actions,
                                     images: images,
@@ -388,12 +413,11 @@ struct TableView: View {
                         }
                         .environment(\.postTheme, cellTheme(header: cell.header))
                         .padding(10)
-                        .frame(width: cellWidth)
+                        .frame(width: CGFloat(cellWidth), alignment: style.frameAlignment(tableDirection))
                         .frame(maxHeight: .infinity)
                         .background(cell.header ? theme.muted : theme.tableRow)
                         .border(theme.tableBorder, width: 0.5)
-                        // a short row's last cell spans the columns it lacks
-                        .gridCellColumns(c == cells.count - 1 ? max(1, columns - cells.count + 1) : 1)
+                        .gridCellColumns(spans[c].intValue)
                     }
                 }
             }
@@ -413,6 +437,13 @@ struct TableView: View {
             }
         }
         .edges(table.cut, 6)
+        .directed(table.rtl)
+    }
+
+    /// The direction its cells are laid out in: its own, or that of what is around it.
+    private var tableDirection: LayoutDirection {
+        guard let rtl = table.rtl else { return direction }
+        return rtl.boolValue ? .rightToLeft : .leftToRight
     }
 
     /// Each column fits its longest word (`TableLayout`), measured as it is drawn: header cells bold 14 (RN th),
