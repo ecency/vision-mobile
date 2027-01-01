@@ -5,10 +5,10 @@
   "type": "module",
   "dependencies": {
     "@ecency/sdk": "2.12.10",
-    "@hiveio/wax": "2.0.2",
-    "@noble/curves": "^2.2.0",
+    "@hiveio/wax": "2.1.0",
+    "@noble/curves": "^2.5.2",
     "@noble/hashes": "^2.2.0",
-    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-query": "^5.109.0",
     "crypto-js": "4.2.0",
     "diff-match-patch": "1.0.5",
     "react": "^19.0.0",
